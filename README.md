@@ -91,8 +91,10 @@ curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh  
 (glibc 2.35+), Apple-silicon macOS and Windows x64 get the native binary; elsewhere the jar, which needs Java
 21+ (`pip install "alang-toolchain[java]"` brings a Java runtime too).
 
-It installs into `~/.alang`, links `~/.local/bin/alang`, and verifies downloads against `SHA256SUMS`
-(`ALANG_HOME`, `ALANG_BIN_DIR`, `ALANG_VERSION` override; see [install.sh](install.sh)). Linux x64/arm64
+It installs into `~/.alang`, links `~/.local/bin/alang`, and verifies downloads against `SHA256SUMS`, and,
+with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) on PATH, `SHA256SUMS` against its
+Sigstore signature by the release workflow (`ALANG_VERIFY=1` refuses to install without that check;
+`ALANG_HOME`, `ALANG_BIN_DIR`, `ALANG_VERSION` override; see [install.sh](install.sh)). Linux x64/arm64
 (glibc 2.35+) and Apple-silicon macOS get a native binary; elsewhere it installs the Java 21+ archive.
 
 Or unpack `alang-VERSION.tar.gz`/`.zip` from the [latest release](https://github.com/adamw7/alang/releases/latest)
@@ -205,7 +207,7 @@ tasks (Claude Code does) gets a task for a call that runs longer than a second, 
 `--http` serves MCP's Streamable HTTP transport instead: sessionless for 2026-07-28 clients, whose long calls
 and `subscriptions/listen` come back as event streams (closing one cancels it), and with sessions for older
 ones (which hear no change notifications), bearer auth (`--token-file`;
-without it, loopback only), HTTPS with TLS 1.3 only (`--tls-cert`, `--tls-key`: PEM), `/health`, Prometheus
+without it, loopback only, open to every local process and user), HTTPS with TLS 1.3 only (`--tls-cert`, `--tls-key`: PEM), `/health`, Prometheus
 `/metrics`, a JSON log line per call, and graceful SIGTERM:
 
 ```sh
@@ -382,7 +384,7 @@ bin/alang explain markdown > docs/ERRORS.md   # regenerate the error catalog
 
 CI runs on Linux, macOS and Windows with gcc and clang. To release, set the version in `pom.xml`, merge to
 `main`, and publish a GitHub release with a new tag; [release.yml](.github/workflows/release.yml) re-runs CI,
-then attaches the jar, archives, native binaries, AGENTS.md and `SHA256SUMS`, and publishes to GitHub Packages.
+then attaches the jar, archives, native binaries, AGENTS.md, `SHA256SUMS` and its Sigstore signature, and publishes to GitHub Packages.
 
 **Dependencies:** do not introduce Spring (or any other application framework) into the compiler or its
 tooling; keep the Java code plain and the dependency list short.

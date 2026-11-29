@@ -750,6 +750,88 @@ class McpServerTest {
         assertTrue(text.contains("\"host_calls\": [{\"fn\": \"stock\", \"args\": {\"sku\": \"tea\"}, \"result\": 3}]"), text);
     }
 
+    /** The report in the text of a tools/call answer. */
+    private static Map<?, ?> report(String answer) {
+        Map<?, ?> result = (Map<?, ?>) ((Map<?, ?>) Json.parse(answer)).get("result");
+        return (Map<?, ?>) Json.parse((String) ((Map<?, ?>) ((List<?>) result.get("content")).get(0)).get("text"));
+    }
+
+    /** A trap tells the client where it happened, but quotes none of the program, and names a file by its name only. */
+    @Test
+    void aTrapQuotesNoSource() throws IOException {
+        Map<?, ?> error = (Map<?, ?>) report(serve(call("1", "split_bill", "{\"total_cents\": 10, \"people\": 0}") + "\n").get(0))
+            .get("error");
+        assertEquals("R0006", error.get("code"));
+        assertNotNull(error.get("line"));
+        assertNotNull(error.get("trace"));
+        assertFalse(error.containsKey("source_line"), error.toString());
+
+        Map<String, Object> imported = Json.obj("ok", false, "error", Json.obj("code", "R0004", "file", "/srv/private/lib/text.al",
+            "line", 3, "column", 5, "source_line", "    push(mut s, c);"), "steps", 9);
+        assertEquals("{\"ok\": false, \"error\": {\"code\": \"R0004\", \"file\": \"text.al\", \"line\": 3, \"column\": 5}, \"steps\": 9}",
+            Json.write(McpServer.forClient(imported)));
+        Map<String, Object> fine = Json.obj("ok", true, "result", 1);
+        assertSame(fine, McpServer.forClient(fine));
+    }
+
+    /**
+     * Why a host command failed (its command line, its stderr, its reply) is the operator's: the client hears a brief
+     * reason, and the observer, which logs it, the whole story.
+     */
+    @Test
+    void aHostFailureIsWithheldFromTheClient(@TempDir Path dir) throws IOException {
+        String program = """
+            host fn stock(sku: str[8]) -> i64;
+
+            /// Whether an item is in stock.
+            tool fn in_stock(sku: str[8]) -> bool {
+                return stock(sku) > 0;
+            }
+            """;
+        Path hostsFile = dir.resolve("hosts.json");
+        save(hostsFile, "{\"stock\": {\"command\": [\"no-such-secret-inventory-db\", \"--password\", \"hunter2\"]}}");
+        McpServer server = server(program, 1000, 0, 1);
+        server.hosts(Hosts.load(hostsFile.toString(), null, (fn, detail) -> server.withhold(
+            Json.obj("event", "host_failure", "fn", fn, "detail", detail), "host fn `" + fn + "` failed: " + detail)));
+        List<Map<String, Object>> withheld = new CopyOnWriteArrayList<>();
+        server.observe(new McpServer.Observer() {
+            @Override
+            public Object started(String tool) {
+                return null;
+            }
+
+            @Override
+            public void ended(Object token, String tool, Map<String, Object> report) { }
+
+            @Override
+            public void withheld(Map<String, Object> event, String text) {
+                withheld.add(event);
+            }
+        });
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        server.serve(new ByteArrayInputStream((call("1", "in_stock", "{\"sku\": \"tea\"}") + "\n").getBytes(StandardCharsets.UTF_8)),
+            new PrintStream(out, false, StandardCharsets.UTF_8));
+        String answer = out.toString(StandardCharsets.UTF_8);
+        assertEquals("R0015", errorCode(answer.strip()));
+        assertTrue(answer.contains("the host command could not start (the server's log says more)"), answer);
+        assertFalse(answer.contains("no-such-secret-inventory-db") || answer.contains("hunter2") || answer.contains("hosts.json"), answer);
+        assertEquals(1, withheld.size(), withheld.toString());
+        assertEquals("host_failure", withheld.get(0).get("event"));
+        assertEquals("stock", withheld.get(0).get("fn"));
+        assertTrue(((String) withheld.get(0).get("detail")).contains("no-such-secret-inventory-db --password hunter2"),
+            withheld.toString());
+    }
+
+    /** Elsewhere (`alang run`, `alang call`) the one who runs the program is told everything. */
+    @Test
+    void aHostFailureIsToldInFullWithoutWithholding(@TempDir Path dir) throws IOException {
+        Path hostsFile = dir.resolve("hosts.json");
+        save(hostsFile, "{\"*\": {\"command\": [\"no-such-inventory-command\"]}}");
+        alang.interp.Host.Failure f = assertThrows(alang.interp.Host.Failure.class,
+            () -> Hosts.load(hostsFile.toString(), null).get().call("stock", Json.obj()));
+        assertTrue(f.getMessage().startsWith("cannot start `no-such-inventory-command`"), f.getMessage());
+    }
+
     // ---------------------------------------------------------------- the modern revision (2026-07-28)
 
     /** What a modern request carries in its params' _meta: its revision and the client's capabilities. */
@@ -898,6 +980,27 @@ class McpServerTest {
                   "_meta": {"io.modelcontextprotocol/subscriptionId": "other", "io.modelcontextprotocol/serverInfo":
                     {"name": "alang", "version": "%s"}}}}
                 """.formatted(Main.VERSION))), s.end());
+        }
+    }
+
+    /** Each subscriptions/listen stream holds a connection open, so only so many may be open at once. */
+    @Test
+    void subscriptionsAreLimited(@TempDir Path dir) throws Exception {
+        Path main = dir.resolve("main.al");
+        save(main, tool("one", 1));
+        try (Session s = new Session(watching(main, new Log()))) {
+            for (int i = 0; i < McpServer.MAX_SUBSCRIPTIONS; i++) {
+                s.send(modern(Integer.toString(i), "subscriptions/listen", "\"notifications\": {}"));
+                assertTrue(s.next().contains("notifications/subscriptions/acknowledged"));
+            }
+            s.send(modern("\"one too many\"", "subscriptions/listen", "\"notifications\": {}"));
+            String busy = s.next();
+            assertTrue(busy.contains("\"code\": " + McpServer.SERVER_BUSY), busy);
+            // Ending one makes room for another.
+            s.send("{\"jsonrpc\": \"2.0\", \"method\": \"notifications/cancelled\", \"params\": {\"requestId\": 0}}");
+            s.send(modern("\"room\"", "subscriptions/listen", "\"notifications\": {}"));
+            assertTrue(s.next().contains("notifications/subscriptions/acknowledged"));
+            assertEquals(McpServer.MAX_SUBSCRIPTIONS, s.end().size());
         }
     }
 }

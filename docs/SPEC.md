@@ -1094,6 +1094,15 @@ result with `"isError": true`. `"arguments"` may be absent or `null`. JSON-RPC e
 (-32602) and a reused id of a pending call (-32600). A program with errors starts no server; diagnostics
 go to stderr, the only other output.
 
+The caller of a served tool is not its operator, so it is told what went wrong but not what the server holds:
+a trap's error has its `code`, `message`, `line`, `column`, `trace` and `hint`, but no `source_line`, and a
+trap in an imported file names that file by its name alone (`"file": "text.al"`). A host command that fails
+(§10.1) fails the call with a brief reason, such as `the host command exited with status 3 (the server's log
+says more)`, that names no command and quotes none of its output; and a call the server fails to run is -32603
+`the server failed to run the call`. What was held back goes to stderr: a line `alang: host fn `stock` failed:
+...` (`alang: tool `t` failed inside the server: ...`), and over `--http` a JSON log line with `"event":
+"host_failure"` (`"fn"`, `"detail"`) or `"internal_error"` (`"tool"`, `"detail"`).
+
 `--watch` polls the program's files (imports included, even missing ones) and serves a new version once
 two polls 0.3 s apart agree and it compiles; each request uses the version current when read.
 `initialize` reports `"listChanged": true`, and a change to the tool definitions sends
@@ -1104,7 +1113,8 @@ Up to `--workers` (4) calls run at once, each on its own thread and still determ
 `--max-queued` (256) wait, and more are refused with -32001 (server busy). Other requests, and
 `bad_arguments`, are answered at once; answers may come out of order. Each call gets `--max-steps` and
 `--timeout`. `notifications/cancelled` stops a running or waiting call, which gets no answer (a numeric
-`requestId` matches by value; one for an ended call is ignored). When stdin ends, the server finishes its
+`requestId` matches by value; one for an ended call is ignored). At most 256 `subscriptions/listen` streams
+are open at once; more are refused with -32001. When stdin ends, the server finishes its
 calls and exits.
 
 Tasks: a client that offers the `io.modelcontextprotocol/tasks` extension, in `initialize`'s
@@ -1141,7 +1151,8 @@ body over 4 MiB is 413.
 
 `--token-file FILE` requires `Authorization: Bearer TOKEN` on every request but `GET /health` (TOKEN: the
 file's first line, at least 16 characters, compared in constant time); without it the server listens only
-on loopback. A request with an `Origin` is refused (403) unless `--allow-origin` names it, or it is local
+on loopback, and any process or user on the machine can call the tools, so the `"listening"` log line adds a
+`"warning"` saying so. A request with an `Origin` is refused (403) unless `--allow-origin` names it, or it is local
 and the server listens only locally. `GET /health` returns `{"status": "ok", "version": ..., "tools": n, "skills": n}`;
 `GET /metrics` gives Prometheus counters `alang_tool_calls_total{tool, outcome}`,
 `alang_tool_call_steps_total`, `alang_tool_call_seconds_sum`/`_count`, `alang_tool_calls_in_flight`,
@@ -1156,7 +1167,7 @@ certificate first (a `fullchain.pem`); the key file its private key in unencrypt
 `EC PRIVATE KEY`) is refused with the command that converts it, `openssl pkey -in KEY -out key.pem`, and a
 key that is not the certificate's is refused too, both before the server starts. Both files are read once, at
 start: restart the server to serve a renewed certificate. The `"listening"` log line says `"tls": "TLSv1.3"`
-(or `false`); listening beyond loopback without TLS adds a `"warning"`, as the token then crosses the network
+(or `false`); listening beyond loopback with a token but without TLS adds a `"warning"`, as the token then crosses the network
 in plain text (unless a proxy in front terminates TLS).
 
 Skills: `--skills DIR` (more than once for several) serves [Agent Skills](https://agentskills.io) beside the
@@ -1244,7 +1255,8 @@ What answers:
   `./host` is too), with `{"fn": "price", "args": {"sku": "tea"}}` and a newline on its standard input. It
   prints the JSON of the result on its standard output, at most 1 MiB, and exits with status 0. Any other
   status, no answer within the timeout, or output that is not JSON fails the call, with what the command
-  wrote on its standard error.
+  wrote on its standard error; under `serve`, that and the command line go to the server's log instead, and
+  the call fails with a brief reason (§10).
 - **`run`, `call` and `debug`**, `--replay FILE`: the calls a run recorded, answered again in order; a call
   with another name or other arguments than the next one recorded gets no answer.
 - **`fuzz`**, the fuzzer: each host fn replies with values of its result type at their limits, as a tool's

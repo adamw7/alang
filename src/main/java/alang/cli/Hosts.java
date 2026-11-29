@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 /**
@@ -19,6 +20,10 @@ import java.util.function.Supplier;
  * Each call runs its command once, in the directory of the hosts file, with {"fn": name, "args": {...}} and a newline on
  * its standard input. The command prints the JSON of the result on its standard output and exits with status 0; any
  * other status fails the call, with what it wrote on its standard error. "timeout" is in seconds (default 10).
+ *
+ * <p>For `serve`, whose callers are not the operator, a failing command is {@linkplain #load(String, String, BiConsumer)
+ * withheld}: the call fails with a short reason, and the command line, its standard error and its reply, which can
+ * say more about the server than its callers should know, go to the operator's log instead.
  */
 final class Hosts {
     private Hosts() {}
@@ -34,16 +39,35 @@ final class Hosts {
 
     private record Command(List<String> argv, long timeoutMillis) {}
 
+    /** A failure of a command: the whole story, and a {@code brief} one that names no command and quotes no output. */
+    private static final class Failed extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+        final String brief;
+
+        Failed(String detail, String brief) {
+            super(detail, null, false, false);
+            this.brief = brief;
+        }
+    }
+
     /**
      * The host for {@code hostsFile} or {@code replayFile} (at most one may be given), as a supplier of a fresh host for
      * each run, as a replay keeps its place; {@link Host#NONE} with neither.
      */
     static Supplier<Host> load(String hostsFile, String replayFile) {
+        return load(hostsFile, replayFile, null);
+    }
+
+    /**
+     * As above; with {@code withhold}, a command that fails fails the call with only a brief reason, and the whole
+     * story goes to {@code withhold}, with the host fn's name.
+     */
+    static Supplier<Host> load(String hostsFile, String replayFile, BiConsumer<String, String> withhold) {
         if (hostsFile != null && replayFile != null) {
             throw new Main.UsageException("--hosts and --replay cannot be combined: a replay answers every call itself");
         }
         if (hostsFile != null) {
-            Host h = commands(Path.of(hostsFile));
+            Host h = commands(Path.of(hostsFile), withhold);
             return () -> h;
         }
         if (replayFile != null) {
@@ -78,6 +102,11 @@ final class Hosts {
 
     /** The host whose commands a hosts file names; a file that is not one is a usage error. */
     static Host commands(Path file) {
+        return commands(file, null);
+    }
+
+    /** As above, failures withheld as {@link #load(String, String, BiConsumer)} says. */
+    static Host commands(Path file, BiConsumer<String, String> withhold) {
         Object j = parse(file, "--hosts");
         String where = "--hosts " + file;
         if (!(j instanceof Map<?, ?> m) || m.isEmpty()) {
@@ -110,9 +139,15 @@ final class Hosts {
             commands.put(name, new Command(List.copyOf(args), (long) Math.ceil(seconds * 1000)));
         }
         return (name, callArgs) -> {
-            Command c = commands.getOrDefault(name, commands.get("*"));
-            if (c == null) throw new Host.Failure(where + " names no command for `" + name + "` (nor \"*\")");
-            return run(c, dir, name, callArgs);
+            try {
+                Command c = commands.getOrDefault(name, commands.get("*"));
+                if (c == null) throw new Failed(where + " names no command for `" + name + "` (nor \"*\")", "no host command answers it");
+                return run(c, dir, name, callArgs);
+            } catch (Failed f) {
+                if (withhold == null) throw new Host.Failure(f.getMessage());
+                withhold.accept(name, f.getMessage());
+                throw new Host.Failure(f.brief + " (the server's log says more)");
+            }
         };
     }
 
@@ -123,7 +158,7 @@ final class Hosts {
         try {
             p = new ProcessBuilder(c.argv()).directory(dir.toFile()).start();
         } catch (IOException e) {
-            throw new Host.Failure("cannot start `" + shown + "`: " + e.getMessage());
+            throw new Failed("cannot start `" + shown + "`: " + e.getMessage(), "the host command could not start");
         }
         ByteArrayOutputStream stderr = new ByteArrayOutputStream();
         Thread errReader = Thread.ofVirtual().start(() -> drain(p.getErrorStream(), stderr, MAX_STDERR));
@@ -138,7 +173,8 @@ final class Hosts {
             if (!p.waitFor(c.timeoutMillis(), TimeUnit.MILLISECONDS)) {
                 p.descendants().forEach(ProcessHandle::destroyForcibly);
                 p.destroyForcibly();
-                throw new Host.Failure("`" + shown + "` did not answer within " + seconds(c.timeoutMillis()) + " s");
+                String within = "did not answer within " + seconds(c.timeoutMillis()) + " s";
+                throw new Failed("`" + shown + "` " + within, "the host command " + within);
             }
             // A process it started may still hold its output open: what came before the exit is the answer.
             outReader.join(5000);
@@ -146,19 +182,23 @@ final class Hosts {
         } catch (InterruptedException e) {
             p.destroyForcibly();
             Thread.currentThread().interrupt();
-            throw new Host.Failure("the call of `" + shown + "` was interrupted");
+            throw new Failed("the call of `" + shown + "` was interrupted", "the host command was interrupted");
         }
         if (p.exitValue() != 0) {
             String why = stderr.toString(StandardCharsets.UTF_8).strip();
-            throw new Host.Failure("`" + shown + "` exited with status " + p.exitValue() + (why.isEmpty() ? "" : ": " + why));
+            String status = "exited with status " + p.exitValue();
+            throw new Failed("`" + shown + "` " + status + (why.isEmpty() ? "" : ": " + why), "the host command " + status);
         }
-        if (stdout.size() > MAX_REPLY) throw new Host.Failure("`" + shown + "` replied with more than " + MAX_REPLY + " bytes");
+        if (stdout.size() > MAX_REPLY) {
+            String more = "replied with more than " + MAX_REPLY + " bytes";
+            throw new Failed("`" + shown + "` " + more, "the host command " + more);
+        }
         String reply = stdout.toString(StandardCharsets.UTF_8).strip();
         try {
             return Json.parse(reply);
         } catch (Json.ParseException e) {
-            throw new Host.Failure("`" + shown + "` replied with text that is not JSON (" + e.getMessage() + "): "
-                + (reply.length() > 200 ? reply.substring(0, 200) + "..." : reply));
+            throw new Failed("`" + shown + "` replied with text that is not JSON (" + e.getMessage() + "): "
+                + (reply.length() > 200 ? reply.substring(0, 200) + "..." : reply), "the host command replied with text that is not JSON");
         }
     }
 
