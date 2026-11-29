@@ -5,7 +5,10 @@
 #
 # On Linux (x64, arm64) and macOS (arm64) it installs the native binary, which needs no Java. Anywhere else it
 # installs the release archive with the jar, which needs Java 21 or newer. Either way the download is checked
-# against the release's SHA256SUMS, unpacked into ALANG_HOME and linked as ALANG_BIN_DIR/alang.
+# against the release's SHA256SUMS, unpacked into ALANG_HOME and linked as ALANG_BIN_DIR/alang. With cosign
+# (https://docs.sigstore.dev/cosign/system_config/installation/) on PATH, SHA256SUMS is checked first against
+# its Sigstore signature, which only this repository's release workflow can make: so a download that matches
+# is what that workflow published, not only what sits beside the checksums.
 #
 # Settings, as environment variables:
 #   ALANG_VERSION   a release tag such as 0.7.0 (default: the latest release)
@@ -13,6 +16,8 @@
 #   ALANG_BIN_DIR   where the `alang` link goes, a directory on PATH (default: ~/.local/bin)
 #   ALANG_JAR=1     install the jar archive even where a native binary exists
 #   ALANG_DOWNLOAD_URL  where the releases are (default: https://github.com/adamw7/alang/releases)
+#   ALANG_VERIFY    1: refuse to install unless the signature of SHA256SUMS is verified (needs cosign);
+#                   0: do not check it; auto (default): check it when cosign is on PATH
 set -eu
 
 REPO="adamw7/alang"
@@ -79,6 +84,29 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 fetch "$url/SHA256SUMS" "$tmp/SHA256SUMS" || fail "cannot download $url/SHA256SUMS"
+
+# The signature of SHA256SUMS, by Sigstore's keyless signing: a certificate that GitHub issued to the release
+# workflow of this repository, run for a tag (or by hand, from main), and logged in Sigstore's transparency log.
+verify="${ALANG_VERIFY:-auto}"
+case "$verify" in
+  0 | 1 | auto) ;;
+  *) fail "ALANG_VERIFY is 0, 1 or auto, found $verify" ;;
+esac
+if [ "$verify" != 0 ]; then
+  identity="^https://github\\.com/$REPO/\\.github/workflows/release\\.yml@refs/(tags/[^/]+|heads/main)\$"
+  if ! command -v cosign > /dev/null 2>&1; then
+    [ "$verify" = 1 ] && fail "ALANG_VERIFY=1 needs cosign on PATH: https://docs.sigstore.dev/cosign/system_config/installation/"
+    say "cosign is not on PATH: the download is checked against SHA256SUMS, but SHA256SUMS is not checked against its signature"
+  elif ! fetch "$url/SHA256SUMS.sigstore.json" "$tmp/SHA256SUMS.sigstore.json" 2> /dev/null; then
+    [ "$verify" = 1 ] && fail "the release has no SHA256SUMS.sigstore.json, the signature that ALANG_VERIFY=1 asks for"
+    say "the release has no signature (SHA256SUMS.sigstore.json): SHA256SUMS is not checked against one"
+  else
+    why="$(cosign verify-blob --bundle "$tmp/SHA256SUMS.sigstore.json" --certificate-identity-regexp "$identity" \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com "$tmp/SHA256SUMS" 2>&1)" \
+      || fail "SHA256SUMS is not signed by the release workflow of $REPO, so nothing is installed: $why"
+    say "SHA256SUMS is signed by the release workflow of $REPO"
+  fi
+fi
 if [ -n "$platform" ]; then
   file="alang-$platform.tar.gz"
   grep -q " $file\$" "$tmp/SHA256SUMS" || { say "the release has no $file; installing the jar, which needs Java"; platform=""; }

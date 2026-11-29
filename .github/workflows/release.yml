@@ -3,8 +3,9 @@ name: Release
 # Publishing a GitHub release (drafted in the GitHub UI, which creates its tag vX.Y.Z or X.Y.Z) publishes the
 # version X.Y.Z (it is not compared with pom.xml) once the whole CI passes on the tagged commit:
 # - the runnable jar, the archives (jar, launcher, AGENTS.md, docs, examples), the native binaries that need
-#   no Java (alang-PLATFORM archives, built and tested by the ci job), AGENTS.md on its own and SHA256SUMS,
-#   attached to that release, whose notes gain a table of these files;
+#   no Java (alang-PLATFORM archives, built and tested by the ci job), AGENTS.md on its own, SHA256SUMS and
+#   SHA256SUMS.sigstore.json, its keyless Sigstore signature by this workflow (which install.sh checks with
+#   cosign), attached to that release, whose notes gain a table of these files;
 # - the Maven artifacts (io.github.adamw7:alang: the jar, its pom and the archives) in GitHub Packages.
 # The workflow creates no tag and no release: both exist before it starts. Run by hand from the Actions tab
 # with a release's tag, it publishes that release again: for one whose tag predates this workflow, or one
@@ -58,6 +59,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+      # Sigstore's keyless signing of SHA256SUMS: the job's OIDC token names this workflow and its ref.
+      id-token: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
       TAG: ${{ needs.version.outputs.tag }}
@@ -110,6 +113,9 @@ jobs:
           path: wheels
           merge-multiple: true
 
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+
       - name: Attach the files to the GitHub release
         timeout-minutes: 3
         env:
@@ -125,6 +131,13 @@ jobs:
           cp "target/alang-$FILES.tar.gz" "target/alang-$FILES.zip" AGENTS.md "$assets/"
           cp native/alang-*.tar.gz native/alang-*.zip wheels/*.whl "$assets/"
           (cd "$assets" && sha256sum -- * > SHA256SUMS)
+          # Signed with a certificate that names this workflow, logged in Sigstore's transparency log: install.sh
+          # verifies it with cosign, so a download that matches SHA256SUMS is what this workflow published. It is
+          # checked here as install.sh checks it, with the same identity.
+          cosign sign-blob --yes --bundle "$assets/SHA256SUMS.sigstore.json" "$assets/SHA256SUMS"
+          cosign verify-blob --bundle "$assets/SHA256SUMS.sigstore.json" \
+            --certificate-identity-regexp "^https://github\\.com/$GITHUB_REPOSITORY/\\.github/workflows/release\\.yml@refs/(tags/[^/]+|heads/main)\$" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com "$assets/SHA256SUMS"
 
           # The release and its tag already exist; --clobber lets a re-run replace the files.
           gh release upload "$TAG" "$assets"/* --clobber
@@ -140,6 +153,7 @@ jobs:
           | \`alang_toolchain-$FILES-py3-none-*.whl\` | The Python package (\`pip install alang-toolchain\`): the \`alang\` command and module, with the native binary for its platform or, in the \`any\` wheel, the jar |
           | \`AGENTS.md\` | The guide for agents writing ALang |
           | \`SHA256SUMS\` | Checksums of the files above |
+          | \`SHA256SUMS.sigstore.json\` | The Sigstore signature of \`SHA256SUMS\` by this workflow: \`cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity-regexp '^https://github\\.com/$GITHUB_REPOSITORY/\\.github/workflows/release\\.yml@' --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS\` |
 
           The jar is also in GitHub Packages as \`io.github.adamw7:alang:$FILES\`.
           EOF
@@ -173,7 +187,7 @@ jobs:
           path: wheels
           merge-multiple: true
 
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: wheels
           skip-existing: true

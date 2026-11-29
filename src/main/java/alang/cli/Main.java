@@ -101,7 +101,8 @@ public final class Main {
                              stdio, with GET /health and GET /metrics; logs one JSON line per request
                              and per call on stderr (serve; HOST defaults to 127.0.0.1)
           --token-file FILE  require `Authorization: Bearer <the file's first line>` on every HTTP request
-                             but /health; needed to listen on anything but a loopback address (serve)
+                             but /health; needed to listen on anything but a loopback address, and
+                             without it any process or user on this machine can call the tools (serve)
           --allow-origin O   accept HTTP requests from browser origin O, e.g. https://app.example.com
                              (serve; may be given more than once)
           --tls-cert FILE    serve HTTPS, TLS 1.3 only, at https://HOST:PORT/mcp with the PEM certificate
@@ -1057,11 +1058,29 @@ public final class Main {
         Skills skills = skillDirs.isEmpty() ? null : loadSkills();
         try (Watchdog watchdog = new Watchdog(timeoutMillis)) {
             McpServer server = new McpServer(src, r.program(), maxSteps, watchdog, workers, maxQueued);
-            server.hosts(Hosts.load(hostsFile, null));
+            // A caller of the tools is not the operator: why a host command failed goes to the log, not to it.
+            server.hosts(Hosts.load(hostsFile, null, (fn, detail) -> server.withhold(
+                Json.obj("event", "host_failure", "fn", fn, "detail", detail), "host fn `" + fn + "` failed: " + detail)));
             if (skills != null) server.skills(skills);
             if (watch) server.watch(new Reloader(r.program(), maxStack), WATCH_MILLIS, err);
             if (watch && skills != null) server.watchSkills(new Skills.Watcher(skillDirs));
             if (config == null) {
+                server.observe(new McpServer.Observer() {
+                    @Override
+                    public Object started(String tool) {
+                        return null;
+                    }
+
+                    @Override
+                    public void ended(Object token, String tool, Map<String, Object> report) { }
+
+                    @Override
+                    public void withheld(Map<String, Object> event, String text) {
+                        synchronized (err) {
+                            line(err, "alang: " + text);
+                        }
+                    }
+                });
                 server.serve(in, out);
                 return 0;
             }

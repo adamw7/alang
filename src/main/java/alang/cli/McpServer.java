@@ -116,6 +116,9 @@ final class McpServer {
     /** How many calls may wait for a worker unless --max-queued says otherwise. */
     static final int MAX_QUEUED = 256;
 
+    /** The most subscriptions/listen streams open at once; each holds a connection, and more are refused as busy. */
+    static final int MAX_SUBSCRIPTIONS = 256;
+
     /**
      * What {@link #handle} returns when it started a call: the answer goes to the {@code later} it was given
      * once the call ends.
@@ -129,6 +132,12 @@ final class McpServer {
 
         /** The call ended with {@code report}, as `alang call` prints it; null when it was cancelled. */
         void ended(Object token, String tool, Map<String, Object> report);
+
+        /**
+         * What a client was not told, for the operator: {@code event} as a log entry ("event", then what it is
+         * about and "detail"), {@code text} as a line for a log of text. See {@link #withhold}.
+         */
+        default void withheld(Map<String, Object> event, String text) { }
     }
 
     private static final Observer NO_OBSERVER = new Observer() {
@@ -304,6 +313,38 @@ final class McpServer {
     /** Tells {@code o} of every call from now on. */
     void observe(Observer o) {
         this.observer = o;
+    }
+
+    /**
+     * Tells the operator, through the observer, what a client was not told because it can say more about the server
+     * than its callers should know: why a host command failed, or how the server failed inside.
+     */
+    void withhold(Map<String, Object> event, String text) {
+        observer.withheld(event, text);
+    }
+
+    /**
+     * {@code report} as a client sees it: a trap names no file but by its name and quotes no line of the program,
+     * whose source and layout are the operator's; its line, column and trace still say where it happened.
+     */
+    static Map<String, Object> forClient(Map<String, Object> report) {
+        if (!(report.get("error") instanceof Map<?, ?> error) || !error.containsKey("source_line") && !error.containsKey("file")) {
+            return report;
+        }
+        Map<String, Object> shown = new java.util.LinkedHashMap<>(report);
+        Map<String, Object> e = new java.util.LinkedHashMap<>();
+        for (Map.Entry<?, ?> entry : error.entrySet()) {
+            String k = (String) entry.getKey();
+            if (k.equals("source_line")) continue;
+            Object v = entry.getValue();
+            if (k.equals("file") && v instanceof String path) {
+                int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+                v = path.substring(slash + 1);
+            }
+            e.put(k, v);
+        }
+        shown.put("error", e);
+        return shown;
     }
 
     /** The number of tools of the program served now. */
@@ -716,8 +757,14 @@ final class McpServer {
         if (resources) agreed.put("resourcesListChanged", true);
         Subscription s = new Subscription(id, tools, resources, session.notify, later);
         synchronized (s) {
+            synchronized (subscriptions) {
+                if (subscriptions.size() >= MAX_SUBSCRIPTIONS) {
+                    throw new RpcException(SERVER_BUSY, "the server is busy: " + MAX_SUBSCRIPTIONS
+                        + " subscriptions/listen streams are open; try again later");
+                }
+                subscriptions.add(s);
+            }
             session.subscriptions.put(key(id), s);
-            subscriptions.add(s);
             s.send("notifications/subscriptions/acknowledged", Json.obj("notifications", agreed));
         }
         return PENDING;
@@ -886,9 +933,11 @@ final class McpServer {
                         alarm.off();
                     }
                     boolean cancelled = report.get("error") instanceof Map<?, ?> e && "cancelled".equals(e.get("code"));
-                    answer = cancelled ? null : Json.obj("jsonrpc", "2.0", "id", id, "result", result(f, report, modern));
+                    answer = cancelled ? null : Json.obj("jsonrpc", "2.0", "id", id, "result", result(f, forClient(report), modern));
                 } catch (RuntimeException e) {
-                    answer = error(id, INTERNAL_ERROR, "the server failed to run the call: " + e);
+                    // The exception names the server's own classes and data: the operator's log gets it.
+                    withhold(Json.obj("event", "internal_error", "tool", f.name, "detail", e.toString()),
+                        "tool `" + f.name + "` failed inside the server: " + e);
                 } finally {
                     // Before the answer, so that the client can use the id again as soon as it has the answer.
                     session.calls.remove(key, meter);

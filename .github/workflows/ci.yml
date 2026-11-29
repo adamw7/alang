@@ -301,7 +301,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
-      - uses: graalvm/setup-graalvm@v1
+      - uses: graalvm/setup-graalvm@d6eca2595046623d69d636041513c80abf745406 # v1.6.9
         with:
           java-version: '21'
           distribution: graalvm-community
@@ -457,6 +457,8 @@ jobs:
           HOME="$home" ALANG_DOWNLOAD_URL="file://$release" ALANG_JAR=1 sh install.sh
           test -f "$home/.alang/lib/alang.jar"
           "$home/.local/bin/alang" run examples/hello.al | diff -u tests/examples/hello.out -
+          # This copy has no signature of SHA256SUMS, so ALANG_VERIFY=1, which asks for one, installs nothing.
+          if HOME="$home" ALANG_DOWNLOAD_URL="file://$release" ALANG_VERIFY=1 sh install.sh; then exit 1; fi
 
       - uses: actions/setup-python@v7
         with:

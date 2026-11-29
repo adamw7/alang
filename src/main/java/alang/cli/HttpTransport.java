@@ -182,7 +182,10 @@ final class HttpTransport implements McpServer.Observer {
         int port = server.getAddress().getPort();
         Map<String, Object> listening = Json.obj("event", "listening", "host", config.host(), "port", port, "endpoint", ENDPOINT,
             "auth", token != null, "tls", tls == null ? false : TLS_PROTOCOL, "tools", mcp.toolCount(), "skills", mcp.skillCount());
-        if (tls == null && !loopbackOnly) {
+        if (token == null) {
+            listening.put("warning", "no --token-file: every process and user on this machine can call the tools; "
+                + "give --token-file to require a token");
+        } else if (tls == null && !loopbackOnly) {
             listening.put("warning", "the token crosses the network in plain text: give --tls-cert and --tls-key, "
                 + "or serve behind a proxy that terminates TLS");
         }
@@ -742,6 +745,11 @@ final class HttpTransport implements McpServer.Observer {
         Map<String, Object> e = Json.obj("event", "call", "tool", tool, "outcome", outcome, "ms", nanos / 1_000_000);
         if (stepCount != null) e.put("steps", stepCount);
         logEvent(e);
+    }
+
+    @Override
+    public void withheld(Map<String, Object> event, String text) {
+        logEvent(event);
     }
 
     // =================================================================== metrics

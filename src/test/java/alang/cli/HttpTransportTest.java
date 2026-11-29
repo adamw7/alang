@@ -229,6 +229,21 @@ class HttpTransportTest {
         assertTrue(HttpTransport.isLoopback("::1"));
     }
 
+    /** Without a token every local process can call the tools: the listening line says so, and how to change it. */
+    @Test
+    void warnsWithoutAToken() throws Exception {
+        ByteArrayOutputStream open = new ByteArrayOutputStream();
+        HttpTransport t = new HttpTransport(server(0, watchdog, 1, 1), new HttpTransport.Config("127.0.0.1", 0, null, List.of()),
+            new PrintStream(open, true, StandardCharsets.UTF_8));
+        t.start();
+        t.stop();
+        Map<?, ?> listening = (Map<?, ?>) Json.parse(open.toString(StandardCharsets.UTF_8).lines().findFirst().orElseThrow());
+        assertEquals(false, listening.get("auth"));
+        assertTrue(((String) listening.get("warning")).contains("every process and user on this machine can call the tools"),
+            listening.toString());
+        assertNull(((Map<?, ?>) Json.parse(log.toString(StandardCharsets.UTF_8).lines().findFirst().orElseThrow())).get("warning"));
+    }
+
     @Test
     void refusesCallsWhenTheQueueIsFull() throws Exception {
         McpServer s = server(0, watchdog, 1, 1);
