@@ -210,10 +210,20 @@ class HttpTransportTest {
         List<Map<?, ?>> events = new ArrayList<>();
         for (String line : log.toString(StandardCharsets.UTF_8).split("\n")) events.add((Map<?, ?>) Json.parse(line));
         assertEquals("listening", events.get(0).get("event"));
-        Map<?, ?> callEvent = events.stream().filter(e -> "call".equals(e.get("event"))).findFirst().orElseThrow();
+        assertEquals(Main.VERSION, events.get(0).get("version"));
+        List<Map<?, ?>> callEvents = events.stream().filter(e -> "call".equals(e.get("event"))).toList();
+        Map<?, ?> callEvent = callEvents.get(0);
         assertEquals("split_bill", callEvent.get("tool"));
         assertEquals("ok", callEvent.get("outcome"));
         assertNotNull(callEvent.get("time"));
+        assertNull(callEvent.get("message"));
+        // A trap says what and where, for the operator; arguments that do not decode say why.
+        Map<?, ?> trap = callEvents.get(1);
+        assertEquals("R0006", trap.get("outcome"));
+        assertTrue(trap.get("message") instanceof String m && !m.isEmpty(), trap.toString());
+        assertTrue(trap.get("line") instanceof Number, trap.toString());
+        assertEquals("bad_arguments", callEvents.get(2).get("outcome"));
+        assertTrue(callEvents.get(2).get("message") instanceof String, callEvents.get(2).toString());
         Map<?, ?> request = events.stream().filter(e -> "tools/call".equals(e.get("rpc"))).findFirst().orElseThrow();
         assertEquals(session, request.get("session"));
         assertEquals(200, ((Number) request.get("status")).intValue());

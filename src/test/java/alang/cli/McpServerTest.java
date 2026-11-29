@@ -597,7 +597,8 @@ class McpServerTest {
         Frontend.Result r = Frontend.compile(new Source(main.toString(), Files.readString(main)), Checker.DEFAULT_MAX_STACK);
         assertTrue(r.ok(), () -> r.diags().renderText());
         McpServer server = new McpServer(r.program().source, r.program(), 0, new Watchdog(0), 2);
-        server.watch(new Reloader(r.program(), Checker.DEFAULT_MAX_STACK), 20, new PrintStream(log, true, StandardCharsets.UTF_8));
+        server.watch(new Reloader(r.program(), Checker.DEFAULT_MAX_STACK), 20);
+        server.observe(Main.textLog(new PrintStream(log, true, StandardCharsets.UTF_8)));
         return server;
     }
 
@@ -696,6 +697,52 @@ class McpServerTest {
     void withoutWatchTheToolsDoNotChange() throws IOException {
         String reply = serve("{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {}}\n").get(0);
         assertTrue(reply.contains("\"listChanged\": false"), reply);
+    }
+
+    /**
+     * What a reload found is a log entry too, for a log of JSON (over --http): the file, the tools and whether
+     * their definitions changed, or the diagnostics of a version that was not served.
+     */
+    @Test
+    void reloadsAreLogEntries(@TempDir Path dir) throws Exception {
+        Path main = dir.resolve("main.al");
+        save(main, tool("one", 1));
+        Frontend.Result r = Frontend.compile(new Source(main.toString(), Files.readString(main)), Checker.DEFAULT_MAX_STACK);
+        McpServer server = new McpServer(r.program().source, r.program(), 0, new Watchdog(0), 1);
+        server.watch(new Reloader(r.program(), Checker.DEFAULT_MAX_STACK), 20);
+        BlockingQueue<Map<String, Object>> events = new LinkedBlockingQueue<>();
+        server.observe(new McpServer.Observer() {
+            @Override
+            public Object started(String tool) {
+                return null;
+            }
+
+            @Override
+            public void ended(Object token, String tool, Map<String, Object> report) { }
+
+            @Override
+            public void log(Map<String, Object> event, String text) {
+                events.add(event);
+            }
+        });
+        try (Session s = new Session(server)) {
+            save(main, tool("one", 1) + tool("two", 2));
+            Map<String, Object> reloaded = events.poll(5, TimeUnit.SECONDS);
+            assertNotNull(reloaded);
+            assertEquals("reloaded", reloaded.get("event"));
+            assertEquals(main.toString(), reloaded.get("file"));
+            assertEquals(2, reloaded.get("tools"));
+            assertEquals(true, reloaded.get("tools_changed"));
+
+            save(main, tool("one", 1) + "fn broken() -> i64 {\n    return true;\n}\n");
+            Map<String, Object> failed = events.poll(5, TimeUnit.SECONDS);
+            assertNotNull(failed);
+            assertEquals("reload_failed", failed.get("event"));
+            assertEquals(1, failed.get("errors"));
+            List<?> diagnostics = (List<?>) failed.get("diagnostics");
+            assertEquals("E0201", ((Map<?, ?>) diagnostics.get(0)).get("code"), diagnostics.toString());
+            assertEquals(List.of(), s.end());
+        }
     }
 
     /** The client hears of changed tools only once it has said it is initialized, as MCP asks. */
@@ -804,7 +851,7 @@ class McpServerTest {
             public void ended(Object token, String tool, Map<String, Object> report) { }
 
             @Override
-            public void withheld(Map<String, Object> event, String text) {
+            public void log(Map<String, Object> event, String text) {
                 withheld.add(event);
             }
         });

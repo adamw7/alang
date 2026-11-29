@@ -208,7 +208,7 @@ class SkillsTest {
         Skills first = load(dir);
         Skills.Watcher w = new Skills.Watcher(List.of(dir.toString()));
         ByteArrayOutputStream log = new ByteArrayOutputStream();
-        PrintStream ps = new PrintStream(log, true, StandardCharsets.UTF_8);
+        McpServer.Log ps = Main.textLog(new PrintStream(log, true, StandardCharsets.UTF_8));
         assertNull(w.poll(first, ps));
         write(dir.resolve("refunds/notes.md"), "notes\n");
         assertNull(w.poll(first, ps));  // changed: served once the next poll agrees

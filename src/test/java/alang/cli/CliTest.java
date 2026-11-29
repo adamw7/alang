@@ -913,6 +913,10 @@ class CliTest {
             + "\"{\\\"ok\\\": true, \\\"result\\\": 1, \\\"stdout\\\": \\\"\\\", \\\"steps\\\": 3}\"}], "
             + "\"structuredContent\": {\"result\": 1}, \"isError\": false}}", lines[1]);
         assertTrue(r.err().startsWith("warning[W0302]: "), r.err());
+        // Stderr is the operator's log: what is served, each call, and the end.
+        assertTrue(r.err().contains("alang: serving 1 tool(s) of one.al over stdio\n"), r.err());
+        assertTrue(r.err().contains("alang: call `one`: ok, 3 steps\n"), r.err());
+        assertTrue(r.err().endsWith("alang: stdin ended; stopped\n"), r.err());
 
         write("bad.al", "tool fn bad() -> i64 {\n    return true;\n}\n");
         r = runProcess("C.UTF-8", session.getBytes(StandardCharsets.UTF_8), false, "serve", "bad.al");

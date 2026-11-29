@@ -3,7 +3,6 @@ package alang.cli;
 import alang.util.Json;
 import alang.util.Utf8;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -390,14 +389,15 @@ final class Skills {
         }
 
         /** The skills to serve instead of {@code current}, if they changed and settled; else null. */
-        Skills poll(Skills current, PrintStream log) {
+        Skills poll(Skills current, McpServer.Log log) {
             Skills now;
             try {
                 now = load(dirs);
             } catch (InvalidException e) {
                 changing = null;
                 if (!e.getMessage().equals(lastError)) {
-                    log.print("alang: --skills: " + e.getMessage() + "; still serving the skills loaded before\n");
+                    log.log(Json.obj("event", "skills_reload_failed", "detail", e.getMessage()),
+                        "alang: --skills: " + e.getMessage() + "; still serving the skills loaded before\n");
                 }
                 lastError = e.getMessage();
                 return null;

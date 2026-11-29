@@ -98,8 +98,9 @@ public final class Main {
           --max-queued N     tool calls that may wait for a worker; more are refused as busy (serve;
                              default %d)
           --http [HOST:]PORT serve MCP's Streamable HTTP transport at http://HOST:PORT/mcp instead of
-                             stdio, with GET /health and GET /metrics; logs one JSON line per request
-                             and per call on stderr (serve; HOST defaults to 127.0.0.1)
+                             stdio, with GET /health and GET /metrics; stderr becomes a log of one JSON
+                             object per line: each request, call and reload (serve; HOST defaults to
+                             127.0.0.1)
           --token-file FILE  require `Authorization: Bearer <the file's first line>` on every HTTP request
                              but /health; needed to listen on anything but a loopback address, and
                              without it any process or user on this machine can call the tools (serve)
@@ -1040,14 +1041,18 @@ public final class Main {
      * Serves the tools over MCP until stdin ends. Stdout carries only protocol messages, so diagnostics,
      * warnings included, go to stderr, and a program with errors does not start a server at all. With
      * --watch, a later version with errors is reported there too, and the one before it stays served.
+     *
+     * <p>Stderr is the operator's log: over stdio, lines of text, one per tool call among them; over --http,
+     * one JSON object a line and nothing else, the program's warnings included.
      */
     private int serve(Source src) {
         Frontend.Result r = compile(src);
-        err.print(r.diags().renderText());
         if (!r.ok()) {
+            err.print(r.diags().renderText());
             line(err, "check failed: " + r.diags().errorCount() + " error(s)");
             return 1;
         }
+        if (http == null) err.print(r.diags().renderText());
         if (http == null && (tokenFile != null || !allowOrigins.isEmpty() || tlsCert != null || tlsKey != null)) {
             throw new UsageException("--token-file, --allow-origin, --tls-cert and --tls-key go with --http");
         }
@@ -1062,34 +1067,28 @@ public final class Main {
             server.hosts(Hosts.load(hostsFile, null, (fn, detail) -> server.withhold(
                 Json.obj("event", "host_failure", "fn", fn, "detail", detail), "host fn `" + fn + "` failed: " + detail)));
             if (skills != null) server.skills(skills);
-            if (watch) server.watch(new Reloader(r.program(), maxStack), WATCH_MILLIS, err);
+            if (watch) server.watch(new Reloader(r.program(), maxStack), WATCH_MILLIS);
             if (watch && skills != null) server.watchSkills(new Skills.Watcher(skillDirs));
             if (config == null) {
-                server.observe(new McpServer.Observer() {
-                    @Override
-                    public Object started(String tool) {
-                        return null;
-                    }
-
-                    @Override
-                    public void ended(Object token, String tool, Map<String, Object> report) { }
-
-                    @Override
-                    public void withheld(Map<String, Object> event, String text) {
-                        synchronized (err) {
-                            line(err, "alang: " + text);
-                        }
-                    }
-                });
+                server.observe(textLog(err));
+                line(err, "alang: serving " + server.toolCount() + " tool(s)"
+                    + (skills == null ? "" : " and " + server.skillCount() + " skill(s)") + " of " + src.path
+                    + " over stdio" + (watch ? ", watching its files" : ""));
                 server.serve(in, out);
+                err.print("alang: stdin ended; stopped\n");
                 return 0;
             }
             HttpTransport transport;
             try {
                 transport = new HttpTransport(server, config, err);
             } catch (IllegalArgumentException e) {
+                err.print(r.diags().renderText());
                 line(err, "alang: " + e.getMessage());
                 return 2;
+            }
+            if (r.diags().warningCount() > 0) {
+                transport.log(Json.obj("event", "warnings", "file", src.path, "warnings", r.diags().warningCount(),
+                    "diagnostics", r.diags().toJson()), r.diags().renderText());
             }
             try {
                 transport.start();
@@ -1105,6 +1104,28 @@ public final class Main {
             return 1;
         }
         return 0;
+    }
+
+    /** The log of `serve` over stdio: text on {@code log}, a line per tool call and whatever the server logs. */
+    static McpServer.Observer textLog(PrintStream log) {
+        return new McpServer.Observer() {
+            @Override
+            public Object started(String tool) {
+                return null;
+            }
+
+            @Override
+            public void ended(Object token, String tool, Map<String, Object> report) {
+                log(null, McpServer.callText(McpServer.callEvent(tool, report)));
+            }
+
+            @Override
+            public void log(Map<String, Object> event, String text) {
+                // One print, so that the lines of two threads never mix.
+                log.print(text);
+                log.flush();
+            }
+        };
     }
 
     /** The skills of --skills, read once, at start; skills a host would refuse are a usage error. */

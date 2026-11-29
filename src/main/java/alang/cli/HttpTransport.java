@@ -44,7 +44,8 @@ import javax.net.ssl.*;
  * with an {@code Origin} header is refused unless that origin is allowed, or is on this machine while the
  * server listens only there, as MCP asks against DNS rebinding.
  *
- * <p>Each request and each tool call is logged as one line of JSON on the log stream. This class, with
+ * <p>Each request, each tool call and everything else the server logs (reloads with --watch, what a client was
+ * not told) is one line of JSON on the log stream, and nothing else is written there. This class, with
  * {@link McpServer} and {@link Watchdog}, is the host-facing edge of the toolchain: it alone reads the clock
  * (for the log and the metrics), draws random numbers (for session ids) and uses the JDK's HTTP server (see
  * ArchitectureTest). A tool call runs exactly as `alang call` runs it.
@@ -180,8 +181,9 @@ final class HttpTransport implements McpServer.Observer {
         server.createContext("/", this::exchange);
         server.start();
         int port = server.getAddress().getPort();
-        Map<String, Object> listening = Json.obj("event", "listening", "host", config.host(), "port", port, "endpoint", ENDPOINT,
-            "auth", token != null, "tls", tls == null ? false : TLS_PROTOCOL, "tools", mcp.toolCount(), "skills", mcp.skillCount());
+        Map<String, Object> listening = Json.obj("event", "listening", "version", Main.VERSION, "host", config.host(), "port", port,
+            "endpoint", ENDPOINT, "auth", token != null, "tls", tls == null ? false : TLS_PROTOCOL, "tools", mcp.toolCount(),
+            "skills", mcp.skillCount(), "workers", mcp.workerCount());
         if (token == null) {
             listening.put("warning", "no --token-file: every process and user on this machine can call the tools; "
                 + "give --token-file to require a token");
@@ -727,28 +729,19 @@ final class HttpTransport implements McpServer.Observer {
     public void ended(Object token, String tool, Map<String, Object> report) {
         inFlight.decrementAndGet();
         long nanos = System.nanoTime() - (Long) token;
-        String outcome;
-        Object stepCount = null;
-        if (report == null) {
-            outcome = "cancelled";
-        } else if (report.get("ok") == Boolean.TRUE) {
-            outcome = "ok";
-            stepCount = report.get("steps");
-        } else {
-            outcome = report.get("error") instanceof Map<?, ?> e && e.get("code") instanceof String c ? c : "error";
-            stepCount = report.get("steps");
-        }
+        Map<String, Object> e = McpServer.callEvent(tool, report);
+        String outcome = (String) e.get("outcome");
         calls.computeIfAbsent(label("tool", tool) + "," + label("outcome", outcome), k -> new LongAdder()).increment();
         callNanos.computeIfAbsent(label("tool", tool), k -> new LongAdder()).add(nanos);
         callCount.computeIfAbsent(label("tool", tool), k -> new LongAdder()).increment();
-        if (stepCount instanceof Number n) steps.computeIfAbsent(label("tool", tool), k -> new LongAdder()).add(n.longValue());
-        Map<String, Object> e = Json.obj("event", "call", "tool", tool, "outcome", outcome, "ms", nanos / 1_000_000);
-        if (stepCount != null) e.put("steps", stepCount);
+        if (e.get("steps") instanceof Number n) steps.computeIfAbsent(label("tool", tool), k -> new LongAdder()).add(n.longValue());
+        e.put("ms", nanos / 1_000_000);
         logEvent(e);
     }
 
+    /** Logs {@code event} as one line of JSON; the text is for logs of text, which this one is not. */
     @Override
-    public void withheld(Map<String, Object> event, String text) {
+    public void log(Map<String, Object> event, String text) {
         logEvent(event);
     }
 
