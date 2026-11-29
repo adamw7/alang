@@ -598,7 +598,7 @@ class McpServerTest {
         assertTrue(r.ok(), () -> r.diags().renderText());
         McpServer server = new McpServer(r.program().source, r.program(), 0, new Watchdog(0), 2);
         server.watch(new Reloader(r.program(), Checker.DEFAULT_MAX_STACK), 20);
-        server.observe(Main.textLog(new PrintStream(log, true, StandardCharsets.UTF_8)));
+        server.logTo(ServeLog.text(new PrintStream(log, true, StandardCharsets.UTF_8)));
         return server;
     }
 
@@ -711,20 +711,7 @@ class McpServerTest {
         McpServer server = new McpServer(r.program().source, r.program(), 0, new Watchdog(0), 1);
         server.watch(new Reloader(r.program(), Checker.DEFAULT_MAX_STACK), 20);
         BlockingQueue<Map<String, Object>> events = new LinkedBlockingQueue<>();
-        server.observe(new McpServer.Observer() {
-            @Override
-            public Object started(String tool) {
-                return null;
-            }
-
-            @Override
-            public void ended(Object token, String tool, Map<String, Object> report) { }
-
-            @Override
-            public void log(Map<String, Object> event, String text) {
-                events.add(event);
-            }
-        });
+        server.logTo((event, text) -> events.add(event));
         try (Session s = new Session(server)) {
             save(main, tool("one", 1) + tool("two", 2));
             Map<String, Object> reloaded = events.poll(5, TimeUnit.SECONDS);
@@ -841,20 +828,7 @@ class McpServerTest {
         server.hosts(Hosts.load(hostsFile.toString(), null, (fn, detail) -> server.withhold(
             Json.obj("event", "host_failure", "fn", fn, "detail", detail), "host fn `" + fn + "` failed: " + detail)));
         List<Map<String, Object>> withheld = new CopyOnWriteArrayList<>();
-        server.observe(new McpServer.Observer() {
-            @Override
-            public Object started(String tool) {
-                return null;
-            }
-
-            @Override
-            public void ended(Object token, String tool, Map<String, Object> report) { }
-
-            @Override
-            public void log(Map<String, Object> event, String text) {
-                withheld.add(event);
-            }
-        });
+        server.logTo((event, text) -> withheld.add(event));
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         server.serve(new ByteArrayInputStream((call("1", "in_stock", "{\"sku\": \"tea\"}") + "\n").getBytes(StandardCharsets.UTF_8)),
             new PrintStream(out, false, StandardCharsets.UTF_8));

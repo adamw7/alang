@@ -13,7 +13,10 @@ import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.*;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.*;
+import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.ConditionEvents;
+import com.tngtech.archunit.lang.SimpleConditionEvent;
 import java.io.*;
 import java.nio.charset.Charset;
 import java.util.*;
@@ -40,6 +43,12 @@ class ArchitectureTest {
     /** The tasks of an MCP session and its nested classes: they carry timestamps, so they read the clock. */
     private static final String TASKS = "alang\\.cli\\.Tasks(\\$.*)?";
     private static final String GENERATED_PARSER = "alang.parser..";
+    /** The one logger of `alang serve`. */
+    private static final String SERVE_LOG = "alang.cli.ServeLog";
+    /** What `serve` runs on, nested classes included: the MCP server, its HTTP transport and what they use to serve. */
+    private static final String SERVER = "alang\\.cli\\.(McpServer|HttpTransport|Reloader|Skills|Hosts|Tasks|Watchdog)(\\$.*)?";
+    /** What writes on a PrintStream. */
+    private static final String PRINTS = "print|println|printf|format|append|write|writeBytes|flush";
 
     // ---------------------------------------------------------------- structure
 
@@ -208,6 +217,41 @@ class ArchitectureTest {
             .because("the toolchain's only output is what alang.cli writes; a logger adds timestamps and "
                     + "destinations chosen by the host");
 
+    // ---------------------------------------------------------------- one logger
+
+    @ArchTest
+    static final ArchRule serve_has_one_logger = classes()
+            .that().implement("alang.cli.McpServer$Log")
+            .should().haveFullyQualifiedName(SERVE_LOG)
+            .because("everything `alang serve` tells its operator goes through ServeLog, so that over --http the log "
+                    + "is JSON lines and nothing else, and over stdio text, the same everywhere; pass a ServeLog "
+                    + "(ServeLog.text, or HttpTransport.jsonLog) instead of writing another McpServer.Log");
+
+    @ArchTest
+    static final ArchRule only_the_logger_writes_the_servers_log = noCodeUnits()
+            .that().areDeclaredInClassesThat().haveNameMatching(SERVER)
+            // The protocol's answers on stdout, which are not the log.
+            .and().doNotHaveFullName("alang.cli.McpServer.send(java.io.PrintStream, java.util.Map)")
+            .should(printOnAPrintStream())
+            .because("the server's classes log through their McpServer.Log, never on a PrintStream of their own: "
+                    + "a line written there would be text in the JSON log of --http, or mixed with another thread's");
+
+    @ArchTest
+    static final ArchRule serve_reports_only_through_the_logger = noCodeUnits()
+            .that().areDeclaredInClassesThat().haveFullyQualifiedName(MAIN)
+            .and().haveNameMatching("serve|lambda\\$serve\\$.*")
+            .should(printOnAPrintStream())
+            .because("once `alang serve` has read its options, stderr is the operator's log: give what it reports, "
+                    + "the program's diagnostics and why the server could not start included, to its ServeLog");
+
+    @ArchTest
+    static final ArchRule the_json_log_gets_its_time_from_the_transport = noClasses()
+            .that().doNotHaveFullyQualifiedName(HTTP)
+            .and().doNotHaveFullyQualifiedName(SERVE_LOG)
+            .should().callMethod(SERVE_LOG, "json", PrintStream.class.getName(), "java.util.function.Supplier")
+            .because("the JSON log stamps each line with the time, and only the HTTP transport reads the clock: "
+                    + "make the log with HttpTransport.jsonLog");
+
     @ArchTest
     static final ArchRule errors_are_specific = NO_CLASSES_SHOULD_THROW_GENERIC_EXCEPTIONS
             .because("program errors are Traps or diagnostics with a stable Code; internal bugs use "
@@ -323,6 +367,20 @@ class ArchitectureTest {
 
     private static DescribedPredicate<List<JavaClass>> allOf(DescribedPredicate<? super JavaClass> each) {
         return DescribedPredicate.describe("all " + each.getDescription(), list -> list.stream().allMatch(each));
+    }
+
+    /** Calls a method of a PrintStream that writes on it ({@link #PRINTS}). */
+    private static ArchCondition<JavaCodeUnit> printOnAPrintStream() {
+        return new ArchCondition<>("write on a PrintStream (" + PRINTS + ")") {
+            @Override
+            public void check(JavaCodeUnit unit, ConditionEvents events) {
+                for (JavaMethodCall call : unit.getMethodCallsFromSelf()) {
+                    if (call.getTargetOwner().isAssignableTo(PrintStream.class) && call.getName().matches(PRINTS)) {
+                        events.add(SimpleConditionEvent.satisfied(call, call.getDescription()));
+                    }
+                }
+            }
+        };
     }
 
     /** An access to a member of {@code owner} whose name matches {@code names}. */

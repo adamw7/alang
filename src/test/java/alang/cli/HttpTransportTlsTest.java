@@ -110,7 +110,7 @@ class HttpTransportTlsTest {
     private static void serving(Pair pair, Body body) throws Exception {
         ByteArrayOutputStream log = new ByteArrayOutputStream();
         HttpTransport t = new HttpTransport(server(), new HttpTransport.Config("127.0.0.1", 0, TOKEN, List.of(), pair.cert(),
-            pair.key()), new PrintStream(log, true, StandardCharsets.UTF_8));
+            pair.key()), HttpTransport.jsonLog(new PrintStream(log, true, StandardCharsets.UTF_8)));
         int port = t.start();
         try {
             body.run(port, log);
@@ -195,7 +195,7 @@ class HttpTransportTlsTest {
         assertTrue(refusal(rsa.cert(), pem("RSA PRIVATE KEY", new byte[] {1})).contains("older RSA PRIVATE KEY format"));
         assertTrue(refusal(rsa.cert(), pem("EC PRIVATE KEY", new byte[] {1})).contains("older EC PRIVATE KEY format"));
 
-        PrintStream sink = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+        ServeLog sink = HttpTransport.jsonLog(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
         assertThrows(IllegalArgumentException.class, () -> new HttpTransport(server(),
             new HttpTransport.Config("127.0.0.1", 0, null, List.of(), rsa.cert(), null), sink));
     }
@@ -204,7 +204,7 @@ class HttpTransportTlsTest {
     void warnsOfAPlainTextTokenBeyondThisMachine() throws Exception {
         ByteArrayOutputStream log = new ByteArrayOutputStream();
         HttpTransport t = new HttpTransport(server(), new HttpTransport.Config("0.0.0.0", 0, TOKEN, List.of()),
-            new PrintStream(log, true, StandardCharsets.UTF_8));
+            HttpTransport.jsonLog(new PrintStream(log, true, StandardCharsets.UTF_8)));
         t.start();
         t.stop();
         Map<?, ?> listening = (Map<?, ?>) Json.parse(log.toString(StandardCharsets.UTF_8).split("\n")[0]);

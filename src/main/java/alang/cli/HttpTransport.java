@@ -45,7 +45,7 @@ import javax.net.ssl.*;
  * server listens only there, as MCP asks against DNS rebinding.
  *
  * <p>Each request, each tool call and everything else the server logs (reloads with --watch, what a client was
- * not told) is one line of JSON on the log stream, and nothing else is written there. This class, with
+ * not told) is one line of JSON on its {@link ServeLog}, which alone writes to the log stream. This class, with
  * {@link McpServer} and {@link Watchdog}, is the host-facing edge of the toolchain: it alone reads the clock
  * (for the log and the metrics), draws random numbers (for session ids) and uses the JDK's HTTP server (see
  * ArchitectureTest). A tool call runs exactly as `alang call` runs it.
@@ -91,7 +91,7 @@ final class HttpTransport implements McpServer.Observer {
 
     private final McpServer mcp;
     private final Config config;
-    private final PrintStream log;
+    private final ServeLog log;
     private final boolean loopbackOnly;
     private final byte[] token;
     /** What serves HTTPS, or null for plain HTTP. */
@@ -121,7 +121,9 @@ final class HttpTransport implements McpServer.Observer {
         }
     }
 
-    HttpTransport(McpServer mcp, Config config, PrintStream log) {
+    /** A transport that logs on {@code log}, a JSON log ({@link #jsonLog}): a log of text is refused. */
+    HttpTransport(McpServer mcp, Config config, ServeLog log) {
+        if (!log.isJson()) throw new IllegalArgumentException("the log of --http is JSON lines: give it HttpTransport.jsonLog");
         this.mcp = mcp;
         this.config = config;
         this.log = log;
@@ -136,6 +138,7 @@ final class HttpTransport implements McpServer.Observer {
         }
         this.tls = config.tlsCert() == null ? null : tls(config.tlsCert(), config.tlsKey());
         mcp.observe(this);
+        mcp.logTo(log);
         // Modern requests share their tasks: an id that cannot be guessed keeps a client to its own.
         mcp.taskIds(() -> {
             byte[] bytes = new byte[16];
@@ -727,22 +730,17 @@ final class HttpTransport implements McpServer.Observer {
 
     @Override
     public void ended(Object token, String tool, Map<String, Object> report) {
-        inFlight.decrementAndGet();
         long nanos = System.nanoTime() - (Long) token;
-        Map<String, Object> e = McpServer.callEvent(tool, report);
+        Map<String, Object> e = ServeLog.callEvent(tool, report);
         String outcome = (String) e.get("outcome");
         calls.computeIfAbsent(label("tool", tool) + "," + label("outcome", outcome), k -> new LongAdder()).increment();
         callNanos.computeIfAbsent(label("tool", tool), k -> new LongAdder()).add(nanos);
         callCount.computeIfAbsent(label("tool", tool), k -> new LongAdder()).increment();
         if (e.get("steps") instanceof Number n) steps.computeIfAbsent(label("tool", tool), k -> new LongAdder()).add(n.longValue());
         e.put("ms", nanos / 1_000_000);
-        logEvent(e);
-    }
-
-    /** Logs {@code event} as one line of JSON; the text is for logs of text, which this one is not. */
-    @Override
-    public void log(Map<String, Object> event, String text) {
-        logEvent(event);
+        log.call(e);
+        // Last, so that once no call is in flight, each one is counted and logged.
+        inFlight.decrementAndGet();
     }
 
     // =================================================================== metrics
@@ -794,15 +792,14 @@ final class HttpTransport implements McpServer.Observer {
 
     // =================================================================== helpers
 
-    /** One line of JSON on the log, with the time first. */
+    /** The log of `serve --http` on {@code out}: one JSON object a line, each with the time it was written. */
+    static ServeLog jsonLog(PrintStream out) {
+        return ServeLog.json(out, () -> Instant.now().toString());
+    }
+
+    /** One line of JSON on the log; the server's own events have no text, as the log is not one of text. */
     private void logEvent(Map<String, Object> event) {
-        Map<String, Object> line = Json.obj("time", Instant.now().toString());
-        line.putAll(event);
-        String text = Json.write(line) + "\n";
-        synchronized (log) {
-            log.print(text);
-            log.flush();
-        }
+        log.log(event, null);
     }
 
     private static int respond(HttpExchange ex, int status, Map<String, Object> json) throws IOException {

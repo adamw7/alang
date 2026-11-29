@@ -127,64 +127,21 @@ final class McpServer {
 
     /**
      * Where the server tells its operator what happened: {@code event} as an entry of a JSON log ("event", then
-     * what it is about), {@code text} as the same for a log of text, whole lines each ending in a newline. Over
-     * HTTP the log is one JSON object a line (see HttpTransport); over stdio it is text on stderr.
+     * what it is about), {@code text} as the same for a log of text, whole lines each ending in a newline.
+     * {@link ServeLog} is the one implementation: text on stderr over stdio, JSON lines over --http.
      */
     @FunctionalInterface
     interface Log {
         void log(Map<String, Object> event, String text);
     }
 
-    /**
-     * Told when each tool call starts and ends, e.g. to log it or count it (see HttpTransport), and of what the
-     * server logs for the operator: reloads with --watch, and what a client was not told ({@link #withhold}).
-     */
-    interface Observer extends Log {
+    /** Told when each tool call starts and ends, e.g. to log it or count it (see HttpTransport). */
+    interface Observer {
         /** A call of {@code tool} starts; what is returned comes back to {@link #ended}. */
         Object started(String tool);
 
         /** The call ended with {@code report}, as `alang call` prints it; null when it was cancelled. */
         void ended(Object token, String tool, Map<String, Object> report);
-
-        @Override
-        default void log(Map<String, Object> event, String text) { }
-    }
-
-    /**
-     * The log entry of a call of {@code tool} that ended with {@code report} (null: cancelled): its "outcome", "ok"
-     * or the error's code, the steps it ran, and for an error its message and where it happened.
-     */
-    static Map<String, Object> callEvent(String tool, Map<String, Object> report) {
-        Map<String, Object> e = Json.obj("event", "call", "tool", tool);
-        if (report == null) {
-            e.put("outcome", "cancelled");
-            return e;
-        }
-        if (report.get("ok") == Boolean.TRUE) {
-            e.put("outcome", "ok");
-        } else if (report.get("error") instanceof Map<?, ?> err) {
-            e.put("outcome", err.get("code") instanceof String c ? c : "error");
-            if (err.get("message") instanceof String m) e.put("message", m);
-            if (err.get("file") instanceof String f) e.put("file", f);
-            if (err.get("line") instanceof Number n) e.put("line", n);
-        } else {
-            e.put("outcome", "error");
-        }
-        if (report.get("steps") instanceof Number n) e.put("steps", n);
-        return e;
-    }
-
-    /** {@link #callEvent} as a line of text: {@code alang: call `t`: R0004 at line 5: push to a full list, 8 steps}. */
-    static String callText(Map<String, Object> event) {
-        StringBuilder sb = new StringBuilder("alang: call `").append(event.get("tool")).append("`: ").append(event.get("outcome"));
-        if (event.get("line") != null) {
-            sb.append(" at ");
-            if (event.get("file") != null) sb.append(event.get("file")).append(' ');
-            sb.append("line ").append(event.get("line"));
-        }
-        if (event.get("message") != null) sb.append(": ").append(event.get("message"));
-        if (event.get("steps") != null) sb.append(", ").append(event.get("steps")).append(" steps");
-        return sb.append('\n').toString();
     }
 
     private static final Observer NO_OBSERVER = new Observer() {
@@ -287,6 +244,8 @@ final class McpServer {
     private final int workers;
     private final int maxQueued;
     private volatile Observer observer = NO_OBSERVER;
+    /** Where reloads and what a client was not told go; nowhere until {@link #logTo}. */
+    private volatile Log log = (event, text) -> { };
     /** Every session that has not ended, and the ones among them that get notifications/tools/list_changed. */
     private final java.util.Set<Session> sessions = ConcurrentHashMap.newKeySet();
     private final List<Session> listeners = new CopyOnWriteArrayList<>();
@@ -361,12 +320,17 @@ final class McpServer {
         this.observer = o;
     }
 
+    /** Logs reloads, and what a client was not told, on {@code l} from now on. */
+    void logTo(Log l) {
+        this.log = l;
+    }
+
     /**
-     * Tells the operator, through the observer, what a client was not told because it can say more about the server
+     * Tells the operator, through the log, what a client was not told because it can say more about the server
      * than its callers should know: why a host command failed, or how the server failed inside.
      */
     void withhold(Map<String, Object> event, String text) {
-        observer.log(event, "alang: " + text + "\n");
+        log.log(event, "alang: " + text + "\n");
     }
 
     /**
@@ -419,7 +383,7 @@ final class McpServer {
 
     /**
      * Makes {@link #serve} poll the program's files with {@code reloader} every {@code pollMillis} ms, and serve
-     * the program it compiles when they change; the observer's log gets what each reload found. Call it before serve.
+     * the program it compiles when they change; the log gets what each reload found. Call it before serve.
      */
     void watch(Reloader reloader, long pollMillis) {
         this.reloader = reloader;
@@ -563,7 +527,7 @@ final class McpServer {
     }
 
     private void reloadProgram() {
-        Log log = observer;
+        Log log = this.log;
         try {
             Frontend.Result r = reloader.poll(log);
             if (r == null) return;
@@ -594,7 +558,7 @@ final class McpServer {
 
     /** One poll of the skills' directories: serves what they now hold, if it changed and settled, and tells the clients. */
     private void reloadSkills() {
-        Log log = observer;
+        Log log = this.log;
         try {
             Skills now = skillWatcher.poll(skills, log);
             if (now == null) return;
