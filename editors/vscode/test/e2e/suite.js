@@ -183,12 +183,17 @@ test('Apply every ALang fix, then errors in an imported file show on that file',
 });
 
 test('fixing the imported file clears its errors, whichever check finishes last', async () => {
-  // Saving re-checks the open ALang files, so main.al must stay open: shown in a column of its own, not in the
-  // preview tab that lib.al takes over, after which VS Code may close it before the save.
-  const lib = await open('lib.al');
+  // Saving re-checks the open ALang files, so main.al must stay open until then. No editor of it may be replaced:
+  // when lib.al took over main.al's preview tab, VS Code 1.80.0 once closed main.al's document only after the
+  // test had seen it open again in a column of its own. So pin main.al where it is and open lib.al beside it.
   const main = await vscode.workspace.openTextDocument(uri('main.al'));
-  await vscode.window.showTextDocument(main, { viewColumn: vscode.ViewColumn.Beside, preview: false, preserveFocus: true });
-  assert.ok(vscode.workspace.textDocuments.includes(main), 'main.al is open');
+  await vscode.window.showTextDocument(main, { preview: false });
+  const lib = await vscode.workspace.openTextDocument(uri('lib.al'));
+  await vscode.window.showTextDocument(lib, { viewColumn: vscode.ViewColumn.Beside, preview: false, preserveFocus: true });
+  // A close on its way would arrive within a moment.
+  await sleep(500);
+  const openFiles = () => JSON.stringify(vscode.workspace.textDocuments.map((d) => path.basename(d.uri.fsPath)));
+  assert.ok(vscode.workspace.textDocuments.some((d) => d.uri.fsPath === main.uri.fsPath), `main.al is open; open: ${openFiles()}`);
   const edit = new vscode.WorkspaceEdit();
   edit.replace(lib.uri, new vscode.Range(0, 0, lib.lineCount, 0), 'fn helper() -> i64 { return 1; }\n');
   assert.ok(await vscode.workspace.applyEdit(edit));
