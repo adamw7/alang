@@ -98,6 +98,14 @@ function finishedCall(since, args, what) {
       .map((c) => `${c.args}${c.out === undefined ? ' (running)' : ''}`))}; the terminals: ${terminalState()}`);
 }
 
+/** The toolchain calls from `since` on and the files they left, for a failure's message. */
+function callsSince(since) {
+  const calls_ = toolchainCalls().filter((c) => c.n >= since)
+    .map((c) => ({ n: c.n, args: c.args, out: c.out === undefined ? null : c.out.slice(0, 80) }));
+  const files = fs.readdirSync(calls).filter((f) => Number(f.split('.')[0]) >= since).sort();
+  return JSON.stringify({ calls: calls_, files });
+}
+
 /** What became of the terminals, for a wait that timed out on a command sent to one. */
 function terminalState() {
   return JSON.stringify(vscode.window.terminals.map((t) => ({
@@ -319,7 +327,8 @@ test('Run saves the file first', async () => {
   await vscode.commands.executeCommand('alang.run');
   assert.ok(!doc.isDirty);
   const call = await finishedCall(since, 'run app.al');
-  assert.match(call.out, /saved 10\n/);
+  // Once on VS Code stable, the output kept for this call was what `check app.al --json` prints: say what ran.
+  assert.match(call.out, /saved 10\n/, `call ${call.n}, run app.al, printed ${JSON.stringify(call.out)}; since ${since}: ${callsSince(since)}`);
 });
 
 test('Show Tool Definitions opens the JSON beside the file', async () => {
