@@ -2,6 +2,7 @@ package alang.cli;
 
 import alang.ast.Ast.Program;
 import alang.diag.Source;
+import alang.util.Json;
 import alang.util.Utf8;
 import java.io.*;
 import java.nio.file.*;
@@ -34,11 +35,11 @@ final class Reloader {
     /**
      * The program compiled again, when its files have changed since it was last compiled and the change has
      * settled: two polls in a row found the same text, so a file an editor is still writing is not compiled
-     * half written; {@code log} gets its warnings. Null otherwise, and also when the new text has errors or
-     * the main file cannot be read: {@code log} then gets the diagnostics, or why, and the server keeps the
-     * program it has.
+     * half written; its diagnostics, warnings only, are the caller's to log. Null otherwise, and also when the
+     * new text has errors or the main file cannot be read: {@code log} then gets a "reload_failed" entry with
+     * the diagnostics, or why, and the server keeps the program it has.
      */
-    Program poll(PrintStream log) {
+    Frontend.Result poll(McpServer.Log log) {
         Map<String, String> now = new LinkedHashMap<>();
         for (String path : compiled.keySet()) now.put(path, read(path));
         if (now.equals(compiled)) {
@@ -53,7 +54,8 @@ final class Reloader {
         String text = now.get(main);
         if (text == null) {
             compiled = now;  // tried again when the file is back
-            log.print("alang: cannot read " + main + " as UTF-8 text; still serving the program loaded before\n");
+            log.log(Json.obj("event", "reload_failed", "file", main, "detail", "cannot read the file as UTF-8 text"),
+                "alang: cannot read " + main + " as UTF-8 text; still serving the program loaded before\n");
             return null;
         }
         Map<String, String> imported = new LinkedHashMap<>();
@@ -61,12 +63,14 @@ final class Reloader {
         compiled = new LinkedHashMap<>();
         compiled.put(main, text);
         compiled.putAll(imported);
-        log.print(r.diags().renderText());
         if (!r.ok()) {
-            log.print("alang: " + main + " has " + r.diags().errorCount() + " error(s); still serving the program loaded before\n");
+            log.log(Json.obj("event", "reload_failed", "file", main, "errors", r.diags().errorCount(),
+                    "warnings", r.diags().warningCount(), "diagnostics", r.diags().toJson()),
+                r.diags().renderText() + "alang: " + main + " has " + r.diags().errorCount()
+                    + " error(s); still serving the program loaded before\n");
             return null;
         }
-        return r.program();
+        return r;
     }
 
     /** The text of a file, as {@link Frontend} reads it: null when it is missing, unreadable or not UTF-8. */

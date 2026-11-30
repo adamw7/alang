@@ -63,7 +63,7 @@ class HttpTransportTest {
         watchdog = new Watchdog(0);
         transport = new HttpTransport(server(0, watchdog, 2, 4),
             new HttpTransport.Config("127.0.0.1", 0, TOKEN, List.of("https://app.example.com")),
-            new PrintStream(log, true, StandardCharsets.UTF_8));
+            HttpTransport.jsonLog(new PrintStream(log, true, StandardCharsets.UTF_8)));
         base = "http://127.0.0.1:" + transport.start();
     }
 
@@ -210,10 +210,20 @@ class HttpTransportTest {
         List<Map<?, ?>> events = new ArrayList<>();
         for (String line : log.toString(StandardCharsets.UTF_8).split("\n")) events.add((Map<?, ?>) Json.parse(line));
         assertEquals("listening", events.get(0).get("event"));
-        Map<?, ?> callEvent = events.stream().filter(e -> "call".equals(e.get("event"))).findFirst().orElseThrow();
+        assertEquals(Main.VERSION, events.get(0).get("version"));
+        List<Map<?, ?>> callEvents = events.stream().filter(e -> "call".equals(e.get("event"))).toList();
+        Map<?, ?> callEvent = callEvents.get(0);
         assertEquals("split_bill", callEvent.get("tool"));
         assertEquals("ok", callEvent.get("outcome"));
         assertNotNull(callEvent.get("time"));
+        assertNull(callEvent.get("message"));
+        // A trap says what and where, for the operator; arguments that do not decode say why.
+        Map<?, ?> trap = callEvents.get(1);
+        assertEquals("R0006", trap.get("outcome"));
+        assertTrue(trap.get("message") instanceof String m && !m.isEmpty(), trap.toString());
+        assertTrue(trap.get("line") instanceof Number, trap.toString());
+        assertEquals("bad_arguments", callEvents.get(2).get("outcome"));
+        assertTrue(callEvents.get(2).get("message") instanceof String, callEvents.get(2).toString());
         Map<?, ?> request = events.stream().filter(e -> "tools/call".equals(e.get("rpc"))).findFirst().orElseThrow();
         assertEquals(session, request.get("session"));
         assertEquals(200, ((Number) request.get("status")).intValue());
@@ -222,7 +232,7 @@ class HttpTransportTest {
     @Test
     void needsATokenToListenBeyondThisMachine() {
         McpServer s = server(0, watchdog, 1, 1);
-        PrintStream sink = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+        ServeLog sink = HttpTransport.jsonLog(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
         assertThrows(IllegalArgumentException.class,
             () -> new HttpTransport(s, new HttpTransport.Config("0.0.0.0", 0, null, List.of()), sink));
         assertTrue(HttpTransport.isLoopback("localhost"));
@@ -234,7 +244,7 @@ class HttpTransportTest {
     void warnsWithoutAToken() throws Exception {
         ByteArrayOutputStream open = new ByteArrayOutputStream();
         HttpTransport t = new HttpTransport(server(0, watchdog, 1, 1), new HttpTransport.Config("127.0.0.1", 0, null, List.of()),
-            new PrintStream(open, true, StandardCharsets.UTF_8));
+            HttpTransport.jsonLog(new PrintStream(open, true, StandardCharsets.UTF_8)));
         t.start();
         t.stop();
         Map<?, ?> listening = (Map<?, ?>) Json.parse(open.toString(StandardCharsets.UTF_8).lines().findFirst().orElseThrow());
@@ -447,7 +457,7 @@ class HttpTransportTest {
     void aStreamedCallEndsWithItsAnswer() throws Exception {
         Watchdog limit = new Watchdog(1500);
         HttpTransport t = new HttpTransport(server(0, limit, 1, 1), new HttpTransport.Config("127.0.0.1", 0, TOKEN, List.of()),
-            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+            HttpTransport.jsonLog(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)));
         String saved = base;
         try {
             base = "http://127.0.0.1:" + t.start();
@@ -493,7 +503,7 @@ class HttpTransportTest {
         McpServer s = server(0, watchdog, 1, 1);
         s.tasks(50, System::currentTimeMillis);
         HttpTransport t = new HttpTransport(s, new HttpTransport.Config("127.0.0.1", 0, TOKEN, List.of()),
-            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+            HttpTransport.jsonLog(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)));
         String saved = base;
         try {
             base = "http://127.0.0.1:" + t.start();

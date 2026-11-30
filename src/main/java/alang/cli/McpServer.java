@@ -125,6 +125,16 @@ final class McpServer {
      */
     static final Map<String, Object> PENDING = java.util.Collections.unmodifiableMap(new java.util.HashMap<>());
 
+    /**
+     * Where the server tells its operator what happened: {@code event} as an entry of a JSON log ("event", then
+     * what it is about), {@code text} as the same for a log of text, whole lines each ending in a newline.
+     * {@link ServeLog} is the one implementation: text on stderr over stdio, JSON lines over --http.
+     */
+    @FunctionalInterface
+    interface Log {
+        void log(Map<String, Object> event, String text);
+    }
+
     /** Told when each tool call starts and ends, e.g. to log it or count it (see HttpTransport). */
     interface Observer {
         /** A call of {@code tool} starts; what is returned comes back to {@link #ended}. */
@@ -132,12 +142,6 @@ final class McpServer {
 
         /** The call ended with {@code report}, as `alang call` prints it; null when it was cancelled. */
         void ended(Object token, String tool, Map<String, Object> report);
-
-        /**
-         * What a client was not told, for the operator: {@code event} as a log entry ("event", then what it is
-         * about and "detail"), {@code text} as a line for a log of text. See {@link #withhold}.
-         */
-        default void withheld(Map<String, Object> event, String text) { }
     }
 
     private static final Observer NO_OBSERVER = new Observer() {
@@ -240,6 +244,8 @@ final class McpServer {
     private final int workers;
     private final int maxQueued;
     private volatile Observer observer = NO_OBSERVER;
+    /** Where reloads and what a client was not told go; nowhere until {@link #logTo}. */
+    private volatile Log log = (event, text) -> { };
     /** Every session that has not ended, and the ones among them that get notifications/tools/list_changed. */
     private final java.util.Set<Session> sessions = ConcurrentHashMap.newKeySet();
     private final List<Session> listeners = new CopyOnWriteArrayList<>();
@@ -261,7 +267,7 @@ final class McpServer {
     private volatile Loaded current;
     /** Whether the client has sent notifications/initialized: notifications/tools/list_changed waits for it. */
     private volatile boolean initialized;
-    /** For `serve --watch`, set by {@link #watch}: the program's files, how often to poll them, and the log; else null. */
+    /** For `serve --watch`, set by {@link #watch}: the program's files and how often to poll them; else null. */
     private Reloader reloader;
     private java.util.function.Supplier<Host> hosts = () -> Host.NONE;
     /** The skills served, which --watch can replace; null for a server without --skills. */
@@ -269,7 +275,6 @@ final class McpServer {
     /** For `serve --watch --skills`: polls the skills' directories; else null. */
     private Skills.Watcher skillWatcher;
     private long pollMillis;
-    private PrintStream log;
     /**
      * A server whose calls each get {@code maxSteps} steps and the time limit of {@code watchdog}, with
      * {@code workers} of them running at once.
@@ -315,12 +320,17 @@ final class McpServer {
         this.observer = o;
     }
 
+    /** Logs reloads, and what a client was not told, on {@code l} from now on. */
+    void logTo(Log l) {
+        this.log = l;
+    }
+
     /**
-     * Tells the operator, through the observer, what a client was not told because it can say more about the server
+     * Tells the operator, through the log, what a client was not told because it can say more about the server
      * than its callers should know: why a host command failed, or how the server failed inside.
      */
     void withhold(Map<String, Object> event, String text) {
-        observer.withheld(event, text);
+        log.log(event, "alang: " + text + "\n");
     }
 
     /**
@@ -363,17 +373,21 @@ final class McpServer {
         return s == null ? 0 : s.count();
     }
 
+    /** How many calls run at once. */
+    int workerCount() {
+        return workers;
+    }
+
     /** A program and its main file, whose Source runs its calls. */
     private record Loaded(Source src, Program program) {}
 
     /**
      * Makes {@link #serve} poll the program's files with {@code reloader} every {@code pollMillis} ms, and serve
-     * the program it compiles when they change; {@code log} gets what each reload found. Call it before serve.
+     * the program it compiles when they change; the log gets what each reload found. Call it before serve.
      */
-    void watch(Reloader reloader, long pollMillis, PrintStream log) {
+    void watch(Reloader reloader, long pollMillis) {
         this.reloader = reloader;
         this.pollMillis = pollMillis;
-        this.log = log;
     }
 
     /** With {@link #watch}, also polls the skills' directories with {@code w}, and serves what they come to hold. */
@@ -513,13 +527,16 @@ final class McpServer {
     }
 
     private void reloadProgram() {
+        Log log = this.log;
         try {
-            Program p = reloader.poll(log);
-            if (p == null) return;
+            Frontend.Result r = reloader.poll(log);
+            if (r == null) return;
+            Program p = r.program();
             List<Object> before = tools(current.program());
             current = new Loaded(p.source, p);
             List<Object> after = tools(p);
-            if (!before.equals(after)) {
+            boolean changed = !before.equals(after);
+            if (changed) {
                 for (Session s : listeners) {
                     if (s.initialized) s.notify.accept(Json.obj("jsonrpc", "2.0", "method", "notifications/tools/list_changed"));
                 }
@@ -528,15 +545,20 @@ final class McpServer {
                 }
             }
             // Last, so that whoever reads it can count on the new program and its notification.
-            log.print("alang: reloaded " + p.source.path + ": " + after.size() + " tool(s)\n");
+            Map<String, Object> event = Json.obj("event", "reloaded", "file", p.source.path, "tools", after.size(),
+                "tools_changed", changed, "warnings", r.diags().warningCount());
+            if (r.diags().warningCount() > 0) event.put("diagnostics", r.diags().toJson());
+            log.log(event, r.diags().renderText() + "alang: reloaded " + p.source.path + ": " + after.size() + " tool(s)"
+                + (changed ? "" : ", their definitions unchanged") + "\n");
         } catch (RuntimeException e) {
             // Caught, as one that escaped would end the polling for the rest of the session.
-            log.print("alang: reloading failed: " + e + "\n");
+            log.log(Json.obj("event", "reload_failed", "detail", e.toString()), "alang: reloading failed: " + e + "\n");
         }
     }
 
     /** One poll of the skills' directories: serves what they now hold, if it changed and settled, and tells the clients. */
     private void reloadSkills() {
+        Log log = this.log;
         try {
             Skills now = skillWatcher.poll(skills, log);
             if (now == null) return;
@@ -547,9 +569,10 @@ final class McpServer {
             for (Subscription s : subscriptions) {
                 if (s.resources) s.send("notifications/resources/list_changed", Json.obj());
             }
-            log.print("alang: reloaded the skills: " + now.count() + " skill(s)\n");
+            log.log(Json.obj("event", "skills_reloaded", "skills", now.count()),
+                "alang: reloaded the skills: " + now.count() + " skill(s)\n");
         } catch (RuntimeException e) {
-            log.print("alang: reloading the skills failed: " + e + "\n");
+            log.log(Json.obj("event", "skills_reload_failed", "detail", e.toString()), "alang: reloading the skills failed: " + e + "\n");
         }
     }
 

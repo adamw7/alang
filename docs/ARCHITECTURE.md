@@ -112,6 +112,10 @@ Every component reports through Diagnostics and may use JSON. The rules, from
   and metrics, random session and task ids, a shutdown hook) and `Tasks` (clock for the timestamps of MCP tasks and
   to forget finished ones). Each call is still one run on one thread, which
   another can only stop through its `Meter`.
+- **One logger**: everything `serve` tells its operator goes through `ServeLog`, the one `McpServer.Log`
+  and the one writer of its log: text over stdio, JSON lines over `--http`, stamped with a time that only
+  `HttpTransport.jsonLog` supplies. The server's classes and `Main.serve` print nothing themselves; only
+  the protocol's answers on stdout are written elsewhere.
 
 ## A tool call
 

@@ -1094,6 +1094,17 @@ result with `"isError": true`. `"arguments"` may be absent or `null`. JSON-RPC e
 (-32602) and a reused id of a pending call (-32600). A program with errors starts no server; diagnostics
 go to stderr, the only other output.
 
+Once its options are read (a usage error is still a line of text, exit 2), stderr is the operator's log.
+Over stdio it is text: the program's diagnostics, `alang: serving 2 tool(s) of bill.al over stdio`, a line per
+call (``alang: call `split_bill`: ok, 16 steps``, ``alang: call `split_bill`: R0006 at line 2: precondition of
+`split_bill` failed: ...``, or `bad_arguments`, `busy`, `cancelled`), each reload, and `alang: stdin ended;
+stopped`. Over `--http` it is one JSON object per line and nothing else, each with `"time"` and `"event"`:
+`"check_failed"` (a program with errors: `"errors"` and `"diagnostics"` as `check --json` gives them),
+`"warnings"`, `"start_failed"` (`"detail"`), `"listening"`, `"request"`, `"call"` (`"tool"`, `"outcome"`,
+`"steps"`, `"ms"`, and for an error `"message"` and `"line"`), `"reloaded"` (`"file"`, `"tools"`,
+`"tools_changed"`, `"warnings"`), `"reload_failed"` (`"errors"` and `"diagnostics"`, or `"detail"`),
+`"skills_reloaded"`, `"skills_reload_failed"`, `"host_failure"`, `"internal_error"` and `"stopped"`.
+
 The caller of a served tool is not its operator, so it is told what went wrong but not what the server holds:
 a trap's error has its `code`, `message`, `line`, `column`, `trace` and `hint`, but no `source_line`, and a
 trap in an imported file names that file by its name alone (`"file": "text.al"`). A host command that fails
@@ -1157,7 +1168,7 @@ and the server listens only locally. `GET /health` returns `{"status": "ok", "ve
 `GET /metrics` gives Prometheus counters `alang_tool_calls_total{tool, outcome}`,
 `alang_tool_call_steps_total`, `alang_tool_call_seconds_sum`/`_count`, `alang_tool_calls_in_flight`,
 `alang_sessions`, `alang_http_requests_total{status}`. Each request and call is logged on stderr as a JSON
-line (`"event": "request"` or `"call"`). SIGINT or SIGTERM stops accepting requests and finishes the calls
+line (`"event": "request"` or `"call"`), as is all else the server logs (§10). SIGINT or SIGTERM stops accepting requests and finishes the calls
 under way.
 
 `--tls-cert FILE --tls-key FILE` serve HTTPS at `https://HOST:PORT/mcp`, TLS 1.3 only: a client that offers

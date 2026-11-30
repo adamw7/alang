@@ -208,7 +208,7 @@ tasks (Claude Code does) gets a task for a call that runs longer than a second, 
 and `subscriptions/listen` come back as event streams (closing one cancels it), and with sessions for older
 ones (which hear no change notifications), bearer auth (`--token-file`;
 without it, loopback only, open to every local process and user), HTTPS with TLS 1.3 only (`--tls-cert`, `--tls-key`: PEM), `/health`, Prometheus
-`/metrics`, a JSON log line per call, and graceful SIGTERM:
+`/metrics`, a JSON log line per request, call and reload, and graceful SIGTERM:
 
 ```sh
 alang serve bill.al --http 0.0.0.0:8443 --token-file token.txt --tls-cert fullchain.pem --tls-key key.pem --workers 8
