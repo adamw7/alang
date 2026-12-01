@@ -160,6 +160,38 @@ final class Codecs {
         }
     }
 
+    /** HMAC-SHA256 (RFC 2104) of {@code in} under {@code key}, as 64 lowercase hexadecimal digits; any key, an empty one too. */
+    static byte[] hmacSha256(byte[] key, byte[] in) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] k = key.length > 64 ? md.digest(key) : key;
+            byte[] ipad = new byte[64];
+            byte[] opad = new byte[64];
+            for (int i = 0; i < 64; i++) {
+                byte b = i < k.length ? k[i] : 0;
+                ipad[i] = (byte) (b ^ 0x36);
+                opad[i] = (byte) (b ^ 0x5c);
+            }
+            md.update(ipad);
+            byte[] inner = md.digest(in);
+            md.update(opad);
+            return hexEncode(md.digest(inner));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Whether two byte strings are equal, visiting every byte up to the longer length whatever the first difference is,
+     * as secret_eq promises: the time depends on the lengths only.
+     */
+    static boolean constantTimeEquals(byte[] a, byte[] b) {
+        int n = Math.max(a.length, b.length);
+        int diff = a.length ^ b.length;
+        for (int i = 0; i < n; i++) diff |= (i < a.length ? a[i] : 0) ^ (i < b.length ? b[i] : 0);
+        return diff == 0;
+    }
+
     static long crc32(byte[] in) {
         java.util.zip.CRC32 crc = new java.util.zip.CRC32();
         crc.update(in);

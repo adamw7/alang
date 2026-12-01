@@ -545,4 +545,27 @@ class ToolsTest {
         assertEquals("Prices an item twice over.\nReturns i64.\nAsks the host (price), so it may reach outside data, and a "
             + "repeated call may differ.", tool.get("description"));
     }
+
+    @Test
+    void aSecretParameterIsWriteOnlyAndGetsNoExamples() throws IOException {
+        String program = """
+            /// Whether the password is right.
+            tool fn login(user: str[8], password: Secret<str[16]>) -> bool {
+                return secret_eq(password, "hunter2");
+            }
+
+            test "the right password" {
+                assert login("ann", seal("hunter2"));
+            }
+            """;
+        assertEquals("{\"type\": \"string\", \"maxLength\": 16, \"description\": \"UTF-8 text of at most 16 bytes; a secret: the "
+            + "tool uses it, but never shows or returns it\", \"writeOnly\": true}", param(program, "password"));
+        // An example would show the model the password the test passes.
+        assertFalse(tools(program).contains("hunter2"));
+        Map<?, ?> tool = (Map<?, ?>) ((List<?>) Json.parse(tools(program))).get(0);
+        assertEquals(List.of(), tool.get("input_examples") == null ? List.of() : tool.get("input_examples"));
+        Path p = dir.resolve("tools.al");
+        Result r = run("call", p.toString(), "login", "{\"user\": \"ann\", \"password\": \"hunter2\"}");
+        assertEquals("{\"ok\": true, \"result\": true, \"stdout\": \"\", \"steps\": 1}\n", r.out());
+    }
 }

@@ -10,6 +10,8 @@ final class HostBridge {
 
     static alang.interp.Host of(Host h) {
         if (h == null) return alang.interp.Host.NONE;
+        // A replay answers from the record as the interpreter's does: by the arguments as the record shows them.
+        if (h instanceof Replay r) return r.inner;
         return (name, args) -> {
             String answer;
             try {
@@ -39,14 +41,19 @@ final class HostBridge {
         else if (j instanceof Map<?, ?>) calls = List.of();
         else if (j instanceof List<?> l) calls = l;
         else throw new IllegalArgumentException("the recording is neither a report nor a list of host calls");
-        alang.interp.Host inner = alang.interp.Host.replay(calls);
-        return (function, argumentsJson) -> {
+        return new Replay(alang.interp.Host.replay(calls));
+    }
+
+    /** A host that answers from a recording, through the interpreter's replay. */
+    private record Replay(alang.interp.Host inner) implements Host {
+        @Override
+        public String answer(String function, String argumentsJson) {
             try {
                 return Json.write(inner.call(function, castArgs(Json.parse(argumentsJson))));
             } catch (alang.interp.Host.Failure e) {
                 throw new IllegalStateException(e.getMessage(), e);
             }
-        };
+        }
     }
 
     @SuppressWarnings("unchecked")

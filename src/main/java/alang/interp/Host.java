@@ -7,7 +7,8 @@ import java.util.*;
  * Answers the calls of a program's `host fn`s: the one way an ALang run reaches the world. A call sends the host fn's
  * name and its arguments, as a JSON object of the parameters, and gets back the JSON of its result, which the
  * interpreter checks against the host fn's type. A run records every call it makes ({@link Interpreter#hostCalls}), so
- * the same arguments and the same replies give the same run: {@link #replay} answers from such a record.
+ * the same arguments and the same replies give the same run: {@link #replay} answers from such a record. A record shows
+ * no secret ({@link JsonValues#redacted}), so a replay answers one with a value that holds nothing.
  */
 @FunctionalInterface
 public interface Host {
@@ -20,6 +21,14 @@ public interface Host {
      * @throws Failure when there is no reply; the call traps with R0015 and the message
      */
     Object call(String name, Map<String, Object> args);
+
+    /**
+     * As {@link #call(String, Map)}, also given the arguments as the run's record shows them, {@code shown}: each secret
+     * in them redacted ({@link JsonValues#redacted}). A replay compares and quotes these, never the secrets.
+     */
+    default Object call(String name, Map<String, Object> args, Map<String, Object> shown) {
+        return call(name, args);
+    }
 
     /** A call that got no reply. */
     final class Failure extends RuntimeException {
@@ -42,22 +51,54 @@ public interface Host {
      */
     static Host replay(List<?> calls) {
         int[] next = {0};
-        return (name, args) -> {
-            int i = next[0]++;
-            String call = name + "(" + Json.write(args) + ")";
-            if (i >= calls.size()) {
-                throw new Failure("the recording has " + calls.size() + " call(s), and this run makes more: call " + (i + 1)
-                    + " is " + call);
+        return new Host() {
+            @Override
+            public Object call(String name, Map<String, Object> args) {
+                return call(name, args, args);
             }
-            if (!(calls.get(i) instanceof Map<?, ?> rec) || !(rec.get("fn") instanceof String fn)) {
-                throw new Failure("call " + (i + 1) + " of the recording is not {\"fn\": ..., \"args\": ..., \"result\": ...}");
+
+            @Override
+            public Object call(String name, Map<String, Object> args, Map<String, Object> shown) {
+                return replayed(calls, next, name, shown);
             }
-            String recorded = fn + "(" + Json.write(rec.get("args")) + ")";
-            if (!recorded.equals(call)) {
-                throw new Failure("call " + (i + 1) + " is " + call + ", but the recording has " + recorded);
-            }
-            if (rec.get("error") instanceof String error) throw new Failure(error);
-            return rec.get("result");
         };
+    }
+
+    /** The reply the next call of a recording, {@code calls} from {@code next[0]}, gives a call of {@code name}. */
+    private static Object replayed(List<?> calls, int[] next, String name, Map<String, Object> args) {
+        int i = next[0]++;
+        String call = name + "(" + Json.write(args) + ")";
+        if (i >= calls.size()) {
+            throw new Failure("the recording has " + calls.size() + " call(s), and this run makes more: call " + (i + 1)
+                + " is " + call);
+        }
+        if (!(calls.get(i) instanceof Map<?, ?> rec) || !(rec.get("fn") instanceof String fn)) {
+            throw new Failure("call " + (i + 1) + " of the recording is not {\"fn\": ..., \"args\": ..., \"result\": ...}");
+        }
+        String recorded = fn + "(" + Json.write(rec.get("args")) + ")";
+        if (!fn.equals(name) || !sameArgs(rec.get("args"), args)) {
+            throw new Failure("call " + (i + 1) + " is " + call + ", but the recording has " + recorded);
+        }
+        if (rec.get("error") instanceof String error) throw new Failure(error);
+        return rec.get("result");
+    }
+
+    /**
+     * Whether the arguments of a call are those {@code recorded}: the same JSON, but where the record shows a secret
+     * ({@link JsonValues#REDACTED}), whose value it does not hold, any value.
+     */
+    private static boolean sameArgs(Object recorded, Object given) {
+        if (JsonValues.isRedacted(recorded)) return true;
+        if (recorded instanceof Map<?, ?> r && given instanceof Map<?, ?> g) {
+            if (!r.keySet().equals(g.keySet())) return false;
+            for (Object k : r.keySet()) if (!sameArgs(r.get(k), g.get(k))) return false;
+            return true;
+        }
+        if (recorded instanceof List<?> r && given instanceof List<?> g) {
+            if (r.size() != g.size()) return false;
+            for (int i = 0; i < r.size(); i++) if (!sameArgs(r.get(i), g.get(i))) return false;
+            return true;
+        }
+        return Json.write(recorded).equals(Json.write(given));
     }
 }

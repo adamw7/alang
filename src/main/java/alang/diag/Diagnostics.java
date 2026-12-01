@@ -74,6 +74,13 @@ public final class Diagnostics {
         }
     }
 
+    /** As {@link #dropSince(int, Code)}, only those at {@code span}. */
+    public void dropSince(int mark, Code code, Span span) {
+        for (int i = list.size() - 1; i >= mark; i--) {
+            if (list.get(i).code() == code && list.get(i).span().equals(span)) list.remove(i);
+        }
+    }
+
     /** How many diagnostics have fixes that `alang fix` can apply. */
     public int fixableCount() {
         return (int) list.stream().filter(d -> !d.fixes().isEmpty()).count();

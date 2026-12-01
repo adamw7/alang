@@ -481,6 +481,9 @@ public final class CGen {
                 .append("        if (i > 0) AL_PUTS(o, \", \");\n        ").append(fmtStmt(m.key(), "o", "x->k[i]", "1")).append("\n")
                 .append("        AL_PUTS(o, \": \");\n        ").append(fmtStmt(m.value(), "o", "x->v[i]", "1")).append("\n    }\n")
                 .append("    AL_PUTS(o, \"}\");\n}\n\n");
+            // As the interpreter shows it: never the value.
+            case Type.StructT s when Type.isSecret(s) -> sb.append("static void ").append(name).append("(al_out *o, const ")
+                .append(ty).append(" *x) {\n    (void)x;\n    AL_PUTS(o, \"<secret>\");\n}\n\n");
             case Type.StructT s -> {
                 List<String> parts = new ArrayList<>();
                 for (Field f : s.decl().fields) parts.add(fmtStmt(f.type, "o", "x->f_" + f.name, "1"));
@@ -2075,6 +2078,9 @@ public final class CGen {
                 }
                 b.append("    return al_json_eat(j, ']');\n");
             }
+            // A secret's JSON is its value's.
+            case Type.StructT st when Type.isSecret(st) ->
+                b.append("    return ").append(jsonFn(st.decl().fields.get(0).type)).append("(j, &out->f_value);\n");
             case Type.StructT st -> {
                 List<Field> fields = st.decl().fields;
                 int keyCap = 1;
@@ -2203,6 +2209,8 @@ public final class CGen {
                 }
                 b.append("    AL_PUTS(o, \"]\");\n");
             }
+            case Type.StructT st when Type.isSecret(st) ->
+                b.append("    ").append(toJsonFn(st.decl().fields.get(0).type)).append("(o, &x->f_value, line, col);\n");
             case Type.StructT st -> {
                 List<Field> fields = st.decl().fields;
                 List<String> fns = new ArrayList<>();
@@ -3976,6 +3984,29 @@ public final class CGen {
                 String ok = tmp(Type.BOOL, fn + "(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len)");
                 return optionValue(c.type, ok, r);
             }
+            case SEAL -> {
+                Expr x = args.get(0).expr();
+                Type inner = ((Type.StructT) c.type).decl().fields.get(0).type;
+                String r = tmp(c.type, "{0}");
+                emit(r + ".f_value = " + coerce(lower(x), x.type, inner) + ";");
+                return r;
+            }
+            case DECLASSIFY -> {
+                return tmp(c.type, "(" + lowerLvalue(args.get(0).expr()) + ").f_value");
+            }
+            case SECRET_EQ -> {
+                String[] a = secretBytes(args.get(0).expr());
+                String[] b = secretBytes(args.get(1).expr());
+                return tmp(Type.BOOL, "al_secret_eq(" + a[0] + ", " + a[1] + ", " + b[0] + ", " + b[1] + ") != 0");
+            }
+            case HMAC_SHA256 -> {
+                String[] k = secretBytes(args.get(0).expr());
+                String[] d = bytesOf(args.get(1).expr());
+                String r = tmp(c.type, "{0}");
+                emit("al_hmac_sha256_hex(" + r + ".b, " + k[0] + ", " + k[1] + ", " + d[0] + ", " + d[1] + ");");
+                emit(r + ".len = 64u;");
+                return r;
+            }
             case SHA256 -> {
                 String[] d = bytesOf(args.get(0).expr());
                 String r = tmp(c.type, "{0}");
@@ -4176,6 +4207,13 @@ public final class CGen {
         close("}");
         close("}");
         return ok;
+    }
+
+    /** The bytes of a str, or of a Secret<str[N]>, and their number: a text of secret_eq or the key of hmac_sha256. */
+    private String[] secretBytes(Expr e) {
+        String v = lowerLvalue(e);
+        String s = Type.isSecret(e.type) ? "(" + v + ").f_value" : "(" + v + ")";
+        return new String[] {s + ".b", s + ".len"};
     }
 
     /** The data of a str, or of an array or list of u8: its bytes and their number, for sha256, crc32 and the encoders. */

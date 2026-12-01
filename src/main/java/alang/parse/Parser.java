@@ -65,7 +65,10 @@ public final class Parser {
         }
     }
 
-    /** The declarations every program has: the types an optional value and a result that can fail are. */
+    /**
+     * The declarations every program has: the types an optional value and a result that can fail are, and the one of a
+     * secret, which the checker keeps sealed: no code reads its field, and only seal() makes one (see Type#isSecret).
+     */
     public static final String PRELUDE = """
         /// An optional value: Option.Some(value), or Option.None when there is none.
         enum Option<T> {
@@ -81,6 +84,11 @@ public final class Parser {
             Ok(T),
             /// It failed: why.
             Err(E),
+        }
+
+        /// A value the program can hold and pass on, but never see: made by seal(x), read only by declassify(s).
+        struct Secret<T> {
+            value: T,
         }
         """;
 

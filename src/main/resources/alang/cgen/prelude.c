@@ -1971,6 +1971,54 @@ static void al_sha256_hex(uint8_t *out, const uint8_t *d, uint32_t n) {
     }
 }
 
+/* The SHA-256 digest of pn bytes (a multiple of 64) and then n more, as 32 bytes in out. */
+static void al_sha256_raw(uint8_t *out, const uint8_t *pre, uint32_t pn, const uint8_t *d, uint32_t n) {
+    uint32_t h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au, 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+    uint8_t last[128];
+    uint32_t i, rest, total;
+    uint64_t bits = ((uint64_t)pn + n) * 8u;
+    for (i = 0; i < pn; i += 64) al_sha256_block(h, pre + i);
+    for (i = 0; i + 64 <= n; i += 64) al_sha256_block(h, d + i);
+    rest = n - i;
+    for (total = 0; total < 128; total++) last[total] = 0;
+    for (total = 0; total < rest; total++) last[total] = d[i + total];
+    last[rest] = 0x80;
+    total = rest + 9 <= 64 ? 64 : 128;
+    for (i = 0; i < 8; i++) last[total - 1 - i] = (uint8_t)(bits >> (8 * i));
+    al_sha256_block(h, last);
+    if (total == 128) al_sha256_block(h, last + 64);
+    for (i = 0; i < 32; i++) out[i] = (uint8_t)(h[i / 4] >> (24 - 8 * (i % 4)));
+}
+
+/* hmac_sha256(): the HMAC-SHA256 (RFC 2104) of n bytes under a key of kn bytes, as 64 lowercase hexadecimal digits. */
+static void al_hmac_sha256_hex(uint8_t *out, const uint8_t *key, uint32_t kn, const uint8_t *d, uint32_t n) {
+    static const char hex[] = "0123456789abcdef";
+    uint8_t k[64], pad[64], inner[32], mac[32];
+    uint32_t i;
+    for (i = 0; i < 64; i++) k[i] = 0;
+    if (kn > 64) al_sha256_raw(k, 0, 0, key, kn);
+    else for (i = 0; i < kn; i++) k[i] = key[i];
+    for (i = 0; i < 64; i++) pad[i] = (uint8_t)(k[i] ^ 0x36u);
+    al_sha256_raw(inner, pad, 64u, d, n);
+    for (i = 0; i < 64; i++) pad[i] = (uint8_t)(k[i] ^ 0x5cu);
+    al_sha256_raw(mac, pad, 64u, inner, 32u);
+    for (i = 0; i < 32; i++) {
+        out[2 * i] = (uint8_t)hex[mac[i] >> 4];
+        out[2 * i + 1] = (uint8_t)hex[mac[i] & 15u];
+    }
+}
+
+/*
+ * secret_eq(): whether two byte strings are equal, visiting every byte up to the longer length whatever the first
+ * difference is, so that the time taken depends on the lengths only.
+ */
+static int al_secret_eq(const uint8_t *a, uint32_t an, const uint8_t *b, uint32_t bn) {
+    volatile uint32_t diff = an ^ bn;
+    uint32_t i, n = an > bn ? an : bn;
+    for (i = 0; i < n; i++) diff |= (uint32_t)((i < an ? a[i] : 0u) ^ (i < bn ? b[i] : 0u));
+    return diff == 0u;
+}
+
 /* crc32(): the reflected CRC-32 of zlib (polynomial 0xEDB88320), bit by bit. */
 static uint32_t al_crc32(const uint8_t *d, uint32_t n) {
     uint32_t c = 0xFFFFFFFFu, i;

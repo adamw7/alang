@@ -65,6 +65,8 @@ Codes are never reused for a different meaning.
 | [E0704](#e0704) | unknown package |
 | [E0705](#e0705) | invalid package manifest |
 | [E0706](#e0706) | package not pinned |
+| [E0801](#e0801) | secret could be revealed |
+| [E0802](#e0802) | secret opened directly |
 | [W0301](#w0301) | unreachable code |
 | [W0302](#w0302) | unused result |
 | [W0303](#w0303) | character literal printed as a number |
@@ -161,7 +163,7 @@ let c: Color = Color.Blue;  // error
 
 ## E0108
 
-**reserved name**: The name is reserved for a builtin function, or for a built-in type every program has (Option<T> and Result<T, E>), and cannot be used for a declaration.
+**reserved name**: The name is reserved for a builtin function, or for a built-in type every program has (Option<T>, Result<T, E> and Secret<T>), and cannot be used for a declaration.
 
 ```
 fn print() { }  // error: `print` is a builtin
@@ -562,6 +564,29 @@ import "@txt/fmt.al";    // error: no package `txt`
 ```
 alang deps report.al          # each package, its version and whether it matches its pin
 alang deps report.al --lock   # pin every package to its files as they are now
+```
+
+## E0801
+
+**secret could be revealed**: A Secret<T>, made by seal(x) or received from a host fn or a tool's caller, can be stored, copied, kept in lists, maps, structs and enums and passed to functions and host fns, but nothing may reveal it, or anything of it: no print, append, assert_eq or to_json; no ==, !=, <, compare, sort, contains, index_of, hash or sha256; no map key or set element of it; no tool result that holds it. The same goes for every value that holds a secret, a struct with a Secret field included. secret_eq(a, b) compares two texts in constant time, and hmac_sha256(key, data) signs with a secret key; declassify(s) takes the value out where that is intended.
+
+```
+host fn api_key() -> Secret<str[64]>;
+fn main() {
+    let key: Secret<str[64]> = api_key();
+    print(key);                            // error
+    let ok: bool = secret_eq(key, "abc");  // ok
+}
+```
+
+## E0802
+
+**secret opened directly**: The value inside a Secret<T> is read only with declassify(s), and a Secret<T> is made only with seal(x): not with s.value, Secret(value: x), Secret(..s) or a pattern Secret(value: v), so that every place that reads a secret names declassify and can be found by searching for it.
+
+```
+let k: Secret<str[8]> = seal("hunter2");      // ok
+let t: str[8] = k.value;                // error
+let u: str[8] = declassify(k);           // ok, and easy to find
 ```
 
 ## W0301
@@ -995,3 +1020,12 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `fold(xs, init, f) -> A` | Combines the elements of an array or list, first to last, into one value: acc starts as init, and each element x makes it f(acc, x), with f a function fn(A, T) -> A passed by name. |
 | `transform(xs, f) -> list[U; N]` | f(x) of each element x of an array or list, in order, with f a function fn(T) -> U passed by name: a list[U; N] of the same length and capacity N as the list xs, or a [U; N] for an array. |
 | `zip(a, b) -> list[(A, B); N]` | The pairs (a[i], b[i]) of two arrays or lists, as far as the shorter goes, as a list whose capacity N is the smaller of theirs: for (x, y) in zip(xs, ys) { }. |
+
+### Secrets
+
+| Signature | Description |
+|-----------|-------------|
+| `seal(x) -> Secret<T>` | x as a Secret<T>: a value the program can store, copy, put in lists, maps and structs and pass to functions and host fns, but never print, append, compare, order, hash, convert, return from a tool or look into (E0801). print and trap messages show it as <secret>, and recorded host calls as {"secret": "redacted"}. |
+| `declassify(s) -> T` | The value inside the Secret<T> s: the one way to read a secret, so that every place that does can be found by searching for it. Prefer secret_eq and hmac_sha256, which use a secret without revealing it. |
+| `secret_eq(a, b) -> bool` | Whether two texts, each a str or a Secret<str[N]>, have the same bytes, compared in constant time: every byte up to the longer length is visited whatever the first difference is, so that how long the comparison takes does not tell where the texts differ. Use it to check a password, token or signature. |
+| `hmac_sha256(key, data) -> str[64]` | The HMAC-SHA256 (RFC 2104) of the bytes of data, a str or an array or list of u8, under key, a str or a Secret<str[N]>, as 64 lowercase hexadecimal digits: hmac_sha256(seal("key"), "The quick brown fox jumps over the lazy dog") is "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8". The key stays secret: the digest does not reveal it. Check a signature with secret_eq(hmac_sha256(key, body), sig). |

@@ -35,8 +35,8 @@ public enum Code {
         "The enum has no variant with this name.",
         "enum Color { Red, Green }\nlet c: Color = Color.Blue;  // error"),
     E0108("reserved name",
-        "The name is reserved for a builtin function, or for a built-in type every program has (Option<T> and "
-            + "Result<T, E>), and cannot be used for a declaration.",
+        "The name is reserved for a builtin function, or for a built-in type every program has (Option<T>, "
+            + "Result<T, E> and Secret<T>), and cannot be used for a declaration.",
         "fn print() { }  // error: `print` is a builtin\nenum Option { None }  // error: Option<T> is built in"),
 
     // ---- types ----
@@ -234,6 +234,23 @@ public enum Code {
             + "hashes of the packages as they are now.",
         "alang deps report.al          # each package, its version and whether it matches its pin\n"
             + "alang deps report.al --lock   # pin every package to its files as they are now"),
+
+    // ---- secrets ----
+    E0801("secret could be revealed",
+        "A Secret<T>, made by seal(x) or received from a host fn or a tool's caller, can be stored, copied, kept in lists, "
+            + "maps, structs and enums and passed to functions and host fns, but nothing may reveal it, or anything of it: "
+            + "no print, append, assert_eq or to_json; no ==, !=, <, compare, sort, contains, index_of, hash or sha256; no "
+            + "map key or set element of it; no tool result that holds it. The same goes for every value that holds a "
+            + "secret, a struct with a Secret field included. secret_eq(a, b) compares two texts in constant time, and "
+            + "hmac_sha256(key, data) signs with a secret key; declassify(s) takes the value out where that is intended.",
+        "host fn api_key() -> Secret<str[64]>;\nfn main() {\n    let key: Secret<str[64]> = api_key();\n"
+            + "    print(key);                            // error\n    let ok: bool = secret_eq(key, \"abc\");  // ok\n}"),
+    E0802("secret opened directly",
+        "The value inside a Secret<T> is read only with declassify(s), and a Secret<T> is made only with seal(x): not "
+            + "with s.value, Secret(value: x), Secret(..s) or a pattern Secret(value: v), so that every place that reads a "
+            + "secret names declassify and can be found by searching for it.",
+        "let k: Secret<str[8]> = seal(\"hunter2\");      // ok\nlet t: str[8] = k.value;                // error\n"
+            + "let u: str[8] = declassify(k);           // ok, and easy to find"),
 
     // ---- warnings ----
     W0301("unreachable code",
