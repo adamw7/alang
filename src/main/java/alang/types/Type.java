@@ -94,17 +94,25 @@ public sealed interface Type {
         return t instanceof StructT s && Ast.origin(s.decl()) instanceof Ast.StructDecl d && d.builtin && d.name.equals("Secret");
     }
 
-    /** Whether a value of type {@code t} holds a secret anywhere: in itself, an element, a field or a variant's payload. */
+    /**
+     * Whether a value of type {@code t} holds a secret anywhere: in itself, an element, a field or a variant's payload. A
+     * struct or enum that contains itself (E0403) is looked into once.
+     */
     static boolean holdsSecret(Type t) {
+        return holdsSecret(t, new HashSet<>());
+    }
+
+    private static boolean holdsSecret(Type t, Set<Ast.Item> seen) {
         return switch (t) {
             case StructT s when isSecret(s) -> true;
-            case StructT s -> s.decl().fields.stream().anyMatch(f -> holdsSecret(f.type));
-            case EnumT e -> e.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(Type::holdsSecret));
-            case ListT l -> holdsSecret(l.elem());
-            case ArrayT a -> holdsSecret(a.elem());
-            case TupleT tt -> tt.elems().stream().anyMatch(Type::holdsSecret);
-            case MapT m -> holdsSecret(m.key()) || holdsSecret(m.value());
-            case SetT s -> holdsSecret(s.elem());
+            case StructT s -> seen.add(s.decl()) && s.decl().fields.stream().anyMatch(f -> holdsSecret(f.type, seen));
+            case EnumT e -> seen.add(e.decl())
+                && e.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(p -> holdsSecret(p, seen)));
+            case ListT l -> holdsSecret(l.elem(), seen);
+            case ArrayT a -> holdsSecret(a.elem(), seen);
+            case TupleT tt -> tt.elems().stream().anyMatch(e -> holdsSecret(e, seen));
+            case MapT m -> holdsSecret(m.key(), seen) || holdsSecret(m.value(), seen);
+            case SetT st -> holdsSecret(st.elem(), seen);
             default -> false;
         };
     }

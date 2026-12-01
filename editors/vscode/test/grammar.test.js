@@ -86,6 +86,13 @@ test('statements, literals and builtins', () => {
   assert.match(scopeOf(t, 'result'), /variable\.language/);
 });
 
+test('secrets', () => {
+  const t = tokenize(grammar, 'let k: Secret<str[8]> = seal("k"); let ok: bool = secret_eq(k, "k");');
+  assert.match(scopeOf(t, 'Secret'), /support\.type\.builtin/);
+  assert.match(scopeOf(t, 'seal'), /support\.function\.builtin/);
+  assert.match(scopeOf(t, 'secret_eq'), /support\.function\.builtin/);
+});
+
 test('habits from other languages stand out', () => {
   const t = tokenize(grammar, 'if a && b || !c { i++; }');
   assert.match(scopeOf(t, '&&'), /invalid\.illegal/);

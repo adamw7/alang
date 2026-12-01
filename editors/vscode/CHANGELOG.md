@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Highlighting, hovers and completion know `Secret<T>` and its builtins (`seal`, `declassify`, `secret_eq`,
+  `hmac_sha256`).
 - Highlighting, hovers and completion know the new list, map and set builtins (`extend`, `fill`, `rotate`,
   `is_sorted`, `product`, `min_index`, `max_index`, `lower_bound`, `upper_bound`, `fold`, `transform`, `zip`,
   `get`, `first_key`, `last_key`, `floor_key`, `ceil_key`, `is_subset`, `symmetric_difference`).
