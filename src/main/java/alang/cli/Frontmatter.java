@@ -170,6 +170,10 @@ final class Frontmatter {
                 int line = at;
                 if (indent(at) > indent) throw error(at, "unexpected indentation");
                 String content = lines.get(at).substring(indent);
+                if (content.equals("-") || content.startsWith("- ")) {
+                    // `- "a": b` would otherwise read as the key `- "a"`; YAML refuses an item among a mapping's keys.
+                    throw error(at, "expected `key: value`, found a sequence item among the keys of a mapping");
+                }
                 int colon = keyEnd(content);
                 if (colon < 0) throw error(at, "expected `key: value`");
                 String rawKey = content.substring(0, colon).strip();
@@ -236,8 +240,8 @@ final class Frontmatter {
             if (c == '&' || c == '*' || c == '!') {
                 throw error(line, "anchors, aliases and tags are not supported in frontmatter");
             }
-            if (ofKey && (t.equals("-") || t.startsWith("- ") || t.equals("?") || t.startsWith("? "))) {
-                // YAML reads `- ` as a sequence and `? ` as a key, neither of which may start on a key's line.
+            if (ofKey && (t.equals("-") || t.startsWith("- ")) || complexKey(t)) {
+                // YAML reads `- ` as a sequence, which may not start on a key's line, and `? ` as a key, anywhere.
                 throw error(line, "a value cannot begin with `" + c + " `, which YAML reads as a "
                     + (c == '-' ? "sequence item" : "key") + "; quote the value, or put each item on a line of its own");
             }
@@ -250,18 +254,27 @@ final class Frontmatter {
                 at++;
                 return v;
             }
-            return plain(t, indent, line);
+            return plain(rest, indent, line);
         }
 
-        /** A plain scalar beginning with {@code head}, continued by the more indented lines after it. */
-        Object plain(String head, int indent, int line) throws FormatException {
+        /**
+         * A plain scalar beginning with {@code raw}, the text of its first line, continued by the more indented
+         * lines after it. In a plain scalar a quote is only a character: ` #` begins a comment wherever it is.
+         */
+        Object plain(String raw, int indent, int line) throws FormatException {
+            String head = plainText(raw);
             if (head.contains(": ") || head.endsWith(":")) {
                 throw error(line, "a plain value cannot hold `: `, which YAML reads as a key; quote the value: \""
                     + head.replace("\\", "\\\\").replace("\"", "\\\"") + "\"");
             }
+            if (head.startsWith("@") || head.startsWith("`") || head.startsWith("%")) {
+                throw error(line, "a plain value cannot begin with `" + head.charAt(0) + "`; quote it");
+            }
             List<String> parts = new ArrayList<>(List.of(head));
             int i = at + 1;
             int last = at;
+            // A comment ends a plain value: YAML refuses a line that would go on with it.
+            boolean ended = head.length() < raw.strip().length();
             while (i < lines.size()) {
                 String l = lines.get(i);
                 if (l.isBlank()) {
@@ -270,9 +283,11 @@ final class Frontmatter {
                     continue;
                 }
                 if (indent(i) <= indent || l.strip().startsWith("#")) break;
-                String s = stripComment(l).strip();
+                if (ended) throw error(i, "a plain value cannot go on after a comment; quote the value, or move the comment");
+                String s = plainText(l);
                 if (keyEnd(s) >= 0) throw error(i, "a plain value cannot go on with a `key: value` line; quote the value, or indent the key as the others");
                 parts.add(s);
+                ended = s.length() < l.strip().length();
                 last = i;
                 i++;
             }
@@ -289,7 +304,8 @@ final class Frontmatter {
             if (c == '"' || c == '\'') return multilineQuoted(lines.get(at).substring(indent), parent);
             if (c == '[' || c == '{') return value(t, parent, false);
             if (c == '&' || c == '*' || c == '!') throw error(at, "anchors, aliases and tags are not supported in frontmatter");
-            return plain(t, parent, at);
+            if (complexKey(t)) throw error(at, "anchors, aliases, tags and complex keys are not supported in frontmatter");
+            return plain(lines.get(at).substring(indent), parent, at);
         }
 
         /** A quoted scalar starting at the head of {@code text}, which may go on over the next lines. */
@@ -506,6 +522,19 @@ final class Frontmatter {
             empties = 0;
         }
         return sb.toString();
+    }
+
+    /** A line of a plain scalar, stripped, without its ` #` comment: quotes in it do not hide one. */
+    static String plainText(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) == '#' && (i == 0 || s.charAt(i - 1) == ' ' || s.charAt(i - 1) == '\t')) return s.substring(0, i).strip();
+        }
+        return s.strip();
+    }
+
+    /** Whether a value {@code t} begins with `?` and a space, or is `?`: YAML reads it as a complex key. */
+    static boolean complexKey(String t) {
+        return t.equals("?") || t.startsWith("? ");
     }
 
     /** {@code s} without a ` #` comment, minding quotes. */

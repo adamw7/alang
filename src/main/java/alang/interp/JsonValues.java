@@ -217,8 +217,9 @@ public final class JsonValues {
                     if (f.defConst == null || f.defConst.value == null) {
                         // An Option that is left out is Option.None.
                         if (!omittable(f.type)) required.add(f.name);
-                    } else {
-                        // Optional: an object that leaves it out gets the default. One JSON cannot write is not shown.
+                    } else if (!Type.holdsSecret(f.type)) {
+                        // Optional: an object that leaves it out gets the default. One JSON cannot write is not
+                        // shown, nor one that holds a secret, which the schema would show the calling model.
                         try {
                             fs.put("default", toJson(f.defConst.value, f.type));
                         } catch (EncodeException notJson) {

@@ -1231,8 +1231,11 @@ block mappings and sequences, plain scalars (also over several lines), quoted st
 scalars, one-line flow collections and comments are read as YAML 1.2 reads them (`true`, `12`, `0x1F`, `1.5`
 and `null` are typed; other text is a string). A value that YAML 1.1 parsers, such as PyYAML, read otherwise
 is refused with the line, to be quoted: `yes`, `no`, `on`, `off`, `010`, `0o17`, `1e3`, `1_000`, `1:30`,
-`-.5`, a date. So is a plain value holding `: ` (`description: Use when: ...`, which YAML rejects), and anchors,
-aliases, tags, `.inf`, `.nan` and tabs in the indentation.
+`-.5`, a date. So is what YAML rejects or reads as something this does not: a plain value holding `: `
+(`description: Use when: ...`), beginning with `@`, `` ` `` or `%`, or going on to another line after a ` #`
+comment (a quote in a plain value is only a character, so `a 'b #c'` is `a 'b`); a value beginning with `? `,
+a complex key; a `- ` item among a mapping's keys; and anchors, aliases, tags, `.inf`, `.nan` and tabs in the
+indentation.
 
 - `skills/list` gives `{"resultType": "complete", "skills": [...], "ttlMs", "cacheScope"}`, each entry
   `{"uri": ".../SKILL.md", "frontmatter": {...}, "resources": [{"uri", "digest": "sha256:<hex>", "size"}]}`:
@@ -1347,7 +1350,8 @@ Where a secret is shown all the same, it is not its value:
   nothing (`0`, `""`, empty collections): a run whose course depends on a secret it got from the host may go
   another way when replayed.
 - A tool parameter of a secret type has `"writeOnly": true` in its schema, and a tool that takes one has no
-  `input_examples`, which would show the secrets its tests pass.
+  `input_examples`, which would show the secrets its tests pass. A parameter or struct field that holds a secret
+  has no `"default"` in the schema either, though a call that leaves it out still gets its default.
 
 ```alang
 /// The key of the weather service, which the host keeps.

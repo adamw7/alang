@@ -55,10 +55,14 @@ final class Fixer {
         return new Outcome(text, fixed, r);
     }
 
-    /** {@code text} with the edits made; they do not overlap, and each stays on its line. */
+    /**
+     * {@code text} with the edits made; they do not overlap, and each stays on its line. An insertion where a
+     * replacement begins goes before it: E0215's new line, say, ahead of a statement whose first name another
+     * diagnostic renames.
+     */
     static String apply(String text, List<Edit> edits) {
         List<Edit> sorted = new ArrayList<>(edits);
-        sorted.sort(Comparator.comparingInt((Edit e) -> range(text, e.span())[0]));
+        sorted.sort(Comparator.comparingInt((Edit e) -> range(text, e.span())[0]).thenComparingInt(e -> range(text, e.span())[1]));
         StringBuilder sb = new StringBuilder(text.length() + 64);
         int at = 0;
         for (Edit e : sorted) {
