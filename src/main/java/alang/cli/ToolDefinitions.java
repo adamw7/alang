@@ -64,8 +64,9 @@ public final class ToolDefinitions {
             if (d == null) {
                 // An Option that is left out is Option.None.
                 if (!JsonValues.omittable(p.type)) required.add(p.name);
-            } else {
-                // Optional: a call that leaves it out gets the default. One JSON cannot write (a NaN) is not shown.
+            } else if (!Type.holdsSecret(p.type)) {
+                // Optional: a call that leaves it out gets the default. One JSON cannot write (a NaN) is not shown,
+                // nor one that holds a secret, which the schema would show the calling model.
                 try {
                     schema.put("default", JsonValues.toJson(d.value, p.type));
                 } catch (JsonValues.EncodeException notJson) {

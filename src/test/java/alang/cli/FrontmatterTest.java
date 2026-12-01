@@ -34,7 +34,9 @@ class FrontmatterTest {
             Map.entry("quoted_keys", new String[] {"\"a b\": 1\n'c': 2\n", "{\"a b\": 1, \"c\": 2}"}),
             Map.entry("plain_dash", new String[] {"d: foo\n  - bar\n", "{\"d\": \"foo - bar\"}"}),
             Map.entry("float_ending_in_point", new String[] {"a: 1.\nb: -2.\nc: -b\nd: --\n", "{\"a\": 1.0, \"b\": -2.0, \"c\": \"-b\", \"d\": \"--\"}"}),
-            Map.entry("url_and_colon", new String[] {"u: a:b\nv: \"x: y\"\n", "{\"u\": \"a:b\", \"v\": \"x: y\"}"}));
+            Map.entry("url_and_colon", new String[] {"u: a:b\nv: \"x: y\"\n", "{\"u\": \"a:b\", \"v\": \"x: y\"}"}),
+            // In a plain value a quote is only a character, so it does not hide a comment.
+            Map.entry("plain_quote_comment", new String[] {"a: x 'y #z'\nb:\n- p\n  q \"r #s\"\n", "{\"a\": \"x 'y\", \"b\": [\"p q \\\"r\"]}"}));
 
     private static Object read(String yaml) throws Frontmatter.FormatException {
         return Frontmatter.parse(List.of(yaml.split("\n", -1)), 2);
@@ -82,6 +84,22 @@ class FrontmatterTest {
         assertTrue(error("name: x\ndescription: - starts with a dash", 3).contains("sequence item"));
         assertTrue(error("a: -", 2).contains("sequence item"));
         assertTrue(error("a: ? b", 2).contains("key"));
+        // In a sequence, `?` begins a complex key too: PyYAML reads `- ?` as {null: null}.
+        assertTrue(error("a:\n- ?", 3).contains("key"));
+        assertTrue(error("a:\n- ? b", 3).contains("key"));
+        assertTrue(error("a:\n  ? b", 3).contains("complex keys"));
+        // A sequence item among a mapping's keys is not a key named `- "b"`.
+        assertTrue(error("a: 1\n- \"b\": 2", 3).contains("sequence item among the keys"));
+        assertTrue(error("a:\n  - 1\n- {b: 2}", 4).contains("sequence item among the keys"));
+        // A comment ends a plain value, which YAML does not let go on.
+        assertTrue(error("a: b # note\n  c", 3).contains("after a comment"));
+        assertTrue(error("a:\n- b\n  c # note\n  d", 5).contains("after a comment"));
+        // What a plain value cannot begin with, on one line or several.
+        for (String c : List.of("@", "`", "%")) {
+            assertTrue(error("a: " + c + "x", 2).contains("cannot begin with `" + c + "`"), c);
+            assertTrue(error("a: " + c + "x\n  y", 2).contains("cannot begin with `" + c + "`"), c);
+            assertTrue(error("a:\n- " + c + "x\n  - y", 3).contains("cannot begin with `" + c + "`"), c);
+        }
     }
 
     @Test

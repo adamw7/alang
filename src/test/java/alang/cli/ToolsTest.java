@@ -568,4 +568,30 @@ class ToolsTest {
         Result r = run("call", p.toString(), "login", "{\"user\": \"ann\", \"password\": \"hunter2\"}");
         assertEquals("{\"ok\": true, \"result\": true, \"stdout\": \"\", \"steps\": 1}\n", r.out());
     }
+
+    @Test
+    void aSecretDefaultIsNotShown() throws IOException {
+        String program = """
+            struct Account {
+                key: Secret<str[16]> = seal("hunter2"),
+                retries: i64 = 3,
+            }
+
+            /// Signs in.
+            tool fn sign_in(account: Account, token: Secret<str[16]> = seal("hunter3"), tries: i64 = 2) -> bool {
+                return secret_eq(token, "x") and account.retries > tries;
+            }
+            """;
+        String tools = tools(program);
+        // A default that holds a secret would show it to the model; the others are still shown.
+        assertFalse(tools.contains("hunter2"), tools);
+        assertFalse(tools.contains("hunter3"), tools);
+        assertEquals("{\"type\": \"string\", \"maxLength\": 16, \"description\": \"UTF-8 text of at most 16 bytes; a secret: the "
+            + "tool uses it, but never shows or returns it\", \"writeOnly\": true}", param(program, "token"));
+        assertTrue(param(program, "tries").contains("\"default\": 2"), param(program, "tries"));
+        assertTrue(param(program, "account").contains("\"default\": 3"), param(program, "account"));
+        // Left out, each still takes its default.
+        Result r = run("call", dir.resolve("tools.al").toString(), "sign_in", "{\"account\": {}}");
+        assertEquals("{\"ok\": true, \"result\": false, \"stdout\": \"\", \"steps\": 1}\n", r.out());
+    }
 }
