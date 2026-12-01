@@ -4,13 +4,14 @@
 //
 //   npm run test:e2e                          # the latest stable VS Code
 //   ALANG_VSCODE_VERSION=1.80.0 npm run test:e2e   # the oldest the extension supports
+//   ALANG_VSCODE_EXECUTABLE=/path/to/code npm run test:e2e   # a VS Code already here: nothing is downloaded
 //
 // On Linux without a display, run it under `xvfb-run -a`.
 const cp = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { runTests } = require('@vscode/test-electron');
+const { downloadAndUnzipVSCode, runTests } = require('@vscode/test-electron');
 
 const extension = path.resolve(__dirname, '../..');
 const repo = path.resolve(extension, '../..');
@@ -23,6 +24,27 @@ async function main() {
   }
   // Build the toolchain now, so the first check inside VS Code is not a minute-long Maven build.
   cp.execFileSync(real, ['version'], { stdio: 'inherit' });
+
+  // Fetch VS Code before anything else, so a download that fails is told apart from a test that fails.
+  const version = process.env.ALANG_VSCODE_VERSION || 'stable';
+  let vscodeExecutablePath = process.env.ALANG_VSCODE_EXECUTABLE;
+  if (vscodeExecutablePath) {
+    if (!fs.existsSync(vscodeExecutablePath)) {
+      console.error(`test:e2e: ALANG_VSCODE_EXECUTABLE is ${vscodeExecutablePath}, which does not exist`);
+      process.exit(1);
+    }
+  } else {
+    try {
+      vscodeExecutablePath = await downloadAndUnzipVSCode(version);
+    } catch (err) {
+      console.error([
+        `test:e2e: could not get VS Code ${version}: ${err && err.message ? err.message : err}`,
+        '  It is downloaded from update.code.visualstudio.com and vscode.download.prss.microsoft.com into',
+        '  .vscode-test/: allow those hosts, or set ALANG_VSCODE_EXECUTABLE to a VS Code that is already here.',
+      ].join('\n'));
+      process.exit(1);
+    }
+  }
 
   // A workspace of its own, whose settings point the extension at a wrapper around bin/alang: the wrapper
   // logs every call, and keeps what the terminal commands print, so the suite can see what ran.
@@ -65,7 +87,7 @@ async function main() {
   let failed = false;
   try {
     await runTests({
-      version: process.env.ALANG_VSCODE_VERSION || 'stable',
+      vscodeExecutablePath,
       extensionDevelopmentPath: extension,
       extensionTestsPath: path.join(__dirname, 'suite.js'),
       extensionTestsEnv: { ALANG_E2E_WORKSPACE: workspace, ALANG_E2E_CALLS: calls },
