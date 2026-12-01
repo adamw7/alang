@@ -20,10 +20,102 @@ import java.util.*;
  *   <li>Option&lt;T&gt; maps to null for Option.None and to T's own JSON for Option.Some(x), so a struct field or
  *       tool parameter of that type may also be left out; an Option of an Option keeps the variant form, as null
  *       could then be either</li>
+ *   <li>Secret&lt;T&gt; maps to T's own JSON, both ways; where a value is shown rather than used, as in a recorded host
+ *       call, each secret is {@link #REDACTED} instead ({@link #redacted})</li>
  * </ul>
  */
 public final class JsonValues {
     private JsonValues() {}
+
+    /** What a recorded host call shows in place of a secret: {"secret": "redacted"}. */
+    public static final Map<String, Object> REDACTED = Collections.unmodifiableMap(Json.obj("secret", "redacted"));
+
+    /** Whether {@code j} is the JSON a secret is recorded as. */
+    public static boolean isRedacted(Object j) {
+        return REDACTED.equals(j);
+    }
+
+    /** The type of the value in a Secret<T>: T. */
+    private static Type secretValue(Type t) {
+        return ((Type.StructT) t).decl().fields.get(0).type;
+    }
+
+    /**
+     * {@code j}, the JSON of a value of type {@code t}, with each secret in it replaced by {@link #REDACTED}: what a
+     * record of a host call shows, so that the secrets a program passes to its host, or gets from it, never reach the
+     * caller that reads the record.
+     */
+    public static Object redacted(Object j, Type t) {
+        if (!Type.holdsSecret(t)) return j;
+        return switch (t) {
+            case Type.StructT st when Type.isSecret(st) -> REDACTED;
+            case Type.StructT st -> {
+                Map<String, Object> out = new LinkedHashMap<>();
+                for (Field f : st.decl().fields) out.put(f.name, redacted(((Map<?, ?>) j).get(f.name), f.type));
+                yield out;
+            }
+            case Type.ArrayT a -> redactedItems(j, a.elem());
+            case Type.ListT l -> redactedItems(j, l.elem());
+            case Type.TupleT tt -> {
+                List<Object> out = new ArrayList<>();
+                List<?> items = (List<?>) j;
+                for (int i = 0; i < items.size(); i++) out.add(redacted(items.get(i), tt.elems().get(i)));
+                yield out;
+            }
+            case Type.MapT mt when mt.key() instanceof Type.Str -> {
+                Map<String, Object> out = new LinkedHashMap<>();
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) j).entrySet()) out.put((String) e.getKey(), redacted(e.getValue(), mt.value()));
+                yield out;
+            }
+            case Type.MapT mt -> {
+                // A key cannot hold a secret (E0801): only the values can.
+                List<Object> out = new ArrayList<>();
+                for (Object pair : (List<?>) j) out.add(List.of(((List<?>) pair).get(0), redacted(((List<?>) pair).get(1), mt.value())));
+                yield out;
+            }
+            case Type.EnumT et when nullable(et) != null -> j == null ? null : redacted(j, nullable(et));
+            case Type.EnumT et -> {
+                if (!(j instanceof Map<?, ?> m)) yield j;
+                Map.Entry<?, ?> e = m.entrySet().iterator().next();
+                Variant var = et.decl().variants.stream().filter(v -> v.name.equals(e.getKey())).findFirst().orElseThrow();
+                List<Object> vals = new ArrayList<>();
+                List<?> given = (List<?>) e.getValue();
+                for (int i = 0; i < given.size(); i++) vals.add(redacted(given.get(i), var.payload.get(i)));
+                yield Json.obj(var.name, vals);
+            }
+            default -> j;
+        };
+    }
+
+    private static List<Object> redactedItems(Object j, Type elem) {
+        List<Object> out = new ArrayList<>();
+        for (Object x : (List<?>) j) out.add(redacted(x, elem));
+        return out;
+    }
+
+    /**
+     * The value of type {@code t} that holds nothing: 0, false, 0.0, empty strs and collections, arrays and structs of such
+     * values, and the first variant of an enum. A replayed host call answers a secret, which its record does not hold,
+     * with it.
+     */
+    static Object zero(Type t) {
+        return switch (t) {
+            case Type.Prim p -> p.kind() == PrimKind.BOOL ? (Object) false : p.kind().isFloat ? (Object) 0.0 : (Object) 0L;
+            case Type.Str st -> new StrV(new byte[st.cap()], 0);
+            case Type.ListT l -> new ListV(new Object[l.cap()], 0);
+            case Type.SetT st -> new ListV(new Object[st.cap()], 0);
+            case Type.MapT m -> new MapV(new Object[m.cap()], new Object[m.cap()], 0);
+            case Type.ArrayT a -> {
+                Object[] items = new Object[a.len()];
+                for (int i = 0; i < items.length; i++) items[i] = zero(a.elem());
+                yield new ArrV(items);
+            }
+            case Type.TupleT tt -> new StructV(tt.elems().stream().map(JsonValues::zero).toArray());
+            case Type.StructT st -> new StructV(st.decl().fields.stream().map(f -> zero(f.type)).toArray());
+            case Type.EnumT et -> new EnumV(0, et.decl().variants.get(0).payload.stream().map(JsonValues::zero).toArray());
+            default -> null;
+        };
+    }
 
     public static final class DecodeException extends RuntimeException {
         private static final long serialVersionUID = 1L;
@@ -109,6 +201,14 @@ public final class JsonValues {
                 "description", "UTF-8 text of at most " + s.cap() + " bytes");
             case Type.ArrayT a -> Json.obj("type", "array", "items", schema(a.elem()), "minItems", a.len(), "maxItems", a.len());
             case Type.ListT l -> Json.obj("type", "array", "items", schema(l.elem()), "maxItems", l.cap());
+            case Type.StructT st when Type.isSecret(st) -> {
+                // A secret the caller sends: never written back, which writeOnly says.
+                Map<String, Object> inner = new LinkedHashMap<>(schema(secretValue(st)));
+                inner.put("writeOnly", true);
+                String was = inner.get("description") instanceof String d ? d + "; " : "";
+                inner.put("description", was + "a secret: the tool uses it, but never shows or returns it");
+                yield inner;
+            }
             case Type.StructT st -> {
                 Map<String, Object> props = new LinkedHashMap<>();
                 List<Object> required = new ArrayList<>();
@@ -239,6 +339,7 @@ public final class JsonValues {
                 for (int i = 0; i < lv.len; i++) out.add(element(lv.items[i], l.elem(), i));
                 yield out;
             }
+            case Type.StructT st when Type.isSecret(st) -> toJson(((StructV) v).fields[0], secretValue(st));
             case Type.StructT st -> {
                 Map<String, Object> out = new LinkedHashMap<>();
                 int i = 0;
@@ -416,6 +517,16 @@ public final class JsonValues {
                 Object[] items = new Object[lt.cap()];
                 for (int i = 0; i < l.size(); i++) items[i] = fromJson(l.get(i), lt.elem(), path + "[" + i + "]");
                 return new ListV(items, l.size());
+            }
+            case Type.StructT st when Type.isSecret(st) -> {
+                // A recording holds no secret: a replay answers one with a value that holds nothing.
+                if (isRedacted(j)) return new StructV(new Object[] {zero(secretValue(st))});
+                try {
+                    return new StructV(new Object[] {fromJson(j, secretValue(st), path)});
+                } catch (DecodeException e) {
+                    // Said without the value, which is secret.
+                    throw fail(path, "not the JSON of " + secretValue(st) + " (the value is secret)");
+                }
             }
             case Type.StructT st -> {
                 if (!(j instanceof Map<?, ?> m)) throw fail(path, "expected an object");

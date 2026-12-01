@@ -75,6 +75,7 @@ that say how to use it with `--skills` ([how](#tools-in-an-agent-host)).
 | **Deterministic** | No clock, randomness, environment, threads or I/O but `print`; input arrives whole, and outside data only as the replies to `host fn` calls, which are recorded and can be replayed. No undefined behavior: overflow, bad indexes and conversions trap with fixed codes. Floats are correctly rounded, `sin`/`exp`/`pow` included. Tests compare the C backend byte for byte with the interpreter under gcc and clang, `-O0` to `-O3`, and across locales. |
 | **Always terminates** | No recursion; every `while` states a `limit`. |
 | **Safe to run** | Tools take JSON in and give JSON out, within a deterministic step budget (backed by `--timeout`); they reach nothing but the `host fn`s their host chooses to answer. |
+| **Keeps secrets** | A key, password or token is a `Secret<T>`: a tool can pass it to the host and check or sign with it, but the checker rejects every way it could reach the calling model (printing, comparing, returning it), and records, traps and the debugger show it redacted. |
 | **Ships its own instructions** | `alang serve --skills` serves [Agent Skills](https://agentskills.io) beside the tools over MCP, so the agent that calls them also learns when and how to. |
 | **Runs anywhere** | A JVM interpreter and a C99 backend emitting heap-free, stdio-free C. |
 
@@ -299,6 +300,42 @@ Each call runs the command with `{"fn": "price", "args": {"sku": "tea"}}` on std
 from stdout; `alang serve --hosts` does the same for an MCP client, which is told that such a tool reaches
 outside data. Embedders pass a `Host` (`CallOptions.host`) or link `al_host` into the C build. See
 [examples/orders.al](examples/orders.al) and [SPEC.md §10.1](docs/SPEC.md#101-host-functions).
+
+### Secrets
+
+What the caller must not see, such as the key of the API a host fn calls, is a `Secret<T>`. The program can hold it
+and pass it on, but not reveal it: `print(key)`, `key == other`, `sha256(key)` or a tool that returns it is
+E0801, and `key.value` is E0802. The host gets the real value; the report shows `{"secret": "redacted"}`.
+
+```alang
+/// The key of the forecast service, which the host keeps.
+host fn api_key() -> Secret<str[64]>;
+/// The forecast for a city, fetched with the key.
+host fn forecast(city: str[32], key: Secret<str[64]>) -> Option<str[256]>;
+
+/// Tomorrow's weather in a city.
+tool fn weather(city: str[32]) -> str[256] {
+    return unwrap_or(forecast(city, api_key()), "no forecast");
+}
+
+/// Whether a webhook's body carries the signature only the holder of the key can make: compared in constant time.
+fn signed(key: Secret<str[64]>, body: str[1024], signature: str[64]) -> bool {
+    return secret_eq(hmac_sha256(key, body), signature);
+}
+
+test "checks the signature" {
+    let body: str[1024] = "The quick brown fox jumps over the lazy dog";
+    assert signed(seal("key"), body, "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+}
+```
+
+```
+$ alang call weather.al weather '{"city": "Oslo"}' --hosts hosts.json
+{"ok": true, "result": "sunny", "host_calls": [{"fn": "api_key", "args": {}, "result": {"secret": "redacted"}}, {"fn": "forecast", "args": {"city": "Oslo", "key": {"secret": "redacted"}}, "result": "sunny"}], "stdout": "", "steps": 3}
+```
+
+`declassify(key)` reads a secret where that is meant, so a search finds every such place.
+[SPEC.md §10.2](docs/SPEC.md#102-secrets) has the rules.
 
 ## Embedding in a JVM host
 

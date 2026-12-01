@@ -362,27 +362,38 @@ public final class Interpreter {
             JsonText.write(text, args[i], p.type, site, meter);
             json.put(p.name, alang.util.Json.parse(text.toString(StandardCharsets.UTF_8)));
         }
+        // The record shows no secret: it goes back to whoever made the call, as `call` and serve's results do.
+        Map<String, Object> shown = new LinkedHashMap<>();
+        for (LocalVar p : f.paramVars) shown.put(p.name, JsonValues.redacted(json.get(p.name), p.type));
         Map<String, Object> rec = new LinkedHashMap<>();
         rec.put("fn", f.name);
-        rec.put("args", json);
+        rec.put("args", shown);
         hostCalls.add(rec);
         Object reply;
         try {
-            reply = host.call(f.name, json);
+            reply = host.call(f.name, json, shown);
         } catch (Host.Failure e) {
             rec.put("error", e.getMessage());
             throw new Trap(Code.R0015, site, "host fn `" + f.name + "` failed: " + e.getMessage());
         }
-        rec.put("result", reply);
-        // Reading the reply costs what reading its text would.
-        meter.bytes(alang.util.Json.write(reply).length());
-        if (f.ret instanceof Type.Void) return null;
+        // Reading the reply costs what reading its text would, a secret's but the 24 bytes it is recorded as: the steps
+        // a call reports must not tell how long a secret is.
+        meter.bytes(alang.util.Json.write(JsonValues.redacted(reply, f.ret)).length());
+        if (f.ret instanceof Type.Void) {
+            rec.put("result", reply);
+            return null;
+        }
+        Object value;
         try {
-            return JsonValues.fromJson(reply, f.ret, "reply");
+            value = JsonValues.fromJson(reply, f.ret, "reply");
         } catch (JsonValues.DecodeException e) {
+            // A reply that does not fit a type with a secret in it is not shown: it may be the secret.
+            rec.put("result", Type.holdsSecret(f.ret) ? JsonValues.REDACTED : reply);
             throw new Trap(Code.R0016, site, "host fn `" + f.name + "` replied with JSON that is not " + f.ret + ": "
                 + e.getMessage());
         }
+        rec.put("result", JsonValues.redacted(reply, f.ret));
+        return value;
     }
 
     // =================================================================== statements
@@ -1023,6 +1034,11 @@ public final class Interpreter {
      * Whether {@code e} evaluates to storage that something else keeps, so that a value taken from it must be copied:
      * a place, or a constant of a file imported under a name (`ns.C`), which is no place, as nothing can assign to it.
      */
+    /** A text of secret_eq or hmac_sha256: a str, or the str in a Secret<str[N]>. */
+    private static StrV secretText(Object v) {
+        return (StrV) (v instanceof StructV s ? s.fields[0] : v);
+    }
+
     private static boolean stored(Expr e) {
         return e.isPlace() || e instanceof FieldAccess f && f.constant != null;
     }
@@ -2424,6 +2440,28 @@ public final class Interpreter {
                 long n = (Long) eval(args.get(0).expr(), slots);
                 byte[] sep = Stdlib.pattern(eval(args.get(1).expr(), slots), meter);
                 return text(c, Codecs.groupDigits(IntOps.toString(Type.kind(args.get(0).expr().type), n), sep));
+            }
+            case SEAL -> {
+                Object v = owned(args.get(0).expr(), slots);
+                return new StructV(new Object[] {Values.coerce(v, ((Type.StructT) c.type).decl().fields.get(0).type, meter)});
+            }
+            case DECLASSIFY -> {
+                Expr s = args.get(0).expr();
+                Object v = ((StructV) eval(s, slots)).fields[0];
+                return stored(s) ? Values.copy(v, meter) : v;
+            }
+            case SECRET_EQ -> {
+                StrV a = secretText(eval(args.get(0).expr(), slots));
+                StrV b = secretText(eval(args.get(1).expr(), slots));
+                // Charged by capacity, not length: the steps a call reports must not tell how long a secret is.
+                meter.bytes(Math.max(a.b.length, b.b.length));
+                return Codecs.constantTimeEquals(Arrays.copyOf(a.b, a.len), Arrays.copyOf(b.b, b.len));
+            }
+            case HMAC_SHA256 -> {
+                StrV key = secretText(eval(args.get(0).expr(), slots));
+                byte[] in = Codecs.bytesOf(eval(args.get(1).expr(), slots));
+                meter.bytes(key.b.length + in.length + 192);
+                return new StrV(Codecs.hmacSha256(Arrays.copyOf(key.b, key.len), in), 64);
             }
             case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE, SHA256, CRC32 -> {
                 Object v = eval(args.get(0).expr(), slots);

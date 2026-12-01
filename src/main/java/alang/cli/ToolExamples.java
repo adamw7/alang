@@ -12,7 +12,8 @@ import java.util.*;
  * Example arguments for a tool, taken from the program's own tests: each call of the tool in a `test`
  * block whose arguments are all constants, as long as the call returns a result without a trap. A call
  * that passes the contract also fits the input schema, which only repeats parts of the contract, so every
- * example is one the Messages API accepts (it rejects a request whose `input_examples` break the schema).
+ * example is one the Messages API accepts (it rejects a request whose `input_examples` break the schema). A tool that
+ * takes a Secret<T> has none.
  */
 final class ToolExamples {
     private ToolExamples() {}
@@ -23,6 +24,8 @@ final class ToolExamples {
     /** Up to {@link #MAX} distinct examples, in the order the tests make the calls. */
     static List<Object> of(FnDecl tool, Program program, Source src, long maxSteps) {
         List<Object> examples = new ArrayList<>();
+        // None for a tool that takes a secret: an example would show the model the secret a test passes.
+        if (tool.paramVars.stream().anyMatch(p -> Type.holdsSecret(p.type))) return examples;
         Set<String> seen = new HashSet<>();
         for (TestDecl t : program.itemsOf(TestDecl.class)) {
             // A test that expects a trap shows how to call a tool wrongly.

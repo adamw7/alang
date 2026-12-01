@@ -148,7 +148,12 @@ compare with `==`, sort (`None` before `Some`, `Ok` before `Err`), print as `Opt
 a tool's arguments and result (§10): an `Option` is `null` or the value itself (`3`), and a struct field or tool
 parameter of an `Option` type may be left out, as `Option.None`; a `Result` is `{"Ok": [3]}` or `{"Err": ["why"]}`.
 
-**Equality and ordering.** `==` and `!=` work on every type (strings, and lists of the same element type,
+**Secret.** A third built-in type keeps a value from being seen, `struct Secret<T> { value: T }`, which nothing
+may redeclare (E0108) and no code opens: `seal(x)` makes one and `declassify(s)` reads one (§9.8). A program
+can store, copy and pass on a secret, keep it in lists, maps, structs and enums, and hand it to a host fn, but
+nothing reveals it (E0801): see §10.2.
+
+**Equality and ordering.** `==` and `!=` work on every type but those that hold a `Secret` (E0801) (strings, and lists of the same element type,
 of different capacities may be compared; aggregates compare element-wise). `< <= > >=` work on numbers of
 the same type only. Floats follow IEEE 754: `NaN != NaN`, `-0.0 == 0.0`.
 
@@ -1011,6 +1016,31 @@ test "an instant in another zone" {
 }
 ```
 
+### 9.8 Secrets
+
+A `Secret<T>` (§2) is a value the program can pass on but not see; §10.2 says what may be done with one.
+
+| Function | Description |
+|----------|-------------|
+| `seal(x) -> Secret<T>` | `x`, of any type without functions, as a secret. A literal takes its type from where the secret goes: `let k: Secret<str[64]> = seal("abc");`. |
+| `declassify(s) -> T` | The value in a secret: the one way to read it, so that `grep declassify` finds every place a program does. Prefer the two below, which use a secret without revealing it. |
+| `secret_eq(a, b) -> bool` | Whether two texts, each a str or a `Secret<str[N]>`, have the same bytes, compared in constant time: every byte up to the longer length is visited whatever the first difference is. For a password, token or signature. |
+| `hmac_sha256(key, data) -> str[64]` | The HMAC-SHA256 (RFC 2104) of `data`, a str or an array or list of `u8`, under `key`, a str or a `Secret<str[N]>`, as 64 lowercase hexadecimal digits. The digest does not reveal the key, so it is not secret. |
+
+```alang
+/// Whether a webhook's body carries the signature that only the holder of the key can make.
+fn signed(key: Secret<str[64]>, body: str[1024], signature: str[64]) -> bool {
+    return secret_eq(hmac_sha256(key, body), signature);
+}
+
+test "signed with the key" {
+    let key: Secret<str[64]> = seal("key");
+    let body: str[1024] = "The quick brown fox jumps over the lazy dog";
+    assert signed(key, body, "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+    assert not signed(key, body, "0000000000000000000000000000000000000000000000000000000000000000");
+}
+```
+
 ## 10. Tools: calling ALang from an agent
 
 The `tool fn`s of the file given on the command line (not of its imports, §3.1) can be called with JSON.
@@ -1059,6 +1089,7 @@ on every run, each within `--max-steps`.
 | `set[T; N]` | array of at most N distinct items, in any order |
 | `Option<T>` | `null` for `Option.None`, the JSON of the value for `Option.Some(value)`; an `Option<Option<T>>` keeps the enum form, as `null` could be either |
 | enum | `"Variant"` without payload, `{"Variant": [v1, v2]}` with |
+| `Secret<T>` | the JSON of T; in the schema, T's with `"writeOnly": true` (§10.2) |
 
 Arguments must be strict JSON (RFC 8259) and are validated against the parameter types before the call;
 unknown, missing or duplicate keys are errors. A parameter with a default (§5) is optional: left out of
@@ -1285,6 +1316,75 @@ report passed to `--replay` repeats the call exactly (§8). A tool whose calls m
 description (`Asks the host (price), so it may reach outside data, and a repeated call may differ.`); `serve`
 gives it only the annotation `"openWorldHint": true`, as what the host does is not known, and adds a sentence
 about it to its instructions.
+
+### 10.2 Secrets
+
+A tool often needs what its caller must not see: the key of an API it calls through a host fn, a password it
+checks, the token in a request it signs. The caller is usually a model, and everything a tool returns, prints or
+traps with, and every host call it records, lands in that model's context, from where a prompt injection can
+send it anywhere. A `Secret<T>` (§2) holds such a value. The checker makes sure nothing reveals it:
+
+- **Allowed**: storing, copying and passing it on, to functions and host fns; keeping it in a variable, a
+  list, a map's values, a struct field, a tuple or an enum's payload (an `Option<Secret<T>>`, a
+  `Result<Secret<T>, E>`); the builtins that only move or count values (`len`, `push`, `pop`, `insert`,
+  `remove`, `swap`, `get`, `get_or`, `unwrap_or`, `is_some`, `first`, `transform`, `fold`, `retain`, `sort_by`
+  with a function of the program's, ...); and `seal`, `declassify`, `secret_eq` and `hmac_sha256` (§9.8).
+- **Rejected (E0801)** for a secret and for every value that holds one: `print`, `append`, `assert_eq`,
+  `to_json` and every other builtin (`hash`, `sha256`, `contains`, `index_of`, `sort`, `compare`, ...);
+  `==`, `!=`, `<` and the other comparisons; a map key or set element, which are kept in order; a tool's
+  result. A generic function is checked for each type it is called with, so one that prints its `T` cannot be
+  given a secret.
+- **Rejected (E0802)**: reading the field (`s.value`), building one (`Secret(value: x)`, `Secret(..s)`) or
+  taking one apart with a pattern. `declassify(s)` is the way out, written where it is meant, and easy to find.
+
+Where a secret is shown all the same, it is not its value:
+
+- `print` would show it as `<secret>`, as trap messages, failed assertions and the debugger (§13) do.
+- A recorded host call (§10.1) shows each secret in its arguments and its reply as `{"secret": "redacted"}`,
+  and a reply that does not fit a result type with a secret in it, which may be the secret, is not shown
+  either. The host itself gets the real value, and its reply is read as the secret's type.
+- `--replay` matches a redacted argument with any value, and answers a redacted reply with a secret that holds
+  nothing (`0`, `""`, empty collections): a run whose course depends on a secret it got from the host may go
+  another way when replayed.
+- A tool parameter of a secret type has `"writeOnly": true` in its schema, and a tool that takes one has no
+  `input_examples`, which would show the secrets its tests pass.
+
+```alang
+/// The key of the weather service, which the host keeps.
+host fn weather_key() -> Secret<str[64]>;
+/// The forecast for a city, fetched with the key.
+host fn forecast(city: str[32], key: Secret<str[64]>) -> Result<str[256], str[64]>;
+
+/// Tomorrow's weather in a city.
+tool fn weather(city: str[32]) -> str[256] {
+    let key: Secret<str[64]> = weather_key();
+    match forecast(city, key) {
+        Result.Ok(text) => { return text; }
+        Result.Err(why) => { return why; }
+    }
+}
+
+fn some_key() -> Secret<str[64]> {
+    return seal("k-123");
+}
+
+fn some_forecast(city: str[32], key: Secret<str[64]>) -> Result<str[256], str[64]> {
+    if not secret_eq(key, "k-123") {
+        return Result.Err("unauthorized");
+    }
+    var text: str[256] = "";
+    append(mut text, "sunny in ", city);
+    return Result.Ok(text);
+}
+
+test "passes the key on" with weather_key = some_key, forecast = some_forecast {
+    assert weather("Oslo") == "sunny in Oslo";
+}
+```
+
+`alang call` of this tool with `--hosts` prints the reply, and in `host_calls`,
+`{"fn": "weather_key", "args": {}, "result": {"secret": "redacted"}}` and
+`{"fn": "forecast", "args": {"city": "Oslo", "key": {"secret": "redacted"}}, ...}`.
 
 ## 11. Runtime errors (traps)
 

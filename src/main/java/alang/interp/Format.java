@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
  *   <li>floats rounded to 6 decimals with trailing zeros removed (1.5, 2.0, 0.333333), nan, inf, -inf</li>
  *   <li>top-level strings as their raw bytes; strings inside aggregates quoted and escaped</li>
  *   <li>arrays and lists as [a, b]; structs as Name(field: v, ...); enums as Enum.Variant(v, ...)</li>
+ *   <li>a Secret&lt;T&gt; as &lt;secret&gt;, never its value</li>
  * </ul>
  */
 public final class Format {
@@ -83,6 +84,8 @@ public final class Format {
                 ListV lv = (ListV) v;
                 list(out, lv.items, lv.len, l.elem(), cost);
             }
+            // Never the value: what a trap, the debugger or a test's failure shows may reach whoever reads it.
+            case Type.StructT st when Type.isSecret(st) -> ascii(out, "<secret>");
             case Type.StructT st -> {
                 StructV sv = (StructV) v;
                 ascii(out, st.decl().name);

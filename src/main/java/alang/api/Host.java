@@ -4,7 +4,7 @@ package alang.api;
  * Answers the calls of a program's `host fn`s, the one way a tool reaches outside data. Each call passes the host
  * fn's name and its arguments, a JSON object with one entry per parameter; the answer is the JSON of the host fn's
  * result type (null for one without a result), which the call checks against that type. A tool call records every
- * question and answer ({@link CallResult#hostCallsJson}), and {@link #replay} answers them again, so a call can be
+ * question and answer, each secret redacted ({@link CallResult#hostCallsJson}), and {@link #replay} answers them again, so a call can be
  * repeated exactly.
  *
  * <p>Several tool calls may ask one host at once, from threads of their own.

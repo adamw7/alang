@@ -51,6 +51,9 @@ public final class JsonText {
                 }
                 out.write(']');
             }
+            // Its value, for the host fn it is passed to (to_json cannot take one, E0801), at no cost: the steps a call
+            // reports must not tell how long a secret is.
+            case Type.StructT st when Type.isSecret(st) -> write(out, ((StructV) v).fields[0], st.decl().fields.get(0).type, at, new Meter(0));
             case Type.StructT st -> {
                 out.write('{');
                 int i = 0;

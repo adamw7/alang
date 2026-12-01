@@ -362,4 +362,24 @@ class DebugTest {
         }
         return events;
     }
+
+    @Test
+    void aSecretIsShownRedacted() throws IOException {
+        Path p = write("s.al", """
+            struct Login {
+                user: str[8],
+                password: Secret<str[8]>,
+            }
+
+            fn main() {
+                let l: Login = Login(user: "ann", password: seal("hunter2"));
+                print(l.user);
+            }
+            """);
+        Result r = debug("break 8\nrun\nlocals\nprint l.password\ncontinue\n", p.toString());
+        assertEquals(0, r.code(), r.out() + r.err());
+        assertTrue(r.out().contains("  l: Login = Login(user: \"ann\", password: <secret>)\n"), r.out());
+        assertTrue(r.out().contains("l.password: Secret<str[8]> = <secret>\n"), r.out());
+        assertFalse(r.out().contains("hunter2"), r.out());
+    }
 }

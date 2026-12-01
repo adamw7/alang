@@ -152,6 +152,9 @@ test "counts repeated words" {
 20. **`import "lib/text.al";` at the top of a file** adds that file's declarations, by their plain names.
     The path is relative to the importing file, with `/`. Its `fn main`, tests and tools stay its own.
     `import "lib/text.al" as text;` keeps them apart instead: `text.pad(s)`, `text.WIDTH`, `text.Cell(...)`.
+21. **Keys, passwords and tokens are `Secret<T>`**: `host fn api_key() -> Secret<str[64]>;`, `seal("k")`. Store it,
+    pass it on (to a host fn that takes a `Secret`), check it with `secret_eq(a, b)`, sign with `hmac_sha256(key, data)`;
+    printing, comparing, hashing or returning it from a tool is E0801. `declassify(s)` reads it, where that is intended.
 
 ## Translating habits from other languages
 
@@ -222,6 +225,8 @@ test "counts repeated words" {
 | `s.center(10, '*')`, `s.capitalize()`, `a.lower() == b.lower()`, `a.eq_ignore_ascii_case(b)` | `pad_center(s, 10, '*')`, `capitalize(s)`, `eq_ignore_case(a, b)` |
 | `base64.b64encode(b)`, `b64decode(s)`, `b.hex()`, `bytes.fromhex(s)`, `urllib.parse.quote(s, safe='')`, `unquote(s)` | `base64_encode(s)`, `base64_decode(s)` (an `Option`), `hex_encode(s)`, `hex_decode(s)`, `url_encode(s)`, `url_decode(s)`: encoders make text, decoders give `Option.Some` of a str of the input's capacity |
 | `hashlib.sha256(b).hexdigest()`, `zlib.crc32(b)` | `sha256(s)` (64 hex digits, a `str[64]`), `crc32(s)` (a `u32`) |
+| `os.environ["API_KEY"]`, a token that must not be logged | `host fn api_key() -> Secret<str[64]>;`: usable, never printed, compared or returned (E0801) |
+| `hmac.new(key, msg, sha256).hexdigest()`, `hmac.compare_digest(a, b)` | `hmac_sha256(key, msg)`, `secret_eq(a, b)` (constant time; each a str or a `Secret<str[N]>`) |
 | `"-" * 20`, `"ab".repeat(3)` | `repeat('-', 20)`, `repeat("ab", 3)`, in `print`/`append` or a typed str |
 | `x in xs`, `s.find("x")`, `s.startswith("x")` | `contains(xs, x)`, `index_of(s, "x")` (-1 if absent), `starts_with(s, "x")` |
 | `s.find("x", start)`, `s.indexOf("x", from)` | `index_of(s, "x", start)`: counts from the start of `s`; also on lists |
@@ -276,6 +281,7 @@ adds tested helpers (pseudo-random numbers, an insertion-ordered map).
 | Text | `contains` `index_of(s, x)` `index_of(s, x, from)` `last_index_of` `count` `starts_with` `ends_with` `slice(s, from, to)` or `s[from..to]` `trim` `trim_start` `trim_end` `strip_prefix` `strip_suffix` `split(s, sep)` `split_once(s, sep)` `words(s)` `try_split(mut parts, s, sep)` `try_words(mut parts, s)` `split_csv(s, sep)` `try_split_csv(mut fields, s, sep)` `join(parts, sep)` `replace(s, from, to)` `repeat(s, n)` `capitalize(s)` `eq_ignore_case(a, b)` `is_int` `is_float` `parse_i64(s)` `parse_i64(s, base)` `parse_f64` (an `Option`) `str[N](n)` `fixed(x, decimals)` `pad_left(v, width, fill)` `pad_right(v, width, fill)` `pad_center(v, width, fill)` `group_digits(n, sep)` `to_base(n, base)` `hash(s)` `sha256(s)` `crc32(s)`; encodings: `base64_encode` `base64_decode` `hex_encode` `hex_decode` `url_encode` `url_decode`; regular expressions: `re_match(s, p)` `re_find(s, p)` `re_replace(s, p, to)` `re_split(s, p)`; JSON: `to_json(v)` `from_json(s)`; enums: `variant_name(e)` `parse_variant(s)`; UTF-8: `is_utf8` `char_count` `chars(s)` `push_char(mut s, c)` `slice_chars(s, from, to)` |
 | Dates (days since 1970-01-01) | `days_from_date(y, m, d)` `date_from_days(n)` (a `(y, m, d)` tuple) `weekday(n)` (1 Monday to 7 Sunday) `parse_date(s)` (`YYYY-MM-DD`, an `Option`) `format_date(n)` `add_months(n, k)` `is_leap_year(y)` `days_in_month(y, m)`; times (seconds since 1970-01-01T00:00:00Z): `parse_datetime(s)` (ISO 8601, an `Option`) `format_datetime(t)` |
 | Option, Result | `unwrap_or(o, d)` `is_some` `is_none` `is_ok` `is_err`; `e?`; `assert_eq(a, b);` |
+| Secrets | `seal(x)` `declassify(s)` `secret_eq(a, b)` `hmac_sha256(key, data)` |
 | Collections | `sort(mut xs)` `sort_by(mut xs, before)` `sort_by_key(mut xs, key)` `heap_push(mut h, x)` `heap_pop(mut h)` `reverse(mut xs)` `dedup(mut xs)` `is_sorted(xs)` `binary_search(xs, x)` `lower_bound(xs, x)` `upper_bound(xs, x)` `insert(mut xs, i, v)` `remove(mut xs, i)` `pop_front(mut xs)` `extend(mut xs, ys)` `fill(mut xs, v)` `rotate(mut xs, k)` `swap(mut xs, i, j)` `swap(mut a, mut b)` `retain(mut xs, keep)` `unique(mut xs)` `min_index(xs)` `max_index(xs)` `zip(a, b)` `prefix_sums(xs)` `first(xs)` `last(xs)` `frequencies(xs)` `next_permutation(mut xs)` `next_combination(mut idx, n)`; `for w in windows(xs, k) { }` `for c in chunks(xs, k) { }`; `any(xs, f)` `all(xs, f)` `count_if(xs, f)` `find_index(xs, f)` `min_by(xs, before)` `max_by(xs, before)` `fold(xs, init, f)` `transform(xs, f)` with a function passed by name; `contains`, `index_of`, `last_index_of`, `count`, `slice` on lists and arrays; maps and sets: `m[k]`, `m[k] = v`, `get(m, k)` (an `Option`), `get_or(m, k, d)`, `keys(m)`, `values(m)`, `first_key(m)` `last_key(m)` `floor_key(m, k)` `ceil_key(m, k)` (an `Option`), `insert(mut s, x)`, `remove(mut m, k)`, `contains`, `len`, `clear`, `union(a, b)`, `intersection(a, b)`, `difference(a, b)`, `symmetric_difference(a, b)`, `is_subset(a, b)`; enums: `variants(E)` |
 
 - `split`, `words`, `join`, `replace`, `split_csv`, `re_replace`, `re_split`, `frequencies` take their type from the typed
@@ -618,6 +624,8 @@ test "keeps what is in stock" with stock = some_stock {
   `--replay report.json` answers the same calls again, so a run can be repeated exactly.
 - **`fuzz`** answers host fns with values of their result types at their limits; a reply that breaks the
   host fn's own `ensures` is left out, so state what the host promises there.
+- **Secrets**: a key the host holds comes back as a `Secret<T>` and goes out as one; the host gets the real value,
+  while `host_calls`, `print`, traps and the debugger show `{"secret": "redacted"}` or `<secret>`.
 - A tool that may reach a host fn says so in its description, and `serve` drops its read-only and
   idempotent annotations. The C backend calls `al_host`, which you link in with `-DAL_HOST`.
 

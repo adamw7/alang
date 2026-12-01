@@ -182,4 +182,67 @@ class HostsTest {
         Result r = run("fuzz", p.toString());
         assertEquals(0, r.code(), r.out());
     }
+
+    /** A host that holds a key: it gives it to api_key, and fetch answers "authorized" only when it gets it back. */
+    private static final String VAULT = """
+        public class Vault {
+            public static void main(String[] args) throws Exception {
+                String in = new String(System.in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                if (in.startsWith("{\\"fn\\": \\"api_key\\"")) System.out.println("\\"sk-live-1234\\"");
+                else if (in.startsWith("{\\"fn\\": \\"pin\\"")) System.out.println("\\"sk-live-1234\\"");
+                else if (in.contains("\\"sk-live-1234\\"")) System.out.println("\\"authorized\\"");
+                else System.out.println("\\"denied\\"");
+            }
+        }
+        """;
+
+    @Test
+    void aSecretReachesTheHostButNoReport() throws IOException {
+        write("Vault.java", VAULT);
+        String java = ProcessHandle.current().info().command().orElse("java");
+        Path hosts = write("vault.json", Json.write(Json.obj("*", Json.obj("command", List.of(java, "Vault.java"), "timeout", 60))));
+        Path p = write("page.al", """
+            /// The key of the service.
+            host fn api_key() -> Secret<str[16]>;
+            /// A page, fetched with the key.
+            host fn fetch(url: str[16], key: Secret<str[16]>) -> str[16];
+            /// A number the host keeps secret.
+            host fn pin() -> Secret<u8>;
+
+            /// Fetches a page.
+            tool fn page(url: str[16]) -> str[16] {
+                return fetch(url, api_key());
+            }
+
+            /// Asks for the pin.
+            tool fn ask() -> bool {
+                let p: Secret<u8> = pin();
+                return true;
+            }
+            """);
+        Result r = run("call", p.toString(), "page", "{\"url\": \"/a\"}", "--hosts", hosts.toString());
+        assertEquals(0, r.code(), r.out() + r.err());
+        // The host got the key: its answer says so. The report never shows it.
+        assertEquals("authorized", report(r).get("result"));
+        assertFalse(r.out().contains("sk-live"), r.out());
+        assertEquals("[{\"fn\": \"api_key\", \"args\": {}, \"result\": {\"secret\": \"redacted\"}}, {\"fn\": \"fetch\", "
+            + "\"args\": {\"url\": \"/a\", \"key\": {\"secret\": \"redacted\"}}, \"result\": \"authorized\"}]",
+            Json.write(report(r).get("host_calls")));
+
+        // A replay matches a redacted argument with any value, and answers a redacted reply with a secret holding nothing.
+        Path recording = write("page.json", r.out());
+        assertEquals(r.out(), run("call", p.toString(), "page", "{\"url\": \"/a\"}", "--replay", recording.toString()).out());
+        Map<?, ?> other = (Map<?, ?>) report(run("call", p.toString(), "page", "{\"url\": \"/b\"}", "--replay",
+            recording.toString())).get("error");
+        assertEquals("host fn `fetch` failed: call 2 is fetch({\"url\": \"/b\", \"key\": {\"secret\": \"redacted\"}}), but the "
+            + "recording has fetch({\"url\": \"/a\", \"key\": {\"secret\": \"redacted\"}})", other.get("message"));
+
+        // A reply that does not fit a secret's type is not quoted, in the trap or the record: it may be the secret.
+        Result bad = run("call", p.toString(), "ask", "{}", "--hosts", hosts.toString());
+        assertFalse(bad.out().contains("sk-live"), bad.out());
+        assertEquals("host fn `pin` replied with JSON that is not Secret<u8>: reply: not the JSON of u8 (the value is secret)",
+            ((Map<?, ?>) report(bad).get("error")).get("message"));
+        assertEquals("[{\"fn\": \"pin\", \"args\": {}, \"result\": {\"secret\": \"redacted\"}}]",
+            Json.write(report(bad).get("host_calls")));
+    }
 }

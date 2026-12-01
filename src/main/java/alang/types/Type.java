@@ -86,6 +86,29 @@ public sealed interface Type {
         }
     }
 
+    /**
+     * Whether {@code t} is a Secret<T>: the built-in struct whose value a program can store and pass on, to a host fn
+     * among others, but never print, compare, return from a tool or look into, except through declassify().
+     */
+    static boolean isSecret(Type t) {
+        return t instanceof StructT s && Ast.origin(s.decl()) instanceof Ast.StructDecl d && d.builtin && d.name.equals("Secret");
+    }
+
+    /** Whether a value of type {@code t} holds a secret anywhere: in itself, an element, a field or a variant's payload. */
+    static boolean holdsSecret(Type t) {
+        return switch (t) {
+            case StructT s when isSecret(s) -> true;
+            case StructT s -> s.decl().fields.stream().anyMatch(f -> holdsSecret(f.type));
+            case EnumT e -> e.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(Type::holdsSecret));
+            case ListT l -> holdsSecret(l.elem());
+            case ArrayT a -> holdsSecret(a.elem());
+            case TupleT tt -> tt.elems().stream().anyMatch(Type::holdsSecret);
+            case MapT m -> holdsSecret(m.key()) || holdsSecret(m.value());
+            case SetT s -> holdsSecret(s.elem());
+            default -> false;
+        };
+    }
+
     /** Whether a type parameter occurs anywhere in {@code t}. */
     static boolean hasTypeVar(Type t) {
         return switch (t) {

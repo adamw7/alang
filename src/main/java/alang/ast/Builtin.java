@@ -577,7 +577,25 @@ public enum Builtin {
             + "list[U; N] of the same length and capacity N as the list xs, or a [U; N] for an array."),
     ZIP(Group.COLLECTIONS, true, "zip", "zip(a, b) -> list[(A, B); N]",
         "The pairs (a[i], b[i]) of two arrays or lists, as far as the shorter goes, as a list whose capacity N is the "
-            + "smaller of theirs: for (x, y) in zip(xs, ys) { }.");
+            + "smaller of theirs: for (x, y) in zip(xs, ys) { }."),
+
+    // ---- secrets
+    SEAL(Group.SECRETS, true, "seal", "seal(x) -> Secret<T>",
+        "x as a Secret<T>: a value the program can store, copy, put in lists, maps and structs and pass to functions and "
+            + "host fns, but never print, append, compare, order, hash, convert, return from a tool or look into (E0801). "
+            + "print and trap messages show it as <secret>, and recorded host calls as {\"secret\": \"redacted\"}."),
+    DECLASSIFY(Group.SECRETS, true, "declassify", "declassify(s) -> T",
+        "The value inside the Secret<T> s: the one way to read a secret, so that every place that does can be found by "
+            + "searching for it. Prefer secret_eq and hmac_sha256, which use a secret without revealing it."),
+    SECRET_EQ(Group.SECRETS, true, "secret_eq", "secret_eq(a, b) -> bool",
+        "Whether two texts, each a str or a Secret<str[N]>, have the same bytes, compared in constant time: every byte "
+            + "up to the longer length is visited whatever the first difference is, so that how long the comparison takes "
+            + "does not tell where the texts differ. Use it to check a password, token or signature."),
+    HMAC_SHA256(Group.SECRETS, true, "hmac_sha256", "hmac_sha256(key, data) -> str[64]",
+        "The HMAC-SHA256 (RFC 2104) of the bytes of data, a str or an array or list of u8, under key, a str or a "
+            + "Secret<str[N]>, as 64 lowercase hexadecimal digits: hmac_sha256(seal(\"key\"), \"The quick brown fox jumps "
+            + "over the lazy dog\") is \"f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\". The key "
+            + "stays secret: the digest does not reveal it. Check a signature with secret_eq(hmac_sha256(key, body), sig).");
 
     /** Where fixed, pad_left and pad_right may be used. */
     private static final String TEXT_USE = "Pass it to print or append, as the value of pad_left or pad_right, or store it "
@@ -590,7 +608,8 @@ public enum Builtin {
         CHARS("Characters"),
         TEXT("Text"),
         DATES("Dates"),
-        COLLECTIONS("Collections");
+        COLLECTIONS("Collections"),
+        SECRETS("Secrets");
 
         public final String title;
 

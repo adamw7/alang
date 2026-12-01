@@ -304,8 +304,9 @@ public final class Checker {
         Item b = structs.get(name) != null ? structs.get(name) : enums.get(name);
         if (b == null || !b.builtin || at.file() != null && b.span.file() == at.file()) return false;
         diags.error(Code.E0108, at, "`" + name + "` is a built-in type and cannot be redefined",
-            "use it: Option<T> is Option.None or Option.Some(value), Result<T, E> is Result.Ok(value) or Result.Err(error); "
-                + "or choose another name");
+            name.equals("Secret") ? "use it: seal(x) makes a Secret<T>, which the program can pass on but not see; or choose "
+                + "another name" : "use it: Option<T> is Option.None or Option.Some(value), Result<T, E> is Result.Ok(value) or "
+                + "Result.Err(error); or choose another name");
         return true;
     }
 
@@ -640,6 +641,11 @@ public final class Checker {
                         "key it by something else, such as a name, and keep the function in the value");
                     yield Type.ERROR;
                 }
+                if (Type.holdsSecret(k)) {
+                    diags.error(Code.E0801, m.key().span(), "the keys of a map are kept in order, which would reveal the order of "
+                        + "the secrets in " + k, "key it by something that is not secret, and keep the secret in the value");
+                    yield Type.ERROR;
+                }
                 Type v = resolveType(m.value());
                 int cap = capacity(m.cap(), m.span(), "map[" + k + ", " + v + "; _]", "map capacity");
                 yield cap == BAD_SIZE || Type.isError(k) || Type.isError(v) ? Type.ERROR : new Type.MapT(k, v, cap);
@@ -649,6 +655,11 @@ public final class Checker {
                 if (hasFunction(e)) {
                     diags.error(Code.E0203, st.elem().span(), "the values of a set are kept in order, and functions have no order",
                         "keep them in a list instead");
+                    yield Type.ERROR;
+                }
+                if (Type.holdsSecret(e)) {
+                    diags.error(Code.E0801, st.elem().span(), "the values of a set are kept in order, which would reveal the order "
+                        + "of the secrets in " + e, "keep them in a list instead");
                     yield Type.ERROR;
                 }
                 int cap = capacity(st.cap(), st.span(), "set[" + e + "; _]", "set capacity");
@@ -982,6 +993,12 @@ public final class Checker {
         if (f.tool && hasFunction(f.ret)) {
             diags.error(Code.E0601, f.retRef.span(), "a tool's result is sent as JSON, which holds no functions",
                 "return the data the caller needs, such as the function's name as a str");
+            f.ret = Type.ERROR;
+        }
+        if (f.tool && Type.holdsSecret(f.ret)) {
+            diags.error(Code.E0801, f.retRef.span(), "a tool's result goes back to its caller, so it cannot hold a secret: "
+                + f.ret + " does", "return what the caller needs to know without the secret, such as whether it matched: "
+                    + "secret_eq(a, b), or a signature made with it: hmac_sha256(key, data)");
             f.ret = Type.ERROR;
         }
         if (f.host && (hasFunction(f.ret) || Type.hasAnyCapacity(f.ret))) {
@@ -2491,6 +2508,11 @@ public final class Checker {
             }
             return mismatchedPattern(sp, "pattern of struct `" + sp.name + "`", t);
         }
+        if (Type.isSecret(st)) {
+            for (BindPat b : Ast.bindings(sp)) b.var = binder.bind(b, Type.ERROR);
+            sealedSecret(sp.span, "a pattern cannot open a " + st);
+            return false;
+        }
         StructDecl d = st.decl();
         sp.decl = d;
         sp.fieldIndexes = new int[sp.fields.size()];
@@ -2898,6 +2920,10 @@ public final class Checker {
             f.fieldIndex = idx;
             return tt.elems().get(idx);
         }
+        if (Type.isSecret(t)) {
+            sealedSecret(f.span, "`" + exprText(f.target) + "` is a " + t + ", whose value cannot be read directly");
+            return Type.ERROR;
+        }
         if (t instanceof Type.StructT st) {
             int idx = st.decl().fieldIndex(f.name);
             if (idx < 0) {
@@ -2937,7 +2963,9 @@ public final class Checker {
         Builtin b = Builtin.byName(c.name);
         if (b != null) {
             c.builtin = b;
+            int mark = diags.mark();
             Type t = builtin(c, b, expected);
+            secretArgs(c, b, mark);
             unordered(c, b);
             checkMutCallPosition(c, t);
             Name swapped = b == Builtin.SWAP && !c.args.isEmpty() ? rootName(c.args.get(0).expr()) : null;
@@ -4988,6 +5016,43 @@ public final class Checker {
                 // The bytes never outnumber the text, and a str of the text's capacity is what a caller stores them in.
                 return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
             }
+            case SEAL -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type want = Type.isSecret(expected) ? ((Type.StructT) expected).decl().fields.get(0).type : null;
+                Type t = value(args.get(0), want);
+                if (Type.isError(t)) return Type.ERROR;
+                if (t instanceof Type.Void || hasFunction(t)) {
+                    diags.error(Code.E0203, args.get(0).span(), "seal() needs a value, found " + t,
+                        t instanceof Type.Void ? "this call returns nothing" : "a secret holds data, not functions");
+                    return Type.ERROR;
+                }
+                if (want != null && !t.equals(want) && Type.assignable(t, want)) return expected;
+                return secretOf(t);
+            }
+            case DECLASSIFY -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = value(args.get(0), null);
+                if (!Type.isSecret(t)) {
+                    if (!Type.isError(t)) {
+                        diags.error(Code.E0203, args.get(0).span(), "declassify() needs a Secret<T>, found " + t,
+                            "a value that is not secret can be used as it is");
+                    }
+                    return Type.ERROR;
+                }
+                return ((Type.StructT) t).decl().fields.get(0).type;
+            }
+            case SECRET_EQ -> {
+                if (!arity(c, 2)) return Type.BOOL;
+                for (Arg a : args) secretTextArg(b, a, "a str or a Secret<str[N]>");
+                return Type.BOOL;
+            }
+            case HMAC_SHA256 -> {
+                Type ret = new Type.Str(64);
+                if (!arity(c, 2)) return ret;
+                secretTextArg(b, args.get(0), "a key: a str or a Secret<str[N]>");
+                bytesArg(b, args.get(1));
+                return ret;
+            }
             case SHA256, CRC32 -> {
                 Type ret = b == Builtin.SHA256 ? new Type.Str(64) : Type.U32;
                 if (!arity(c, 1)) return ret;
@@ -5171,6 +5236,17 @@ public final class Checker {
         }
     }
 
+    /** A text of secret_eq, or the key of hmac_sha256: a str, read in place, or a Secret<str[N]>. */
+    private void secretTextArg(Builtin b, Arg a, String need) {
+        Type t = value(a, null);
+        if (t instanceof Type.Str) {
+            readInPlace(a.expr());
+            return;
+        }
+        if (Type.isSecret(t) && ((Type.StructT) t).decl().fields.get(0).type instanceof Type.Str) return;
+        if (!Type.isError(t)) diags.error(Code.E0203, a.span(), b.name + "() needs " + need + ", found " + t);
+    }
+
     /** The data of hash, sha256, crc32 and the encoders: a str, or an array or list of u8, read in place. */
     private void bytesArg(Builtin b, Arg a) {
         Type t = readArg(a);
@@ -5292,6 +5368,66 @@ public final class Checker {
         int k = fallible(t);
         if (k == 0) return null;
         return ((Type.EnumT) t).decl().variants.get(k == 1 ? 1 : 0).payload.get(0);
+    }
+
+    /** Secret<t>: the instance of the built-in Secret for t. */
+    private Type secretOf(Type t) {
+        Item made = instantiate(structs.get("Secret"), List.of(t));
+        return made == null ? Type.ERROR : typeOf(made);
+    }
+
+    /** E0802: code that would open a Secret<T> other than with declassify, or make one other than with seal. */
+    private void sealedSecret(Span at, String what) {
+        diags.error(Code.E0802, at, what, "make a secret with seal(x), and read one, where that is intended, with declassify(s)");
+    }
+
+    /**
+     * The builtins that may take a value holding a secret: those that only store, move, count or pass it on, or that use a
+     * secret by design without revealing it. heap_push and heap_pop order the values, so only with a `before` of the
+     * program's (which cannot look into a secret either).
+     */
+    private static boolean takesSecrets(Builtin b, int args) {
+        return switch (b) {
+            case LEN, CAP, PUSH, POP, CLEAR, UNWRAP_OR, IS_SOME, IS_NONE, IS_OK, IS_ERR, INSERT, REMOVE, POP_FRONT, SWAP, EXTEND,
+                 FILL, ROTATE, REVERSE, FIRST, LAST, ZIP, GET, GET_OR, KEYS, VALUES, SLICE, SHUFFLE, TRANSFORM, FOLD, ANY, ALL,
+                 COUNT_IF, FIND_INDEX, RETAIN, MIN_BY, MAX_BY, SORT_BY, SORT_BY_KEY, WINDOWS, CHUNKS, FIRST_KEY, LAST_KEY,
+                 FLOOR_KEY, CEIL_KEY, SEAL, DECLASSIFY, SECRET_EQ, HMAC_SHA256 -> true;
+            case HEAP_PUSH -> args == 3;
+            case HEAP_POP -> args == 2;
+            default -> false;
+        };
+    }
+
+    /**
+     * E0801 for each argument of a builtin that holds a secret, unless the builtin only moves values (see
+     * {@link #takesSecrets}): print, append, to_json, ==, sort, hash and the rest would let the secret, or something of it,
+     * be seen. A sort_by_key whose key holds a secret orders by it. The errors since {@code mark} about such an argument
+     * having another type than the builtin wants are dropped: that it is secret is what matters.
+     */
+    private void secretArgs(Call c, Builtin b, int mark) {
+        if (takesSecrets(b, c.args.size())) {
+            if (b == Builtin.SORT_BY_KEY && c.args.size() == 2 && c.args.get(1).expr().type instanceof Type.FnT ft
+                && Type.holdsSecret(ft.ret())) {
+                diags.error(Code.E0801, c.args.get(1).span(), "sort_by_key() would order by the secret in the key "
+                    + ft.ret(), "secrets have no order; sort by a key that is not secret");
+            }
+            return;
+        }
+        for (Arg a : c.args) {
+            Type t = a.expr().type;
+            if (t == null || !Type.holdsSecret(t)) continue;
+            String what = Type.isSecret(t) ? "the secret `" + exprText(a.expr()) + "`" : "`" + exprText(a.expr()) + "`, which holds a secret";
+            String hint = switch (b) {
+                case PRINT, APPEND, ASSERT_EQ, TO_JSON, PANIC -> "a secret is never written out: pass it on to a host fn that takes a "
+                    + "Secret<T>, check it with secret_eq(a, b), or sign with it: hmac_sha256(key, data)";
+                default -> "a secret can be stored, copied and passed on, and used by secret_eq and hmac_sha256; where reading it "
+                    + "is intended, take its value with declassify(s)";
+            };
+            // That it is secret says more than that the builtin wants another type.
+            diags.dropSince(mark, Code.E0203, a.span());
+            diags.dropSince(mark, Code.E0201, a.span());
+            diags.error(Code.E0801, a.span(), b.name + "() would reveal " + what + " (" + t + ")", hint);
+        }
     }
 
     /** Option<t>: the instance of the built-in Option for t. */
@@ -5968,6 +6104,12 @@ public final class Checker {
             }
             return Type.ERROR;
         }
+        if (d.builtin && d.name.equals("Secret")) {
+            for (FieldInit f : s.fields) expr(f.value(), null);
+            if (s.base != null) expr(s.base, null);
+            sealedSecret(s.span, "a Secret<T> is made only by seal(x), not as a struct value");
+            return Type.ERROR;
+        }
         boolean checked = false;
         Type baseType = null;
         if (s.base != null) {
@@ -6278,6 +6420,13 @@ public final class Checker {
         Type lt = ts[0];
         Type rt = ts[1];
         if (Type.isError(lt) || Type.isError(rt)) return op.isArith() || op.isBitwise() ? Type.ERROR : Type.BOOL;
+        if ((op.isEquality() || op.isOrdering()) && (Type.holdsSecret(lt) || Type.holdsSecret(rt))) {
+            Expr secret = Type.holdsSecret(lt) ? b.left : b.right;
+            diags.error(Code.E0801, b.span, "`" + op.text + "` would reveal something of the secret in `" + exprText(secret) + "` ("
+                + secret.type + ")", op.isEquality() ? "compare two texts with secret_eq(a, b), in constant time, or the fields "
+                    + "that are not secret one by one" : "secrets have no order; compare the fields that are not secret");
+            return Type.BOOL;
+        }
         if ((op.isEquality() || op.isOrdering()) && lt instanceof Type.Str && rt instanceof Type.Str) {
             // A failed assert prints the operands: a str as its bytes, which a slice read in place has.
             readInPlace(b.left);
