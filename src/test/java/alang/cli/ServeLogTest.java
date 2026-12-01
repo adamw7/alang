@@ -1,0 +1,44 @@
+package alang.cli;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import alang.util.Json;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+
+/** The log of `alang serve`: what callers send reaches the operator's terminal only as visible text. */
+class ServeLogTest {
+    /**
+     * A caller's argument quoted in a call's message (here a field name) cannot send escape sequences to the
+     * terminal, nor start a line of its own that would pass for one of the server's.
+     */
+    @Test
+    void aCallLineShowsWhatTheCallerSentAsText() {
+        Map<String, Object> report = Json.obj("ok", false, "error", Json.obj("code", "bad_arguments",
+            "message", "p: unknown field \"\u001b]0;pwned\u0007\u001b[2J\nalang: call `pay`: ok, 1 steps‮\""));
+        String line = ServeLog.callText(ServeLog.callEvent("t\u001b[31m", report));
+        assertEquals("alang: call `t\\u001b[31m`: bad_arguments: p: unknown field \"\\u001b]0;pwned\\u0007\\u001b[2J"
+            + "\\u000aalang: call `pay`: ok, 1 steps\\u202e\"\n", line);
+    }
+
+    @Test
+    void aLogOfTextKeepsLinesAndTabsButNoOtherControls() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ServeLog log = ServeLog.text(new PrintStream(out, true, StandardCharsets.UTF_8));
+        log.log(Json.obj("event", "x"), "a\tb\r\nc\u009bd é\n");
+        assertEquals("a\tb\\u000d\nc\\u009bd é\n", out.toString(StandardCharsets.UTF_8));
+        assertSame("plain text", ServeLog.printable("plain text", false));
+    }
+
+    /** JSON escapes control characters itself, so a JSON log is written as it was. */
+    @Test
+    void aJsonLogEscapesAsJsonDoes() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ServeLog log = ServeLog.json(new PrintStream(out, true, StandardCharsets.UTF_8), () -> "T");
+        log.log(Json.obj("event", "x", "detail", "\u001b[2J\n"), "ignored");
+        assertEquals("{\"time\": \"T\", \"event\": \"x\", \"detail\": \"\\u001b[2J\\n\"}\n", out.toString(StandardCharsets.UTF_8));
+    }
+}

@@ -45,7 +45,7 @@ final class ServeLog implements McpServer.Log {
     public void log(Map<String, Object> event, String text) {
         String entry;
         if (clock == null) {
-            entry = text;
+            entry = text == null ? null : printable(text, true);
         } else {
             Map<String, Object> line = Json.obj("time", clock.get());
             line.putAll(event);
@@ -102,17 +102,44 @@ final class ServeLog implements McpServer.Log {
         return e;
     }
 
-    /** {@link #callEvent} as a line of text: {@code alang: call `t`: R0004 at line 5: push to a full list, 8 steps}. */
+    /**
+     * {@link #callEvent} as one line of text: {@code alang: call `t`: R0004 at line 5: push to a full list, 8 steps}.
+     * Its message can quote the caller's arguments, so a line break in it is escaped too: a caller cannot add lines.
+     */
     static String callText(Map<String, Object> event) {
-        StringBuilder sb = new StringBuilder("alang: call `").append(event.get("tool")).append("`: ").append(event.get("outcome"));
+        StringBuilder sb = new StringBuilder("alang: call `").append(printable(String.valueOf(event.get("tool")), false))
+            .append("`: ").append(event.get("outcome"));
         if (event.get("line") != null) {
             sb.append(" at ");
-            if (event.get("file") != null) sb.append(event.get("file")).append(' ');
+            if (event.get("file") != null) sb.append(printable(String.valueOf(event.get("file")), false)).append(' ');
             sb.append("line ").append(event.get("line"));
         }
-        if (event.get("message") != null) sb.append(": ").append(event.get("message"));
+        if (event.get("message") != null) sb.append(": ").append(printable(String.valueOf(event.get("message")), false));
         if (event.get("steps") != null) sb.append(", ").append(event.get("steps")).append(" steps");
         if (event.get("ms") != null) sb.append(", ").append(event.get("ms")).append(" ms");
         return sb.append('\n').toString();
+    }
+
+    /**
+     * {@code text} safe to write to a terminal: each control character (C0 but tab and, if {@code newlines}, line
+     * feed; DEL; C1) and each Unicode bidirectional control written as {@code \}{@code u} and four hex digits. A log
+     * of text quotes what callers sent, which must not move the cursor, retitle the window, clear the screen or
+     * reorder what is shown.
+     */
+    static String printable(String text, boolean newlines) {
+        StringBuilder sb = null;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            boolean hidden = (c < 0x20 && c != '\t' && !(c == '\n' && newlines)) || (c >= 0x7f && c <= 0x9f)
+                || c == '؜' || c == '‎' || c == '‏' || (c >= '‪' && c <= '‮')
+                || (c >= '⁦' && c <= '⁩');
+            if (hidden && sb == null) sb = new StringBuilder(text.length() + 16).append(text, 0, i);
+            if (hidden) {
+                sb.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+            } else if (sb != null) {
+                sb.append(c);
+            }
+        }
+        return sb == null ? text : sb.toString();
     }
 }

@@ -254,6 +254,82 @@ class HttpTransportTest {
         assertNull(((Map<?, ?>) Json.parse(log.toString(StandardCharsets.UTF_8).lines().findFirst().orElseThrow())).get("warning"));
     }
 
+    /** Sends {@code request} as it is, on a connection of its own, and returns the status line of the answer. */
+    private static String raw(int port, String request) throws IOException {
+        try (java.net.Socket socket = new java.net.Socket("127.0.0.1", port)) {
+            socket.setSoTimeout(10_000);
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.UTF_8));
+            socket.getOutputStream().flush();
+            return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)).readLine();
+        }
+    }
+
+    /**
+     * Without a token, a web page whose name an attacker points at 127.0.0.1 (DNS rebinding) must not reach the
+     * tools or the metrics: its requests name its own host, and a GET of it carries no Origin.
+     */
+    @Test
+    void refusesOtherHostsWithoutAToken() throws Exception {
+        HttpTransport t = new HttpTransport(server(0, watchdog, 1, 1), new HttpTransport.Config("127.0.0.1", 0, null, List.of()),
+            HttpTransport.jsonLog(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)));
+        int port = t.start();
+        try {
+            String init = "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": "
+                + "\"2025-06-18\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"t\", \"version\": \"1\"}}}";
+            for (String host : List.of("attacker.example:" + port, "attacker.example", "localhost.attacker.example",
+                    "10.0.0.1:" + port, "[::2]:" + port, "127.0.0.1.nip.io", "0x7f.0.0.1")) {
+                assertEquals("HTTP/1.1 403 Forbidden", raw(port, "GET /metrics HTTP/1.1\r\nHost: " + host + "\r\n\r\n"), host);
+                assertEquals("HTTP/1.1 403 Forbidden", raw(port, "POST /mcp HTTP/1.1\r\nHost: " + host + "\r\nContent-Type: "
+                    + "application/json\r\nContent-Length: " + init.length() + "\r\n\r\n" + init), host);
+            }
+            for (String host : List.of("127.0.0.1:" + port, "localhost:" + port, "LocalHost", "127.1.2.3", "[::1]:" + port,
+                    "app.localhost:" + port)) {
+                assertEquals("HTTP/1.1 200 OK", raw(port, "GET /metrics HTTP/1.1\r\nHost: " + host + "\r\n\r\n"), host);
+            }
+            // A load balancer's health check goes through whatever it calls the server.
+            assertEquals("HTTP/1.1 200 OK", raw(port, "GET /health HTTP/1.1\r\nHost: attacker.example\r\n\r\n"));
+        } finally {
+            t.stop();
+        }
+        // With a token, a page cannot authenticate whatever its name, so any Host is served.
+        assertEquals("HTTP/1.1 200 OK", raw(URI.create(base).getPort(), "GET /metrics HTTP/1.1\r\nHost: mcp.example.com\r\n"
+            + "Authorization: Bearer " + TOKEN + "\r\n\r\n"));
+    }
+
+    @Test
+    void readsTheNameInAHostHeader() {
+        assertEquals("localhost", HttpTransport.hostName("LocalHost:8080"));
+        assertEquals("[::1]", HttpTransport.hostName("[::1]:8080"));
+        assertEquals("[::1]", HttpTransport.hostName("[::1]"));
+        assertEquals("127.0.0.1", HttpTransport.hostName(" 127.0.0.1 "));
+        assertTrue(HttpTransport.isLoopbackName("localhost."));
+        assertTrue(HttpTransport.isLoopbackName("127.255.255.254"));
+        assertTrue(HttpTransport.isLoopbackName("[::ffff:127.0.0.1]"));
+        assertFalse(HttpTransport.isLoopbackName("127.0.0.256"));
+        assertFalse(HttpTransport.isLoopbackName("1270.0.0.1"));
+        assertFalse(HttpTransport.isLoopbackName("[::]"));
+        assertFalse(HttpTransport.isLoopbackName("[::1"));
+        assertFalse(HttpTransport.isLoopbackName("localhost.example"));
+        assertFalse(HttpTransport.isLoopbackName(""));
+    }
+
+    /**
+     * A client that never finishes its request (slowloris) is cut off once its time to send it is up, before the
+     * token is checked; the tests' JVM sets that time to a few seconds (pom.xml), and by default it is 30.
+     */
+    @Test
+    void cutsOffAClientThatSendsTooSlowly() throws Exception {
+        long seconds = HttpTransport.requestDeadlineSeconds();
+        assertTrue(seconds > 0 && seconds <= 30, "the deadline is " + seconds + " s");
+        try (java.net.Socket socket = new java.net.Socket("127.0.0.1", URI.create(base).getPort())) {
+            socket.setSoTimeout((int) (seconds + 10) * 1000);
+            socket.getOutputStream().write("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n".getBytes(StandardCharsets.US_ASCII));
+            socket.getOutputStream().flush();
+            // The server closes the connection; a SocketTimeoutException here means it held it open.
+            assertEquals(-1, socket.getInputStream().read());
+        }
+    }
+
     @Test
     void refusesCallsWhenTheQueueIsFull() throws Exception {
         McpServer s = server(0, watchdog, 1, 1);
