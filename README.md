@@ -207,8 +207,10 @@ tasks (Claude Code does) gets a task for a call that runs longer than a second, 
 `--http` serves MCP's Streamable HTTP transport instead: sessionless for 2026-07-28 clients, whose long calls
 and `subscriptions/listen` come back as event streams (closing one cancels it), and with sessions for older
 ones (which hear no change notifications), bearer auth (`--token-file`;
-without it, loopback only, open to every local process and user), HTTPS with TLS 1.3 only (`--tls-cert`, `--tls-key`: PEM), `/health`, Prometheus
-`/metrics`, a JSON log line per request, call and reload, and graceful SIGTERM:
+without it, loopback only, open to every local process and user, and only to requests addressed to localhost or a
+loopback address, against DNS rebinding), HTTPS with TLS 1.3 only (`--tls-cert`, `--tls-key`: PEM), `/health`, Prometheus
+`/metrics`, a JSON log line per request, call and reload, and graceful SIGTERM. A client has 30 seconds to send its
+request (`JAVA_TOOL_OPTIONS=-Dsun.net.httpserver.maxReqTime=S` changes it, for the jar); a long call, once sent, is not cut off:
 
 ```sh
 alang serve bill.al --http 0.0.0.0:8443 --token-file token.txt --tls-cert fullchain.pem --tls-key key.pem --workers 8

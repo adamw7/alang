@@ -170,6 +170,12 @@
         <version>3.6.1</version>
         <configuration>
           <forkedProcessTimeoutInSeconds>${surefire.timeout}</forkedProcessTimeoutInSeconds>
+          <systemPropertyVariables>
+            <!-- How long the HTTP transport of `serve` gives a client to send its request (30 s by default), short here so that
+                 HttpTransportTest sees a slow client cut off in seconds, and every test of a long call or an
+                 event stream shows that the limit does not cut those off. -->
+            <sun.net.httpserver.maxReqTime>3</sun.net.httpserver.maxReqTime>
+          </systemPropertyVariables>
         </configuration>
       </plugin>
 
@@ -240,6 +246,8 @@
             <!-- One collector thread instead of G1's several, which compete with the parallel
                  test JVMs; enough for a 256 MB heap. A few percent faster. -->
             <value>-XX:+UseSerialGC</value>
+            <!-- As for surefire: a slow client is cut off in seconds, not the default 30. -->
+            <value>-Dsun.net.httpserver.maxReqTime=3</value>
           </jvmArgs>
           <!-- A ratchet: the build fails when either score drops below these percentages.
                Raise them as the tests improve. -->

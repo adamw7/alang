@@ -40,9 +40,11 @@ import javax.net.ssl.*;
  * TLS 1.3: a client that offers nothing newer is refused in the handshake.
  *
  * <p>With a token ({@code --token-file}), every request but {@code /health} needs
- * {@code Authorization: Bearer TOKEN}. Without one the server only listens on a loopback address. A request
- * with an {@code Origin} header is refused unless that origin is allowed, or is on this machine while the
- * server listens only there, as MCP asks against DNS rebinding.
+ * {@code Authorization: Bearer TOKEN}. Without one the server only listens on a loopback address, and refuses a
+ * request whose {@code Host} is not localhost or a loopback address: a web page whose name an attacker points at
+ * 127.0.0.1 (DNS rebinding) still sends its own name, and sends no {@code Origin} on a GET. A request with an
+ * {@code Origin} header is refused unless that origin is allowed, or is on this machine while the server listens
+ * only there, as MCP asks against DNS rebinding. A client has {@link #MAX_REQUEST_SECONDS} to send its request.
  *
  * <p>Each request, each tool call and everything else the server logs (reloads with --watch, what a client was
  * not told) is one line of JSON on its {@link ServeLog}, which alone writes to the log stream. This class, with
@@ -77,6 +79,30 @@ final class HttpTransport implements McpServer.Observer {
 
     /** The one TLS version spoken with --tls-cert and --tls-key. */
     static final String TLS_PROTOCOL = "TLSv1.3";
+
+    /**
+     * The JDK's HTTP server reads this property, once, as the most seconds a client may take to send one request,
+     * its headers and its body. It has no limit by default, so a client that sends a request a byte at a time, or
+     * never ends its headers (slowloris), would hold its connection forever, before the token is even checked.
+     * Once the request is read the limit no longer applies: a long call, or an event stream, runs as long as it
+     * takes, and a kept-alive connection may wait for its next request as long as the server's idle limit allows.
+     */
+    static final String REQUEST_DEADLINE_PROPERTY = "sun.net.httpserver.maxReqTime";
+
+    /** The default of {@link #REQUEST_DEADLINE_PROPERTY}: enough to send {@link #MAX_BODY} bytes at about 1 Mbit/s. */
+    static final long MAX_REQUEST_SECONDS = 30;
+
+    static {
+        // Before the JDK's HTTP server first reads its configuration; a value the operator gave with -D stays.
+        if (System.getProperty(REQUEST_DEADLINE_PROPERTY) == null) {
+            System.setProperty(REQUEST_DEADLINE_PROPERTY, Long.toString(MAX_REQUEST_SECONDS));
+        }
+    }
+
+    /** The seconds a client has to send a request, as the JDK's HTTP server reads them. */
+    static long requestDeadlineSeconds() {
+        return Long.parseLong(System.getProperty(REQUEST_DEADLINE_PROPERTY).strip());
+    }
 
     /**
      * How the server is set up: where it listens, the token (null: none), the origins allowed besides its own, and
@@ -255,6 +281,13 @@ final class HttpTransport implements McpServer.Observer {
         if (path.equals("/health")) {
             if (!method.equals("GET")) return notAllowed(ex, "GET");
             return respond(ex, 200, Json.obj("status", "ok", "version", Main.VERSION, "tools", mcp.toolCount(), "skills", mcp.skillCount()));
+        }
+        String host = ex.getRequestHeaders().getFirst("Host");
+        if (token == null && host != null && !isLoopbackName(hostName(host))) {
+            entry.put("host", host);
+            return respond(ex, 403, Json.obj("error", "the request is addressed to " + host + ", not to this machine: "
+                + "without a token the server answers only requests to localhost or a loopback address, against DNS "
+                + "rebinding; give --token-file to reach it by another name"));
         }
         String origin = ex.getRequestHeaders().getFirst("Origin");
         if (origin != null && !originAllowed(origin)) {
@@ -707,6 +740,43 @@ final class HttpTransport implements McpServer.Observer {
         String auth = h.getFirst("Authorization");
         if (auth == null || !auth.regionMatches(true, 0, "Bearer ", 0, 7)) return false;
         return MessageDigest.isEqual(token, auth.substring(7).strip().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** The name in a Host header, lowercase, without its port: {@code [::1]} for {@code [::1]:8080}. */
+    static String hostName(String host) {
+        String h = host.strip().toLowerCase(Locale.ROOT);
+        if (h.startsWith("[")) {
+            int close = h.indexOf(']');
+            return close < 0 ? h : h.substring(0, close + 1);
+        }
+        int colon = h.indexOf(':');
+        return colon >= 0 && colon == h.lastIndexOf(':') ? h.substring(0, colon) : h;
+    }
+
+    private static final Pattern IPV4 = Pattern.compile("(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})");
+    private static final Pattern IPV6 = Pattern.compile("\\[[0-9a-f:.]+\\]");
+
+    /**
+     * Whether {@code name}, from {@link #hostName}, can only mean this machine: localhost, a name under .localhost,
+     * or a loopback address. Never looked up in DNS, which is what a rebinding attacker controls.
+     */
+    static boolean isLoopbackName(String name) {
+        String n = name.endsWith(".") ? name.substring(0, name.length() - 1) : name;
+        if (n.equals("localhost") || n.endsWith(".localhost")) return true;
+        Matcher m = IPV4.matcher(n);
+        if (m.matches()) {
+            for (int i = 1; i <= 4; i++) {
+                if (Integer.parseInt(m.group(i)) > 255) return false;
+            }
+            return m.group(1).equals("127");
+        }
+        if (!IPV6.matcher(n).matches()) return false;
+        try {
+            // A literal address, which getByName parses without a lookup.
+            return InetAddress.getByName(n.substring(1, n.length() - 1)).isLoopbackAddress();
+        } catch (UnknownHostException e) {
+            return false;
+        }
     }
 
     private boolean originAllowed(String origin) {
