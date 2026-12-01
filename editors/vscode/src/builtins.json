@@ -1228,5 +1228,11 @@
     "group": "secrets",
     "signature": "hmac_sha256(key, data) -> str[64]",
     "description": "The HMAC-SHA256 (RFC 2104) of the bytes of data, a str or an array or list of u8, under key, a str or a Secret<str[N]>, as 64 lowercase hexadecimal digits: hmac_sha256(seal(\"key\"), \"The quick brown fox jumps over the lazy dog\") is \"f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\". The key stays secret: the digest does not reveal it. Check a signature with secret_eq(hmac_sha256(key, body), sig)."
+  },
+  {
+    "name": "trust",
+    "group": "secrets",
+    "signature": "trust(x) -> T",
+    "description": "x itself, no longer counted as untrusted: what comes from the untrusted reply of a host fn (host fn f() -> untrusted T) may then reach a host fn parameter not marked untrusted (E0803). The one way to vouch for outside data, so that every place that does can be found by searching for it; prefer checking the data and mapping it to a value of the program's own, with a match or an if."
   }
 ]

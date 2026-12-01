@@ -1,0 +1,49 @@
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 35)
+  --> tests/errors/E0803_untrusted_flows.al:36:17
+   |
+36 |     return send(extract(page), "x");
+   |                 ^^^^^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through notify(), and may come from the untrusted reply of fetch (line 30)
+  --> tests/errors/E0803_untrusted_flows.al:41:19
+   |
+41 |     return notify(extract(page));
+   |                   ^^^^^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 46)
+  --> tests/errors/E0803_untrusted_flows.al:47:17
+   |
+47 |     return send(m.to, m.body);
+   |                 ^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through apply() and notify(), and may come from the untrusted reply of fetch (line 51)
+  --> tests/errors/E0803_untrusted_flows.al:52:26
+   |
+52 |     return apply(notify, extract(page));
+   |                          ^^^^^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `line` of host fn log_line takes no untrusted data, but this may come from the untrusted reply of fetch (line 56)
+  --> tests/errors/E0803_untrusted_flows.al:60:34
+   |
+60 |         let _ok: bool = log_line(last);
+   |                                  ^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `line: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `line` of host fn log_line takes no untrusted data, but this may come from the untrusted reply of fetch (line 68)
+  --> tests/errors/E0803_untrusted_flows.al:70:46
+   |
+70 |         Result.Err(why) => { return log_line(str[128](why)); }
+   |                                              ^^^^^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `line: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `line` of host fn log_line takes no untrusted data, but this goes there through fetch_logged(), and may come from the untrusted reply of fetch (line 76)
+  --> tests/errors/E0803_untrusted_flows.al:88:12
+   |
+88 |     return transform(next, fetch_logged);
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `line: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+

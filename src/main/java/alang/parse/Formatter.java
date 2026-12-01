@@ -58,7 +58,7 @@ public final class Formatter {
         return t == ALangLexer.LIMIT || t == ALangLexer.TEST || t == ALangLexer.TOOL || t == ALangLexer.HOST || t == ALangLexer.WITH
             || t == ALangLexer.IMPORT
             || t == ALangLexer.STEP || t == ALangLexer.REV || t == ALangLexer.THEN || t == ALangLexer.MAP
-            || t == ALangLexer.SET || t == ALangLexer.AS || t == ALangLexer.TRAPS || t == ALangLexer.TYPE;
+            || t == ALangLexer.SET || t == ALangLexer.AS || t == ALangLexer.TRAPS || t == ALangLexer.UNTRUSTED || t == ALangLexer.TYPE;
     }
 
     static boolean nameLike(int t) {

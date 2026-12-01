@@ -176,7 +176,8 @@ final class AstBuilder {
         if (f.paramList() != null) {
             for (ParamContext p : f.paramList().param()) {
                 params.add(new Param(span(p.identifier()), p.identifier().getText(), p.MUT() != null, type(p.type()),
-                    docComment(p.getStart()), p.expression() == null ? null : expr(p.expression())));
+                    docComment(p.getStart()), p.expression() == null ? null : expr(p.expression()),
+                    p.UNTRUSTED() == null ? null : span(p.UNTRUSTED().getSymbol())));
             }
         }
         List<Expr> requires = new ArrayList<>();
@@ -202,6 +203,7 @@ final class AstBuilder {
         FnDecl fn = new FnDecl(span(f), span(f.identifier()), f.identifier().getText(), f.TOOL() != null && !imported,
             typeParams, typeParamSpans, params, ret, requires, ensures, requiresText, ensuresText, body);
         fn.host = f.HOST() != null;
+        if (f.UNTRUSTED() != null) fn.untrustedReply = span(f.UNTRUSTED().getSymbol());
         if (!typeParams.isEmpty() || params.stream().anyMatch(p -> anyCapacity(p.typeRef()) || p.typeRef() instanceof FnRef)) {
             // A function that takes any capacity is checked once as written, then once more for each set of
             // capacities it is called with, on a fresh copy of its tree; the syntax errors were reported already.

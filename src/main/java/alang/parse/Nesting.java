@@ -174,7 +174,7 @@ final class Nesting {
             || type == ALangLexer.TOOL || type == ALangLexer.HOST || type == ALangLexer.WITH || type == ALangLexer.IMPORT
             || type == ALangLexer.STEP || type == ALangLexer.REV || type == ALangLexer.THEN
             || type == ALangLexer.MAP || type == ALangLexer.SET || type == ALangLexer.AS || type == ALangLexer.TRAPS
-            || type == ALangLexer.TYPE;
+            || type == ALangLexer.UNTRUSTED || type == ALangLexer.TYPE;
     }
 
     /**

@@ -106,6 +106,7 @@
         { "name": "keyword.operator.logical.alang", "match": "\\b(?:and|or|not)\\b" },
         { "name": "storage.type.binding.alang", "match": "\\b(?:let|var)\\b" },
         { "name": "storage.modifier.mut.alang", "match": "\\bmut\\b" },
+        { "name": "storage.modifier.untrusted.alang", "match": "\\buntrusted\\b(?=\\s+[A-Za-z(\\[])" },
         { "name": "constant.language.boolean.alang", "match": "\\b(?:true|false)\\b" },
         { "name": "variable.language.result.alang", "match": "\\bresult\\b" },
         { "name": "keyword.other.alang", "match": "\\b(?:fn|struct|enum|const|test|tool|host|with|traps|import|as)\\b" }

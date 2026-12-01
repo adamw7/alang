@@ -2445,6 +2445,11 @@ public final class Interpreter {
                 Object v = owned(args.get(0).expr(), slots);
                 return new StructV(new Object[] {Values.coerce(v, ((Type.StructT) c.type).decl().fields.get(0).type, meter)});
             }
+            case TRUST -> {
+                Expr x = args.get(0).expr();
+                Object v = eval(x, slots);
+                return stored(x) ? Values.copy(v, meter) : v;
+            }
             case DECLASSIFY -> {
                 Expr s = args.get(0).expr();
                 Object v = ((StructV) eval(s, slots)).fields[0];
