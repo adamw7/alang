@@ -226,25 +226,9 @@ final class Stdlib {
 
     /** Fisher-Yates, from the last element down: element i is exchanged with one from 0 to i. */
     static void shuffle(Object xs, long[] state, Meter meter) {
-        if (xs instanceof StrV s) {
-            meter.bytes(s.len);
-            for (int i = s.len - 1; i > 0; i--) {
-                int j = (int) randomInt(state, 0, i);
-                byte t = s.b[i];
-                s.b[i] = s.b[j];
-                s.b[j] = t;
-            }
-            return;
-        }
-        Object[] items = xs instanceof ListV l ? l.items : ((ArrV) xs).items;
-        int n = xs instanceof ListV l ? l.len : items.length;
-        meter.elements(n);
-        for (int i = n - 1; i > 0; i--) {
-            int j = (int) randomInt(state, 0, i);
-            Object t = items[i];
-            items[i] = items[j];
-            items[j] = t;
-        }
+        int n = length(xs);
+        if (xs instanceof StrV) meter.bytes(n); else meter.elements(n);
+        for (int i = n - 1; i > 0; i--) exchange(xs, i, (int) randomInt(state, 0, i));
     }
 
     static Object clamp(Type t, Object x, Object lo, Object hi, Span at) {
@@ -380,8 +364,8 @@ final class Stdlib {
 
     /** The position of the first element of a list or array at or after from equal to x, or -1. */
     static long indexOf(Object xs, Object x, Type elem, int from, Meter cost) {
-        Object[] items = xs instanceof ListV l ? l.items : ((ArrV) xs).items;
-        int n = xs instanceof ListV l ? l.len : items.length;
+        Object[] items = items(xs);
+        int n = length(xs);
         for (int i = from; i < n; i++) {
             cost.elements(1);
             if (Values.equal(items[i], x, elem, cost)) return i;
@@ -391,8 +375,8 @@ final class Stdlib {
 
     /** The position of the last element of a list or array equal to x, or -1. */
     static long lastIndexOf(Object xs, Object x, Type elem, Meter cost) {
-        Object[] items = xs instanceof ListV l ? l.items : ((ArrV) xs).items;
-        int n = xs instanceof ListV l ? l.len : items.length;
+        Object[] items = items(xs);
+        int n = length(xs);
         for (int i = n - 1; i >= 0; i--) {
             cost.elements(1);
             if (Values.equal(items[i], x, elem, cost)) return i;
@@ -444,7 +428,7 @@ final class Stdlib {
      */
     static boolean nextPermutation(Object xs, Type t, Meter cost) {
         Type elem = Type.elementOf(t);
-        int n = xs instanceof StrV s ? s.len : xs instanceof ListV l ? l.len : ((ArrV) xs).items.length;
+        int n = length(xs);
         cost.elements(n);
         int i = n - 2;
         while (i >= 0 && compare(at(xs, i), at(xs, i + 1), elem, cost) >= 0) i--;
@@ -459,17 +443,33 @@ final class Stdlib {
 
     private static Object at(Object xs, int i) {
         if (xs instanceof StrV s) return (long) (s.b[i] & 0xFF);
-        return xs instanceof ListV l ? l.items[i] : ((ArrV) xs).items[i];
+        return items(xs)[i];
     }
 
-    private static void exchange(Object xs, int i, int j) {
+    /** The storage of an array or list, whose first {@link #length} elements are in use. */
+    static Object[] items(Object xs) {
+        return xs instanceof ListV l ? l.items : ((ArrV) xs).items;
+    }
+
+    /** The number of elements of an array, list or map, or bytes of a str. */
+    static int length(Object container) {
+        return switch (container) {
+            case ArrV a -> a.items.length;
+            case ListV l -> l.len;
+            case StrV s -> s.len;
+            case MapV m -> m.len;
+            default -> throw new IllegalStateException();
+        };
+    }
+
+    static void exchange(Object xs, int i, int j) {
         if (xs instanceof StrV s) {
             byte t = s.b[i];
             s.b[i] = s.b[j];
             s.b[j] = t;
             return;
         }
-        Object[] items = xs instanceof ListV l ? l.items : ((ArrV) xs).items;
+        Object[] items = items(xs);
         Object t = items[i];
         items[i] = items[j];
         items[j] = t;
@@ -508,7 +508,7 @@ final class Stdlib {
     static MapV frequencies(Object xs, Type.MapT mt, Span at, Meter cost) {
         cost.slots(2L * mt.cap());
         MapV m = new MapV(new Object[mt.cap()], new Object[mt.cap()], 0);
-        int n = xs instanceof StrV s ? s.len : xs instanceof ListV l ? l.len : ((ArrV) xs).items.length;
+        int n = length(xs);
         for (int i = 0; i < n; i++) {
             cost.elements(1);
             Object k = Values.coerce(at(xs, i), mt.key(), cost);
@@ -556,8 +556,8 @@ final class Stdlib {
 
     /** The elements of a list or array equal to x. */
     static long count(Object xs, Object x, Type elem, Meter cost) {
-        Object[] items = xs instanceof ListV l ? l.items : ((ArrV) xs).items;
-        int n = xs instanceof ListV l ? l.len : items.length;
+        Object[] items = items(xs);
+        int n = length(xs);
         long k = 0;
         for (int i = 0; i < n; i++) {
             cost.elements(1);
@@ -585,11 +585,7 @@ final class Stdlib {
 
     /** A copy of xs[from..to] of type {@code t}: the type of xs, or a list for an array. */
     static Object slice(Object xs, Type t, long from, PrimKind fk, long to, PrimKind tk, Span at, Meter cost) {
-        int len = switch (xs) {
-            case StrV s -> s.len;
-            case ListV l -> l.len;
-            default -> ((ArrV) xs).items.length;
-        };
+        int len = length(xs);
         if (!within(from, len) || !within(to, len) || from > to) {
             throw new Trap(Code.R0003, at, "slice " + IntOps.toString(fk, from) + ".." + IntOps.toString(tk, to)
                 + " is out of range for length " + len);
@@ -602,7 +598,7 @@ final class Stdlib {
             System.arraycopy(s.b, f, b, 0, n);
             return new StrV(b, n);
         }
-        Object[] items = xs instanceof ListV l ? l.items : ((ArrV) xs).items;
+        Object[] items = items(xs);
         Object[] out = new Object[((Type.ListT) t).cap()];
         cost.slots(out.length);
         cost.elements(n);
@@ -1457,7 +1453,7 @@ final class Stdlib {
      * positions are below its length, i first.
      */
     static void swap(Object xs, long i, PrimKind ik, long j, PrimKind jk, Span at, Meter cost) {
-        int len = xs instanceof StrV s ? s.len : xs instanceof ListV l ? l.len : ((ArrV) xs).items.length;
+        int len = length(xs);
         if (!within(i, len) || i == len) {
             throw new Trap(Code.R0003, at, "index " + IntOps.toString(ik, i) + " is out of bounds for length " + len);
         }
@@ -1465,16 +1461,7 @@ final class Stdlib {
             throw new Trap(Code.R0003, at, "index " + IntOps.toString(jk, j) + " is out of bounds for length " + len);
         }
         cost.elements(1);
-        if (xs instanceof StrV s) {
-            byte t = s.b[(int) i];
-            s.b[(int) i] = s.b[(int) j];
-            s.b[(int) j] = t;
-            return;
-        }
-        Object[] items = xs instanceof ListV l ? l.items : ((ArrV) xs).items;
-        Object t = items[(int) i];
-        items[(int) i] = items[(int) j];
-        items[(int) j] = t;
+        exchange(xs, (int) i, (int) j);
     }
 
     /**
