@@ -47,3 +47,10 @@ error[E0803]: `line` of host fn log_line takes no untrusted data, but this goes 
    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `line: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
 
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 95)
+  --> tests/errors/E0803_untrusted_flows.al:97:17
+   |
+97 |     return send(tos[0], "x");
+   |                 ^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+

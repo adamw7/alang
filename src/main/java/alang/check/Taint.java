@@ -267,6 +267,8 @@ final class Taint {
                     assign(f.var, v);
                     assign(f.indexVar, v);
                     block(f.body);
+                    // `for x in mut xs`: x is each element itself, so what the body puts in x, it puts in xs.
+                    if (f.inPlace) assign(root(f.from), of(f.var));
                 }
                 case Match m -> {
                     Label v = expr(m.subject);
