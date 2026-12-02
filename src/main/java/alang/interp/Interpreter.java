@@ -9,6 +9,9 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
+import static alang.interp.Stdlib.items;
+import static alang.interp.Stdlib.length;
+
 /**
  * A tree-walking reference interpreter. It implements ALang semantics exactly: value
  * semantics for aggregates, checked arithmetic, bounds checks, contracts, loop limits.
@@ -987,26 +990,11 @@ public final class Interpreter {
         return z;
     }
 
-    /** The storage of an array or list, whose first {@link #length} elements are in use. */
-    private static Object[] items(Object xs) {
-        return xs instanceof ListV l ? l.items : ((ArrV) xs).items;
-    }
-
     /** The length of xs, an array or list given to the builtin c, after a trap (R0013) if it is empty. */
     private static int nonEmpty(Call c, Object xs) {
         int n = length(xs);
         if (n == 0) throw new Trap(Code.R0013, c.span, c.builtin.name + "() of an empty " + (xs instanceof ListV ? "list" : "array"));
         return n;
-    }
-
-    private static int length(Object container) {
-        return switch (container) {
-            case ArrV a -> a.items.length;
-            case ListV l -> l.len;
-            case StrV s -> s.len;
-            case MapV m -> m.len;
-            default -> throw new IllegalStateException();
-        };
     }
 
     private Ref elementRef(Object container, long i, PrimKind ik, Span at) {
@@ -1702,9 +1690,7 @@ public final class Interpreter {
                 while (i > 0) {
                     int parent = (i - 1) / 2;
                     if (!heapBefore(c, l.items[i], l.items[parent], elem)) break;
-                    Object t = l.items[i];
-                    l.items[i] = l.items[parent];
-                    l.items[parent] = t;
+                    Stdlib.exchange(l, i, parent);
                     i = parent;
                 }
                 return null;
@@ -1723,9 +1709,7 @@ public final class Interpreter {
                     if (child >= l.len) break;
                     if (child + 1 < l.len && heapBefore(c, l.items[child + 1], l.items[child], elem)) child++;
                     if (!heapBefore(c, l.items[child], l.items[i], elem)) break;
-                    Object t = l.items[i];
-                    l.items[i] = l.items[child];
-                    l.items[child] = t;
+                    Stdlib.exchange(l, i, child);
                     i = child;
                 }
                 return top;

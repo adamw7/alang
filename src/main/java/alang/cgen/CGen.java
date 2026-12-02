@@ -946,8 +946,22 @@ public final class CGen {
         return target;
     }
 
+    /** Exchanges two places of type t in a block of its own, through the temporary w. */
+    private void exchange(Type t, String w, String a, String b) {
+        open("{");
+        emit(ct(t) + " " + w + " = " + a + ";");
+        emit(a + " = " + b + ";");
+        emit(b + " = " + w + ";");
+        close("}");
+    }
+
+    /** A new temporary's name. */
+    private String fresh() {
+        return "t" + ++tmpCount;
+    }
+
     private String tmp(Type t, String init) {
-        String name = "t" + ++tmpCount;
+        String name = fresh();
         emit(ct(t) + " " + name + " = " + init + ";");
         return name;
     }
@@ -1257,9 +1271,9 @@ public final class CGen {
         boolean unsigned = !lk.signed;
         String carrier = unsigned ? "uint64_t" : "int64_t";
         open("{");
-        String lim = "t" + ++tmpCount;
+        String lim = fresh();
         emit(carrier + " " + lim + " = (" + carrier + ")(" + lower(w.limit) + ");");
-        String count = "t" + ++tmpCount;
+        String count = fresh();
         emit(carrier + " " + count + " = 0;");
         open("for (;;) {");
         Map<LocalVar, String> binds = new LinkedHashMap<>();
@@ -1304,7 +1318,7 @@ public final class CGen {
         open("{");
         String from = tmp(f.var.type, lower(f.from));
         String to = tmp(f.var.type, lower(f.to));
-        String i = "t" + ++tmpCount;
+        String i = fresh();
         open("for (" + t + " " + i + " = " + from + "; " + i + " < " + to + "; " + i + "++) {");
         declare(t, f.var, i);
         loopBody(f, f.body);
@@ -1338,7 +1352,7 @@ public final class CGen {
             st = tmp(f.var.type, "1");
         }
         open("if (" + from + (f.inclusive ? " <= " : " < ") + to + ") {");
-        String i = "t" + ++tmpCount;
+        String i = fresh();
         if (f.rev) {
             String span = udiff(k, to, from);
             String q = "(" + (f.inclusive ? span : span + " - 1u") + ") / (uint64_t)" + st;
@@ -1372,9 +1386,9 @@ public final class CGen {
         open("{");
         if (f.inPlace) {
             // for x in mut xs: x points at each element (at each value, for a map).
-            String p = "t" + ++tmpCount;
+            String p = fresh();
             emit(ct(ct) + " *" + p + " = &(" + lower(f.from) + ");");
-            String i = "t" + ++tmpCount;
+            String i = fresh();
             String n = ct instanceof Type.ArrayT a ? a.len() + "u" : p + "->len";
             emit("uint32_t " + i + ";");
             open(f.rev ? "for (" + i + " = " + n + "; " + i + "-- > 0;) {" : "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
@@ -1390,7 +1404,7 @@ public final class CGen {
         // The snapshot: a variable the body may change is copied; any other value already is a temporary of
         // its own, or a variable that keeps its value through the loop.
         String coll = f.snapshot ? tmp(ct, lower(f.from)) : lower(f.from);
-        String i = "t" + ++tmpCount;
+        String i = fresh();
         String n = ct instanceof Type.ArrayT a ? a.len() + "u" : coll + ".len";
         String elem = ct instanceof Type.Str ? coll + ".b[" + i + "]" : coll + ".v[" + i + "]";
         emit("uint32_t " + i + ";");
@@ -1424,13 +1438,11 @@ public final class CGen {
         String s = f.snapshot ? tmp(src.type, lower(src)) : lowerLvalue(src);
         String index = null;
         if (f.indexVar != null) {
-            index = "t" + ++tmpCount;
+            index = fresh();
             emit("int64_t " + index + " = -1;");
         }
         if (c.builtin == Builtin.CHARS) {
-            String pos = "t" + ++tmpCount;
-            String len = "t" + ++tmpCount;
-            String ok = "t" + ++tmpCount;
+            String pos = fresh(), len = fresh(), ok = fresh();
             emit("uint32_t " + pos + " = 0, " + len + ";");
             emit("int " + ok + ";");
             open("while (" + pos + " < (" + s + ").len) {");
@@ -1449,9 +1461,7 @@ public final class CGen {
             p = sep.isPlace() && sep.type instanceof Type.Str ? strPattern(tmp(sep.type, lower(sep))) : pattern(sep);
             emit("if (" + p[1] + " == 0u) AL_TRAP(\"R0013\", \"split separator is empty\", " + loc(c.span) + ");");
         }
-        String pos = "t" + ++tmpCount;
-        String from = "t" + ++tmpCount;
-        String to = "t" + ++tmpCount;
+        String pos = fresh(), from = fresh(), to = fresh();
         emit("uint32_t " + pos + " = 0, " + from + ", " + to + ";");
         String x = cName(f.var);
         emit(ct(f.var.type) + " " + x + " = {0};");
@@ -1476,15 +1486,15 @@ public final class CGen {
             loc(c.span));
         String index = null;
         if (f.indexVar != null) {
-            index = "t" + ++tmpCount;
+            index = fresh();
             emit("int64_t " + index + " = -1;");
         }
         boolean str = src.type instanceof Type.Str;
         String n = str ? "(" + s + ").len" : lenOf(src.type, s);
         String data = "(" + s + ")." + (str ? "b" : "v");
-        String size = "t" + ++tmpCount;
+        String size = fresh();
         emit("uint64_t " + size + " = (uint64_t)" + k + " > (uint64_t)" + n + " ? (uint64_t)" + n + " + 1u : (uint64_t)" + k + ";");
-        String pos = "t" + ++tmpCount;
+        String pos = fresh();
         emit("uint32_t " + pos + ";");
         String x = cName(f.var);
         emit(ct(f.var.type) + " " + x + " = {0};");
@@ -1492,7 +1502,7 @@ public final class CGen {
             ? "for (" + pos + " = 0; (uint64_t)" + pos + " + " + size + " <= (uint64_t)" + n + "; " + pos + "++) {"
             : "for (" + pos + " = 0; " + pos + " < " + n + "; " + pos + " += (uint32_t)" + size + ") {");
         emit(x + ".len = (uint32_t)(" + size + " < (uint64_t)(" + n + " - " + pos + ") ? " + size + " : (uint64_t)(" + n + " - " + pos + "));");
-        String j = "t" + ++tmpCount;
+        String j = fresh();
         scopedLoop(j, "for (" + j + " = 0; " + j + " < " + x + ".len; " + j + "++) " + x + "." + (str ? "b" : "v") + "[" + j + "] = "
             + data + "[" + pos + " + " + j + "];");
         pieceIndex(f, index);
@@ -1856,7 +1866,7 @@ public final class CGen {
                 // An aggregate is already in a variable or temporary that nothing changes during the fill.
                 String val = Type.isAggregate(elem) ? v : tmp(elem, v);
                 String t = tmp(r.type, "{0}");
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 emit("{");
                 emit("    uint32_t " + i + ";");
                 emit("    for (" + i + " = 0; " + i + " < " + r.n + "u; " + i + "++) " + t + ".v[" + i + "] = " + val + ";");
@@ -1909,7 +1919,7 @@ public final class CGen {
             String key = keyLvalue(ix.index, mt.key());
             String m = keyedFns(mt);
             String vt = ct(mt.value());
-            String p = "t" + ++tmpCount;
+            String p = fresh();
             emit(vt + " *" + p + " = (" + vt + " *)al_get_" + m + "(&(" + base + "), &" + key + ", " + loc(ix.span) + ");");
             return "(*" + p + ")";
         }
@@ -1920,7 +1930,7 @@ public final class CGen {
         String len = tt instanceof Type.ArrayT a ? a.len() + "u" : "(" + base + ").len";
         String check = k.signed ? "al_idx_s((int64_t)(" + idx + "), " + len + ", " + loc(ix.span) + ")"
             : "al_idx_u((uint64_t)(" + idx + "), " + len + ", " + loc(ix.span) + ")";
-        String i = "t" + ++tmpCount;
+        String i = fresh();
         emit("uint32_t " + i + " = " + check + ";");
         return "(" + base + ")." + (tt instanceof Type.Str ? "b" : "v") + "[" + i + "]";
     }
@@ -2479,7 +2489,7 @@ public final class CGen {
     private String binary(Binary b) {
         if (b.op.isLogic()) {
             String l = lower(b.left);
-            String t = "t" + ++tmpCount;
+            String t = fresh();
             emit("bool " + t + " = " + l + ";");
             open("if (" + (b.op == BinOp.AND ? t : "!" + t) + ") {");
             String r = lower(b.right);
@@ -2548,11 +2558,11 @@ public final class CGen {
         String to = s.to == null ? null : position(s.to);
         String len = tt instanceof Type.ArrayT a ? a.len() + "u" : "(" + base + ").len";
         if (from == null) {
-            from = "t" + ++tmpCount;
+            from = fresh();
             emit("al_pos " + from + " = al_pos_s(0);");
         }
         if (to == null) {
-            to = "t" + ++tmpCount;
+            to = fresh();
             emit("al_pos " + to + " = al_pos_u((uint64_t)" + len + ");");
         }
         String f = tmp(Type.U32, "0");
@@ -2560,7 +2570,7 @@ public final class CGen {
         boolean str = tt instanceof Type.Str;
         String arr = str ? "b" : "v";
         if (s.view) {
-            String v = "t" + ++tmpCount;
+            String v = fresh();
             emit((str ? "al_view" : listView(Type.elementOf(tt))) + " " + v + " = {(" + base + ")." + arr + " + " + f + ", " + n + "};");
             return v;
         }
@@ -2568,7 +2578,7 @@ public final class CGen {
         if (str) {
             emit(r + ".len = al_copy_bytes(" + r + ".b, (" + base + ").b + " + f + ", " + n + ");");
         } else {
-            String i = "t" + ++tmpCount;
+            String i = fresh();
             scopedLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) " + r + ".v[" + i + "] = (" + base + ").v[" + f + " + " + i + "];");
             emit(r + ".len = " + n + ";");
         }
@@ -2705,7 +2715,7 @@ public final class CGen {
                 List<Consumer<String>> vals = new ArrayList<>();
                 for (int i = 1; i < args.size(); i++) vals.add(text(args.get(i).expr()));
                 open("{");
-                String sp = "t" + ++tmpCount;
+                String sp = fresh();
                 emit(ct(st) + " *" + sp + " = &(" + place + ");");
                 for (int i = 0; i < vals.size(); i++) {
                     open("{");
@@ -2733,7 +2743,7 @@ public final class CGen {
                 String a = tmp(it, lower(args.get(0).expr()));
                 String b = tmp(it, lower(args.get(1).expr()));
                 int op = c.builtin == Builtin.CHECKED_ADD ? 0 : c.builtin == Builtin.CHECKED_SUB ? 1 : 2;
-                String r = "t" + ++tmpCount;
+                String r = fresh();
                 emit((k.signed ? "int64_t " : "uint64_t ") + r + " = 0;");
                 String fits = tmp(Type.BOOL, k.signed
                     ? "al_checked_s((int64_t)" + a + ", (int64_t)" + b + ", " + op + ", INT" + k.bits + "_MIN, INT" + k.bits + "_MAX, &" + r + ")"
@@ -2770,7 +2780,7 @@ public final class CGen {
                 String v = lowerLvalue(args.get(0).expr());
                 boolean i64 = c.builtin == Builtin.PARSE_I64;
                 String base = args.size() == 2 ? radix(c, args.get(1).expr()) : null;
-                String r = "t" + ++tmpCount;
+                String r = fresh();
                 emit((i64 ? "int64_t " : "double ") + r + " = 0;");
                 String fits = tmp(Type.BOOL, base != null
                     ? "al_parse_i64_base_opt((" + v + ").b, (" + v + ").len, (int)" + base + ", &" + r + ")"
@@ -2787,7 +2797,7 @@ public final class CGen {
                     case FIND_INDEX -> "-1";
                     default -> "0";
                 });
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 String yes = fnArgCall(c, "(" + h + ").v[" + i + "]");
                 openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
                 switch (c.builtin) {
@@ -2811,10 +2821,7 @@ public final class CGen {
                 String v = coerce(lower(args.get(1).expr()), args.get(1).expr().type, elem);
                 String vt = Type.isAggregate(elem) ? v : tmp(elem, v);
                 int cap = Type.capacity(t);
-                String sp = "t" + ++tmpCount;
-                String i = "t" + ++tmpCount;
-                String p = "t" + ++tmpCount;
-                String w = "t" + ++tmpCount;
+                String sp = fresh(), i = fresh(), p = fresh(), w = fresh();
                 emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"push to a full list (capacity " + cap + ")\", " + at + ");");
                 open("{");
                 emit(ct(t) + " *" + sp + " = &(" + place + ");");
@@ -2823,11 +2830,7 @@ public final class CGen {
                 open("while (" + i + " > 0u) {");
                 emit(p + " = (" + i + " - 1u) / 2u;");
                 emit("if (!(" + heapBefore(c, elem, sp + "->v[" + i + "]", sp + "->v[" + p + "]") + ")) break;");
-                open("{");
-                emit(ct(elem) + " " + w + " = " + sp + "->v[" + i + "];");
-                emit(sp + "->v[" + i + "] = " + sp + "->v[" + p + "];");
-                emit(sp + "->v[" + p + "] = " + w + ";");
-                close("}");
+                exchange(elem, w, sp + "->v[" + i + "]", sp + "->v[" + p + "]");
                 emit(i + " = " + p + ";");
                 close(2);
                 return null;
@@ -2839,10 +2842,7 @@ public final class CGen {
                 String place = lower(args.get(0).expr());
                 emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop from an empty list\", " + at + ");");
                 String top = tmp(elem, "(" + place + ").v[0]");
-                String sp = "t" + ++tmpCount;
-                String i = "t" + ++tmpCount;
-                String ch = "t" + ++tmpCount;
-                String w = "t" + ++tmpCount;
+                String sp = fresh(), i = fresh(), ch = fresh(), w = fresh();
                 open("{");
                 emit(ct(t) + " *" + sp + " = &(" + place + ");");
                 emit("uint32_t " + i + " = 0u, " + ch + ";");
@@ -2854,11 +2854,7 @@ public final class CGen {
                 emit("if (" + ch + " + 1u < " + sp + "->len && " + heapBefore(c, elem, sp + "->v[" + ch + " + 1u]", sp + "->v[" + ch + "]")
                     + ") " + ch + "++;");
                 emit("if (!(" + heapBefore(c, elem, sp + "->v[" + ch + "]", sp + "->v[" + i + "]") + ")) break;");
-                open("{");
-                emit(ct(elem) + " " + w + " = " + sp + "->v[" + i + "];");
-                emit(sp + "->v[" + i + "] = " + sp + "->v[" + ch + "];");
-                emit(sp + "->v[" + ch + "] = " + w + ";");
-                close("}");
+                exchange(elem, w, sp + "->v[" + i + "]", sp + "->v[" + ch + "]");
                 emit(i + " = " + ch + ";");
                 close(2);
                 return top;
@@ -2870,15 +2866,9 @@ public final class CGen {
                 Type elem = Type.elementOf(t);
                 Type key = c.builtin == Builtin.SORT_BY_KEY ? c.fnArgResult() : null;
                 String place = lower(args.get(0).expr());
-                String sp = "t" + ++tmpCount;
-                String n = "t" + ++tmpCount;
-                String i = "t" + ++tmpCount;
-                String lo = "t" + ++tmpCount;
-                String hi = "t" + ++tmpCount;
-                String mid = "t" + ++tmpCount;
-                String x = "t" + ++tmpCount;
-                String kx = key != null ? "t" + ++tmpCount : null;
-                String km = key != null ? "t" + ++tmpCount : null;
+                String sp = fresh(), n = fresh(), i = fresh(), lo = fresh(), hi = fresh(), mid = fresh(), x = fresh();
+                String kx = key != null ? fresh() : null;
+                String km = key != null ? fresh() : null;
                 open("{");
                 emit(ct(t) + " *" + sp + " = &(" + place + ");");
                 emit("uint32_t " + n + " = " + (t instanceof Type.ArrayT arr ? arr.len() + "u" : sp + "->len") + ", " + i + ", "
@@ -2927,8 +2917,8 @@ public final class CGen {
                 String h = lowerLvalue(xs);
                 String n = nonEmpty(c, xs, h, at);
                 boolean index = c.builtin == Builtin.MIN_INDEX || c.builtin == Builtin.MAX_INDEX;
-                String best = index ? "t" + ++tmpCount : tmp(c.type, "(" + h + ").v[0]");
-                String i = "t" + ++tmpCount;
+                String best = index ? fresh() : tmp(c.type, "(" + h + ").v[0]");
+                String i = fresh();
                 if (index) emit("uint32_t " + best + " = 0;");
                 openLoop(i, "for (" + i + " = 1; " + i + " < " + n + "; " + i + "++) {");
                 String x = "(" + h + ").v[" + i + "]";
@@ -2947,7 +2937,7 @@ public final class CGen {
                 if (r != null && c.type instanceof Type.ListT) emit(r + ".len = " + n + ";");
                 boolean product = c.builtin == Builtin.PRODUCT;
                 String total = tmp(elem, (product ? "1" : "0") + (k.isFloat ? ".0" : ""));
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
                 emit(total + " = " + arith(product ? BinOp.MUL : BinOp.ADD, k, k, total, "(" + h + ").v[" + i + "]", c.span) + ";");
                 if (r != null) emit(r + ".v[" + i + "] = " + total + ";");
@@ -3104,7 +3094,7 @@ public final class CGen {
                 Type elem = Type.elementOf(xs.type);
                 String n = lenOf(xs.type, h);
                 String k = tmp(Type.I64, "0");
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
                 emit("if (" + eqExpr(elem, needle.type, "(" + h + ").v[" + i + "]", x) + " != 0) " + k + "++;");
                 close(2);
@@ -3122,7 +3112,7 @@ public final class CGen {
                 Type elem = Type.elementOf(xs.type);
                 String n = lenOf(xs.type, h);
                 String found = tmp(Type.I64, "-1");
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 openLoop(i, "for (" + i + " = " + n + "; " + i + " > 0; " + i + "--) {");
                 open("if (" + eqExpr(elem, needle.type, "(" + h + ").v[" + i + " - 1]", x) + " != 0) {");
                 emit(found + " = (int64_t)" + i + " - 1;");
@@ -3136,7 +3126,7 @@ public final class CGen {
                     Type kt = xs.type instanceof Type.MapT mt ? mt.key() : ((Type.SetT) xs.type).elem();
                     String h = lowerLvalue(xs);
                     String key = keyLvalue(args.get(1).expr(), kt);
-                    String found = "t" + ++tmpCount;
+                    String found = fresh();
                     emit("int " + found + ";");
                     emit("(void)al_find_" + keyedFns(xs.type) + "(&(" + h + "), &" + key + ", &" + found + ");");
                     return tmp(Type.BOOL, found + " != 0");
@@ -3158,7 +3148,7 @@ public final class CGen {
                     Type elem = Type.elementOf(xs.type);
                     String n = lenOf(xs.type, h);
                     at0 = tmp(Type.I64, "-1");
-                    String i = "t" + ++tmpCount;
+                    String i = fresh();
                     openLoop(i, "for (" + i + " = " + start + "; " + i + " < " + n + "; " + i + "++) {");
                     open("if (" + eqExpr(elem, needle.type, "(" + h + ").v[" + i + "]", x) + " != 0) {");
                     emit(at0 + " = (int64_t)" + i + ";");
@@ -3185,7 +3175,7 @@ public final class CGen {
                 if (t instanceof Type.Str) {
                     emit(r + ".len = al_copy_bytes(" + r + ".b, (" + v + ").b + " + f + ", " + n + ");");
                 } else {
-                    String i = "t" + ++tmpCount;
+                    String i = fresh();
                     scopedLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) " + r + ".v[" + i + "] = (" + v + ").v[" + f + " + " + i + "];");
                     emit(r + ".len = " + n + ";");
                 }
@@ -3322,9 +3312,7 @@ public final class CGen {
                 // A str needle of any capacity: al_cmp_bytes compares its bytes and length as they are.
                 String x = elem instanceof Type.Str ? lowerLvalue(args.get(1).expr()) : keyLvalue(args.get(1).expr(), elem);
                 String n = lenOf(xs.type, h);
-                String lo = "t" + ++tmpCount;
-                String hi = "t" + ++tmpCount;
-                String mid = "t" + ++tmpCount;
+                String lo = fresh(), hi = fresh(), mid = fresh();
                 boolean search = c.builtin == Builtin.BINARY_SEARCH;
                 String r = tmp(Type.I64, search ? "-1" : "0");
                 open("{");
@@ -3370,7 +3358,7 @@ public final class CGen {
                 String arr = elems(t, place);
                 String i = tmp(Type.U32, "al_insert_pos(" + pos + ", (" + place + ").len, " + at + ")");
                 emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"insert into a full " + kind + " (capacity " + cap + ")\", " + at + ");");
-                String k = "t" + ++tmpCount;
+                String k = fresh();
                 scopedLoop(k, "for (" + k + " = (" + place + ").len; " + k + " > " + i + "; " + k + "--) " + arr + "[" + k + "] = " + arr + "[" + k + " - 1];");
                 emit(arr + "[" + i + "] = " + vt + ";");
                 emit("(" + place + ").len++;");
@@ -3392,7 +3380,7 @@ public final class CGen {
                 String i = tmp(Type.U32, check);
                 String arr = elems(t, place);
                 String r = tmp(Type.elementOf(t), arr + "[" + i + "]");
-                String k = "t" + ++tmpCount;
+                String k = fresh();
                 scopedLoop(k, "for (" + k + " = " + i + "; " + k + " + 1 < (" + place + ").len; " + k + "++) " + arr + "[" + k + "] = " + arr + "[" + k + " + 1];");
                 emit("(" + place + ").len--;");
                 return r;
@@ -3432,8 +3420,7 @@ public final class CGen {
             }
             case PARSE_DATE -> {
                 String v = lowerLvalue(args.get(0).expr());
-                String d = "t" + ++tmpCount;
-                String ok = "t" + ++tmpCount;
+                String d = fresh(), ok = fresh();
                 emit("int64_t " + d + " = 0;");
                 emit("int " + ok + " = al_parse_date((" + v + ").b, (" + v + ").len, &" + d + ");");
                 return optionValue(c.type, ok, d);
@@ -3457,8 +3444,7 @@ public final class CGen {
                 String m = lowerLvalue(args.get(0).expr());
                 String key = keyLvalue(args.get(1).expr(), mt.key());
                 String d = keyLvalue(args.get(2).expr(), mt.value());
-                String found = "t" + ++tmpCount;
-                String i = "t" + ++tmpCount;
+                String found = fresh(), i = fresh();
                 emit("int " + found + ";");
                 emit("uint32_t " + i + " = al_find_" + keyedFns(mt) + "(&(" + m + "), &" + key + ", &" + found + ");");
                 return tmp(mt.value(), found + " ? (" + m + ").v[" + i + "] : " + d);
@@ -3489,7 +3475,7 @@ public final class CGen {
                 String v = lowerLvalue(args.get(0).expr());
                 Type et = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
                 String r = tmp(et, "{0}");
-                String ok = "t" + ++tmpCount;
+                String ok = fresh();
                 emit("int " + ok + " = 0;");
                 for (Variant var : ((Type.EnumT) et).decl().variants) {
                     open("if (!" + ok + " && al_json_name_is((" + v + ").b, (" + v + ").len, " + cString(utf8(var.name)) + ")) {");
@@ -3504,7 +3490,7 @@ public final class CGen {
                 Type t = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
                 String fn = jsonFn(t);
                 String r = tmp(t, zeroInit(t));
-                String ok = "t" + ++tmpCount;
+                String ok = fresh();
                 emit("int " + ok + ";");
                 open("{");
                 emit("al_json al_j;");
@@ -3518,10 +3504,7 @@ public final class CGen {
             case RE_MATCH, RE_FIND -> {
                 String v = lowerLvalue(args.get(0).expr());
                 String p = lowerLvalue(args.get(1).expr());
-                String re = "t" + ++tmpCount;
-                String from = "t" + ++tmpCount;
-                String to = "t" + ++tmpCount;
-                String ok = "t" + ++tmpCount;
+                String re = fresh(), from = fresh(), to = fresh(), ok = fresh();
                 emit("uint32_t " + from + " = 0, " + to + " = 0;");
                 emit("int " + ok + ";");
                 open("{");
@@ -3542,13 +3525,8 @@ public final class CGen {
                 String p = lowerLvalue(args.get(1).expr());
                 String[] t = c.builtin == Builtin.RE_REPLACE ? pattern(args.get(2).expr()) : null;
                 String r = dest(c.type, target);
-                String re = "t" + ++tmpCount;
-                String pos = "t" + ++tmpCount;
-                String from = "t" + ++tmpCount;
-                String end = "t" + ++tmpCount;
-                String noEmpty = "t" + ++tmpCount;
-                String found = "t" + ++tmpCount;
-                String need = "t" + ++tmpCount;
+                String re = fresh(), pos = fresh(), from = fresh(), end = fresh(), noEmpty = fresh(), found = fresh();
+                String need = fresh();
                 open("{");
                 compileRegex(c, re, p, at);
                 emit("uint32_t " + pos + " = 0, " + from + " = 0, " + end + " = 0;");
@@ -3601,8 +3579,7 @@ public final class CGen {
                 Expr xs = args.get(0).expr();
                 String h = lowerLvalue(xs);
                 String n = nonEmpty(c, xs, h, at);
-                String best = "t" + ++tmpCount;
-                String i = "t" + ++tmpCount;
+                String best = fresh(), i = fresh();
                 String x = "(" + h + ").v[" + i + "]";
                 String y = "(" + h + ").v[" + best + "]";
                 emit("uint32_t " + best + " = 0;");
@@ -3618,7 +3595,7 @@ public final class CGen {
                 String arr = elems(t, place);
                 emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop_front from an empty " + kind + "\", " + at + ");");
                 String r = tmp(Type.elementOf(t), arr + "[0]");
-                String k = "t" + ++tmpCount;
+                String k = fresh();
                 scopedLoop(k, "for (" + k + " = 1; " + k + " < (" + place + ").len; " + k + "++) " + arr + "[" + k + " - 1] = " + arr + "[" + k + "];");
                 emit("(" + place + ").len--;");
                 return r;
@@ -3628,17 +3605,12 @@ public final class CGen {
                     Type t = args.get(0).expr().type;
                     String a = lower(args.get(0).expr());
                     String b = lower(args.get(1).expr());
-                    String x = "t" + ++tmpCount;
-                    open("{");
-                    emit(ct(t) + " " + x + " = " + a + ";");
-                    emit(a + " = " + b + ";");
-                    emit(b + " = " + x + ";");
-                    close("}");
+                    exchange(t, fresh(), a, b);
                     return null;
                 }
                 Type t = args.get(0).expr().type;
                 String place = lower(args.get(0).expr());
-                String sp = "t" + ++tmpCount;
+                String sp = fresh();
                 emit(ct(t) + " *" + sp + " = &(" + place + ");");
                 String len = t instanceof Type.ArrayT arr ? arr.len() + "u" : sp + "->len";
                 String[] ij = new String[2];
@@ -3650,12 +3622,7 @@ public final class CGen {
                 }
                 Type elem = Type.elementOf(t);
                 String arr = sp + "->" + (t instanceof Type.Str ? "b" : "v");
-                String x = "t" + ++tmpCount;
-                open("{");
-                emit(ct(elem) + " " + x + " = " + arr + "[" + ij[0] + "];");
-                emit(arr + "[" + ij[0] + "] = " + arr + "[" + ij[1] + "];");
-                emit(arr + "[" + ij[1] + "] = " + x + ";");
-                close("}");
+                exchange(elem, fresh(), arr + "[" + ij[0] + "]", arr + "[" + ij[1] + "]");
                 return null;
             }
             case UNION, INTERSECTION, DIFFERENCE, SYMMETRIC_DIFFERENCE -> {
@@ -3663,9 +3630,7 @@ public final class CGen {
                 String a = lowerLvalue(args.get(0).expr());
                 String b = lowerLvalue(args.get(1).expr());
                 String r = tmp(st, "{0}");
-                String i = "t" + ++tmpCount;
-                String j = "t" + ++tmpCount;
-                String o = "t" + ++tmpCount;
+                String i = fresh(), j = fresh(), o = fresh();
                 boolean union = c.builtin == Builtin.UNION;
                 boolean both = union || c.builtin == Builtin.SYMMETRIC_DIFFERENCE;
                 String x = "(" + a + ").v[" + i + "]";
@@ -3698,7 +3663,7 @@ public final class CGen {
                 boolean str = xs.type instanceof Type.Str;
                 String n = str ? "(" + h + ").len" : lenOf(xs.type, h);
                 String r = tmp(Type.BOOL, "true");
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 String prev = "(" + h + ")." + (str ? "b" : "v") + "[" + i + " - 1]";
                 String cur = "(" + h + ")." + (str ? "b" : "v") + "[" + i + "]";
                 openLoop(i, "for (" + i + " = 1; " + i + " < " + n + "; " + i + "++) {");
@@ -3715,8 +3680,7 @@ public final class CGen {
                 Expr ys = args.get(1).expr();
                 String h = lowerLvalue(ys);
                 String n = lenOf(ys.type, h);
-                String sp = "t" + ++tmpCount;
-                String i = "t" + ++tmpCount;
+                String sp = fresh(), i = fresh();
                 open("{");
                 emit(ct(t) + " *" + sp + " = &(" + place + ");");
                 emit("uint32_t " + i + ";");
@@ -3741,8 +3705,7 @@ public final class CGen {
                 String place = lower(args.get(0).expr());
                 Expr v = args.get(1).expr();
                 String val = tmp(elem, coerce(lower(v), v.type, elem));
-                String sp = "t" + ++tmpCount;
-                String i = "t" + ++tmpCount;
+                String sp = fresh(), i = fresh();
                 String arr = sp + "->" + (t instanceof Type.Str ? "b" : "v");
                 String n = t instanceof Type.ArrayT a ? a.len() + "u" : sp + "->len";
                 open("{");
@@ -3759,12 +3722,7 @@ public final class CGen {
                 String place = lower(args.get(0).expr());
                 Expr ke = args.get(1).expr();
                 String k = tmp(ke.type, lower(ke));
-                String sp = "t" + ++tmpCount;
-                String n = "t" + ++tmpCount;
-                String r = "t" + ++tmpCount;
-                String lo = "t" + ++tmpCount;
-                String hi = "t" + ++tmpCount;
-                String x = "t" + ++tmpCount;
+                String sp = fresh(), n = fresh(), r = fresh(), lo = fresh(), hi = fresh(), x = fresh();
                 String arr = sp + "->" + (t instanceof Type.Str ? "b" : "v");
                 open("{");
                 emit(ct(t) + " *" + sp + " = &(" + place + ");");
@@ -3797,8 +3755,7 @@ public final class CGen {
                 Type.MapT mt = (Type.MapT) args.get(0).expr().type;
                 String m = lowerLvalue(args.get(0).expr());
                 String key = keyLvalue(args.get(1).expr(), mt.key());
-                String found = "t" + ++tmpCount;
-                String i = "t" + ++tmpCount;
+                String found = fresh(), i = fresh();
                 emit("int " + found + ";");
                 emit("uint32_t " + i + " = al_find_" + keyedFns(mt) + "(&(" + m + "), &" + key + ", &" + found + ");");
                 return optionValue(c.type, found, "(" + m + ").v[" + i + "]");
@@ -3818,8 +3775,7 @@ public final class CGen {
                     default -> {
                         Type kt = t instanceof Type.MapT mt ? mt.key() : ((Type.SetT) t).elem();
                         String key = keyLvalue(args.get(1).expr(), kt);
-                        String found = "t" + ++tmpCount;
-                        String i = "t" + ++tmpCount;
+                        String found = fresh(), i = fresh();
                         emit("int " + found + ";");
                         emit("uint32_t " + i + " = al_find_" + keyedFns(t) + "(&(" + m + "), &" + key + ", &" + found + ");");
                         // Not found, i is where the key would go: after the keys before it, before those after it.
@@ -3835,9 +3791,7 @@ public final class CGen {
                 String a = lowerLvalue(args.get(0).expr());
                 String b = lowerLvalue(args.get(1).expr());
                 String r = tmp(Type.BOOL, "true");
-                String i = "t" + ++tmpCount;
-                String j = "t" + ++tmpCount;
-                String o = "t" + ++tmpCount;
+                String i = fresh(), j = fresh(), o = fresh();
                 open("{");
                 emit("uint32_t " + i + ", " + j + " = 0;");
                 emit("int " + o + ";");
@@ -3859,8 +3813,7 @@ public final class CGen {
                 String n = lenOf(xs.type, h);
                 Expr init = args.get(1).expr();
                 String acc = tmp(c.type, coerce(lower(init), init.type, c.type));
-                String i = "t" + ++tmpCount;
-                String next = "t" + ++tmpCount;
+                String i = fresh(), next = fresh();
                 openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
                 // Through a temporary: the function reads the accumulator through a pointer while its result is stored.
                 emit(ct(c.type) + " " + next + " = " + fnArgCall(c, acc, "(" + h + ").v[" + i + "]") + ";");
@@ -3873,7 +3826,7 @@ public final class CGen {
                 String h = lowerLvalue(xs);
                 String n = lenOf(xs.type, h);
                 String r = tmp(c.type, "{0}");
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 if (xs.type instanceof Type.ListT) emit(r + ".len = (" + h + ").len;");
                 openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
                 emit(r + ".v[" + i + "] = " + fnArgCall(c, "(" + h + ").v[" + i + "]") + ";");
@@ -3888,7 +3841,7 @@ public final class CGen {
                 String na = lenOf(ea.type, a);
                 String nb = lenOf(eb.type, b);
                 String r = tmp(c.type, "{0}");
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 emit(r + ".len = " + na + " < " + nb + " ? " + na + " : " + nb + ";");
                 openLoop(i, "for (" + i + " = 0; " + i + " < " + r + ".len; " + i + "++) {");
                 emit(r + ".v[" + i + "].e0 = (" + a + ").v[" + i + "];");
@@ -3926,9 +3879,9 @@ public final class CGen {
                 Expr xs = args.get(0).expr();
                 String h = lowerLvalue(xs);
                 String n = nonEmpty(c, xs, h, at);
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 if (c.builtin == Builtin.MEDIAN) {
-                    String buf = "t" + ++tmpCount;
+                    String buf = fresh();
                     String r = tmp(Type.F64, "0.0");
                     long cap = Math.max(1, xs.type instanceof Type.ArrayT arr ? arr.len() : Type.capacity(xs.type));
                     open("{");
@@ -3949,7 +3902,7 @@ public final class CGen {
                 String mean = tmp(Type.F64, sum + " / (double)" + n);
                 if (c.builtin == Builtin.MEAN) return mean;
                 String sq = tmp(Type.F64, "0.0");
-                String j = "t" + ++tmpCount;
+                String j = fresh();
                 openLoop(j, "for (" + j + " = 0; " + j + " < " + n + "; " + j + "++) {");
                 emit("double al_d = (double)(" + h + ").v[" + j + "] - " + mean + ";");
                 emit(sq + " = " + sq + " + al_rnd(al_d * al_d);");
@@ -4039,7 +3992,7 @@ public final class CGen {
             }
             case PARSE_DATETIME -> {
                 String v = lowerLvalue(args.get(0).expr());
-                String t = "t" + ++tmpCount;
+                String t = fresh();
                 emit("int64_t " + t + " = 0;");
                 String ok = tmp(Type.BOOL, "al_parse_datetime((" + v + ").b, (" + v + ").len, &" + t + ") != 0");
                 return optionValue(c.type, ok, t);
@@ -4066,11 +4019,7 @@ public final class CGen {
                     return null;
                 }
                 Type elem = Type.elementOf(t);
-                String sp = "t" + ++tmpCount;
-                String w = "t" + ++tmpCount;
-                String i = "t" + ++tmpCount;
-                String j = "t" + ++tmpCount;
-                String dup = "t" + ++tmpCount;
+                String sp = fresh(), w = fresh(), i = fresh(), j = fresh(), dup = fresh();
                 open("{");
                 emit(ct(t) + " *" + sp + " = &(" + place + ");");
                 emit("uint32_t " + w + " = 0, " + i + ", " + j + ";");
@@ -4095,7 +4044,7 @@ public final class CGen {
                 boolean str = xs.type instanceof Type.Str;
                 String n = str ? "(" + h + ").len" : lenOf(xs.type, h);
                 Type elem = Type.elementOf(xs.type);
-                String i = "t" + ++tmpCount;
+                String i = fresh();
                 String m = keyedFns(mt);
                 openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
                 emit(ct(mt.key()) + " al_k = " + coerce("(" + h + ")." + (str ? "b" : "v") + "[" + i + "]", elem, mt.key()) + ";");
@@ -4188,11 +4137,7 @@ public final class CGen {
     private String csvFields(Type.ListT lt, String r, String v, String sep, boolean try_, String at) {
         int k = ((Type.Str) lt.elem()).cap();
         String ok = try_ ? tmp(Type.BOOL, "1") : null;
-        String n = "t" + ++tmpCount;
-        String pos = "t" + ++tmpCount;
-        String flen = "t" + ++tmpCount;
-        String bad = "t" + ++tmpCount;
-        String st = "t" + ++tmpCount;
+        String n = fresh(), pos = fresh(), flen = fresh(), bad = fresh(), st = fresh();
         String full = cString(utf8("split_csv makes more than " + lt.cap() + " pieces, the capacity of " + lt));
         open("{");
         emit("uint32_t " + n + " = (" + v + ").len, " + pos + " = 0, " + flen + " = 0, " + bad + " = 0;");
@@ -4242,7 +4187,7 @@ public final class CGen {
     /** A position argument of any integer type, as an al_pos in a temporary. */
     private String position(Expr e) {
         String v = lower(e);
-        String p = "t" + ++tmpCount;
+        String p = fresh();
         emit("al_pos " + p + " = " + (Type.kind(e.type).signed ? "al_pos_s((int64_t)(" : "al_pos_u((uint64_t)(") + v + "));");
         return p;
     }
@@ -4325,9 +4270,7 @@ public final class CGen {
     private void compactInPlace(Expr xs, Keep keep) {
         Type t = xs.type;
         String place = lower(xs);
-        String sp = "t" + ++tmpCount;
-        String w = "t" + ++tmpCount;
-        String i = "t" + ++tmpCount;
+        String sp = fresh(), w = fresh(), i = fresh();
         String v = t instanceof Type.Str ? "b" : "v";
         open("{");
         emit(ct(t) + " *" + sp + " = &(" + place + ");");

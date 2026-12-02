@@ -619,6 +619,13 @@ public final class Checker {
 
     // =================================================================== types
 
+    /** Each of the types, resolved in order. */
+    private List<Type> resolveTypes(List<TypeRef> refs) {
+        List<Type> out = new ArrayList<>();
+        for (TypeRef r : refs) out.add(resolveType(r));
+        return out;
+    }
+
     private Type resolveType(TypeRef ref) {
         return switch (ref) {
             case PrimRef p -> Type.prim(p.kind());
@@ -668,25 +675,13 @@ public final class Checker {
                 yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.SetT(e, cap);
             }
             case TupleRef t -> {
-                List<Type> elems = new ArrayList<>();
-                boolean bad = false;
-                for (TypeRef e : t.elems()) {
-                    Type et = resolveType(e);
-                    bad |= Type.isError(et);
-                    elems.add(et);
-                }
-                yield bad ? Type.ERROR : new Type.TupleT(elems);
+                List<Type> elems = resolveTypes(t.elems());
+                yield elems.stream().anyMatch(Type::isError) ? Type.ERROR : new Type.TupleT(elems);
             }
             case FnRef fr -> {
-                List<Type> ps = new ArrayList<>();
-                boolean bad = false;
-                for (TypeRef pr : fr.params()) {
-                    Type pt = resolveType(pr);
-                    bad |= Type.isError(pt);
-                    ps.add(pt);
-                }
+                List<Type> ps = resolveTypes(fr.params());
                 Type ret = fr.ret() == null ? Type.VOID : resolveType(fr.ret());
-                yield bad || Type.isError(ret) ? Type.ERROR : new Type.FnT(ps, ret);
+                yield ps.stream().anyMatch(Type::isError) || Type.isError(ret) ? Type.ERROR : new Type.FnT(ps, ret);
             }
             case NamedRef n when n.qualifier() != null -> {
                 Integer s = qualifierScope(n.qualifier(), n.span());
@@ -2209,6 +2204,16 @@ public final class Checker {
         requireAssignable(r.value, t, ret);
     }
 
+    /** W0302 for a call, written {@code text}, whose result of type t a statement drops; {@code store} is what to store. */
+    private void unusedResult(Expr call, Type t, String text, String store) {
+        // In a test that expects a trap, a call is often there only to trap.
+        boolean trapTest = ctx.routine instanceof TestDecl td && td.expectedTrap != null;
+        if (!(t instanceof Type.Void) && !Type.isError(t) && !trapTest) {
+            diags.warning(Code.W0302, call.span, "the result of `" + text + "` (" + t + ") is not used",
+                "store it: let value: " + t + " = " + store + ";");
+        }
+    }
+
     private boolean exprStmt(ExprStmt s) {
         Expr e = s.expr;
         if (e instanceof Call c) {
@@ -2216,21 +2221,11 @@ public final class Checker {
             Type t = expr(c, null);
             ctx.mutCallAllowed = null;
             if (c.builtin == Builtin.PANIC) return true;
-            // In a test that expects a trap, a call is often there only to trap.
-            boolean trapTest = ctx.routine instanceof TestDecl td && td.expectedTrap != null;
-            if (!(t instanceof Type.Void) && !Type.isError(t) && c.builtin != Builtin.POP && c.builtin != Builtin.REMOVE && !trapTest) {
-                diags.warning(Code.W0302, c.span, "the result of `" + c.name + "` (" + t + ") is not used",
-                    "store it: let value: " + t + " = " + c.name + "(...);");
-            }
+            if (c.builtin != Builtin.POP && c.builtin != Builtin.REMOVE) unusedResult(c, t, c.name, c.name + "(...)");
             return false;
         }
         if (e instanceof CallValue cv) {
-            Type t = expr(cv, null);
-            boolean trapTest = ctx.routine instanceof TestDecl td && td.expectedTrap != null;
-            if (!(t instanceof Type.Void) && !Type.isError(t) && !trapTest) {
-                diags.warning(Code.W0302, cv.span, "the result of `" + exprText(cv) + "` (" + t + ") is not used",
-                    "store it: let value: " + t + " = " + exprText(cv) + ";");
-            }
+            unusedResult(cv, expr(cv, null), exprText(cv), exprText(cv));
             return false;
         }
         if (e instanceof VariantCall vc) {
@@ -2239,11 +2234,7 @@ public final class Checker {
             Type t = expr(vc, null);
             ctx.mutCallAllowed = null;
             if (vc.asCall != null || vc.asValueCall != null) {
-                boolean trapTest = ctx.routine instanceof TestDecl td && td.expectedTrap != null;
-                if (!(t instanceof Type.Void) && !Type.isError(t) && !trapTest) {
-                    diags.warning(Code.W0302, vc.span, "the result of `" + exprText(vc) + "` (" + t + ") is not used",
-                        "store it: let value: " + t + " = " + exprText(vc) + ";");
-                }
+                unusedResult(vc, t, exprText(vc), exprText(vc));
                 return false;
             }
             if (Type.isError(t)) return false;
@@ -3987,8 +3978,8 @@ public final class Checker {
                 }
                 return t;
             }
-            case MIN, MAX -> {
-                if (args.size() == 1) {
+            case MIN, MAX, ABS_DIFF -> {
+                if (args.size() == 1 && b != Builtin.ABS_DIFF) {
                     Type t = value(args.get(0), null);
                     if (t instanceof Type.ArrayT || t instanceof Type.ListT) return numbersOf(b, args.get(0), t);
                     if (!Type.isError(t)) {
@@ -3998,15 +3989,7 @@ public final class Checker {
                     return Type.ERROR;
                 }
                 if (!arity(c, 2)) return Type.ERROR;
-                noMut(args.get(0), args.get(1));
-                Type[] ts = sameTypeOperands(args.get(0).expr(), args.get(1).expr(), Type.isNumeric(expected) ? expected : null);
-                if (Type.isError(ts[0]) || Type.isError(ts[1])) return Type.ERROR;
-                if (!Type.isNumeric(ts[0]) || !ts[0].equals(ts[1])) {
-                    diags.error(Code.E0201, c.span, b.name + "() needs two numbers of the same type, found "
-                        + ts[0] + " and " + ts[1]);
-                    return Type.ERROR;
-                }
-                return ts[0];
+                return sameTwo(c, b, Type.isNumeric(expected) ? expected : null, Type::isNumeric, "numbers", null);
             }
             case SUM, PRODUCT -> {
                 if (!arity(c, 1)) return Type.ERROR;
@@ -4025,15 +4008,8 @@ public final class Checker {
             }
             case ATAN2 -> {
                 if (!arity(c, 2)) return Type.ERROR;
-                noMut(args.get(0), args.get(1));
-                Type[] ts = sameTypeOperands(args.get(0).expr(), args.get(1).expr(), Type.isFloat(expected) ? expected : Type.F64);
-                if (Type.isError(ts[0]) || Type.isError(ts[1])) return Type.ERROR;
-                if (!Type.isFloat(ts[0]) || !ts[0].equals(ts[1])) {
-                    diags.error(Code.E0201, c.span, "atan2() needs two floats of the same type, found " + ts[0] + " and " + ts[1],
-                        "convert them: atan2(f64(y), f64(x))");
-                    return Type.ERROR;
-                }
-                return ts[0];
+                return sameTwo(c, b, Type.isFloat(expected) ? expected : Type.F64, Type::isFloat, "floats",
+                    "convert them: atan2(f64(y), f64(x))");
             }
             case IS_NAN, IS_FINITE -> {
                 if (!arity(c, 1)) return Type.BOOL;
@@ -4046,11 +4022,10 @@ public final class Checker {
             }
             case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL -> {
                 if (!arity(c, 2)) return Type.ERROR;
-                noMut(args.get(0), args.get(1));
                 Type hint = expected instanceof Type.EnumT et && Ast.origin(et.decl()) == enums.get("Option")
                     && Type.isInt(et.decl().variants.get(1).payload.get(0)) ? et.decl().variants.get(1).payload.get(0) : null;
-                Type[] ts = sameTypeOperands(args.get(0).expr(), args.get(1).expr(), hint);
-                return twoInts(c, b, ts) ? optionOf(ts[0]) : Type.ERROR;
+                Type t = sameTwo(c, b, hint, Type::isInt, "integers", null);
+                return Type.isError(t) ? t : optionOf(t);
             }
             case MUL_MOD -> {
                 if (!arity(c, 3)) return Type.ERROR;
@@ -4115,9 +4090,7 @@ public final class Checker {
             case GCD, LCM, WRAPPING_ADD, WRAPPING_SUB, WRAPPING_MUL, SATURATING_ADD, SATURATING_SUB, SATURATING_MUL,
                  REM_EUCLID, DIV_EUCLID -> {
                 if (!arity(c, 2)) return Type.ERROR;
-                noMut(args.get(0), args.get(1));
-                Type[] ts = sameTypeOperands(args.get(0).expr(), args.get(1).expr(), Type.isInt(expected) ? expected : null);
-                return twoInts(c, b, ts) ? ts[0] : Type.ERROR;
+                return sameTwo(c, b, Type.isInt(expected) ? expected : null, Type::isInt, "integers", null);
             }
             case ISQRT -> {
                 if (!arity(c, 1)) return Type.ERROR;
@@ -4444,12 +4417,7 @@ public final class Checker {
                 return Type.isError(t) ? Type.ERROR : Type.elementOf(t);
             }
             case COMPARE -> {
-                if (!arity(c, 2)) return Type.I64;
-                noMut(args.get(0), args.get(1));
-                Type[] ts = sameTypeOperands(args.get(0).expr(), args.get(1).expr(), null);
-                if (!Type.isError(ts[0]) && !Type.isError(ts[1]) && !ts[0].equals(ts[1])) {
-                    diags.error(Code.E0201, c.span, "compare() needs two values of the same type, found " + ts[0] + " and " + ts[1]);
-                }
+                if (arity(c, 2)) sameTwo(c, b, null, t -> true, "values", null);
                 return Type.I64;
             }
             case KEYS, VALUES -> {
@@ -4952,17 +4920,6 @@ public final class Checker {
                 // A `_` (negative) is known only in each instance, which is checked again with it.
                 int cap = ca < 0 ? ca : cb < 0 ? cb : Math.min(ca, cb);
                 return new Type.ListT(new Type.TupleT(List.of(Type.elementOf(ts[0]), Type.elementOf(ts[1]))), cap);
-            }
-            case ABS_DIFF -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                noMut(args.get(0), args.get(1));
-                Type[] ts = sameTypeOperands(args.get(0).expr(), args.get(1).expr(), Type.isNumeric(expected) ? expected : null);
-                if (Type.isError(ts[0]) || Type.isError(ts[1])) return Type.ERROR;
-                if (!Type.isNumeric(ts[0]) || !ts[0].equals(ts[1])) {
-                    diags.error(Code.E0201, c.span, "abs_diff() needs two numbers of the same type, found " + ts[0] + " and " + ts[1]);
-                    return Type.ERROR;
-                }
-                return ts[0];
             }
             case SIGN -> {
                 if (!arity(c, 1)) return Type.ERROR;
@@ -6372,19 +6329,24 @@ public final class Checker {
     }
 
     /**
+     * Checks the two arguments of b, which take the same type: that type when {@code ok} holds for it, else Type.ERROR,
+     * after E0201 unless an argument failed to check.
+     */
+    private Type sameTwo(Call c, Builtin b, Type hint, java.util.function.Predicate<Type> ok, String what, String fix) {
+        noMut(c.args.get(0), c.args.get(1));
+        Type[] ts = sameTypeOperands(c.args.get(0).expr(), c.args.get(1).expr(), hint);
+        if (Type.isError(ts[0]) || Type.isError(ts[1])) return Type.ERROR;
+        if (ok.test(ts[0]) && ts[0].equals(ts[1])) return ts[0];
+        diags.error(Code.E0201, c.span, b.name + "() needs two " + what + " of the same type, found " + ts[0] + " and " + ts[1], fix);
+        return Type.ERROR;
+    }
+
+    /**
      * Checks two operands that should share a type, typing literals from the other side. When both
      * sides are literals and nothing else gives the type, a float literal decides it, so that
      * {@code 2 + 1.5} types like {@code 1.5 + 2}. An array literal takes its type from the other side
      * too, so that {@code [1, 2] == xs} types like {@code xs == [1, 2]} when {@code xs} is a list.
      */
-    /** Whether both operands are the same integer type; reports E0201 when they are not (and neither is an error). */
-    private boolean twoInts(Call c, Builtin b, Type[] ts) {
-        if (Type.isError(ts[0]) || Type.isError(ts[1])) return false;
-        if (Type.isInt(ts[0]) && ts[0].equals(ts[1])) return true;
-        diags.error(Code.E0201, c.span, b.name + "() needs two integers of the same type, found " + ts[0] + " and " + ts[1]);
-        return false;
-    }
-
     private Type[] sameTypeOperands(Expr l, Expr r, Type hint) {
         Type lt;
         Type rt;

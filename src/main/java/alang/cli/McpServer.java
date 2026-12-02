@@ -662,9 +662,7 @@ final class McpServer {
                 // A notification wants no answer, and a call changes nothing, so there is nothing to do.
                 return notification ? null : start(session, id, now.src(), f, params, modern, later);
             }
-            if (method.equals("subscriptions/listen")) {
-                return notification ? null : listen(session, id, params, later);
-            }
+            if (method.equals("subscriptions/listen")) return notification ? null : listen(session, id, params, later);
             result = switch (method) {
                 case "initialize" -> initialize(session, params);
                 case "server/discover" -> discover();
