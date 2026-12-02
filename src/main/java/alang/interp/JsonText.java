@@ -19,7 +19,7 @@ public final class JsonText {
 
     /** Appends the JSON of v, a value of type t; traps (R0013) on NaN, infinity and str values that are not UTF-8. */
     static void write(ByteArrayOutputStream out, Object v, Type t, Span at, Meter meter) {
-        meter.elements(1);
+        meter.units(Meter.JSON_WRITE);
         switch (t) {
             case Type.Prim p -> {
                 PrimKind k = p.kind();
@@ -31,7 +31,7 @@ public final class JsonText {
                         throw new Trap(Code.R0013, at, "to_json() cannot write " + (Double.isNaN(d) ? "nan" : d > 0 ? "inf" : "-inf")
                             + ": JSON has no NaN or infinity");
                     }
-                    ascii(out, floatText(d, k == PrimKind.F32));
+                    ascii(out, floatText(d, k == PrimKind.F32, meter));
                 } else {
                     ascii(out, IntOps.toString(k, (Long) v));
                 }
@@ -131,6 +131,12 @@ public final class JsonText {
         out.write('"');
     }
 
+    /** A backslash and {@code c}. */
+    private static void escape(ByteArrayOutputStream out, char c) {
+        out.write('\\');
+        out.write(c);
+    }
+
     private static final byte[] HEX = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
 
     /** A str as a JSON string: " \ and control bytes escaped, every other byte as it is. */
@@ -140,25 +146,22 @@ public final class JsonText {
                 + "list[u8; N]");
         }
         out.write('"');
+        // Bytes that need no escape are written in runs: ByteArrayOutputStream takes a lock for each write.
+        int run = 0;
         for (int i = 0; i < s.len; i++) {
             int c = s.b[i] & 0xFF;
+            if (c >= 0x20 && c != '"' && c != '\\') continue;
+            out.write(s.b, run, i - run);
+            run = i + 1;
             switch (c) {
-                case '"' -> ascii(out, "\\\"");
-                case '\\' -> ascii(out, "\\\\");
-                case '\n' -> ascii(out, "\\n");
-                case '\r' -> ascii(out, "\\r");
-                case '\t' -> ascii(out, "\\t");
-                default -> {
-                    if (c < 0x20) {
-                        ascii(out, "\\u00");
-                        out.write(HEX[c >> 4]);
-                        out.write(HEX[c & 15]);
-                    } else {
-                        out.write(c);
-                    }
-                }
+                case '"', '\\' -> escape(out, (char) c);
+                case '\n' -> escape(out, 'n');
+                case '\r' -> escape(out, 'r');
+                case '\t' -> escape(out, 't');
+                default -> out.writeBytes(new byte[] {'\\', 'u', '0', '0', HEX[c >> 4], HEX[c & 15]});
             }
         }
+        out.write(s.b, run, s.len - run);
         out.write('"');
     }
 
@@ -169,6 +172,15 @@ public final class JsonText {
      * exponent (1e+21, 1.5e-8), as JavaScript writes numbers. The C prelude's al_json_float finds the same digits.
      */
     public static String floatText(double d, boolean f32) {
+        return floatText(d, f32, new Meter(0));
+    }
+
+    /**
+     * As above, charging {@code cost} for the work: each number of digits it tries rounds the exact value of d, which
+     * costs what writing it as print does ({@link Meter#floatText}), so a float that needs 17 digits costs 17 times
+     * one that needs 1.
+     */
+    static String floatText(double d, boolean f32, Meter cost) {
         if (d == 0) return Math.copySign(1.0, d) < 0 ? "-0.0" : "0.0";
         StringBuilder sb = new StringBuilder();
         if (d < 0) {
@@ -201,7 +213,9 @@ public final class JsonText {
         BigDecimal hi = lowerCloser ? exact(4 * m + 2, e - 2) : exact(2 * m + 1, e - 1);
         BigDecimal v = exact(m, e);
         BigDecimal r;
+        long round = Meter.floatText(d);
         for (int p = 1; ; p++) {
+            cost.units(round);
             BigDecimal down = v.round(new MathContext(p, RoundingMode.FLOOR));
             BigDecimal up = v.round(new MathContext(p, RoundingMode.CEILING));
             boolean inDown = inside(down, lo, hi, inclusive);

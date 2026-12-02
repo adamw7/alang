@@ -293,7 +293,7 @@ test "adds up the sold items" with price = fixed_prices {
 $ cat hosts.json
 {"price": {"command": ["python3", "price.py"]}}
 $ alang call shop.al total '{"skus": ["tea", "gold"]}' --hosts hosts.json | tee report.json
-{"ok": true, "result": 350, "host_calls": [{"fn": "price", "args": {"sku": "tea"}, "result": 350}, {"fn": "price", "args": {"sku": "gold"}, "result": null}], "stdout": "", "steps": 9}
+{"ok": true, "result": 350, "host_calls": [{"fn": "price", "args": {"sku": "tea"}, "result": 350}, {"fn": "price", "args": {"sku": "gold"}, "result": null}], "stdout": "", "steps": 11}
 $ alang call shop.al total '{"skus": ["tea", "gold"]}' --replay report.json   # the same report, with no host
 ```
 
@@ -332,7 +332,7 @@ test "checks the signature" {
 
 ```
 $ alang call weather.al weather '{"city": "Oslo"}' --hosts hosts.json
-{"ok": true, "result": "sunny", "host_calls": [{"fn": "api_key", "args": {}, "result": {"secret": "redacted"}}, {"fn": "forecast", "args": {"city": "Oslo", "key": {"secret": "redacted"}}, "result": "sunny"}], "stdout": "", "steps": 3}
+{"ok": true, "result": "sunny", "host_calls": [{"fn": "api_key", "args": {}, "result": {"secret": "redacted"}}, {"fn": "forecast", "args": {"city": "Oslo", "key": {"secret": "redacted"}}, "result": "sunny"}], "stdout": "", "steps": 5}
 ```
 
 `declassify(key)` reads a secret where that is meant, so a search finds every such place.

@@ -51,7 +51,7 @@ bin/alang call examples/stats.al fit_line '{"xs": [0, 1, 2], "ys": [1, 3, 5]}'
 bin/alang call examples/base64.al encode '{"data": "agents"}'
 # {"ok": true, "result": "YWdlbnRz", "stdout": "", "steps": 38}
 bin/alang call examples/orders.al quote '{"lines": [{"sku": "tea", "qty": 2}]}' --hosts examples/orders.hosts.json
-# {"ok": true, "result": {"total_cents": 700, "unknown": [], "note": null}, "host_calls": [{"fn": "price", "args": {"sku": "tea"}, "result": 350}], "stdout": "", "steps": 10}
+# {"ok": true, "result": {"total_cents": 700, "unknown": [], "note": null}, "host_calls": [{"fn": "price", "args": {"sku": "tea"}, "result": 350}], "stdout": "", "steps": 11}
 ```
 
 To add an example, put `NAME.al` here and its exact `bin/alang run` output in `tests/examples/NAME.out`;

@@ -386,17 +386,29 @@ final class Stdlib {
 
     /**
      * The last position where {@code n} occurs in the first {@code hn} bytes of h, or -1; hn for an empty n. It costs
-     * an element and a byte for each position it looks at, as {@link #find} does.
+     * what {@link #find} costs, looking from the end.
      */
     static int findLast(byte[] h, int hn, byte[] n, Meter cost) {
         cost.elements(1);
-        for (int i = hn - n.length; i >= 0; i--) {
-            cost.bytes(1);
-            if (Arrays.equals(h, i, i + n.length, n, 0, n.length)) {
-                cost.bytes(n.length);
+        if (n.length == 0) return hn;
+        byte first = n[0];
+        int start = hn - n.length;
+        int i = start;
+        long pending = 0;
+        for (; i >= 0; i--) {
+            if (h[i] != first) continue;
+            int k = Arrays.mismatch(h, i + 1, i + n.length, n, 1, n.length);
+            pending += Meter.ELEMENT + (k < 0 ? n.length - 1 : k + 1);
+            if (k < 0) {
+                cost.units(pending + (start - i + 1L));
                 return i;
             }
+            if (pending >= FIND_BATCH) {
+                cost.units(pending);
+                pending = 0;
+            }
         }
+        cost.units(pending + Math.max(0, start - i));
         return -1;
     }
 
