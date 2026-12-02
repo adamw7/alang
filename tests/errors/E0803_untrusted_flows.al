@@ -1,6 +1,6 @@
 // expect: E0803
 // Untrusted data reaching host fn parameters that take none: directly, through a helper, a `mut` parameter and a
-// struct field, a function value, a loop and an imported-style chain of calls.
+// struct field, a function value, a loop, an in-place loop and an imported-style chain of calls.
 host fn fetch(url: str[256]) -> untrusted Result<str[1024], str[64]>;
 host fn send(to: str[64], body: untrusted str[1024]) -> bool;
 host fn log_line(line: str[128]) -> bool;
@@ -86,4 +86,13 @@ tool fn follow(urls: list[str[64]; 4]) -> list[str[1024]; 4] {
     let ps: list[str[1024]; 4] = transform(urls, fetch_logged);
     let next: list[str[64]; 4] = transform(ps, extract);
     return transform(next, fetch_logged);
+}
+
+// `for x in mut xs` writes each element itself: the page lands in the list.
+tool fn in_place(url: str[256]) -> bool {
+    var tos: list[str[64]; 2] = ["me@example.com"];
+    for to in mut tos {
+        to = extract(unwrap_or(fetch(url), ""));
+    }
+    return send(tos[0], "x");
 }
