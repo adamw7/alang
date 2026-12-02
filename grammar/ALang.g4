@@ -91,7 +91,8 @@ variantDecl
 functionDecl
     : TOOL? FN identifier typeParams? LPAREN paramList? RPAREN (ARROW type)? contract* block
     // host fn price(sku: str[16]) -> Option<i64>;  no body: the program's host answers each call, with JSON
-    | HOST FN identifier LPAREN paramList? RPAREN (ARROW type)? contract* SEMI
+    // host fn fetch(url: str[256]) -> untrusted str[4096];  a reply that someone other than the caller wrote
+    | HOST FN identifier LPAREN paramList? RPAREN (ARROW UNTRUSTED? type)? contract* SEMI
     ;
 
 typeParams
@@ -104,8 +105,9 @@ paramList
 
 // `mut` parameters are passed by reference; all others are read-only values.
 // `limit: i64 = 10` has a default: a constant that a call leaving the argument out passes instead.
+// `body: untrusted str[1024]`, on a host fn only: the host takes outside data there (SPEC §10.3).
 param
-    : identifier COLON MUT? type (ASSIGN expression)?
+    : identifier COLON MUT? UNTRUSTED? type (ASSIGN expression)?
     ;
 
 contract
@@ -425,8 +427,8 @@ literal
     | FALSE
     ;
 
-// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps` and `type` are
-// contextual keywords and remain usable as names.
+// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `type` and
+// `untrusted` are contextual keywords and remain usable as names.
 identifier
     : IDENT
     | TYPE
@@ -443,6 +445,7 @@ identifier
     | SET
     | AS
     | TRAPS
+    | UNTRUSTED
     ;
 
 // =====================================================================
@@ -454,6 +457,7 @@ IMPORT    : 'import' ;
 FN        : 'fn' ;
 TOOL      : 'tool' ;
 HOST      : 'host' ;
+UNTRUSTED : 'untrusted' ;
 WITH      : 'with' ;
 LET       : 'let' ;
 VAR       : 'var' ;

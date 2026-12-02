@@ -1,0 +1,7 @@
+error[E0603]: only a host fn's parameter can be marked `untrusted`
+ --> tests/errors/E0603_untrusted_not_host.al:3:16
+  |
+3 | fn shout(text: untrusted str[16]) -> i64 {
+  |                ^^^^^^^^^
+  = hint: remove `untrusted`: what an ordinary function does with outside data the checker follows itself; mark the parameter of the host fn it reaches that takes such data, as in host fn send(body: untrusted str[1024])
+

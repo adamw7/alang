@@ -251,6 +251,19 @@ public enum Code {
             + "secret names declassify and can be found by searching for it.",
         "let k: Secret<str[8]> = seal(\"hunter2\");      // ok\nlet t: str[8] = k.value;                // error\n"
             + "let u: str[8] = declassify(k);           // ok, and easy to find"),
+    E0803("untrusted data reaches a host fn",
+        "The reply of a host fn declared `-> untrusted T` was written by someone other than the tool's caller: a web page, "
+            + "an email, a document. It may hold instructions meant for the model or the program (a prompt injection), so "
+            + "nothing computed from it may reach a host fn's parameter that is not declared `untrusted`: it must not choose "
+            + "where an email goes, which URL is fetched next or which row is deleted. The checker follows the data through "
+            + "variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if "
+            + "or match runs: check the value and turn it into one of the program's own (match trim(reply) { \"yes\" => "
+            + "Answer.Yes, _ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or "
+            + "write trust(x) where vouching for the value is intended, so that a search finds every such place.",
+        "host fn fetch(url: str[256]) -> untrusted str[1024];\nhost fn send(to: str[64], body: untrusted str[1024]);\n"
+            + "tool fn forward(url: str[256], to: str[64]) {\n    let page: str[1024] = fetch(url);\n"
+            + "    send(to, page);            // ok: body takes untrusted data\n"
+            + "    send(trim(page), \"hi\");    // error: the page would pick the address\n}"),
 
     // ---- warnings ----
     W0301("unreachable code",

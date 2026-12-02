@@ -170,6 +170,8 @@ public final class Checker {
         if (!recursion && !diags.hasErrors()) recursion = checkInstanceRecursion();
         MemoryReport memory = null;
         if (!diags.hasErrors() && !recursiveTypes && !recursion) {
+            // Only on a program without recursion, whose every call and name the checker has resolved (SPEC §10.3).
+            Taint.check(program, diags);
             // Only now: in a program with errors, a name can look unused because the code using it failed to check.
             Uses.warnUnused(program, diags, this::exprText);
             memory = MemoryReport.compute(program);
@@ -986,6 +988,11 @@ public final class Checker {
                     "tools receive JSON arguments; return the new value instead");
             }
             if (f.host) hostParam(p, t);
+            if (p.untrusted() && !f.host) {
+                diags.error(Code.E0603, p.untrustedSpan(), "only a host fn's parameter can be marked `untrusted`",
+                    "remove `untrusted`: what an ordinary function does with outside data the checker follows itself; mark the "
+                        + "parameter of the host fn it reaches that takes such data, as in host fn send(body: untrusted str[1024])");
+            }
         }
         paramCapacities = savedCapacities;
         // After the parameters, which give each capacity parameter its `_`: the result may have them too.
@@ -5029,6 +5036,15 @@ public final class Checker {
                 if (want != null && !t.equals(want) && Type.assignable(t, want)) return expected;
                 return secretOf(t);
             }
+            case TRUST -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = value(args.get(0), expected);
+                if (t instanceof Type.Void) {
+                    diags.error(Code.E0203, args.get(0).span(), "trust() needs a value, found " + t, "this call returns nothing");
+                    return Type.ERROR;
+                }
+                return t;
+            }
             case DECLASSIFY -> {
                 if (!arity(c, 1)) return Type.ERROR;
                 Type t = value(args.get(0), null);
@@ -5391,7 +5407,7 @@ public final class Checker {
             case LEN, CAP, PUSH, POP, CLEAR, UNWRAP_OR, IS_SOME, IS_NONE, IS_OK, IS_ERR, INSERT, REMOVE, POP_FRONT, SWAP, EXTEND,
                  FILL, ROTATE, REVERSE, FIRST, LAST, ZIP, GET, GET_OR, KEYS, VALUES, SLICE, SHUFFLE, TRANSFORM, FOLD, ANY, ALL,
                  COUNT_IF, FIND_INDEX, RETAIN, MIN_BY, MAX_BY, SORT_BY, SORT_BY_KEY, WINDOWS, CHUNKS, FIRST_KEY, LAST_KEY,
-                 FLOOR_KEY, CEIL_KEY, SEAL, DECLASSIFY, SECRET_EQ, HMAC_SHA256 -> true;
+                 FLOOR_KEY, CEIL_KEY, SEAL, DECLASSIFY, SECRET_EQ, HMAC_SHA256, TRUST -> true;
             case HEAP_PUSH -> args == 3;
             case HEAP_POP -> args == 2;
             default -> false;

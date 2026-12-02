@@ -284,6 +284,16 @@ public final class Ast {
          * body is an empty block. A test may bind it to a function of the program instead ({@link TestDecl#bindings}).
          */
         public boolean host;
+        /**
+         * `host fn fetch(url: str[256]) -> untrusted str[4096];`: where the word `untrusted` is, for a host fn whose reply
+         * someone other than the tool's caller wrote (a web page, an email), or null (SPEC §10.3).
+         */
+        public Span untrustedReply;
+        /**
+         * Set by the checker for a function whose result may hold an untrusted reply: the host fn it may come from, and
+         * where that is called; null for one whose result holds none.
+         */
+        public String untrustedResultFrom;
         /** The names of `fn f<T, U>`'s type parameters, and where each is declared. */
         public final List<String> typeParams;
         public final List<Span> typeParamSpans;
@@ -384,9 +394,14 @@ public final class Ast {
 
     /**
      * A parameter; {@code doc} is the text of the `///` doc comment directly above it, or "", and {@code def} the
-     * constant expression of `name: T = value`, or null.
+     * constant expression of `name: T = value`, or null. {@code untrusted} is `body: untrusted str[1024]`, on a host fn:
+     * the host takes outside data there (SPEC §10.3); {@code untrustedSpan} is where the word is, or null.
      */
-    public record Param(Span span, String name, boolean mut, TypeRef typeRef, String doc, Expr def) {}
+    public record Param(Span span, String name, boolean mut, TypeRef typeRef, String doc, Expr def, Span untrustedSpan) {
+        public boolean untrusted() {
+            return untrustedSpan != null;
+        }
+    }
 
     /** A local variable, parameter, loop variable, match binding, or `result`. */
     public static final class LocalVar {

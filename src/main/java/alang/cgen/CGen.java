@@ -3994,6 +3994,10 @@ public final class CGen {
             case DECLASSIFY -> {
                 return tmp(c.type, "(" + lowerLvalue(args.get(0).expr()) + ").f_value");
             }
+            case TRUST -> {
+                Expr x = args.get(0).expr();
+                return tmp(c.type, coerce(lower(x), x.type, c.type));
+            }
             case SECRET_EQ -> {
                 String[] a = secretBytes(args.get(0).expr());
                 String[] b = secretBytes(args.get(1).expr());

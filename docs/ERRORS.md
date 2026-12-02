@@ -67,6 +67,7 @@ Codes are never reused for a different meaning.
 | [E0706](#e0706) | package not pinned |
 | [E0801](#e0801) | secret could be revealed |
 | [E0802](#e0802) | secret opened directly |
+| [E0803](#e0803) | untrusted data reaches a host fn |
 | [W0301](#w0301) | unreachable code |
 | [W0302](#w0302) | unused result |
 | [W0303](#w0303) | character literal printed as a number |
@@ -589,6 +590,20 @@ let t: str[8] = k.value;                // error
 let u: str[8] = declassify(k);           // ok, and easy to find
 ```
 
+## E0803
+
+**untrusted data reaches a host fn**: The reply of a host fn declared `-> untrusted T` was written by someone other than the tool's caller: a web page, an email, a document. It may hold instructions meant for the model or the program (a prompt injection), so nothing computed from it may reach a host fn's parameter that is not declared `untrusted`: it must not choose where an email goes, which URL is fetched next or which row is deleted. The checker follows the data through variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if or match runs: check the value and turn it into one of the program's own (match trim(reply) { "yes" => Answer.Yes, _ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or write trust(x) where vouching for the value is intended, so that a search finds every such place.
+
+```
+host fn fetch(url: str[256]) -> untrusted str[1024];
+host fn send(to: str[64], body: untrusted str[1024]);
+tool fn forward(url: str[256], to: str[64]) {
+    let page: str[1024] = fetch(url);
+    send(to, page);            // ok: body takes untrusted data
+    send(trim(page), "hi");    // error: the page would pick the address
+}
+```
+
 ## W0301
 
 **unreachable code**: The statement can never run because every path before it returns, breaks, continues or panics.
@@ -1029,3 +1044,4 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `declassify(s) -> T` | The value inside the Secret<T> s: the one way to read a secret, so that every place that does can be found by searching for it. Prefer secret_eq and hmac_sha256, which use a secret without revealing it. |
 | `secret_eq(a, b) -> bool` | Whether two texts, each a str or a Secret<str[N]>, have the same bytes, compared in constant time: every byte up to the longer length is visited whatever the first difference is, so that how long the comparison takes does not tell where the texts differ. Use it to check a password, token or signature. |
 | `hmac_sha256(key, data) -> str[64]` | The HMAC-SHA256 (RFC 2104) of the bytes of data, a str or an array or list of u8, under key, a str or a Secret<str[N]>, as 64 lowercase hexadecimal digits: hmac_sha256(seal("key"), "The quick brown fox jumps over the lazy dog") is "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8". The key stays secret: the digest does not reveal it. Check a signature with secret_eq(hmac_sha256(key, body), sig). |
+| `trust(x) -> T` | x itself, no longer counted as untrusted: what comes from the untrusted reply of a host fn (host fn f() -> untrusted T) may then reach a host fn parameter not marked untrusted (E0803). The one way to vouch for outside data, so that every place that does can be found by searching for it; prefer checking the data and mapping it to a value of the program's own, with a match or an if. |

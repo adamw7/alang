@@ -453,7 +453,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
             if (t == ALangParser.LIMIT || t == ALangParser.TEST || t == ALangParser.TOOL || t == ALangParser.HOST || t == ALangParser.WITH
                 || t == ALangParser.IMPORT
                 || t == ALangParser.STEP || t == ALangParser.REV || t == ALangParser.THEN || t == ALangParser.MAP
-                || t == ALangParser.SET || t == ALangParser.AS || t == ALangParser.TRAPS || t == ALangParser.TYPE) {
+                || t == ALangParser.SET || t == ALangParser.AS || t == ALangParser.TRAPS || t == ALangParser.UNTRUSTED || t == ALangParser.TYPE) {
                 // `type` starts a declaration too, where no name is expected.
                 if (expected.contains(ALangParser.IDENT)) continue;
             }

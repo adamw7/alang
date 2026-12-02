@@ -76,6 +76,7 @@ that say how to use it with `--skills` ([how](#tools-in-an-agent-host)).
 | **Always terminates** | No recursion; every `while` states a `limit`. |
 | **Safe to run** | Tools take JSON in and give JSON out, within a deterministic step budget (backed by `--timeout`); they reach nothing but the `host fn`s their host chooses to answer. |
 | **Keeps secrets** | A key, password or token is a `Secret<T>`: a tool can pass it to the host and check or sign with it, but the checker rejects every way it could reach the calling model (printing, comparing, returning it), and records, traps and the debugger show it redacted. |
+| **Resists prompt injection** | A web page or email a host fn fetches is `untrusted`: the checker follows it through the program and rejects every path by which it could choose an argument of another host fn (where an email goes, which URL is fetched next) unless that parameter is declared `untrusted` too. [docs/SECURITY.md](docs/SECURITY.md) has the whole security model. |
 | **Ships its own instructions** | `alang serve --skills` serves [Agent Skills](https://agentskills.io) beside the tools over MCP, so the agent that calls them also learns when and how to. |
 | **Runs anywhere** | A JVM interpreter and a C99 backend emitting heap-free, stdio-free C. |
 
@@ -337,6 +338,40 @@ $ alang call weather.al weather '{"city": "Oslo"}' --hosts hosts.json
 `declassify(key)` reads a secret where that is meant, so a search finds every such place.
 [SPEC.md §10.2](docs/SPEC.md#102-secrets) has the rules.
 
+### Untrusted data
+
+What someone other than the caller wrote, such as a fetched page or an email, is `untrusted`. It may hold
+instructions, so it must not steer what the tool does: nothing computed from it may reach a host fn parameter that
+is not marked `untrusted` (E0803), through any number of the program's own functions.
+
+```alang
+/// A web page, which anyone may have written.
+host fn fetch(url: str[256]) -> untrusted Result<str[1024], str[64]>;
+/// Sends an email: the address must be the program's or its caller's, the body may come from anywhere.
+host fn send(to: str[64], body: untrusted str[1024]) -> bool;
+
+/// Emails the page at url to the caller.
+tool fn forward(url: str[256], to: str[64]) -> bool {
+    return send(to, unwrap_or(fetch(url), ""));
+}
+```
+
+A tool that lets the page pick the address, `return send(str[64](trim(page)), "hi");` after
+`let page: str[1024] = unwrap_or(fetch(url), "");`, does not compile:
+
+```
+$ alang check mail.al
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 13)
+  --> mail.al:14:17
+```
+
+The same holds when the address goes through functions of the program first; the message names them.
+
+To act on outside text, check it and map it to a value of the program's own (`match trim(page) { "yes" =>
+Answer.Yes, _ => Answer.No }`); `trust(x)` vouches for it where that is intended. A tool that may return untrusted
+text tells the calling model to treat it as data, not instructions.
+[SPEC.md §10.3](docs/SPEC.md#103-untrusted-data) has the rules.
+
 ## Embedding in a JVM host
 
 `alang.api` is the jar's one supported API:
@@ -402,6 +437,7 @@ steps: 113
 - [AGENTS.md](AGENTS.md): the guide for agents writing ALang (start here)
 - [docs/SPEC.md](docs/SPEC.md): the language specification
 - [docs/ERRORS.md](docs/ERRORS.md): every diagnostic and trap code (generated)
+- [docs/SECURITY.md](docs/SECURITY.md): the security model, what enforces each guarantee, and its limits
 - [docs/COMPARISON.md](docs/COMPARISON.md): ALang beside other languages
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): C4 diagrams of the toolchain
 - [examples/](examples), with [helpers.al](examples/helpers.al) for what the standard library leaves out
