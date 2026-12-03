@@ -37,7 +37,7 @@ import javax.net.ssl.*;
  * </ul>
  *
  * <p>With a certificate and its key ({@code --tls-cert}, {@code --tls-key}) the server speaks HTTPS, and only
- * TLS 1.3: a client that offers nothing newer is refused in the handshake.
+ * TLS 1.3 or newer ({@link #protocols}): a client that offers nothing newer than TLS 1.2 is refused in the handshake.
  *
  * <p>With a token ({@code --token-file}), every request but {@code /health} needs
  * {@code Authorization: Bearer TOKEN}. Without one the server only listens on a loopback address, and refuses a
@@ -77,8 +77,25 @@ final class HttpTransport implements McpServer.Observer {
     /** How often (ms) a subscriptions/listen stream gets a comment while no notification comes. */
     static final long LISTEN_KEEPALIVE_MILLIS = 15_000;
 
-    /** The one TLS version spoken with --tls-cert and --tls-key. */
+    /** The oldest TLS version spoken with --tls-cert and --tls-key; any newer one the JDK has is spoken too. */
     static final String TLS_PROTOCOL = "TLSv1.3";
+
+    /** A TLS version as the JDK names it: TLSv1.3, and, in a JDK to come, TLSv1.4 or TLSv2. */
+    private static final Pattern TLS_VERSION = Pattern.compile("TLSv(\\d+)(?:\\.(\\d+))?");
+
+    /**
+     * The versions of {@code supported} (as the JDK names them) that are {@link #TLS_PROTOCOL} or newer, in their
+     * order. Anything else, SSLv3, TLSv1 to TLSv1.2 and the SSLv2Hello pseudo-protocol included, is left out.
+     */
+    static String[] protocols(String[] supported) {
+        return Arrays.stream(supported).filter(p -> {
+            Matcher m = TLS_VERSION.matcher(p);
+            if (!m.matches()) return false;
+            int major = Integer.parseInt(m.group(1));
+            int minor = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
+            return major > 1 || major == 1 && minor >= 3;
+        }).toArray(String[]::new);
+    }
 
     /**
      * The JDK's HTTP server reads this property, once, as the most seconds a client may take to send one request,
@@ -197,7 +214,7 @@ final class HttpTransport implements McpServer.Observer {
                 @Override
                 public void configure(HttpsParameters params) {
                     SSLParameters p = tls.getDefaultSSLParameters();
-                    p.setProtocols(new String[] {TLS_PROTOCOL});
+                    p.setProtocols(protocols(tls.getSupportedSSLParameters().getProtocols()));
                     params.setSSLParameters(p);
                 }
             });
@@ -668,8 +685,12 @@ final class HttpTransport implements McpServer.Observer {
             store.setKeyEntry("server", key, password, chain.toArray(new X509Certificate[0]));
             KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
             kmf.init(store, password);
-            SSLContext context = SSLContext.getInstance(TLS_PROTOCOL);
+            // "TLS": a context of every version the JDK speaks, which start() narrows to TLS 1.3 and newer.
+            SSLContext context = SSLContext.getInstance("TLS");
             context.init(kmf.getKeyManagers(), null, null);
+            if (protocols(context.getSupportedSSLParameters().getProtocols()).length == 0) {
+                throw new IllegalArgumentException("cannot serve TLS with --tls-cert and --tls-key: this Java speaks no TLS 1.3");
+            }
             return context;
         } catch (GeneralSecurityException | IOException e) {
             throw new IllegalArgumentException("cannot serve TLS with --tls-cert and --tls-key: " + e.getMessage());
