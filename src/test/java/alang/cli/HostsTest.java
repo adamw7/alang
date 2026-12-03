@@ -143,6 +143,38 @@ class HostsTest {
     }
 
     @Test
+    void aCommandThatNeverReadsLargeArgumentsStillTimesOut() throws IOException {
+        // Arguments far past a pipe's buffer (64 KiB on Linux) to a command that sleeps without reading them: writing
+        // them blocks until the command is killed, which only its timeout does.
+        write("Sleeper.java", """
+            public class Sleeper {
+                public static void main(String[] args) throws Exception {
+                    Thread.sleep(120_000);
+                }
+            }
+            """);
+        String java = ProcessHandle.current().info().command().orElse("java");
+        Path hosts = write("slow.json", Json.write(Json.obj("slow", Json.obj("command", List.of(java, "Sleeper.java"), "timeout", 1))));
+        Path p = write("slow.al", """
+            host fn slow(text: str[300000]) -> i64;
+
+            /// Sends n bytes to the host.
+            tool fn send(n: i64) -> i64 {
+                var s: str[300000] = "";
+                for i in 0..n {
+                    push(mut s, 'a');
+                }
+                return slow(s);
+            }
+            """);
+        // Were the write to hold the call, it would run past the suite's timeout of each test, and fail there.
+        Map<?, ?> error = (Map<?, ?>) report(run("call", p.toString(), "send", "{\"n\": 300000}", "--hosts", hosts.toString()))
+            .get("error");
+        assertEquals("R0015", error.get("code"));
+        assertTrue(((String) error.get("message")).endsWith("did not answer within 1 s"), (String) error.get("message"));
+    }
+
+    @Test
     void aHostsFileThatIsNotOneIsAUsageError() throws IOException {
         Path p = write("shop.al", SHOP);
         Path empty = write("empty.json", "{}");

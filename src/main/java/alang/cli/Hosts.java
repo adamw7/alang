@@ -164,11 +164,17 @@ final class Hosts {
         Thread errReader = Thread.ofVirtual().start(() -> drain(p.getErrorStream(), stderr, MAX_STDERR));
         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
         Thread outReader = Thread.ofVirtual().start(() -> drain(p.getInputStream(), stdout, MAX_REPLY + 1));
-        try (OutputStream stdin = p.getOutputStream()) {
-            stdin.write((Json.write(Json.obj("fn", name, "args", args)) + "\n").getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            // A command that exits without reading its input still answers.
-        }
+        // Written on a thread of its own, as the output is read: arguments larger than the pipe's buffer block the
+        // write until the command reads them, so written here a command that never reads would hold the call past
+        // its timeout, and past --timeout, which a thread in a write cannot see. Killing the command ends the write.
+        byte[] request = (Json.write(Json.obj("fn", name, "args", args)) + "\n").getBytes(StandardCharsets.UTF_8);
+        Thread.ofVirtual().start(() -> {
+            try (OutputStream stdin = p.getOutputStream()) {
+                stdin.write(request);
+            } catch (IOException e) {
+                // A command that exits without reading its input still answers.
+            }
+        });
         try {
             if (!p.waitFor(c.timeoutMillis(), TimeUnit.MILLISECONDS)) {
                 p.descendants().forEach(ProcessHandle::destroyForcibly);

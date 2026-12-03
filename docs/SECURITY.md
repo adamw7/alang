@@ -43,6 +43,9 @@ What the language does not promise, so that the host can:
   the least it needs, and validate its arguments there too. A host fn's `requires` are checked before each call.
 - **Timing.** `secret_eq` and its step count do not depend on where two texts differ; other code that branches on
   a declassified secret may.
+- **A declassified value is an ordinary one.** What `declassify(s)` returns is no longer redacted: a trap on it can
+  say something about it, as `str[3](declassify(key))` traps with the key's length. Declassify only what may be
+  shown, and check a value before a conversion that could trap on it.
 
 ## Reporting a vulnerability
 
