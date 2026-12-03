@@ -106,8 +106,8 @@ public final class Main {
                              without it any process or user on this machine can call the tools (serve)
           --allow-origin O   accept HTTP requests from browser origin O, e.g. https://app.example.com
                              (serve; may be given more than once)
-          --tls-cert FILE    serve HTTPS, TLS 1.3 only, at https://HOST:PORT/mcp with the PEM certificate
-                             chain in FILE, the server's certificate first (serve; with --tls-key)
+          --tls-cert FILE    serve HTTPS, TLS 1.3 or newer, at https://HOST:PORT/mcp with the PEM
+                             certificate chain in FILE, the server's certificate first (serve; with --tls-key)
           --tls-key FILE     the certificate's private key: PEM, unencrypted PKCS#8 (serve; with --tls-cert)
           --skills DIR       serve the Agent Skills in DIR (a skill, or directories of them, each with a
                              SKILL.md) by the MCP Skills extension: skills/list, skills/get, and their

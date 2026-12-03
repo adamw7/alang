@@ -93,7 +93,8 @@ curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh  
 (glibc 2.35+), Apple-silicon macOS and Windows x64 get the native binary; elsewhere the jar, which needs Java
 21+ (`pip install "alang-toolchain[java]"` brings a Java runtime too).
 
-It installs into `~/.alang`, links `~/.local/bin/alang`, and verifies downloads against `SHA256SUMS`, and,
+It installs into `~/.alang`, links `~/.local/bin/alang`, downloads only over HTTPS with TLS 1.3 or newer
+(redirects included), and verifies downloads against `SHA256SUMS`, and,
 with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) on PATH, `SHA256SUMS` against its
 Sigstore signature by the release workflow (`ALANG_VERIFY=1` refuses to install without that check;
 `ALANG_HOME`, `ALANG_BIN_DIR`, `ALANG_VERSION` override; see [install.sh](install.sh)). Linux x64/arm64
@@ -210,7 +211,7 @@ tasks (Claude Code does) gets a task for a call that runs longer than a second, 
 and `subscriptions/listen` come back as event streams (closing one cancels it), and with sessions for older
 ones (which hear no change notifications), bearer auth (`--token-file`;
 without it, loopback only, open to every local process and user, and only to requests addressed to localhost or a
-loopback address, against DNS rebinding), HTTPS with TLS 1.3 only (`--tls-cert`, `--tls-key`: PEM), `/health`, Prometheus
+loopback address, against DNS rebinding), HTTPS with TLS 1.3 or newer (`--tls-cert`, `--tls-key`: PEM), `/health`, Prometheus
 `/metrics`, a JSON log line per request, call and reload, and graceful SIGTERM. A client has 30 seconds to send its
 request (`JAVA_TOOL_OPTIONS=-Dsun.net.httpserver.maxReqTime=S` changes it, for the jar); a long call, once sent, is not cut off:
 

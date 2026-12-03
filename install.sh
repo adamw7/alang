@@ -8,14 +8,16 @@
 # against the release's SHA256SUMS, unpacked into ALANG_HOME and linked as ALANG_BIN_DIR/alang. With cosign
 # (https://docs.sigstore.dev/cosign/system_config/installation/) on PATH, SHA256SUMS is checked first against
 # its Sigstore signature, which only this repository's release workflow can make: so a download that matches
-# is what that workflow published, not only what sits beside the checksums.
+# is what that workflow published, not only what sits beside the checksums. Every download goes over HTTPS with
+# TLS 1.3 or newer: an older TLS version, plain HTTP, or a redirect to either is refused.
 #
 # Settings, as environment variables:
 #   ALANG_VERSION   a release tag such as 0.7.0 (default: the latest release)
 #   ALANG_HOME      where the toolchain goes (default: ~/.alang)
 #   ALANG_BIN_DIR   where the `alang` link goes, a directory on PATH (default: ~/.local/bin)
 #   ALANG_JAR=1     install the jar archive even where a native binary exists
-#   ALANG_DOWNLOAD_URL  where the releases are (default: https://github.com/adamw7/alang/releases)
+#   ALANG_DOWNLOAD_URL  where the releases are (default: https://github.com/adamw7/alang/releases): an https://
+#                   URL, or file:// for a copy on this machine
 #   ALANG_VERIFY    1: refuse to install unless the signature of SHA256SUMS is verified (needs cosign);
 #                   0: do not check it; auto (default): check it when cosign is on PATH
 set -eu
@@ -28,10 +30,68 @@ BIN_DIR="${ALANG_BIN_DIR:-$HOME/.local/bin}"
 say() { printf 'alang: %s\n' "$*" >&2; }
 fail() { say "$*"; exit 1; }
 
+case "$BASE" in
+  https://* | file://*) ;;
+  *) fail "ALANG_DOWNLOAD_URL must be an https:// URL (or file:// for a copy on this machine), found $BASE" ;;
+esac
+
+# fetch URL FILE: downloads URL into FILE. An https:// URL only over TLS 1.3 or newer, redirects included.
 if command -v curl > /dev/null 2>&1; then
-  fetch() { curl -fsSL --retry 3 -o "$2" "$1"; }
+  fetch() {
+    case "$1" in
+      https://*) ;;
+      *) curl -fsSL --retry 3 -o "$2" "$1"; return ;;
+    esac
+    # Exit status 4 (or 2, from a curl too old to know the option): this curl cannot require TLS 1.3, as
+    # macOS's, built on LibreSSL, cannot. Then each connection's version is read from its verbose output instead.
+    status=0
+    curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.3 -o "$2" "$1" 2> "$2.err" || status=$?
+    case "$status" in
+      0) rm -f "$2.err" ;;
+      2 | 4) rm -f "$2.err"; fetch_checked "$1" "$2" ;;
+      *) cat "$2.err" >&2; rm -f "$2.err"; return "$status" ;;
+    esac
+  }
+  fetch_checked() {
+    rm -f "$2"
+    status=0
+    curl -fsSLv --retry 3 --proto '=https' --proto-redir '=https' -o "$2" "$1" 2> "$2.log" || status=$?
+    if [ "$status" != 0 ]; then
+      grep '^curl:' "$2.log" >&2 || true
+      rm -f "$2.log"
+      return "$status"
+    fi
+    # One line per TLS connection: "* SSL connection using TLSv1.3 / ...". Any older version, or none, is refused.
+    versions="$(sed -n 's/^\* SSL connection using \([^ ]*\).*/\1/p' "$2.log" | tr '\n' ' ')"
+    versions="${versions% }"
+    rm -f "$2.log"
+    ok=0
+    for v in $versions; do
+      case "$v" in
+        TLSv1.[3-9] | TLSv[2-9]*) ok=1 ;;
+        *) ok=0; break ;;
+      esac
+    done
+    if [ "$ok" != 1 ]; then
+      rm -f "$2"
+      say "refusing $1: it did not come over TLS 1.3 or newer (negotiated: ${versions:-unknown});" \
+        "install a curl that supports --tlsv1.3, or use: pip install alang-toolchain"
+      return 1
+    fi
+  }
 elif command -v wget > /dev/null 2>&1; then
-  fetch() { wget -q -O "$2" "$1"; }
+  fetch() {
+    case "$1" in
+      https://*) ;;
+      *) wget -q -O "$2" "$1"; return ;;
+    esac
+    status=0
+    wget -q --https-only --secure-protocol=TLSv1_3 -O "$2" "$1" || status=$?
+    if [ "$status" != 0 ]; then
+      say "wget could not download $1 over TLS 1.3 (an older wget may not support --secure-protocol=TLSv1_3)"
+      return "$status"
+    fi
+  }
 else
   fail "needs curl or wget"
 fi

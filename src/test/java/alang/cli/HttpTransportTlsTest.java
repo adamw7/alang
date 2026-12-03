@@ -19,7 +19,7 @@ import javax.net.ssl.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 
-/** `alang serve --http --tls-cert FILE --tls-key FILE`: HTTPS, TLS 1.3 only. */
+/** `alang serve --http --tls-cert FILE --tls-key FILE`: HTTPS, TLS 1.3 or newer. */
 class HttpTransportTlsTest {
     private static final String PROGRAM = """
         /// Adds two numbers.
@@ -170,6 +170,15 @@ class HttpTransportTlsTest {
             // The server is still up for a client that speaks TLS 1.3.
             assertEquals(200, send(client(rsa, "TLSv1.3"), "https://127.0.0.1:" + port + "/health", null).statusCode());
         });
+    }
+
+    @Test
+    void speaksTls13AndNewerOnly() {
+        assertArrayEquals(new String[] {"TLSv1.3"},
+            HttpTransport.protocols(new String[] {"TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1", "SSLv3", "SSLv2Hello"}));
+        // A version a JDK to come may speak is taken; one that only looks like a version is not.
+        assertArrayEquals(new String[] {"TLSv1.4", "TLSv1.3", "TLSv2"},
+            HttpTransport.protocols(new String[] {"TLSv1.4", "TLSv1.3", "TLSv2", "TLSv1.2", "DTLSv1.3", "TLSv1.3x"}));
     }
 
     @Test
