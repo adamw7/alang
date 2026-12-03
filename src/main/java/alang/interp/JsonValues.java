@@ -438,6 +438,15 @@ public final class JsonValues {
      * accept the same text and give the same values.
      */
     public static Object decodeText(byte[] b, int len, Type t) {
+        return decodeText(b, len, t, new Meter(0));
+    }
+
+    /**
+     * As above, for from_json, charging {@code cost} what reading the text takes ({@link #readCost}) before it is read:
+     * a text that fails late costs what reading it took, and an exhausted budget stops the run first.
+     */
+    static Object decodeText(byte[] b, int len, Type t, Meter cost) {
+        cost.units(readCost(b, len));
         String text = Utf8.decode(b, len);
         if (text == null) return null;
         try {
@@ -445,6 +454,37 @@ public final class JsonValues {
         } catch (Json.ParseException | DecodeException e) {
             return null;
         }
+    }
+
+    /**
+     * What reading JSON text costs, besides its bytes, judged from the bytes alone, valid JSON or not: {@link
+     * Meter#JSON_READ} for each value, which is one and one more for each '[', '{', ',' and ':' outside its strings
+     * (exact for valid text, but for an empty array or object, counted once more), and {@link Meter#JSON_DIGIT} for each
+     * digit outside its strings and for each power of ten, to 400, that an exponent such as e-300 moves the point.
+     */
+    static long readCost(byte[] b, int len) {
+        long units = Meter.JSON_READ;
+        boolean inString = false;
+        for (int i = 0; i < len; i++) {
+            byte c = b[i];
+            if (inString) {
+                if (c == '\\') i++;
+                else if (c == '"') inString = false;
+            } else if (c == '"') {
+                inString = true;
+            } else if (c == '[' || c == '{' || c == ',' || c == ':') {
+                units += Meter.JSON_READ;
+            } else if (c >= '0' && c <= '9') {
+                units += Meter.JSON_DIGIT;
+            } else if ((c == 'e' || c == 'E') && i > 0 && (b[i - 1] >= '0' && b[i - 1] <= '9' || b[i - 1] == '.')) {
+                int j = i + 1;
+                if (j < len && (b[j] == '+' || b[j] == '-')) j++;
+                long exp = 0;
+                for (; j < len && b[j] >= '0' && b[j] <= '9'; j++) exp = Math.min(400, exp * 10 + (b[j] - '0'));
+                units += Meter.JSON_DIGIT * exp;
+            }
+        }
+        return units;
     }
 
     public static Object fromJson(Object j, Type t, String path) {
@@ -462,7 +502,9 @@ public final class JsonValues {
                     // Json.parse returns a Double only for a negative zero such as -0.0.
                     if (j instanceof Double negativeZero) d = negativeZero;
                     else if (j instanceof BigInteger bi) d = f32 ? bi.floatValue() : bi.doubleValue();
-                    else if (j instanceof BigDecimal bd) d = f32 ? bd.floatValue() : bd.doubleValue();
+                    // Through its text: correctly rounded as BigDecimal's own conversion is, which takes microseconds for
+                    // a number far from 1, such as 1e-300.
+                    else if (j instanceof BigDecimal bd) d = f32 ? Float.parseFloat(bd.toString()) : Double.parseDouble(bd.toString());
                     else throw fail(path, "expected a number");
                     // Too large a number rounds to an infinity, which is not the number that was sent.
                     if (Double.isInfinite(d)) throw fail(path, j + " is out of range for " + k.name);

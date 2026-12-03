@@ -628,14 +628,18 @@ time, everywhere:**
 - **Exact text formatting** (§9.6), independent of locale and C library.
 - **A deterministic step budget:** the interpreter counts steps. A statement or a loop iteration is one,
   and work on data adds steps in proportion to it: a byte of a str, or a slot of a list, array, map or set
-  that an operation makes, moves or clears, is 1/128 of a step; an element, field or entry it handles one
-  at a time is 1/8, and a comparison of `sort` a little under 1/2; writing an integer as text, and each
-  float function (`sqrt`, `sin`, `pow` and the like), is one step, and writing a float about 22, more for
-  very large or very small ones, since its exact decimal value is worked out first. So a step takes about as long as a simple statement
-  whatever the program does, and `--max-steps` (default 100 000 000, a few seconds of work) bounds the
-  time a run takes, not only the statements it runs. The count depends only on the program and its input:
-  R0011 stops a runaway program after exactly the same number of steps every time. Only the interpreter
-  counts steps; the C backend has no budget.
+  that an operation makes, moves or clears, is 1/128 of a step, and a byte handled on its own (`hash`, the
+  decoders, `eq_ignore_case`, `capitalize`) 6/128; an element, field or entry it handles one at a time is
+  1/8, and a comparison of `sort` a little under 1/2; writing an integer as text, and each float function
+  (`sqrt`, `sin`, `pow` and the like), is one step, and writing a float about 22, more for very large or
+  very small ones, since its exact decimal value is worked out first (`to_json`, which finds its shortest
+  digits, pays that once for each digit it tries). `from_json` costs 3 steps for each value in the text and
+  1/16 for each digit, and each power of ten of an exponent (to 400); `to_json` a little over 1 for each value
+  it writes. So a step takes about as long as a simple statement whatever the program does (within a few
+  times, as measured on the reference interpreter), and `--max-steps` (default 100 000 000, a few seconds of
+  work) bounds the time a run takes, not only the statements it runs. The count depends only on the program
+  and its input: R0011 stops a runaway program after exactly the same number of steps every time. Only the
+  interpreter counts steps; the C backend has no budget.
 - **Deterministic tooling:** diagnostics are sorted by file and position, JSON has a fixed key order, generated C
   is byte-identical for identical input, and nothing depends on the host locale or line endings.
 

@@ -361,7 +361,7 @@ public final class Interpreter {
         for (int i = 0; i < f.paramVars.size(); i++) {
             // Written as to_json writes it, as the C backend does: a NaN or a str that is not UTF-8 traps (R0013).
             LocalVar p = f.paramVars.get(i);
-            ByteArrayOutputStream text = new ByteArrayOutputStream();
+            ByteArrayOutputStream text = new Bytes();
             JsonText.write(text, args[i], p.type, site, meter);
             json.put(p.name, alang.util.Json.parse(text.toString(StandardCharsets.UTF_8)));
         }
@@ -1378,6 +1378,11 @@ public final class Interpreter {
         }
     }
 
+    /*
+     * The builtins are run by one switch, cut into four methods that pass on what they do not run: HotSpot compiles
+     * no method over 8000 bytes of bytecode, so as one method the loops in it would run interpreted, many times slower
+     * than the steps they are charged assume (see MeterTest).
+     */
     private Object runBuiltin(Call c, Object[] slots) {
         List<Arg> args = c.args;
         switch (c.builtin) {
@@ -1714,6 +1719,15 @@ public final class Interpreter {
                 }
                 return top;
             }
+            default -> {
+                return runBuiltin2(c, slots);
+            }
+        }
+    }
+
+    private Object runBuiltin2(Call c, Object[] slots) {
+        List<Arg> args = c.args;
+        switch (c.builtin) {
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
                 long ch = (Long) eval(args.get(0).expr(), slots);
                 return switch (c.builtin) {
@@ -1950,6 +1964,7 @@ public final class Interpreter {
                 MapV m = (MapV) eval(args.get(0).expr(), slots);
                 Object[] from = c.builtin == Builtin.KEYS ? m.keys : m.vals;
                 meter.slots(mt.cap());
+                meter.elements(m.len);
                 Object[] out = new Object[mt.cap()];
                 for (int i = 0; i < m.len; i++) out[i] = Values.copy(from[i], meter);
                 return new ListV(out, m.len);
@@ -1984,12 +1999,12 @@ public final class Interpreter {
                 Object v = eval(args.get(0).expr(), slots);
                 long h = 0xcbf29ce484222325L;
                 if (v instanceof StrV s) {
-                    meter.bytes(s.len);
+                    meter.bytesOneByOne(s.len);
                     for (int i = 0; i < s.len; i++) h = (h ^ (s.b[i] & 0xff)) * 0x100000001b3L;
                 } else {
                     Object[] items = items(v);
                     int n = length(v);
-                    meter.bytes(n);
+                    meter.bytesOneByOne(n);
                     for (int i = 0; i < n; i++) h = (h ^ ((Long) items[i] & 0xff)) * 0x100000001b3L;
                 }
                 return h;
@@ -2000,6 +2015,15 @@ public final class Interpreter {
                 meter.slots(vals.length);
                 return new ArrV(vals);
             }
+            default -> {
+                return runBuiltin3(c, slots);
+            }
+        }
+    }
+
+    private Object runBuiltin3(Call c, Object[] slots) {
+        List<Arg> args = c.args;
+        switch (c.builtin) {
             case GET_OR -> {
                 Type.MapT mt = (Type.MapT) args.get(0).expr().type;
                 MapV m = (MapV) eval(args.get(0).expr(), slots);
@@ -2042,7 +2066,7 @@ public final class Interpreter {
             }
             case TO_JSON -> {
                 Expr e = args.get(0).expr();
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                ByteArrayOutputStream out = new Bytes();
                 JsonText.write(out, eval(e, slots), e.type, c.span, meter);
                 return text(c, out.toByteArray());
             }
@@ -2066,7 +2090,7 @@ public final class Interpreter {
             case FROM_JSON -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
                 meter.bytes(s.len);
-                Object v = JsonValues.decodeText(s.b, s.len, ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0));
+                Object v = JsonValues.decodeText(s.b, s.len, ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0), meter);
                 if (v == null) return option(null);
                 meter.elements(1);
                 return option(v);
@@ -2146,7 +2170,13 @@ public final class Interpreter {
                     throw new Trap(Code.R0013, c.span, "repeat() would make " + total + " bytes, more than " + Format.MAX_PAD);
                 }
                 byte[] out = new byte[(int) total];
-                for (int i = 0; i < n; i++) System.arraycopy(p, 0, out, i * p.length, p.length);
+                // Doubling what is written so far: a few bulk copies, however many short pieces there are.
+                if (total > 0) {
+                    System.arraycopy(p, 0, out, 0, p.length);
+                    for (int done = p.length; done < total; done *= 2) {
+                        System.arraycopy(out, 0, out, done, (int) Math.min(done, total - done));
+                    }
+                }
                 return text(c, out);
             }
             case MIN_BY, MAX_BY -> {
@@ -2376,6 +2406,15 @@ public final class Interpreter {
                 long m = (Long) eval(args.get(2).expr(), slots);
                 return Stdlib.powMod(Type.kind(c.type), b, e, m, c.span, meter);
             }
+            default -> {
+                return runBuiltin4(c, slots);
+            }
+        }
+    }
+
+    private Object runBuiltin4(Call c, Object[] slots) {
+        List<Arg> args = c.args;
+        switch (c.builtin) {
             case MEAN, MEDIAN, VARIANCE, STDDEV -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 Object[] items = items(xs);
@@ -2466,7 +2505,7 @@ public final class Interpreter {
             }
             case BASE64_DECODE, HEX_DECODE, URL_DECODE -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
-                meter.bytes(s.len);
+                meter.bytesOneByOne(s.len);
                 byte[] out = switch (c.builtin) {
                     case BASE64_DECODE -> Codecs.base64Decode(s);
                     case HEX_DECODE -> Codecs.hexDecode(s);
@@ -2565,7 +2604,7 @@ public final class Interpreter {
                 StrV a = (StrV) eval(args.get(0).expr(), slots);
                 StrV b = (StrV) eval(args.get(1).expr(), slots);
                 if (a.len != b.len) return false;
-                meter.bytes(a.len);
+                meter.bytesOneByOne(a.len);
                 for (int i = 0; i < a.len; i++) {
                     if (Stdlib.toLower(a.b[i] & 0xFF) != Stdlib.toLower(b.b[i] & 0xFF)) return false;
                 }
@@ -2573,7 +2612,7 @@ public final class Interpreter {
             }
             case CAPITALIZE -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
-                meter.bytes(s.len);
+                meter.bytesOneByOne(s.len);
                 byte[] out = Arrays.copyOf(s.b, ((Type.Str) c.type).cap());
                 for (int i = 0; i < s.len; i++) {
                     int ch = s.b[i] & 0xFF;

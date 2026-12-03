@@ -7,10 +7,11 @@ import alang.diag.*;
  *
  * <p>A statement or a loop iteration is a step. Work on data is counted in units, {@link #UNITS_PER_STEP} to
  * a step: a byte of a str, or a slot of a list, array, map or set that an operation makes, moves or clears
- * in bulk, is 1 unit; an element, field or entry that it handles one at a time is {@link #ELEMENT}; a
- * comparison of a sort, writing a number as text, and the float functions cost what they take (see the
- * constants). The weights make a step of work take about as long as a simple statement, measured on the
- * reference interpreter, so the budget bounds the time a run takes, not only the statements it runs. The
+ * in bulk, is 1 unit; a byte handled on its own, as a hash does, is {@link #BYTE_BY_BYTE}; an element, field or
+ * entry that it handles one at a time is {@link #ELEMENT}; a comparison of a sort, writing a number as text,
+ * reading or writing a JSON value, and the float functions cost what they take (see the constants). The weights
+ * make a step of work take about as long as a simple statement, measured on the reference interpreter, so the
+ * budget bounds the time a run takes, not only the statements it runs. The
  * count depends only on the program and its input: the same run costs the same steps every time, and traps
  * at the same point when it runs out.
  *
@@ -24,6 +25,30 @@ public final class Meter {
 
     /** The units of an element, field, entry or value handled on its own: copied, compared or written. */
     static final long ELEMENT = 16;
+
+    /**
+     * The units of a byte handled on its own, each turn of the loop waiting on the one before: hashed, decoded, or
+     * changed in case. Several times a byte copied, compared or searched in bulk.
+     */
+    static final long BYTE_BY_BYTE = 6;
+
+    /**
+     * The units of a value read from JSON text (from_json), besides its bytes: a number, string, array, object,
+     * true, false or null, parsed, checked against its type and made.
+     */
+    static final long JSON_READ = 384;
+
+    /**
+     * The units of each digit of a number read from JSON text, and of each power of ten (to 400) its exponent moves
+     * the point: turning a decimal into binary exactly takes longer the more digits, and the further from 1, it is.
+     */
+    static final long JSON_DIGIT = 8;
+
+    /**
+     * The units of a value written as JSON text (to_json), besides the bytes of a str and the digits of a float
+     * ({@link #floatText}): its digits, quotes, brackets and separators.
+     */
+    static final long JSON_WRITE = 144;
 
     /** The units of one comparison of a sort, with the moves around it. */
     static final long COMPARISON = 56;
@@ -116,6 +141,11 @@ public final class Meter {
     /** {@code n} bytes made, copied, compared, searched or written. */
     void bytes(long n) {
         units(n);
+    }
+
+    /** {@code n} bytes handled one at a time ({@link #BYTE_BY_BYTE}). */
+    void bytesOneByOne(long n) {
+        units(n * BYTE_BY_BYTE);
     }
 
     /** {@code n} slots of a list, array, map or set made, moved or cleared in bulk. */
