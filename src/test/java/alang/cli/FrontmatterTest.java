@@ -34,6 +34,8 @@ class FrontmatterTest {
             Map.entry("quoted_keys", new String[] {"\"a b\": 1\n'c': 2\n", "{\"a b\": 1, \"c\": 2}"}),
             Map.entry("plain_dash", new String[] {"d: foo\n  - bar\n", "{\"d\": \"foo - bar\"}"}),
             Map.entry("float_ending_in_point", new String[] {"a: 1.\nb: -2.\nc: -b\nd: --\n", "{\"a\": 1.0, \"b\": -2.0, \"c\": \"-b\", \"d\": \"--\"}"}),
+            // Only a plain `<<` is a merge key; a trailing comma ends a flow collection.
+            Map.entry("quoted_merge_key", new String[] {"'<<': 1\na: {\"<<\": 2, k: [x, y z,], m: {n: ,}}\nb: <<x\n", "{\"<<\": 1, \"a\": {\"<<\": 2, \"k\": [\"x\", \"y z\"], \"m\": {\"n\": null}}, \"b\": \"<<x\"}"}),
             Map.entry("url_and_colon", new String[] {"u: a:b\nv: \"x: y\"\n", "{\"u\": \"a:b\", \"v\": \"x: y\"}"}),
             // In a plain value a quote is only a character, so it does not hide a comment.
             Map.entry("plain_quote_comment", new String[] {"a: x 'y #z'\nb:\n- p\n  q \"r #s\"\n", "{\"a\": \"x 'y\", \"b\": [\"p q \\\"r\"]}"}));
@@ -61,11 +63,20 @@ class FrontmatterTest {
     void refusesWhatHostsWouldReadDifferently() {
         // YAML 1.1 (PyYAML) and YAML 1.2 (most others) disagree on these, so a host might not match the entry.
         for (String v : List.of("yes", "No", "off", "010", "0o17", "1e3", "1.5e+3", "1_000", "-.5", "0b101", "1:30",
-                "2024-01-01", "2024-01-01T10:00:00Z")) {
+                "2024-01-01", "2024-01-01T10:00:00Z", "1.0_0e+1", "1_000.5e-2", "=", "<<")) {
             assertTrue(error("name: x\na: " + v, 3).contains("YAML 1.1 and 1.2 read `" + v + "` differently"), v);
         }
         assertTrue(error("description: Use when: the user asks", 2).contains("quote the value: \"Use when: the user asks\""));
         assertTrue(error("a: .inf", 2).contains("JSON cannot hold"));
+        // PyYAML merges the mapping given to a plain `<<` key into its own; a YAML 1.2 host keeps a key `<<`.
+        assertTrue(error("<<: {b: 1}", 2).contains("merge key"));
+        assertTrue(error("a:\n  <<: {b: 1}", 3).contains("merge key"));
+        assertTrue(error("a:\n- <<: {b: 1}", 3).contains("merge key"));
+        assertTrue(error("a: {<<: {b: 1}}", 2).contains("merge key"));
+        assertTrue(error("a: {c: 1, << : {b: 1}}", 2).contains("merge key"));
+        // In flow, `=` and `<<` are values PyYAML refuses too.
+        assertTrue(error("a: [=]", 2).contains("read `=` differently"));
+        assertTrue(error("a: [<<]", 2).contains("read `<<` differently"));
     }
 
     @Test
@@ -77,6 +88,10 @@ class FrontmatterTest {
         assertTrue(error("a:\n\tb: 1", 3).contains("tab"));
         assertTrue(error("a: \"open\nb: 1", 2).contains("not closed"));
         assertTrue(error("a: [1, 2", 2).contains("not closed"));
+        // An empty entry is not YAML, though a trailing comma is: PyYAML refuses these, and would read no skill.
+        for (String v : List.of("[a,,b]", "[,a]", "[,]", "[ , ]", "[a, ,]")) {
+            assertTrue(error("a: " + v, 2).contains("empty entry"), v);
+        }
         assertTrue(error("a: \"\\q\"", 2).contains("unknown escape"));
         assertTrue(error("a: 1\n  b: 2", 3).contains("cannot go on with a `key: value` line"));
         assertTrue(error("a:\n  - 1\n  b: 2", 4).contains("unexpected indentation"));

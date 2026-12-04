@@ -35,15 +35,19 @@ final class Frontmatter {
     private static final Pattern FLOAT = Pattern.compile("[-+]?(\\.[0-9]+|[0-9]+(\\.[0-9]*)?)([eE][-+]?[0-9]+)?");
     /**
      * Plain scalars that YAML 1.1 and YAML 1.2 read differently, so that hosts would too (PyYAML follows 1.1,
-     * most others 1.2): 1.1's booleans and sexagesimal, octal and underscored numbers, 1.2's 0o octal and
-     * floats without a dot, and dates, which 1.1 reads as timestamps.
+     * most others 1.2): 1.1's booleans and sexagesimal, octal and underscored numbers (with an exponent too,
+     * `1.0_0e+1`), 1.2's 0o octal and floats without a dot, dates, which 1.1 reads as timestamps, and 1.1's `=`
+     * (a value key) and `<<` (a merge key), which PyYAML refuses as values.
      */
     private static final Pattern AMBIGUOUS = Pattern.compile(
-        "y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF"
+        "y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF|=|<<"
         + "|[-+]?0[0-9_]+|0o[0-7]+|[-+]?[0-9][0-9_]*(:[0-5]?[0-9])+(\\.[0-9_]*)?"
-        + "|[-+]?(?=[0-9._]*[0-9])[0-9._]*_[0-9._]*|[-+]?[0-9.]*[0-9][0-9.]*[eE][-+]?[0-9]+|[-+]\\.[0-9]+"
+        + "|[-+]?(?=[0-9._]*[0-9])[0-9._]*_[0-9._]*([eE][-+]?[0-9_]+)?|[-+]?[0-9.]*[0-9][0-9.]*[eE][-+]?[0-9]+|[-+]\\.[0-9]+"
         + "|[-+]?0b[01_]+|[-+]0x[0-9a-fA-F_]+|0x[0-9a-fA-F_]*_[0-9a-fA-F_]*"
         + "|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt ].*)?");
+    /** Why a plain key `<<` is refused: YAML 1.1 merges the mapping it is given into its own, and 1.2 does not. */
+    private static final String MERGE_KEY = "YAML 1.1 reads a plain key `<<` as a merge key and YAML 1.2 as the text, so hosts "
+        + "would differ; write the keys out, or quote it (\"<<\") for a key of that name";
     private static final Pattern SPECIAL_FLOAT = Pattern.compile("[-+]?\\.(inf|Inf|INF)|\\.(nan|NaN|NAN)");
 
     /**
@@ -181,6 +185,7 @@ final class Frontmatter {
                 if (key.startsWith("&") || key.startsWith("*") || key.startsWith("!") || key.startsWith("?")) {
                     throw error(at, "anchors, aliases, tags and complex keys are not supported in frontmatter");
                 }
+                if (rawKey.equals("<<")) throw error(at, MERGE_KEY);
                 if (m.containsKey(key)) throw error(at, "the key `" + key + "` appears twice");
                 m.put(key, value(content.substring(colon + 1), indent, true));
                 if (at == line) at++;
@@ -635,6 +640,9 @@ final class Frontmatter {
                     return list;
                 }
                 while (true) {
+                    spaces();
+                    // `[a,,b]` and `[,a]` are not YAML; reading null there would not be what a host reads.
+                    if (i < s.length() && s.charAt(i) == ',') throw error("a flow sequence cannot have an empty entry");
                     list.add(value());
                     spaces();
                     if (i >= s.length()) throw error("the flow sequence is not closed; write it on one line");
@@ -657,6 +665,10 @@ final class Frontmatter {
                     return m;
                 }
                 while (true) {
+                    spaces();
+                    if (s.startsWith("<<", i) && (i + 2 == s.length() || " :".indexOf(s.charAt(i + 2)) >= 0)) {
+                        throw error(MERGE_KEY);
+                    }
                     Object k = value(true);
                     spaces();
                     if (i >= s.length() || s.charAt(i) != ':') throw error("expected `:` after a key in a flow mapping");

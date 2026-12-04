@@ -1237,8 +1237,9 @@ The frontmatter is sent as JSON, verbatim, so a host can match it against what i
 block mappings and sequences, plain scalars (also over several lines), quoted strings, `|` and `>` block
 scalars, one-line flow collections and comments are read as YAML 1.2 reads them (`true`, `12`, `0x1F`, `1.5`
 and `null` are typed; other text is a string). A value that YAML 1.1 parsers, such as PyYAML, read otherwise
-is refused with the line, to be quoted: `yes`, `no`, `on`, `off`, `010`, `0o17`, `1e3`, `1_000`, `1:30`,
-`-.5`, a date. So is what YAML rejects or reads as something this does not: a plain value holding `: `
+is refused with the line, to be quoted: `yes`, `no`, `on`, `off`, `010`, `0o17`, `1e3`, `1_000`, `1.0_0e+1`,
+`1:30`, `-.5`, `=`, `<<`, a date, and a plain key `<<`, which YAML 1.1 reads as a merge key. So is what YAML
+rejects or reads as something this does not: an empty entry in a flow sequence (`[a,,b]`), a plain value holding `: `
 (`description: Use when: ...`), beginning with `@`, `` ` `` or `%`, or going on to another line after a ` #`
 comment (a quote in a plain value is only a character, so `a 'b #c'` is `a 'b`); a value beginning with `? `,
 a complex key; a `- ` item among a mapping's keys; and anchors, aliases, tags, `.inf`, `.nan` and tabs in the

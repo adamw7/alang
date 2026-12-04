@@ -3759,21 +3759,18 @@ public final class Checker {
         return e instanceof IntLit || e instanceof FloatLit || e instanceof StrLit || e instanceof BoolLit;
     }
 
-    /** The names that E0215 fixes have used, so that two of them in one round do not declare the same one. */
+    /** The names that E0215 fixes and hints have used, so that two of them in one round do not name the same one. */
     private final Set<String> hoistedNames = new HashSet<>();
 
-    /** A name that occurs nowhere in {@code text}, so it is new in the function: {@code base}, else base2, base3... */
+    /**
+     * A name that occurs nowhere in {@code text}, so it is new in the function, and that no other E0215 of this round
+     * has used: {@code base}, else base2, base3...
+     */
     private String freshName(String text, String base) {
-        String name = unusedName(text, base);
-        hoistedNames.add(name);
-        return name;
-    }
-
-    /** As freshName, without taking the name: for a hint that only suggests it. */
-    private String unusedName(String text, String base) {
         for (int i = 1; ; i++) {
             String name = i == 1 ? base : base + i;
             if (!hoistedNames.contains(name) && !java.util.regex.Pattern.compile("\\b" + name + "\\b").matcher(text).find()) {
+                hoistedNames.add(name);
                 return name;
             }
         }
@@ -3782,9 +3779,10 @@ public final class Checker {
     private void checkMutCallPosition(Call c, Type result) {
         if (c.hasMutArg() && ctx.mutCallAllowed != c) {
             List<Edit> fix = hoist(c, result);
-            // Without a fix, the hint still names a variable the function does not declare already.
+            // Without a fix, the hint still names a variable the function does not declare already, nor another
+            // hint or fix of this round: two calls in one statement are not both told to store into `value2`.
             String name = fix.isEmpty()
-                ? unusedName((c.span.file() == null ? diags.source() : c.span.file()).text, "value")
+                ? freshName((c.span.file() == null ? diags.source() : c.span.file()).text, "value")
                 : fix.get(1).replacement();
             String hint = result instanceof Type.Void || Type.isError(result)
                 ? "make it a separate statement: " + exprText(c) + ";"
