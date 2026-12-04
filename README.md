@@ -118,12 +118,25 @@ curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh  
 (glibc 2.35+), Apple-silicon macOS and Windows x64 get the native binary; elsewhere the jar, which needs Java
 21+ (`pip install "alang-toolchain[java]"` brings a Java runtime too).
 
-It installs into `~/.alang`, links `~/.local/bin/alang`, downloads only over HTTPS with TLS 1.3 or newer
-(redirects included), and verifies downloads against `SHA256SUMS`, and,
-with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) on PATH, `SHA256SUMS` against its
+It installs into `~/.alang` and links `~/.local/bin/alang`; when that directory is not on PATH, it asks to add
+it in your shell's startup file (`ALANG_MODIFY_PATH=1` adds it without asking, `0` never). It downloads only
+over HTTPS with TLS 1.3 or newer (redirects included), and verifies downloads against `SHA256SUMS`, and, with
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) on PATH, `SHA256SUMS` against its
 Sigstore signature by the release workflow (`ALANG_VERIFY=1` refuses to install without that check;
 `ALANG_HOME`, `ALANG_BIN_DIR`, `ALANG_VERSION` override; see [install.sh](install.sh)). Linux x64/arm64
 (glibc 2.35+) and Apple-silicon macOS get a native binary; elsewhere it installs the Java 21+ archive.
+
+Without cosign the installer says `cosign is not on PATH`: the download is still checked against `SHA256SUMS`,
+which catches a broken or altered file, but not a release whose checksums were altered too. To check that
+yourself, with the files from the [release](https://github.com/adamw7/alang/releases/latest) in one directory
+(releases after 0.7.0 carry `SHA256SUMS.sigstore.json`):
+
+```sh
+cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/adamw7/alang/\.github/workflows/release\.yml@refs/(tags/[^/]+|heads/main)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
+grep ' alang-linux-x64.tar.gz$' SHA256SUMS | sha256sum -c    # your archive; on macOS: shasum -a 256 -c
+```
 
 Or unpack `alang-VERSION.tar.gz`/`.zip` from the [latest release](https://github.com/adamw7/alang/releases/latest)
 (Java 21+): `bin/alang` (`bin\alang.cmd` on Windows, where JSON arguments are best passed on stdin:

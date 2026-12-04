@@ -459,6 +459,12 @@ jobs:
           "$home/.local/bin/alang" run examples/hello.al | diff -u tests/examples/hello.out -
           # This copy has no signature of SHA256SUMS, so ALANG_VERIFY=1, which asks for one, installs nothing.
           if HOME="$home" ALANG_DOWNLOAD_URL="file://$release" ALANG_VERIFY=1 sh install.sh; then exit 1; fi
+          # With no terminal to ask on, no startup file was changed; ALANG_MODIFY_PATH=1 adds one line, once.
+          if grep -qs 'ALang installer' "$home"/.profile "$home"/.bashrc "$home"/.bash_profile "$home"/.zshrc; then exit 1; fi
+          HOME="$home" SHELL=/bin/sh ALANG_DOWNLOAD_URL="file://$release" ALANG_MODIFY_PATH=1 sh install.sh
+          HOME="$home" SHELL=/bin/sh ALANG_DOWNLOAD_URL="file://$release" ALANG_MODIFY_PATH=1 sh install.sh
+          test "$(grep -c "export PATH=\"$home/.local/bin:" "$home/.profile")" = 1
+          (. "$home/.profile" && alang run examples/hello.al | diff -u tests/examples/hello.out -)
 
       - uses: actions/setup-python@v7
         with:
