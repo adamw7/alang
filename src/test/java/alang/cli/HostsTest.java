@@ -277,4 +277,86 @@ class HostsTest {
         assertEquals("[{\"fn\": \"pin\", \"args\": {}, \"result\": {\"secret\": \"redacted\"}}]",
             Json.write(report(bad).get("host_calls")));
     }
+
+    /**
+     * A careless host: it prints one key bare, not as the JSON of a str, and on a call it cannot serve writes the whole
+     * request, key included, to its standard error. The sk-live-5678 of a call without a secret is no secret.
+     */
+    private static final String LEAKY = """
+        public class Leaky {
+            public static void main(String[] args) throws Exception {
+                String in = new String(System.in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                if (in.startsWith("{\\"fn\\": \\"bare_key\\"")) System.out.println("sk-live-1234");
+                else if (in.startsWith("{\\"fn\\": \\"api_key\\"")) System.out.println("\\"sk-live-1234\\"");
+                else if (in.startsWith("{\\"fn\\": \\"note\\"")) System.out.println("sk-live-5678");
+                else {
+                    System.err.println("bad request: " + in);
+                    System.exit(2);
+                }
+            }
+        }
+        """;
+
+    @Test
+    void aFailingCallThatHoldsASecretQuotesNothingTheHostSentOrGot() throws IOException {
+        write("Leaky.java", LEAKY);
+        String java = ProcessHandle.current().info().command().orElse("java");
+        Path hosts = write("leaky.json", Json.write(Json.obj("*", Json.obj("command", List.of(java, "Leaky.java"), "timeout", 60))));
+        Path p = write("leaky.al", """
+            host fn bare_key() -> Secret<str[16]>;
+            host fn api_key() -> Secret<str[16]>;
+            host fn fetch(url: str[16], key: Secret<str[16]>) -> str[16];
+            host fn note() -> str[16];
+
+            /// Reads the key.
+            tool fn read_key() -> bool {
+                let k: Secret<str[16]> = bare_key();
+                return true;
+            }
+
+            /// Fetches a page with the key.
+            tool fn page(url: str[16]) -> str[16] {
+                return fetch(url, api_key());
+            }
+
+            /// Reads a note.
+            tool fn read_note() -> str[16] {
+                return note();
+            }
+            """);
+        String withheld = "(its output is not shown, as the call holds a secret: run the command by hand to see it)";
+        // A reply that is not JSON, to a host fn whose result is a secret: it may be the secret, bare.
+        Result bare = run("call", p.toString(), "read_key", "{}", "--hosts", hosts.toString());
+        assertFalse(bare.out().contains("sk-live"), bare.out());
+        String message = (String) ((Map<?, ?>) report(bare).get("error")).get("message");
+        assertTrue(message.startsWith("host fn `bare_key` failed: `") && message.endsWith("` replied with text that is not JSON "
+            + withheld), message);
+        // A standard error that repeats the request, a secret argument included.
+        Result echoed = run("call", p.toString(), "page", "{\"url\": \"/a\"}", "--hosts", hosts.toString());
+        assertFalse(echoed.out().contains("sk-live"), echoed.out());
+        message = (String) ((Map<?, ?>) report(echoed).get("error")).get("message");
+        assertTrue(message.startsWith("host fn `fetch` failed: `") && message.endsWith("` exited with status 2 " + withheld), message);
+        // A call that holds no secret still says what the command wrote, so that it can be put right.
+        Result plain = run("call", p.toString(), "read_note", "{}", "--hosts", hosts.toString());
+        assertTrue(plain.out().contains("replied with text that is not JSON (") && plain.out().contains("sk-live-5678"), plain.out());
+
+        // serve keeps the command's output from its callers anyway, and from its log too where a secret may be in it.
+        String session = Json.write(Json.obj("jsonrpc", "2.0", "id", 1, "method", "initialize", "params",
+            Json.obj("protocolVersion", "2025-06-18"))) + "\n"
+            + Json.write(Json.obj("jsonrpc", "2.0", "id", 2, "method", "tools/call", "params",
+                Json.obj("name", "read_key", "arguments", Json.obj()))) + "\n"
+            + Json.write(Json.obj("jsonrpc", "2.0", "id", 3, "method", "tools/call", "params",
+                Json.obj("name", "page", "arguments", Json.obj("url", "/a")))) + "\n";
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ByteArrayOutputStream err = new ByteArrayOutputStream();
+        new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
+            new ByteArrayInputStream(session.getBytes(StandardCharsets.UTF_8)))
+            .run(new String[] {"serve", p.toString(), "--hosts", hosts.toString()});
+        String served = out.toString(StandardCharsets.UTF_8);
+        String log = err.toString(StandardCharsets.UTF_8);
+        assertTrue(served.contains("host fn `bare_key` failed: the host command replied with text that is not JSON"), served);
+        assertTrue(log.contains("replied with text that is not JSON " + withheld), log);
+        assertTrue(log.contains("exited with status 2 " + withheld), log);
+        assertFalse(served.contains("sk-live") || log.contains("sk-live"), served + log);
+    }
 }

@@ -257,4 +257,35 @@ class ApiTest {
         assertEquals("R0015", p.call("quote", "{\"sku\": \"tea\"}").errorCode());
         assertEquals("[]", p.call("quote", "{\"sku\": 1}").hostCallsJson());
     }
+
+    @Test
+    void aFailingCallThatHoldsASecretQuotesNothingTheHostSaid() {
+        Program p = Alang.compile("vault.al", """
+            host fn api_key() -> Secret<str[16]>;
+            host fn fetch(key: Secret<str[16]>) -> str[16];
+
+            /// Reads the key.
+            tool fn read_key() -> bool {
+                let k: Secret<str[16]> = api_key();
+                return true;
+            }
+
+            /// Fetches with a key.
+            tool fn page(key: Secret<str[16]>) -> str[16] {
+                return fetch(key);
+            }
+            """).program();
+        // An answer that is not JSON, which may be the secret, bare.
+        CallResult bare = p.call("read_key", "{}", CallOptions.defaults().host((fn, args) -> "sk-live-1234"));
+        assertEquals("R0015", bare.errorCode());
+        assertEquals("host fn `api_key` failed: the host's answer is not JSON (it is not shown, as the call holds a secret)",
+            bare.errorMessage());
+        // An exception whose message repeats the arguments.
+        CallResult thrown = p.call("page", "{\"key\": \"sk-live-1234\"}", CallOptions.defaults().host((fn, args) -> {
+            throw new IllegalArgumentException("bad request " + args);
+        }));
+        assertEquals("host fn `fetch` failed: the host failed with IllegalArgumentException (its message is not shown, as the "
+            + "call holds a secret)", thrown.errorMessage());
+        assertFalse(bare.toJson().contains("sk-live") || thrown.toJson().contains("sk-live"), bare.toJson() + thrown.toJson());
+    }
 }
