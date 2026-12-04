@@ -20,6 +20,8 @@
 #                   URL, or file:// for a copy on this machine
 #   ALANG_VERIFY    1: refuse to install unless the signature of SHA256SUMS is verified (needs cosign);
 #                   0: do not check it; auto (default): check it when cosign is on PATH
+#   ALANG_MODIFY_PATH  1: add ALANG_BIN_DIR to PATH in the shell's startup file, without asking; 0: never;
+#                   auto (default): ask, when there is a terminal to ask on, if ALANG_BIN_DIR is not on PATH
 set -eu
 
 REPO="adamw7/alang"
@@ -29,6 +31,12 @@ BIN_DIR="${ALANG_BIN_DIR:-$HOME/.local/bin}"
 
 say() { printf 'alang: %s\n' "$*" >&2; }
 fail() { say "$*"; exit 1; }
+
+modify="${ALANG_MODIFY_PATH:-auto}"
+case "$modify" in
+  0 | 1 | auto) ;;
+  *) fail "ALANG_MODIFY_PATH is 0, 1 or auto, found $modify" ;;
+esac
 
 case "$BASE" in
   https://* | file://*) ;;
@@ -203,8 +211,51 @@ mkdir -p "$BIN_DIR"
 ln -sf "$HOME_DIR/bin/alang" "$BIN_DIR/alang"
 
 say "installed $("$BIN_DIR/alang" version 2> /dev/null || echo "$file") in $HOME_DIR, linked as $BIN_DIR/alang"
+
+# The startup file of the user's login shell, and the line that puts BIN_DIR on PATH there.
+profile_line() {
+  case "${SHELL:-}" in
+    */zsh) rc="${ZDOTDIR:-$HOME}/.zshrc"; line="export PATH=\"$BIN_DIR:\$PATH\"" ;;
+    */bash)
+      if [ "$os" = macos ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi
+      line="export PATH=\"$BIN_DIR:\$PATH\"" ;;
+    */fish) rc="$HOME/.config/fish/conf.d/alang.fish"; line="fish_add_path --path \"$BIN_DIR\"" ;;
+    *) rc="$HOME/.profile"; line="export PATH=\"$BIN_DIR:\$PATH\"" ;;
+  esac
+  now="$line"
+}
+case "$BIN_DIR" in
+  # A directory whose name the shell would read differently inside double quotes is left to the user.
+  *[\"\\\`\$]*) modify=0 ;;
+esac
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
-  *) say "add $BIN_DIR to your PATH: export PATH=\"$BIN_DIR:\$PATH\"" ;;
+  *)
+    profile_line
+    marker="# added by the ALang installer"
+    if [ -f "$rc" ] && grep -qF "$line" "$rc"; then
+      say "$rc already puts $BIN_DIR on PATH; open a new shell, or run: $now"
+    else
+      if [ "$modify" = auto ]; then
+        modify=0
+        # Under curl ... | sh, stdin is the script, so the question goes to the terminal itself.
+        if [ -t 2 ] && (: < /dev/tty) 2> /dev/null; then
+          printf 'alang: add %s to PATH in %s? [Y/n] ' "$BIN_DIR" "$rc" >&2
+          answer=""
+          read -r answer < /dev/tty || answer=n
+          case "$answer" in
+            "" | [Yy] | [Yy][Ee][Ss]) modify=1 ;;
+          esac
+        fi
+      fi
+      if [ "$modify" = 1 ]; then
+        mkdir -p "$(dirname "$rc")"
+        printf '\n%s\n%s\n' "$marker" "$line" >> "$rc"
+        say "added $BIN_DIR to PATH in $rc; open a new shell, or run: $now"
+      else
+        say "add $BIN_DIR to your PATH: $now (or rerun with ALANG_MODIFY_PATH=1)"
+      fi
+    fi
+    ;;
 esac
 say "agents start with $HOME_DIR/AGENTS.md"
