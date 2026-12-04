@@ -1,9 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
   "packageRules": [
     {
-      "description": "Merge an update once every CI check on its branch has passed. Renovate merges it itself instead of GitHub auto-merge, which waits only for the checks branch protection requires, and first rebases a branch that is behind main so the merged commit is the tested one.",
+      "description": "Merge an update once every CI check on its branch has passed and the release has been out for minimumReleaseAge: a hijacked release of a dependency (the ANTLR runtime ships inside the jar; the release workflow's actions can publish and sign) is usually found and pulled within days, before it would be merged here. Renovate merges it itself instead of GitHub auto-merge, which waits only for the checks branch protection requires, and first rebases a branch that is behind main so the merged commit is the tested one.",
       "matchPackageNames": ["*"],
       "automerge": true,
       "platformAutomerge": false

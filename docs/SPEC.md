@@ -1353,6 +1353,10 @@ Where a secret is shown all the same, it is not its value:
 - A recorded host call (§10.1) shows each secret in its arguments and its reply as `{"secret": "redacted"}`,
   and a reply that does not fit a result type with a secret in it, which may be the secret, is not shown
   either. The host itself gets the real value, and its reply is read as the secret's type.
+- A call of a host fn whose parameters or result hold a secret that fails (R0015) quotes nothing the host wrote:
+  not a reply that is not JSON, which may be the secret itself, nor a command's standard error or a host's
+  exception message, which may repeat the arguments. The trap names the command and how it failed, in `call`,
+  `run` and `serve`'s log alike; running the command by hand shows the rest.
 - `--replay` matches a redacted argument with any value, and answers a redacted reply with a secret that holds
   nothing (`0`, `""`, empty collections): a run whose course depends on a secret it got from the host may go
   another way when replayed.

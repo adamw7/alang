@@ -2,9 +2,12 @@
 
 [![CI](https://github.com/adamw7/alang/actions/workflows/ci.yml/badge.svg)](https://github.com/adamw7/alang/actions/workflows/ci.yml)
 
-**An agent-first programming language: no heap, fully deterministic, always terminates.** A small,
-statically typed language that AI agents write and hosts run safely. The parser is generated from one
-ANTLR 4 grammar, [`grammar/ALang.g4`](grammar/ALang.g4).
+**An agent-first programming language, secure by construction: no heap, fully deterministic, always
+terminates.** A small, statically typed language that AI agents write and hosts run safely. Security comes
+first: the tools an agent writes cannot corrupt memory, hang, or reach files, the network or other processes;
+a key they hold cannot reach the model that calls them; and a web page they read cannot choose what they do
+next. The checker enforces each of these before the program runs ([security model](docs/SECURITY.md)). The
+parser is generated from one ANTLR 4 grammar, [`grammar/ALang.g4`](grammar/ALang.g4).
 
 Demos (under 2 minutes each, narrated, all output real): [docs/demo/demo.mp4](docs/demo/demo.mp4) shows
 Claude Code writing, checking, fixing, testing and calling an ALang tool;
@@ -70,17 +73,39 @@ that say how to use it with `--skills` ([how](#tools-in-an-agent-host)).
 
 | Property | How |
 |----------|-----|
-| **Easy for agents** | One way to do things, explicit types, no precedence puzzles, no shadowing. Every diagnostic has a stable code, location and fix hint, also as JSON. Built-in `test` blocks and `requires`/`ensures` contracts. |
-| **No heap** | Every type has a compile-time size; no pointers, `null` or allocator. `alang check` bounds each entry point's worst-case memory (8 MiB budget by default). |
-| **Deterministic** | No clock, randomness, environment, threads or I/O but `print`; input arrives whole, and outside data only as the replies to `host fn` calls, which are recorded and can be replayed. No undefined behavior: overflow, bad indexes and conversions trap with fixed codes. Floats are correctly rounded, `sin`/`exp`/`pow` included. Tests compare the C backend byte for byte with the interpreter under gcc and clang, `-O0` to `-O3`, and across locales. |
-| **Always terminates** | No recursion; every `while` states a `limit`. |
 | **Safe to run** | Tools take JSON in and give JSON out, within a deterministic step budget (backed by `--timeout`); they reach nothing but the `host fn`s their host chooses to answer. |
 | **Keeps secrets** | A key, password or token is a `Secret<T>`: a tool can pass it to the host and check or sign with it, but the checker rejects every way it could reach the calling model (printing, comparing, returning it), and records, traps and the debugger show it redacted. |
-| **Resists prompt injection** | A web page or email a host fn fetches is `untrusted`: the checker follows it through the program and rejects every path by which it could choose an argument of another host fn (where an email goes, which URL is fetched next) unless that parameter is declared `untrusted` too. [docs/SECURITY.md](docs/SECURITY.md) has the whole security model. |
+| **Resists prompt injection** | A web page or email a host fn fetches is `untrusted`: the checker follows it through the program and rejects every path by which it could choose an argument of another host fn (where an email goes, which URL is fetched next) unless that parameter is declared `untrusted` too. |
+| **No heap** | Every type has a compile-time size; no pointers, `null` or allocator, so no buffer overflow or use after free. `alang check` bounds each entry point's worst-case memory (8 MiB budget by default). |
+| **Always terminates** | No recursion; every `while` states a `limit`. |
+| **Deterministic** | No clock, randomness, environment, threads or I/O but `print`; input arrives whole, and outside data only as the replies to `host fn` calls, which are recorded and can be replayed. No undefined behavior: overflow, bad indexes and conversions trap with fixed codes. Floats are correctly rounded, `sin`/`exp`/`pow` included. Tests compare the C backend byte for byte with the interpreter under gcc and clang, `-O0` to `-O3`, and across locales. |
+| **Easy for agents** | One way to do things, explicit types, no precedence puzzles, no shadowing. Every diagnostic has a stable code, location and fix hint, also as JSON. Built-in `test` blocks and `requires`/`ensures` contracts. |
 | **Ships its own instructions** | `alang serve --skills` serves [Agent Skills](https://agentskills.io) beside the tools over MCP, so the agent that calls them also learns when and how to. |
 | **Runs anywhere** | A JVM interpreter and a C99 backend emitting heap-free, stdio-free C. |
 
 [docs/COMPARISON.md](docs/COMPARISON.md) compares these with Python, JavaScript, Go, Rust, C and Java.
+
+## Security
+
+ALang runs code an agent wrote, on input another agent sends, next to data a third party wrote, so every
+guarantee is in the language and its runtime, not in a review step:
+
+- **Checked before it runs.** Leaking a `Secret` (E0801), letting `untrusted` text reach a host fn's argument
+  (E0803), recursion (E0401), a stack past its budget (E0402) and a tampered package (E0706) are errors from
+  `alang check`, each with a hint to fix it.
+- **Bounded when it runs.** Bad indexes, full collections and overflow trap; every loop has a limit and every
+  call a step budget; regular expressions run in linear time. A trap, a host call's record, a failing host
+  command's message and the debugger never show a secret.
+- **Two escape hatches, easy to find.** `declassify(s)` and `trust(x)` are the only ways around those checks:
+  `grep -rn 'declassify(\|trust(' *.al` starts a review.
+- **Served carefully.** `alang serve --http` listens on loopback alone without a token, refuses DNS rebinding,
+  compares tokens in constant time and speaks TLS 1.3 or newer; host commands run as argument lists, never
+  through a shell.
+- **Shipped signed.** Releases carry a Sigstore signature of their checksums, made by the release workflow, which
+  [install.sh](install.sh) checks with cosign.
+
+[docs/SECURITY.md](docs/SECURITY.md) has the threat model, its limits and how to report a vulnerability
+privately.
 
 ## Install
 

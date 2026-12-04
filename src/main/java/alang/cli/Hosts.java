@@ -39,16 +39,29 @@ final class Hosts {
 
     private record Command(List<String> argv, long timeoutMillis) {}
 
-    /** A failure of a command: the whole story, and a {@code brief} one that names no command and quotes no output. */
+    /**
+     * A failure of a command: the whole story; {@code quiet}, the story without what the command wrote (its standard
+     * error, a reply that is not JSON), for a call that holds a secret, which that output may repeat; and a
+     * {@code brief} one that names no command and quotes no output.
+     */
     private static final class Failed extends RuntimeException {
         private static final long serialVersionUID = 1L;
+        final String quiet;
         final String brief;
 
         Failed(String detail, String brief) {
+            this(detail, detail, brief);
+        }
+
+        Failed(String detail, String quiet, String brief) {
             super(detail, null, false, false);
+            this.quiet = quiet;
             this.brief = brief;
         }
     }
+
+    /** What a call that holds a secret says in place of the command's output. */
+    static final String OUTPUT_WITHHELD = " (its output is not shown, as the call holds a secret: run the command by hand to see it)";
 
     /**
      * The host for {@code hostsFile} or {@code replayFile} (at most one may be given), as a supplier of a fresh host for
@@ -138,15 +151,26 @@ final class Hosts {
             if (program.contains("/") && !Path.of(program).isAbsolute()) args.set(0, dir.resolve(program).normalize().toString());
             commands.put(name, new Command(List.copyOf(args), (long) Math.ceil(seconds * 1000)));
         }
-        return (name, callArgs) -> {
-            try {
-                Command c = commands.getOrDefault(name, commands.get("*"));
-                if (c == null) throw new Failed(where + " names no command for `" + name + "` (nor \"*\")", "no host command answers it");
-                return run(c, dir, name, callArgs);
-            } catch (Failed f) {
-                if (withhold == null) throw new Host.Failure(f.getMessage());
-                withhold.accept(name, f.getMessage());
-                throw new Host.Failure(f.brief + " (the server's log says more)");
+        return new Host() {
+            @Override
+            public Object call(String name, Map<String, Object> callArgs) {
+                return call(name, callArgs, callArgs, false);
+            }
+
+            @Override
+            public Object call(String name, Map<String, Object> callArgs, Map<String, Object> shown, boolean secret) {
+                try {
+                    Command c = commands.getOrDefault(name, commands.get("*"));
+                    if (c == null) throw new Failed(where + " names no command for `" + name + "` (nor \"*\")", "no host command answers it");
+                    return run(c, dir, name, callArgs);
+                } catch (Failed f) {
+                    // What the command wrote may repeat a secret it was sent, or be the secret it was to answer: such a
+                    // call's failure quotes none of it, to the caller or to the operator's log.
+                    String story = secret ? f.quiet : f.getMessage();
+                    if (withhold == null) throw new Host.Failure(story);
+                    withhold.accept(name, story);
+                    throw new Host.Failure(f.brief + " (the server's log says more)");
+                }
             }
         };
     }
@@ -193,7 +217,8 @@ final class Hosts {
         if (p.exitValue() != 0) {
             String why = stderr.toString(StandardCharsets.UTF_8).strip();
             String status = "exited with status " + p.exitValue();
-            throw new Failed("`" + shown + "` " + status + (why.isEmpty() ? "" : ": " + why), "the host command " + status);
+            throw new Failed("`" + shown + "` " + status + (why.isEmpty() ? "" : ": " + why),
+                "`" + shown + "` " + status + (why.isEmpty() ? "" : OUTPUT_WITHHELD), "the host command " + status);
         }
         if (stdout.size() > MAX_REPLY) {
             String more = "replied with more than " + MAX_REPLY + " bytes";
@@ -203,8 +228,10 @@ final class Hosts {
         try {
             return Json.parse(reply);
         } catch (Json.ParseException e) {
-            throw new Failed("`" + shown + "` replied with text that is not JSON (" + e.getMessage() + "): "
-                + (reply.length() > 200 ? reply.substring(0, 200) + "..." : reply), "the host command replied with text that is not JSON");
+            String notJson = "replied with text that is not JSON";
+            throw new Failed("`" + shown + "` " + notJson + " (" + e.getMessage() + "): "
+                + (reply.length() > 200 ? reply.substring(0, 200) + "..." : reply),
+                "`" + shown + "` " + notJson + OUTPUT_WITHHELD, "the host command " + notJson);
         }
     }
 

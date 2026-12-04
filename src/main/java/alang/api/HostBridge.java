@@ -12,21 +12,42 @@ final class HostBridge {
         if (h == null) return alang.interp.Host.NONE;
         // A replay answers from the record as the interpreter's does: by the arguments as the record shows them.
         if (h instanceof Replay r) return r.inner;
-        return (name, args) -> {
-            String answer;
-            try {
-                answer = h.answer(name, Json.write(args));
-            } catch (RuntimeException e) {
-                // The host's failure, or a bug in it, fails the one call, as a trap the model can read, not the server.
-                throw new alang.interp.Host.Failure(e.getMessage() != null ? e.getMessage() : e.toString());
+        return new alang.interp.Host() {
+            @Override
+            public Object call(String name, Map<String, Object> args) {
+                return call(name, args, args, false);
             }
-            if (answer == null) throw new alang.interp.Host.Failure("the host answered null, not JSON");
-            try {
-                return Json.parse(answer);
-            } catch (Json.ParseException e) {
-                throw new alang.interp.Host.Failure("the host's answer is not JSON: " + e.getMessage());
+
+            @Override
+            public Object call(String name, Map<String, Object> args, Map<String, Object> shown, boolean secret) {
+                return answer(h, name, args, secret);
             }
         };
+    }
+
+    /**
+     * The parsed answer of {@code h}. A failure of a call that holds a secret ({@code secret}) quotes neither the
+     * host's message, which may repeat the arguments, nor its answer, which may be the secret.
+     */
+    private static Object answer(Host h, String name, Map<String, Object> args, boolean secret) {
+        String answer;
+        try {
+            answer = h.answer(name, Json.write(args));
+        } catch (RuntimeException e) {
+            // The host's failure, or a bug in it, fails the one call, as a trap the model can read, not the server.
+            if (secret) {
+                throw new alang.interp.Host.Failure("the host failed with " + e.getClass().getSimpleName()
+                    + " (its message is not shown, as the call holds a secret)");
+            }
+            throw new alang.interp.Host.Failure(e.getMessage() != null ? e.getMessage() : e.toString());
+        }
+        if (answer == null) throw new alang.interp.Host.Failure("the host answered null, not JSON");
+        try {
+            return Json.parse(answer);
+        } catch (Json.ParseException e) {
+            if (secret) throw new alang.interp.Host.Failure("the host's answer is not JSON (it is not shown, as the call holds a secret)");
+            throw new alang.interp.Host.Failure("the host's answer is not JSON: " + e.getMessage());
+        }
     }
 
     static Host replay(String recordingJson) {

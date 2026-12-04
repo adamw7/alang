@@ -30,6 +30,16 @@ public interface Host {
         return call(name, args);
     }
 
+    /**
+     * As {@link #call(String, Map, Map)}; {@code secret} says that the host fn's parameters or its result may hold a
+     * secret. Then a {@link Failure}'s message must quote nothing the host was sent or answered: no reply that is not
+     * JSON (it may be the secret), no standard error or exception message (which may echo the arguments). It goes to
+     * whoever made the call, and to logs, where the secret must not.
+     */
+    default Object call(String name, Map<String, Object> args, Map<String, Object> shown, boolean secret) {
+        return call(name, args, shown);
+    }
+
     /** A call that got no reply. */
     final class Failure extends RuntimeException {
         private static final long serialVersionUID = 1L;

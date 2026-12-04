@@ -372,9 +372,12 @@ public final class Interpreter {
         rec.put("fn", f.name);
         rec.put("args", shown);
         hostCalls.add(rec);
+        // A failure of a call that holds a secret quotes nothing the host was sent or answered: either may be the secret.
+        boolean secret = Type.holdsSecret(f.ret);
+        for (LocalVar p : f.paramVars) secret |= Type.holdsSecret(p.type);
         Object reply;
         try {
-            reply = host.call(f.name, json, shown);
+            reply = host.call(f.name, json, shown, secret);
         } catch (Host.Failure e) {
             rec.put("error", e.getMessage());
             throw new Trap(Code.R0015, site, "host fn `" + f.name + "` failed: " + e.getMessage());
