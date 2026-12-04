@@ -123,8 +123,7 @@ it in your shell's startup file (`ALANG_MODIFY_PATH=1` adds it without asking, `
 over HTTPS with TLS 1.3 or newer (redirects included), and verifies downloads against `SHA256SUMS`, and, with
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) on PATH, `SHA256SUMS` against its
 Sigstore signature by the release workflow (`ALANG_VERIFY=1` refuses to install without that check;
-`ALANG_HOME`, `ALANG_BIN_DIR`, `ALANG_VERSION` override; see [install.sh](install.sh)). Linux x64/arm64
-(glibc 2.35+) and Apple-silicon macOS get a native binary; elsewhere it installs the Java 21+ archive.
+`ALANG_HOME`, `ALANG_BIN_DIR`, `ALANG_VERSION` override; see [install.sh](install.sh)).
 
 Without cosign the installer says `cosign is not on PATH`: the download is still checked against `SHA256SUMS`,
 which catches a broken or altered file, but not a release whose checksums were altered too. To check that
