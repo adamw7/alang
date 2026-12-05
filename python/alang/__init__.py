@@ -1,7 +1,7 @@
 """The ALang toolchain, installed with pip.
 
 A wheel for Linux (x64, arm64, glibc 2.35 or newer), macOS (arm64) or Windows (x64) carries the native
-binary, which needs no Java. Any other platform gets the wheel with the jar, which runs on Java 21 or newer:
+binary, which needs no Java. Any other platform gets the wheel with the jar, which runs on Java 25 or newer:
 ``ALANG_JAVA``, else the Java of ``pip install "alang-toolchain[java]"``, else ``JAVA_HOME``, else ``java``
 on PATH.
 
@@ -79,7 +79,7 @@ def command():
     java = _find_java()
     if java is None:
         raise AlangError(
-            "ALang needs Java 21 or newer on this platform, and none was found (ALANG_JAVA, JAVA_HOME, "
+            "ALang needs Java 25 or newer on this platform, and none was found (ALANG_JAVA, JAVA_HOME, "
             f'java on PATH): install it, or run: pip install "{DIST_NAME}[java]"'
         )
     # As the launchers in the release archives do: the JVM announces JAVA_TOOL_OPTIONS and _JAVA_OPTIONS on

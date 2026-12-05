@@ -1,6 +1,6 @@
 @echo off
 rem ALang launcher in the release archive for Windows (cmd.exe and PowerShell): runs lib\alang.jar
-rem with Java 21 or newer (JAVA_HOME, else java on PATH). bin\alang is the same launcher for sh.
+rem with Java 25 or newer (JAVA_HOME, else java on PATH). bin\alang is the same launcher for sh.
 rem
 rem Java reads command-line arguments in the Windows code page, and cmd.exe and PowerShell can drop
 rem the double quotes inside a JSON argument on its way to a batch file. So give `alang call` its

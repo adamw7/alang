@@ -18,7 +18,7 @@
 // --tts-cache DIR (default: $TMPDIR/alang-demo-voice). ALANG_DEMO_TTS_MODELS and
 // ALANG_DEMO_TTS_PYTHON stand in for --tts-models and --tts-python.
 //
-// Needs JDK 21+ and Maven (for bin/alang), Node with Playwright and Chromium, ffmpeg with libx264
+// Needs JDK 25+ and Maven (for bin/alang), Node with Playwright and Chromium, ffmpeg with libx264
 // and soxr, and the JetBrains Mono, Inter and DejaVu fonts. The narration needs a Python with
 // kokoro-onnx and soundfile (`pip install kokoro-onnx soundfile`) and the Kokoro model files
 // kokoro-v1.0.onnx and voices-v1.0.bin from the kokoro-onnx "model-files-v1.0" release.
