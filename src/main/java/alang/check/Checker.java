@@ -23,14 +23,16 @@ public final class Checker {
     public static final long DEFAULT_MAX_STACK = 8L << 20;
 
     private final Program program;
+    /** The checks of calls of builtins, which have a file of their own. */
+    private final BuiltinCalls builtins = new BuiltinCalls(this);
     /** Where diagnostics go; while an instance is checked, somewhere else (see {@link #instance}). */
-    private Diagnostics diags;
+    Diagnostics diags;
 
     /**
      * The declarations of one kind, by scope and name. A plain name is looked up in the scope of the code being
      * checked ({@link Ctx#scope}); `ns.name` in the scope that ns names (see {@link Program#aliases}).
      */
-    private final class Table<T extends Item> {
+    final class Table<T extends Item> {
         private final Map<String, T> byKey = new LinkedHashMap<>();
 
         private String key(int scope, String name) {
@@ -72,16 +74,16 @@ public final class Checker {
     /** The scope of the built-in declarations, Option and Result, which every scope sees. */
     private static final int BUILTIN_SCOPE = -1;
 
-    private final Table<StructDecl> structs = new Table<>();
-    private final Table<EnumDecl> enums = new Table<>();
-    private final Table<ConstDecl> consts = new Table<>();
-    private final Table<FnDecl> fns = new Table<>();
+    final Table<StructDecl> structs = new Table<>();
+    final Table<EnumDecl> enums = new Table<>();
+    final Table<ConstDecl> consts = new Table<>();
+    final Table<FnDecl> fns = new Table<>();
     private final Table<TypeAlias> aliases = new Table<>();
     /** The aliases whose types are being resolved, to report one that names itself. */
     private final Set<TypeAlias> resolvingAliases = new HashSet<>();
 
     /** Per-routine checking context; swapped out while checking constants lazily. */
-    private static final class Ctx {
+    static final class Ctx {
         /** The scope of the declarations that plain names name here, and the file, whose aliases qualified ones use. */
         int scope;
         alang.diag.Source file;
@@ -114,7 +116,7 @@ public final class Checker {
         FnDecl defaultOf;
     }
 
-    private Ctx ctx = new Ctx();
+    Ctx ctx = new Ctx();
 
     /** The loop that declares each `for` variable, and every match binding: E0205 hints differ for them. */
     private final Map<LocalVar, For> loopVars = new HashMap<>();
@@ -319,7 +321,7 @@ public final class Checker {
     }
 
     /** The scope that `alias.` names in the file being checked, or null if it is no alias there. */
-    private Integer aliasScope(String alias) {
+    Integer aliasScope(String alias) {
         Map<String, Integer> m = ctx.file == null ? null : program.aliases.get(ctx.file);
         return m == null ? null : m.get(alias);
     }
@@ -444,7 +446,7 @@ public final class Checker {
      * those types in place of the parameters in its fields or payloads, and an ordinary declaration from then on.
      * Null after reporting that d would contain itself: its fields name it while they are resolved.
      */
-    private Item instantiate(Item d, List<Type> args) {
+    Item instantiate(Item d, List<Type> args) {
         Generics g = Ast.generics(d);
         List<Type> key = List.copyOf(args);
         Item made = g.instances.get(key);
@@ -499,7 +501,7 @@ public final class Checker {
     }
 
     /** The type a struct or enum declaration is. */
-    private static Type typeOf(Item d) {
+    static Type typeOf(Item d) {
         return d instanceof StructDecl s ? new Type.StructT(s) : new Type.EnumT((EnumDecl) d);
     }
 
@@ -758,7 +760,7 @@ public final class Checker {
     }
 
     /** Whether a value of type t holds a function anywhere in it, which has no order. */
-    private static boolean hasFunction(Type t) {
+    static boolean hasFunction(Type t) {
         return switch (t) {
             case Type.FnT f -> true;
             case Type.ListT l -> hasFunction(l.elem());
@@ -930,7 +932,7 @@ public final class Checker {
     private final Set<FnDecl> signed = new HashSet<>();
 
     /** Resolves parameter and return types; may run lazily (e.g. from a constant initializer). */
-    private void signature(FnDecl f) {
+    void signature(FnDecl f) {
         if (!signed.add(f)) return;
         Ctx saved = ctx;
         splitCapacityParams(f);
@@ -1418,7 +1420,7 @@ public final class Checker {
     }
 
     /** What {@link #functionValue} returns for an argument that is a function value, whose function is known only when it runs. */
-    private static final FnDecl DYNAMIC = new FnDecl(null, null, "$dynamic", false, List.of(), List.of(), List.of(), null,
+    static final FnDecl DYNAMIC = new FnDecl(null, null, "$dynamic", false, List.of(), List.of(), List.of(), null,
         List.of(), List.of(), List.of(), List.of(), null);
 
     /** What {@link #namedCapacity} returns for a name that is no capacity parameter. */
@@ -1627,7 +1629,7 @@ public final class Checker {
         return v;
     }
 
-    private LocalVar lookupLocal(String name) {
+    LocalVar lookupLocal(String name) {
         for (Map<String, LocalVar> scope : ctx.scopes) {
             LocalVar v = scope.get(name);
             if (v != null) return v;
@@ -2682,7 +2684,7 @@ public final class Checker {
      * Type-checks {@code e}. {@code expected} is the type the context wants (or null); it is
      * used to type literals. The caller still verifies assignability.
      */
-    private Type expr(Expr e, Type expected) {
+    Type expr(Expr e, Type expected) {
         Type t = exprInner(e, expected);
         e.type = t;
         return t;
@@ -2962,7 +2964,7 @@ public final class Checker {
         if (b != null) {
             c.builtin = b;
             int mark = diags.mark();
-            Type t = builtin(c, b, expected);
+            Type t = builtins.builtin(c, b, expected);
             secretArgs(c, b, mark);
             unordered(c, b);
             checkMutCallPosition(c, t);
@@ -3177,7 +3179,7 @@ public final class Checker {
      * {@code owner}, which they fix. Returns the function, or null when it is not known yet (a parameter passed on, in
      * a function checked as written) or after reporting an error.
      */
-    private FnDecl functionValue(Arg a, Type.FnT want, FnDecl owner, Map<Integer, Integer> caps, Map<Integer, Type> types) {
+    FnDecl functionValue(Arg a, Type.FnT want, FnDecl owner, Map<Integer, Integer> caps, Map<Integer, Type> types) {
         if (a.expr() instanceof FieldAccess fa && fa.target instanceof Name q && lookupLocal(q.name) == null
             && aliasScope(q.name) != null && fns.in(aliasScope(q.name), fa.name) != null) {
             // ns.f: a function of the file imported as ns.
@@ -3793,7 +3795,7 @@ public final class Checker {
     }
 
     /** Checks a `mut` argument: it must be a mutable place. Returns its type. */
-    private Type mutPlace(Expr place) {
+    Type mutPlace(Expr place) {
         Name root = rootName(place);
         if (root == null) {
             expr(place, null);
@@ -3920,1361 +3922,6 @@ public final class Checker {
         };
     }
 
-    private Type builtin(Call c, Builtin b, Type expected) {
-        List<Arg> args = c.args;
-        switch (b) {
-            case PRINT -> {
-                for (Arg a : args) printable(a);
-                return Type.VOID;
-            }
-            case LEN, CAP -> {
-                if (!arity(c, 1)) return Type.I64;
-                Arg a = args.get(0);
-                Type t = value(a, null);
-                readInPlace(a.expr());
-                boolean keyed = t instanceof Type.MapT || t instanceof Type.SetT;
-                boolean ok = keyed || (b == Builtin.LEN ? Type.elementOf(t) != null : (t instanceof Type.ListT || t instanceof Type.Str));
-                if (!ok && !Type.isError(t)) {
-                    diags.error(Code.E0203, a.span(), b.name + "() needs " + (b == Builtin.LEN ? "an array, list, str, map or set"
-                        : "a list, str, map or set") + ", found " + t);
-                }
-                return Type.I64;
-            }
-            case PUSH -> {
-                if (!arity(c, 2)) return Type.VOID;
-                elementArg(args.get(1), collectionArg(c, args.get(0)));
-                return Type.VOID;
-            }
-            case POP, POP_FRONT -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = collectionArg(c, args.get(0));
-                return Type.isError(t) ? Type.ERROR : Type.elementOf(t);
-            }
-            case CLEAR -> {
-                if (!arity(c, 1)) return Type.VOID;
-                if (keyedArg(c, args.get(0)) == null) collectionArg(c, args.get(0));
-                return Type.VOID;
-            }
-            case APPEND -> {
-                if (args.isEmpty()) {
-                    diags.error(Code.E0204, c.span, "append() needs a target string and at least one value",
-                        "append(mut s, \"text\", 42)");
-                    return Type.VOID;
-                }
-                strTarget(b, args.get(0), ", ...)");
-                if (args.size() < 2) diags.error(Code.E0204, c.span, "append() needs at least one value to append");
-                for (int i = 1; i < args.size(); i++) printable(args.get(i));
-                return Type.VOID;
-            }
-            case ABS -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = value(args.get(0), null);
-                if (Type.isError(t)) return t;
-                if (!Type.isNumeric(t) || !Type.kind(t).signed) {
-                    diags.error(Code.E0203, args.get(0).span(), "abs() needs a signed integer or float, found " + t);
-                    return Type.ERROR;
-                }
-                return t;
-            }
-            case MIN, MAX, ABS_DIFF -> {
-                if (args.size() == 1 && b != Builtin.ABS_DIFF) {
-                    Type t = value(args.get(0), null);
-                    if (t instanceof Type.ArrayT || t instanceof Type.ListT) return numbersOf(b, args.get(0), t);
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0204, c.span, b.name + "() takes 2 argument(s) but 1 were given",
-                            "signature: " + b.signature + "; " + b.name + "(xs) takes one array or list of numbers");
-                    }
-                    return Type.ERROR;
-                }
-                if (!arity(c, 2)) return Type.ERROR;
-                return sameTwo(c, b, Type.isNumeric(expected) ? expected : null, Type::isNumeric, "numbers", null);
-            }
-            case SUM, PRODUCT -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                return numbersArg(b, args.get(0));
-            }
-            case SQRT, FLOOR, CEIL, ROUND, TRUNC, EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = value(args.get(0), Type.F64);
-                if (Type.isError(t)) return t;
-                if (!Type.isFloat(t)) {
-                    diags.error(Code.E0201, args.get(0).span(), b.name + "() needs f32 or f64, found " + t,
-                        "convert first: " + b.name + "(f64(x))");
-                    return Type.ERROR;
-                }
-                return t;
-            }
-            case ATAN2 -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                return sameTwo(c, b, Type.isFloat(expected) ? expected : Type.F64, Type::isFloat, "floats",
-                    "convert them: atan2(f64(y), f64(x))");
-            }
-            case IS_NAN, IS_FINITE -> {
-                if (!arity(c, 1)) return Type.BOOL;
-                Type t = value(args.get(0), Type.F64);
-                if (!Type.isFloat(t) && !Type.isError(t)) {
-                    diags.error(Code.E0201, args.get(0).span(), b.name + "() needs f32 or f64, found " + t,
-                        Type.isInt(t) ? "an integer is always finite and never NaN" : null);
-                }
-                return Type.BOOL;
-            }
-            case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type hint = expected instanceof Type.EnumT et && Ast.origin(et.decl()) == enums.get("Option")
-                    && Type.isInt(et.decl().variants.get(1).payload.get(0)) ? et.decl().variants.get(1).payload.get(0) : null;
-                Type t = sameTwo(c, b, hint, Type::isInt, "integers", null);
-                return Type.isError(t) ? t : optionOf(t);
-            }
-            case MUL_MOD -> {
-                if (!arity(c, 3)) return Type.ERROR;
-                for (Arg a : args) noMut(a);
-                Type[] ts = sameTypeOperands(args.get(0).expr(), args.get(1).expr(), Type.isInt(expected) ? expected : null);
-                if (Type.isError(ts[0]) || Type.isError(ts[1])) {
-                    expr(args.get(2).expr(), null);
-                    return Type.ERROR;
-                }
-                Type mt = expr(args.get(2).expr(), ts[0]);
-                if (Type.isError(mt)) return Type.ERROR;
-                if (!Type.isInt(ts[0]) || !ts[0].equals(ts[1]) || !ts[0].equals(mt)) {
-                    diags.error(Code.E0201, c.span, "mul_mod() needs three integers of the same type, found "
-                        + ts[0] + ", " + ts[1] + " and " + mt);
-                    return Type.ERROR;
-                }
-                return ts[0];
-            }
-            case CLAMP -> {
-                if (!arity(c, 3)) return Type.ERROR;
-                for (Arg a : args) noMut(a);
-                Type x = sameType(c, args, Type.isNumeric(expected) ? expected : null);
-                if (Type.isError(x)) return x;
-                if (!Type.isNumeric(x)) {
-                    diags.error(Code.E0201, c.span, "clamp() needs three numbers of the same type, found " + joinArgTypes(args));
-                    return Type.ERROR;
-                }
-                return x;
-            }
-            case POW -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                noMut(args.get(0), args.get(1));
-                Expr base = args.get(0).expr();
-                Expr power = args.get(1).expr();
-                // pow(2, 0.5) is a float pow, as 2 + 0.5 is a float sum.
-                Type hint = Type.isNumeric(expected) ? expected : isUntyped(base) && hasFloatLiteral(power) ? Type.F64 : null;
-                Type x = expr(base, hint);
-                if (Type.isFloat(x)) {
-                    Type n = expr(power, x);
-                    if (Type.isError(n)) return Type.ERROR;
-                    if (!n.equals(x)) {
-                        diags.error(Code.E0201, args.get(1).span(), "pow() of an " + x + " needs an exponent of the same type, found " + n,
-                            "convert it: pow(" + exprText(base) + ", " + x + "(" + exprText(power) + "))");
-                        return Type.ERROR;
-                    }
-                    return x;
-                }
-                Type n = expr(power, Type.I64);
-                if (Type.isError(x) || Type.isError(n)) return Type.ERROR;
-                if (!Type.isInt(x)) {
-                    diags.error(Code.E0203, args.get(0).span(), "pow() needs an integer or float base, found " + x);
-                    return Type.ERROR;
-                }
-                if (!Type.isInt(n)) {
-                    diags.error(Code.E0203, args.get(1).span(), "pow() of an integer needs an integer exponent, found " + n,
-                        Type.isFloat(n) ? "for a float result, make the base a float: pow(f64(" + exprText(base) + "), "
-                            + exprText(power) + ")" : null);
-                    return Type.ERROR;
-                }
-                return x;
-            }
-            case GCD, LCM, WRAPPING_ADD, WRAPPING_SUB, WRAPPING_MUL, SATURATING_ADD, SATURATING_SUB, SATURATING_MUL,
-                 REM_EUCLID, DIV_EUCLID -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                return sameTwo(c, b, Type.isInt(expected) ? expected : null, Type::isInt, "integers", null);
-            }
-            case ISQRT -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = value(args.get(0), Type.isInt(expected) ? expected : null);
-                if (!Type.isInt(t)) {
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, args.get(0).span(), "isqrt() needs an integer, found " + t,
-                            Type.isFloat(t) ? "for a float, use sqrt" : null);
-                    }
-                    return Type.ERROR;
-                }
-                return t;
-            }
-            case COUNT_ONES, LEADING_ZEROS, TRAILING_ZEROS -> {
-                if (!arity(c, 1)) return Type.I64;
-                Type t = value(args.get(0), null);
-                if (!Type.isInt(t) && !Type.isError(t)) {
-                    diags.error(Code.E0203, args.get(0).span(), b.name + "() needs an integer, found " + t);
-                }
-                return Type.I64;
-            }
-            case ROTL, ROTR -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                noMut(args.get(0), args.get(1));
-                Type t = expr(args.get(0).expr(), Type.isInt(expected) ? expected : null);
-                Type n = expr(args.get(1).expr(), Type.I64);
-                if (Type.isError(t) || Type.isError(n)) return Type.ERROR;
-                if (!Type.isInt(t)) {
-                    diags.error(Code.E0203, args.get(0).span(), b.name + "() needs an integer to rotate, found " + t);
-                    return Type.ERROR;
-                }
-                if (!Type.isInt(n)) {
-                    diags.error(Code.E0203, args.get(1).span(), b.name + "() needs an integer number of bits, found " + n);
-                    return Type.ERROR;
-                }
-                return t;
-            }
-            case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
-                if (!arity(c, 1)) return Type.BOOL;
-                Type t = value(args.get(0), Type.U8);
-                if (!t.equals(Type.U8) && !Type.isError(t)) {
-                    diags.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte, found " + t,
-                        Type.isInt(t) ? "convert it: " + b.name + "(u8(" + exprText(args.get(0).expr()) + "))"
-                            : t instanceof Type.Str ? "pass one byte, s[i], or loop over the string: for ch in s { }" : null);
-                }
-                return Type.BOOL;
-            }
-            case TO_UPPER, TO_LOWER -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                noMut(args.get(0));
-                Expr e = args.get(0).expr();
-                Type t = expr(e, isUntyped(e) ? Type.U8 : null);
-                if (Type.isError(t)) return t;
-                if (!t.equals(Type.U8) && !(t instanceof Type.Str)) {
-                    diags.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte or a str, found " + t);
-                    return Type.ERROR;
-                }
-                return t;
-            }
-            case CONTAINS, INDEX_OF, LAST_INDEX_OF -> {
-                Type ret = b == Builtin.CONTAINS ? Type.BOOL : Type.I64;
-                boolean from = b == Builtin.INDEX_OF && args.size() == 3;
-                if (!from && !arity(c, 2)) return ret;
-                Type t = readArg(args.get(0));
-                if (b == Builtin.CONTAINS && (t instanceof Type.MapT || t instanceof Type.SetT)) {
-                    keyArg(b, args.get(1), t instanceof Type.MapT mt ? mt.key() : ((Type.SetT) t).elem());
-                    return ret;
-                }
-                needleArg(b, t, args, "what it looks for", "looks for an element");
-                if (from) indexArg(b, args.get(2));
-                return ret;
-            }
-            case COUNT -> {
-                if (args.size() == 1) {
-                    diags.error(Code.E0204, c.span, "count() takes 2 argument(s) but 1 were given",
-                        "count(xs, x) counts the occurrences of x; the number of elements or bytes is len("
-                            + exprText(args.get(0).expr()) + ")");
-                    expr(args.get(0).expr(), null);
-                    return Type.I64;
-                }
-                if (!arity(c, 2)) return Type.I64;
-                needleArg(b, readArg(args.get(0)), args, "what it counts", "counts elements");
-                return Type.I64;
-            }
-            case STARTS_WITH, ENDS_WITH, STRIP_PREFIX, STRIP_SUFFIX -> {
-                boolean strip = b == Builtin.STRIP_PREFIX || b == Builtin.STRIP_SUFFIX;
-                if (!arity(c, 2)) return strip ? Type.ERROR : Type.BOOL;
-                Type t = textArg(b, args.get(0));
-                textPattern(b, args.get(1), b == Builtin.STARTS_WITH || b == Builtin.STRIP_PREFIX ? "the prefix" : "the suffix");
-                return strip ? t : Type.BOOL;
-            }
-            case SLICE -> {
-                if (!arity(c, 3)) return Type.ERROR;
-                Type t = value(args.get(0), null);
-                for (int i = 1; i < 3; i++) indexArg(b, args.get(i));
-                if (Type.isError(t)) return t;
-                if (t instanceof Type.ArrayT a) return new Type.ListT(a.elem(), a.len());
-                if (t instanceof Type.Str || t instanceof Type.ListT) return t;
-                diags.error(Code.E0203, args.get(0).span(), "slice() needs a str, list or array, found " + t);
-                return Type.ERROR;
-            }
-            case TRIM, TRIM_START, TRIM_END, CAPITALIZE -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                return textArg(b, args.get(0));
-            }
-            case IS_INT, IS_FLOAT, IS_UTF8, CHAR_COUNT -> {
-                Type ret = b == Builtin.CHAR_COUNT ? Type.I64 : Type.BOOL;
-                if (!arity(c, 1)) return ret;
-                textArg(b, args.get(0));
-                return ret;
-            }
-            case PARSE_I64, PARSE_F64, PARSE_DATE, PARSE_DATETIME -> {
-                Type ret = optionOf(b == Builtin.PARSE_F64 ? Type.F64 : Type.I64);
-                if (b == Builtin.PARSE_I64 && args.size() == 2) {
-                    textArg(b, args.get(0));
-                    intArg(b, args.get(1), "the base");
-                    return ret;
-                }
-                if (!arity(c, 1)) return ret;
-                textArg(b, args.get(0));
-                return ret;
-            }
-            case SPLIT, WORDS -> {
-                if (b == Builtin.SPLIT && args.size() == 1) {
-                    diags.error(Code.E0204, c.span, "split() takes 2 argument(s) but 1 were given",
-                        "split(s, sep) needs a separator; to split on whitespace, use words(" + exprText(args.get(0).expr()) + ")");
-                    expr(args.get(0).expr(), null);
-                    return Type.ERROR;
-                }
-                if (!arity(c, b == Builtin.SPLIT ? 2 : 1)) return Type.ERROR;
-                Type text = textArg(b, args.get(0));
-                if (b == Builtin.SPLIT) textPattern(b, args.get(1), "the separator");
-                if (ctx.pieces == c) {
-                    // Each piece is a str of the capacity of the text, which no piece can outgrow. The list
-                    // type is nominal: the loop never builds it.
-                    return text instanceof Type.Str s ? new Type.ListT(s, s.cap() < 0 ? s.cap() : s.cap() + 1) : Type.ERROR;
-                }
-                Type stored = storedType(c, b, expected);
-                if (text instanceof Type.Str s && stored instanceof Type.ListT l && l.elem() instanceof Type.Str piece) {
-                    warnSplitFit(c, b, s, l, piece);
-                }
-                return stored;
-            }
-            case CHARS -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type text = textArg(b, args.get(0));
-                if (ctx.pieces == c) {
-                    // One code point at a time; the list type is nominal, as for split in a loop.
-                    return text instanceof Type.Str s ? new Type.ListT(Type.U32, s.cap() < 0 ? s.cap() : s.cap() + 1) : Type.ERROR;
-                }
-                return storedType(c, b, expected);
-            }
-            case PUSH_CHAR -> {
-                if (!arity(c, 2)) return Type.VOID;
-                strTarget(b, args.get(0), ", c)");
-                Arg v = args.get(1);
-                Type vt = value(v, Type.U32);
-                if (!Type.isInt(vt) && !Type.isError(vt)) {
-                    diags.error(Code.E0201, v.span(), "push_char() needs a code point, an integer, found " + vt,
-                        vt instanceof Type.Str ? "to add text, use append(mut s, " + exprText(v.expr()) + ")" : null);
-                }
-                return Type.VOID;
-            }
-            case SLICE_CHARS -> {
-                if (!arity(c, 3)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                for (int i = 1; i < 3; i++) indexArg(b, args.get(i));
-                return t;
-            }
-            case SPLIT_CSV -> {
-                if (args.size() != 1 && !arity(c, 2)) return Type.ERROR;
-                textArg(b, args.get(0));
-                if (args.size() == 2) byteArg(b, args.get(1), "the separator");
-                return storedType(c, b, expected);
-            }
-            case TRY_SPLIT, TRY_WORDS, TRY_SPLIT_CSV -> {
-                boolean split = b == Builtin.TRY_SPLIT;
-                boolean csv = b == Builtin.TRY_SPLIT_CSV;
-                if (!(csv && args.size() == 2) && !arity(c, split || csv ? 3 : 2)) return Type.BOOL;
-                Arg target = args.get(0);
-                Type t = mutArg(target, b.name + "() fills its first argument", "write " + b.name + "(mut " + exprText(target.expr()) + ", ...)");
-                if (!Type.isError(t) && !(t instanceof Type.ListT l && l.elem() instanceof Type.Str)) {
-                    diags.error(Code.E0203, target.span(), b.name + "() fills a list of str, found " + t,
-                        "declare one: var parts: list[str[32]; 16] = [];");
-                }
-                textArg(b, args.get(1));
-                if (split) textPattern(b, args.get(2), "the separator");
-                if (csv && args.size() == 3) byteArg(b, args.get(2), "the separator");
-                return Type.BOOL;
-            }
-            case JOIN -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type t = value(args.get(0), null);
-                if (!Type.isError(t) && !((t instanceof Type.ArrayT || t instanceof Type.ListT) && Type.elementOf(t) instanceof Type.Str)) {
-                    diags.error(Code.E0203, args.get(0).span(), "join() needs an array or list of str, found " + t);
-                }
-                textPattern(b, args.get(1), "the separator");
-                return storedType(c, b, expected);
-            }
-            case REPLACE -> {
-                if (!arity(c, 3)) return Type.ERROR;
-                textArg(b, args.get(0));
-                textPattern(b, args.get(1), "what it replaces");
-                textPattern(b, args.get(2), "the replacement");
-                return storedType(c, b, expected);
-            }
-            case SORT, REVERSE, NEXT_PERMUTATION -> {
-                Type ret = b == Builtin.NEXT_PERMUTATION ? Type.BOOL : Type.VOID;
-                if (!arity(c, 1)) return ret;
-                sequenceArg(c, args.get(0));
-                return ret;
-            }
-            case ANY, ALL, COUNT_IF, FIND_INDEX -> {
-                Type ret = b == Builtin.ANY || b == Builtin.ALL ? Type.BOOL : Type.I64;
-                if (!arity(c, 2)) return ret;
-                Arg xs = args.get(0);
-                Type t = value(xs, null);
-                readInPlace(xs.expr());
-                if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, xs.span(), b.name + "() needs an array or list, found " + t,
-                            t instanceof Type.Str ? "go through the bytes with a loop: for c in s { }" : null);
-                    }
-                    return ret;
-                }
-                fnArg(c, args.get(1), new Type.FnT(List.of(Type.elementOf(t)), Type.BOOL));
-                return ret;
-            }
-            case SORT_BY_KEY -> {
-                if (!arity(c, 2)) return Type.VOID;
-                Arg xs = args.get(0);
-                Type t = mutArg(xs, "sort_by_key() modifies its first argument", "write sort_by_key(mut " + exprText(xs.expr()) + ", key)");
-                if (!(t instanceof Type.ListT) && !(t instanceof Type.ArrayT)) {
-                    if (!Type.isError(t)) diags.error(Code.E0203, xs.span(), "sort_by_key() needs a list or array, found " + t);
-                    return Type.VOID;
-                }
-                Type elem = Type.elementOf(t);
-                Type key = resultOfFnArg(args.get(1));
-                fnArg(c, args.get(1), new Type.FnT(List.of(elem), key == null || key instanceof Type.Void ? Type.I64 : key));
-                return Type.VOID;
-            }
-            case HEAP_PUSH, HEAP_POP -> {
-                int given = b == Builtin.HEAP_PUSH ? 2 : 1;
-                if (args.size() != given && args.size() != given + 1) {
-                    diags.error(Code.E0204, c.span, b.name + "() takes " + given + " or " + (given + 1) + " argument(s) but "
-                        + args.size() + " were given", "signature: " + b.signature + (b == Builtin.HEAP_PUSH
-                            ? ", or heap_push(mut heap, x, before)" : ", or heap_pop(mut heap, before)"));
-                    for (Arg a : args) expr(a.expr(), null);
-                    return b == Builtin.HEAP_PUSH ? Type.VOID : Type.ERROR;
-                }
-                Arg xs = args.get(0);
-                Type t = mutArg(xs, b.name + "() modifies its first argument", "write " + b.name + "(mut " + exprText(xs.expr())
-                    + (b == Builtin.HEAP_PUSH ? ", x)" : ")"));
-                Type ret = b == Builtin.HEAP_PUSH ? Type.VOID : Type.ERROR;
-                if (!(t instanceof Type.ListT lt)) {
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, xs.span(), b.name + "() needs a list, found " + t,
-                            t instanceof Type.ArrayT ? "a heap grows and shrinks; keep it in a list[T; N]" : null);
-                    }
-                    for (int i = 1; i < args.size(); i++) if (!args.get(i).mut()) expr(args.get(i).expr(), null);
-                    return ret;
-                }
-                Type elem = lt.elem();
-                if (b == Builtin.HEAP_PUSH) {
-                    Arg v = args.get(1);
-                    noMut(v);
-                    requireAssignable(v.expr(), expr(v.expr(), elem), elem);
-                }
-                if (args.size() == given + 1) fnArg(c, args.get(given), new Type.FnT(List.of(elem, elem), Type.BOOL));
-                return b == Builtin.HEAP_PUSH ? Type.VOID : elem;
-            }
-            case RETAIN, SORT_BY -> {
-                if (!arity(c, 2)) return Type.VOID;
-                Arg xs = args.get(0);
-                Type t = mutArg(xs, c.name + "() modifies its first argument",
-                    "write " + c.name + "(mut " + exprText(xs.expr()) + ", " + (b == Builtin.RETAIN ? "keep" : "before") + ")");
-                boolean ok = t instanceof Type.ListT || b == Builtin.SORT_BY && t instanceof Type.ArrayT;
-                if (!ok) {
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, xs.span(), c.name + "() needs a " + (b == Builtin.RETAIN ? "list" : "list or array")
-                            + ", found " + t, t instanceof Type.ArrayT ? "an array has a fixed length; copy the elements to keep "
-                                + "into a list[T; N]" : null);
-                    }
-                    return Type.VOID;
-                }
-                Type elem = Type.elementOf(t);
-                fnArg(c, args.get(1), new Type.FnT(b == Builtin.RETAIN ? List.of(elem) : List.of(elem, elem), Type.BOOL));
-                return Type.VOID;
-            }
-            case DEDUP, UNIQUE -> {
-                if (!arity(c, 1)) return Type.VOID;
-                collectionArg(c, args.get(0));
-                return Type.VOID;
-            }
-            case INSERT -> {
-                Type keyed = args.isEmpty() ? null : keyedArg(c, args.get(0));
-                if (keyed instanceof Type.MapT mt) {
-                    if (!arity(c, 3)) return Type.VOID;
-                    keyArg(b, args.get(1), mt.key());
-                    keyArg(b, args.get(2), mt.value());
-                    return Type.VOID;
-                }
-                if (keyed instanceof Type.SetT st) {
-                    if (!arity(c, 2)) return Type.VOID;
-                    keyArg(b, args.get(1), st.elem());
-                    return Type.VOID;
-                }
-                if (!arity(c, 3)) return Type.VOID;
-                Type t = collectionArg(c, args.get(0));
-                indexArg(b, args.get(1));
-                elementArg(args.get(2), t);
-                return Type.VOID;
-            }
-            case REMOVE -> {
-                Type keyed = args.isEmpty() ? null : keyedArg(c, args.get(0));
-                if (keyed != null) {
-                    if (!arity(c, 2)) return Type.BOOL;
-                    keyArg(b, args.get(1), keyed instanceof Type.MapT mt ? mt.key() : ((Type.SetT) keyed).elem());
-                    return Type.BOOL;
-                }
-                if (!arity(c, 2)) return Type.ERROR;
-                Type t = collectionArg(c, args.get(0));
-                indexArg(b, args.get(1));
-                return Type.isError(t) ? Type.ERROR : Type.elementOf(t);
-            }
-            case COMPARE -> {
-                if (arity(c, 2)) sameTwo(c, b, null, t -> true, "values", null);
-                return Type.I64;
-            }
-            case KEYS, VALUES -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = readArg(args.get(0));
-                if (t instanceof Type.MapT mt) return new Type.ListT(b == Builtin.KEYS ? mt.key() : mt.value(), mt.cap());
-                if (!Type.isError(t)) {
-                    diags.error(Code.E0203, args.get(0).span(), b.name + "() needs a map, found " + t,
-                        t instanceof Type.SetT ? "a set is already its keys: for x in s { }, or list[T; N](...) is not needed"
-                            : null);
-                }
-                return Type.ERROR;
-            }
-            case DAYS_FROM_DATE, WEEKDAY, DAYS_IN_MONTH, ADD_MONTHS, IS_LEAP_YEAR -> {
-                Type ret = b == Builtin.IS_LEAP_YEAR ? Type.BOOL : Type.I64;
-                if (!arity(c, b == Builtin.DAYS_FROM_DATE ? 3 : b == Builtin.WEEKDAY || b == Builtin.IS_LEAP_YEAR ? 1 : 2)) return ret;
-                for (Arg a : args) i64Arg(b, a);
-                return ret;
-            }
-            case DATE_FROM_DAYS -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                i64Arg(b, args.get(0));
-                return new Type.TupleT(List.of(Type.I64, Type.I64, Type.I64));
-            }
-            case HASH -> {
-                if (!arity(c, 1)) return Type.U64;
-                Type t = readArg(args.get(0));
-                boolean bytes = t instanceof Type.Str
-                    || (t instanceof Type.ListT || t instanceof Type.ArrayT) && Type.U8.equals(Type.elementOf(t));
-                if (!bytes && !Type.isError(t)) {
-                    diags.error(Code.E0203, args.get(0).span(), "hash() needs a str or an array or list of u8, found " + t,
-                        Type.isInt(t) ? "hash its text: var s: str[24] = \"\"; append(mut s, " + exprText(args.get(0).expr())
-                            + "); then hash(s)" : null);
-                }
-                return Type.U64;
-            }
-            case VARIANTS -> {
-                return variantsOf(c);
-            }
-            case GET_OR -> {
-                if (!arity(c, 3)) return Type.ERROR;
-                Type t = value(args.get(0), null);
-                if (!(t instanceof Type.MapT mt)) {
-                    for (int i = 1; i < 3; i++) expr(args.get(i).expr(), null);
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, args.get(0).span(), "get_or() needs a map, found " + t,
-                            Type.elementOf(t) != null ? "for a position, check it first: if i < len(xs) then xs[i] else d" : null);
-                    }
-                    return Type.ERROR;
-                }
-                keyArg(b, args.get(1), mt.key());
-                keyArg(b, args.get(2), mt.value());
-                return mt.value();
-            }
-            case FIXED -> {
-                boolean asText = ctx.text == c;
-                if (!arity(c, 2)) return Type.ERROR;
-                Type x = value(args.get(0), Type.F64);
-                if (!Type.isFloat(x) && !Type.isError(x)) {
-                    diags.error(Code.E0201, args.get(0).span(), "fixed() needs an f32 or f64, found " + x,
-                        Type.isInt(x) ? "convert it: fixed(f64(" + exprText(args.get(0).expr()) + "), "
-                            + exprText(args.get(1).expr()) + "), or pad an integer with pad_left(n, width, '0')" : null);
-                }
-                intArg(b, args.get(1), "the number of decimals");
-                return formatted(c, b, expected, asText);
-            }
-            case TO_BASE, GROUP_DIGITS -> {
-                boolean asText = ctx.text == c;
-                if (!arity(c, 2)) return Type.ERROR;
-                Type n = value(args.get(0), Type.I64);
-                if (!Type.isInt(n) && !Type.isError(n)) {
-                    diags.error(Code.E0201, args.get(0).span(), b.name + "() needs an integer, found " + n,
-                        Type.isFloat(n) ? "convert it: " + b.name + "(i64(" + exprText(args.get(0).expr()) + "), "
-                            + exprText(args.get(1).expr()) + ")" : null);
-                }
-                if (b == Builtin.TO_BASE) intArg(b, args.get(1), "the base");
-                else textPattern(b, args.get(1), "the separator");
-                return formatted(c, b, expected, asText);
-            }
-            case PAD_LEFT, PAD_RIGHT, PAD_CENTER -> {
-                boolean asText = ctx.text == c;
-                if (!arity(c, 3)) return Type.ERROR;
-                Arg v = args.get(0);
-                noMut(v);
-                warnCharLiteral(v);
-                Expr outer = ctx.text;
-                ctx.text = v.expr();
-                Type vt = expr(v.expr(), null);
-                ctx.text = outer;
-                if (!Type.isNumeric(vt) && !Type.isBool(vt) && !(vt instanceof Type.Str) && !Type.isError(vt)) {
-                    diags.error(Code.E0203, v.span(), b.name + "() pads a number, bool or str, found " + vt,
-                        vt instanceof Type.Void ? null : "pad one field or element, or append the value to a str first");
-                }
-                intArg(b, args.get(1), "the width");
-                Arg fill = args.get(2);
-                Type ft = value(fill, Type.U8);
-                if (!ft.equals(Type.U8) && !Type.isError(ft)) {
-                    diags.error(Code.E0201, fill.span(), b.name + "() fills with one u8 byte, found " + ft,
-                        ft instanceof Type.Str ? "write a character: ' ' or '0'" : "convert it: u8(" + exprText(fill.expr()) + ")");
-                }
-                return formatted(c, b, expected, asText);
-            }
-            case ASSERT_EQ -> {
-                // assert_eq(a, b); on its own is an assert statement (AstBuilder); anything else gets here.
-                if (!arity(c, 2)) return Type.VOID;
-                for (Arg a : args) {
-                    noMut(a);
-                    expr(a.expr(), null);
-                }
-                if (!args.get(0).mut() && !args.get(1).mut()) {
-                    diags.error(Code.E0201, c.span, "assert_eq() is a statement of its own and has no value",
-                        "write it on its own line: assert_eq(" + exprText(args.get(0).expr()) + ", "
-                            + exprText(args.get(1).expr()) + ");");
-                }
-                return Type.ERROR;
-            }
-            case UNWRAP_OR -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                noMut(args.get(0), args.get(1));
-                Type t = expr(args.get(0).expr(), null);
-                Type inner = successType(t);
-                if (inner == null) {
-                    expr(args.get(1).expr(), null);
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, args.get(0).span(), "unwrap_or() needs an Option or a Result, found " + t,
-                            "for a map, use get_or(m, key, default)");
-                    }
-                    return Type.ERROR;
-                }
-                Type d = expr(args.get(1).expr(), inner);
-                if (!Type.isError(d)) requireAssignable(args.get(1).expr(), d, inner);
-                return inner;
-            }
-            case IS_SOME, IS_NONE, IS_OK, IS_ERR -> {
-                if (!arity(c, 1)) return Type.BOOL;
-                Type t = value(args.get(0), null);
-                int want = b == Builtin.IS_SOME || b == Builtin.IS_NONE ? 1 : 2;
-                if (!Type.isError(t) && fallible(t) != want) {
-                    String other = switch (b) {
-                        case IS_SOME -> "is_ok";
-                        case IS_NONE -> "is_err";
-                        case IS_OK -> "is_some";
-                        default -> "is_none";
-                    };
-                    diags.error(Code.E0203, args.get(0).span(), b.name + "() needs " + (want == 1 ? "an Option" : "a Result")
-                        + ", found " + t, fallible(t) != 0 ? "for " + (want == 1 ? "a Result" : "an Option") + ", use " + other + "()"
-                            : null);
-                }
-                return Type.BOOL;
-            }
-            case VARIANT_NAME -> {
-                boolean asText = ctx.text == c;
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = value(args.get(0), null);
-                if (!(t instanceof Type.EnumT) && !Type.isError(t)) {
-                    diags.error(Code.E0203, args.get(0).span(), "variant_name() needs an enum value, found " + t,
-                        "for the text of any other value, append it: var s: str[32] = \"\"; append(mut s, "
-                            + exprText(args.get(0).expr()) + ");");
-                }
-                return formatted(c, b, expected, asText);
-            }
-            case TO_JSON -> {
-                boolean asText = ctx.text == c;
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = value(args.get(0), null);
-                readInPlace(args.get(0).expr());
-                if (!Type.isError(t) && (hasFunction(t) || Type.hasTypeVar(t) || Type.hasAnyCapacity(t))) {
-                    diags.error(Code.E0201, args.get(0).span(), "to_json() writes values of types with JSON forms, and " + t + " has none",
-                        "JSON holds no functions, and the type needs constant capacities and no type parameters");
-                    return Type.ERROR;
-                }
-                return formatted(c, b, expected, asText);
-            }
-            case PARSE_VARIANT -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                textArg(b, args.get(0));
-                Type want = successType(expected);
-                if (fallible(expected) != 1 || !(want instanceof Type.EnumT et)) {
-                    diags.error(Code.E0201, c.span, "parse_variant() takes its enum type from the Option<E> it is stored in",
-                        "store it in a variable of that type: let c: Option<Color> = parse_variant(text);");
-                    return Type.ERROR;
-                }
-                for (Variant v : et.decl().variants) {
-                    if (!v.payload.isEmpty()) {
-                        diags.error(Code.E0203, c.span, "parse_variant() needs an enum whose variants carry no values, but `"
-                            + et.decl().name + "." + v.name + "` carries " + v.payload.size(),
-                            "match the name yourself: if text == \"" + v.name + "\" { ... }");
-                        return Type.ERROR;
-                    }
-                }
-                return expected;
-            }
-            case FROM_JSON -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                textArg(b, args.get(0));
-                Type want = successType(expected);
-                if (fallible(expected) != 1 || want == null) {
-                    diags.error(Code.E0201, c.span, "from_json() takes its type from the Option<T> it is stored in",
-                        "store it in a variable of that type: let cfg: Option<Config> = from_json(text);");
-                    return Type.ERROR;
-                }
-                if (hasFunction(want) || Type.hasTypeVar(want) || Type.hasAnyCapacity(want)) {
-                    diags.error(Code.E0201, c.span, "from_json() makes values of types with JSON forms, and " + want + " has none",
-                        "JSON holds no functions, and the type needs constant capacities and no type parameters");
-                    return Type.ERROR;
-                }
-                return expected;
-            }
-            case RE_MATCH, RE_FIND -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                textArg(b, args.get(0));
-                Type pt = regexArg(b, args.get(1));
-                if (Type.isError(pt)) return b == Builtin.RE_MATCH ? Type.BOOL : Type.ERROR;
-                return b == Builtin.RE_MATCH ? Type.BOOL : optionOf(new Type.TupleT(List.of(Type.I64, Type.I64)));
-            }
-            case RE_REPLACE, RE_SPLIT -> {
-                if (!arity(c, b == Builtin.RE_REPLACE ? 3 : 2)) return Type.ERROR;
-                textArg(b, args.get(0));
-                regexArg(b, args.get(1));
-                if (b == Builtin.RE_REPLACE) textPattern(b, args.get(2), "the replacement");
-                return storedType(c, b, expected);
-            }
-            case SPLIT_ONCE -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                textPattern(b, args.get(1), "the separator");
-                if (Type.isError(t)) return Type.ERROR;
-                // Stored as an Option of two wider strs, the pieces are made with those capacities: an Option's payload
-                // does not widen on its own.
-                Type want = successType(expected);
-                if (fallible(expected) == 1 && want instanceof Type.TupleT tt && tt.elems().size() == 2
-                    && tt.elems().stream().allMatch(e -> e instanceof Type.Str st && st.cap() >= ((Type.Str) t).cap())) {
-                    return expected;
-                }
-                return optionOf(new Type.TupleT(List.of(t, t)));
-            }
-            case REPEAT -> {
-                boolean asText = ctx.text == c;
-                if (!arity(c, 2)) return Type.ERROR;
-                textPattern(b, args.get(0), "what it repeats");
-                intArg(b, args.get(1), "the count");
-                return formatted(c, b, expected, asText);
-            }
-            case MIN_BY, MAX_BY -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Arg xs = args.get(0);
-                Type t = value(xs, null);
-                readInPlace(xs.expr());
-                if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
-                    expr(args.get(1).expr(), null);
-                    if (!Type.isError(t)) diags.error(Code.E0203, xs.span(), b.name + "() needs an array or list, found " + t);
-                    return Type.ERROR;
-                }
-                Type elem = Type.elementOf(t);
-                fnArg(c, args.get(1), new Type.FnT(List.of(elem, elem), Type.BOOL));
-                return elem;
-            }
-            case SWAP -> {
-                if (args.size() == 2 && (args.get(1).mut() || !args.get(0).mut())) {
-                    Type[] ts = new Type[2];
-                    for (int i = 0; i < 2; i++) {
-                        ts[i] = mutArg(args.get(i), "swap() modifies both of its arguments", "write swap(mut "
-                            + exprText(args.get(0).expr()) + ", mut " + exprText(args.get(1).expr()) + ")");
-                    }
-                    if (!Type.isError(ts[0]) && !Type.isError(ts[1]) && !ts[0].equals(ts[1])) {
-                        diags.error(Code.E0201, c.span, "swap() needs two values of the same type, found " + ts[0] + " and " + ts[1]);
-                    }
-                    return Type.VOID;
-                }
-                if (!arity(c, 3)) return Type.VOID;
-                sequenceArg(c, args.get(0));
-                indexArg(b, args.get(1));
-                indexArg(b, args.get(2));
-                return Type.VOID;
-            }
-            case UNION, INTERSECTION, DIFFERENCE -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type[] ts = new Type[2];
-                for (int i = 0; i < 2; i++) {
-                    noMut(args.get(i));
-                    ts[i] = expr(args.get(i).expr(), i == 1 && ts[0] instanceof Type.SetT ? ts[0] : null);
-                    readInPlace(args.get(i).expr());
-                    if (!(ts[i] instanceof Type.SetT) && !Type.isError(ts[i])) {
-                        diags.error(Code.E0203, args.get(i).span(), b.name + "() needs two sets, found " + ts[i],
-                            ts[i] instanceof Type.MapT ? "for the keys of a map, build a set: insert(mut s, k) for each key" : null);
-                        ts[i] = Type.ERROR;
-                    }
-                }
-                if (Type.isError(ts[0]) || Type.isError(ts[1])) return Type.ERROR;
-                Type.SetT a = (Type.SetT) ts[0];
-                Type.SetT bt = (Type.SetT) ts[1];
-                if (!a.elem().equals(bt.elem())) {
-                    diags.error(Code.E0201, c.span, b.name + "() needs two sets of the same element type, found " + a + " and " + bt);
-                    return Type.ERROR;
-                }
-                return a;
-            }
-            case MIN_INDEX, MAX_INDEX -> {
-                if (!arity(c, 1)) return Type.I64;
-                numbersArg(b, args.get(0));
-                return Type.I64;
-            }
-            case IS_SORTED -> {
-                if (!arity(c, 1)) return Type.BOOL;
-                Type t = readArg(args.get(0));
-                if (Type.elementOf(t) == null && !Type.isError(t)) {
-                    diags.error(Code.E0203, args.get(0).span(), "is_sorted() needs a list, array or str, found " + t,
-                        t instanceof Type.SetT || t instanceof Type.MapT ? "a set or map is always in order" : null);
-                }
-                return Type.BOOL;
-            }
-            case BINARY_SEARCH, LOWER_BOUND, UPPER_BOUND -> {
-                if (!arity(c, 2)) return Type.I64;
-                Type t = readArg(args.get(0));
-                noMut(args.get(1));
-                if (t instanceof Type.ArrayT || t instanceof Type.ListT) {
-                    Type elem = Type.elementOf(t);
-                    Type x = expr(args.get(1).expr(), elem);
-                    // A str of any capacity is compared byte by byte, as index_of and contains take it.
-                    boolean text = x instanceof Type.Str && elem instanceof Type.Str;
-                    if (!Type.isError(x) && !text && !Type.assignable(x, elem)) {
-                        diags.error(Code.E0201, args.get(1).span(), b.name + "() looks for an element of type " + elem + ", found " + x);
-                    }
-                } else {
-                    expr(args.get(1).expr(), null);
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, args.get(0).span(), b.name + "() needs a sorted array or list, found " + t,
-                            b == Builtin.BINARY_SEARCH ? (t instanceof Type.Str ? "to find text in a str, use index_of" : null)
-                                : t instanceof Type.SetT || t instanceof Type.MapT ? "for a set or map, use floor_key or ceil_key" : null);
-                    }
-                }
-                return Type.I64;
-            }
-            case EXTEND -> {
-                if (!arity(c, 2)) return Type.VOID;
-                Arg xs = args.get(0);
-                Type t = mutArg(xs, "extend() modifies its first argument", "write extend(mut " + exprText(xs.expr()) + ", "
-                    + exprText(args.get(1).expr()) + ")");
-                boolean list = t instanceof Type.ListT;
-                if (!list && !Type.isError(t)) {
-                    diags.error(Code.E0203, xs.span(), "extend() needs a list to add to, found " + t,
-                        t instanceof Type.Str ? "to add text to a str, use append(mut s, t)"
-                            : t instanceof Type.SetT ? "for two sets, use union(a, b)" : null);
-                }
-                Arg ys = args.get(1);
-                Type yt = value(ys, list ? t : null);
-                readInPlace(ys.expr());
-                if (!list) return Type.VOID;
-                if (!(yt instanceof Type.ArrayT) && !(yt instanceof Type.ListT)) {
-                    if (!Type.isError(yt)) {
-                        diags.error(Code.E0203, ys.span(), "extend() adds the elements of an array or list, found " + yt,
-                            "for one element, use push(mut " + exprText(xs.expr()) + ", " + exprText(ys.expr()) + ")");
-                    }
-                    return Type.VOID;
-                }
-                if (!Type.assignable(Type.elementOf(yt), Type.elementOf(t))) {
-                    diags.error(Code.E0201, ys.span(), "extend() needs elements of type " + Type.elementOf(t) + ", found "
-                        + Type.elementOf(yt));
-                }
-                return Type.VOID;
-            }
-            case FILL -> {
-                if (!arity(c, 2)) return Type.VOID;
-                elementArg(args.get(1), sequenceArg(c, args.get(0)));
-                return Type.VOID;
-            }
-            case ROTATE -> {
-                if (!arity(c, 2)) return Type.VOID;
-                sequenceArg(c, args.get(0));
-                Type k = value(args.get(1), Type.I64);
-                if (!Type.isInt(k) && !Type.isError(k)) {
-                    diags.error(Code.E0201, args.get(1).span(), "rotate() needs an integer number of places, found " + k);
-                }
-                return Type.VOID;
-            }
-            case GET -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type t = readArg(args.get(0));
-                if (!(t instanceof Type.MapT mt)) {
-                    expr(args.get(1).expr(), null);
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, args.get(0).span(), "get() needs a map, found " + t,
-                            t instanceof Type.SetT ? "for a set, use contains(s, x)"
-                                : Type.elementOf(t) != null ? "for a position, check it first: if i < len(xs) then xs[i] else d" : null);
-                    }
-                    return Type.ERROR;
-                }
-                keyArg(b, args.get(1), mt.key());
-                return optionOf(mt.value());
-            }
-            case FIRST_KEY, LAST_KEY, FLOOR_KEY, CEIL_KEY -> {
-                boolean probe = b == Builtin.FLOOR_KEY || b == Builtin.CEIL_KEY;
-                if (!arity(c, probe ? 2 : 1)) return Type.ERROR;
-                Type t = readArg(args.get(0));
-                Type kt = t instanceof Type.MapT mt ? mt.key() : t instanceof Type.SetT st ? st.elem() : null;
-                if (kt == null) {
-                    if (probe) expr(args.get(1).expr(), null);
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, args.get(0).span(), b.name + "() needs a map or set, found " + t,
-                            Type.elementOf(t) == null ? null : probe ? "for a sorted list, use lower_bound(xs, x) or upper_bound(xs, x)"
-                                : b == Builtin.FIRST_KEY ? "for a list, check len(xs) > 0 and read xs[0]"
-                                : "for a list, check len(xs) > 0 and read xs[len(xs) - 1]");
-                    }
-                    return Type.ERROR;
-                }
-                if (probe) keyArg(b, args.get(1), kt);
-                return optionOf(kt);
-            }
-            case IS_SUBSET, SYMMETRIC_DIFFERENCE -> {
-                Type ret = b == Builtin.IS_SUBSET ? Type.BOOL : Type.ERROR;
-                if (!arity(c, 2)) return ret;
-                Type[] ts = new Type[2];
-                // A literal takes its type from the other set: is_subset([2, 3], s).
-                boolean literalFirst = args.get(0).expr() instanceof ArrayLit && !(args.get(1).expr() instanceof ArrayLit);
-                for (int k = 0; k < 2; k++) {
-                    int i = literalFirst ? 1 - k : k;
-                    Type other = ts[1 - i];
-                    noMut(args.get(i));
-                    ts[i] = expr(args.get(i).expr(), other instanceof Type.SetT ? other : null);
-                    readInPlace(args.get(i).expr());
-                    if (!(ts[i] instanceof Type.SetT) && !Type.isError(ts[i])) {
-                        diags.error(Code.E0203, args.get(i).span(), b.name + "() needs two sets, found " + ts[i]);
-                        ts[i] = Type.ERROR;
-                    }
-                }
-                if (Type.isError(ts[0]) || Type.isError(ts[1])) return ret;
-                Type.SetT a = (Type.SetT) ts[0];
-                Type.SetT bt = (Type.SetT) ts[1];
-                if (!a.elem().equals(bt.elem())) {
-                    diags.error(Code.E0201, c.span, b.name + "() needs two sets of the same element type, found " + a + " and " + bt);
-                    return ret;
-                }
-                return b == Builtin.IS_SUBSET ? Type.BOOL : a;
-            }
-            case FOLD -> {
-                if (!arity(c, 3)) return Type.ERROR;
-                Arg xs = args.get(0);
-                Type t = readArg(xs);
-                if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
-                    value(args.get(1), null);
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, xs.span(), "fold() needs an array or list, found " + t,
-                            t instanceof Type.Str ? "go through the bytes with a loop: for c in s { }" : null);
-                    }
-                    return Type.ERROR;
-                }
-                // The accumulator has the type of what the function returns, which a literal start value takes: fold(xs, "",
-                // f) with f returning a str[16]; without a function to go by, the start value's own type.
-                Type ret = resultOfFnArg(args.get(2));
-                boolean known = ret != null && !Type.isError(ret) && !(ret instanceof Type.Void);
-                Type acc = value(args.get(1), known ? ret : expected);
-                if (known && !Type.isError(acc) && Type.assignable(acc, ret)) acc = ret;
-                if (Type.isError(acc)) return Type.ERROR;
-                if (acc instanceof Type.Void) {
-                    diags.error(Code.E0201, args.get(1).span(), "fold() needs a starting value, found a call that returns nothing");
-                    return Type.ERROR;
-                }
-                fnArg(c, args.get(2), new Type.FnT(List.of(acc, Type.elementOf(t)), acc));
-                return acc;
-            }
-            case TRANSFORM -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Arg xs = args.get(0);
-                Type t = readArg(xs);
-                if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, xs.span(), "transform() needs an array or list, found " + t,
-                            t instanceof Type.Str ? "for every byte, use a loop: for c in s { push(mut out, f(c)); }" : null);
-                    }
-                    return Type.ERROR;
-                }
-                Type elem = Type.elementOf(t);
-                Type out = resultOfFnArg(args.get(1));
-                if (out instanceof Type.Void) {
-                    diags.error(Code.E0201, args.get(1).span(), "transform() needs a function that returns a value, but `"
-                        + exprText(args.get(1).expr()) + "` returns nothing", "for each element, write the loop: for x in "
-                        + exprText(xs.expr()) + " { " + exprText(args.get(1).expr()) + "(x); }");
-                    return Type.ERROR;
-                }
-                if (out == null) {
-                    fnArg(c, args.get(1), new Type.FnT(List.of(elem), Type.ERROR));
-                    return Type.ERROR;
-                }
-                fnArg(c, args.get(1), new Type.FnT(List.of(elem), out));
-                return t instanceof Type.ArrayT at ? new Type.ArrayT(out, at.len()) : new Type.ListT(out, ((Type.ListT) t).cap());
-            }
-            case ZIP -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type[] ts = new Type[2];
-                for (int i = 0; i < 2; i++) {
-                    ts[i] = readArg(args.get(i));
-                    if (!(ts[i] instanceof Type.ArrayT) && !(ts[i] instanceof Type.ListT) && !Type.isError(ts[i])) {
-                        diags.error(Code.E0203, args.get(i).span(), "zip() needs two arrays or lists, found " + ts[i]);
-                        ts[i] = Type.ERROR;
-                    }
-                }
-                if (Type.isError(ts[0]) || Type.isError(ts[1])) return Type.ERROR;
-                int ca = ts[0] instanceof Type.ArrayT at ? at.len() : ((Type.ListT) ts[0]).cap();
-                int cb = ts[1] instanceof Type.ArrayT at ? at.len() : ((Type.ListT) ts[1]).cap();
-                // A `_` (negative) is known only in each instance, which is checked again with it.
-                int cap = ca < 0 ? ca : cb < 0 ? cb : Math.min(ca, cb);
-                return new Type.ListT(new Type.TupleT(List.of(Type.elementOf(ts[0]), Type.elementOf(ts[1]))), cap);
-            }
-            case SIGN -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = value(args.get(0), Type.isNumeric(expected) ? expected : null);
-                if (Type.isError(t)) return t;
-                if (!Type.isNumeric(t)) {
-                    diags.error(Code.E0203, args.get(0).span(), "sign() needs a number, found " + t);
-                    return Type.ERROR;
-                }
-                return t;
-            }
-            case POW_MOD -> {
-                if (!arity(c, 3)) return Type.ERROR;
-                for (Arg a : args) noMut(a);
-                Type x = sameType(c, args, Type.isInt(expected) ? expected : null);
-                if (Type.isError(x)) return x;
-                if (!Type.isInt(x)) {
-                    diags.error(Code.E0201, c.span, "pow_mod() needs three integers of the same type, found " + joinArgTypes(args),
-                        Type.isFloat(x) ? "for floats, use pow(x, n) and %" : null);
-                    return Type.ERROR;
-                }
-                return x;
-            }
-            case MEAN, MEDIAN, VARIANCE, STDDEV -> {
-                if (!arity(c, 1)) return Type.F64;
-                Arg a = args.get(0);
-                Type t = value(a, null);
-                readInPlace(a.expr());
-                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
-                if ((elem == null || !Type.isNumeric(elem)) && !Type.isError(t)) {
-                    diags.error(Code.E0203, a.span(), b.name + "() needs an array or list of numbers, found " + t);
-                }
-                return Type.F64;
-            }
-            case RANDOM_U64, RANDOM_F64, RANDOM_INT -> {
-                Type ret = b == Builtin.RANDOM_U64 ? Type.U64 : b == Builtin.RANDOM_F64 ? Type.F64 : Type.I64;
-                if (!arity(c, b == Builtin.RANDOM_INT ? 3 : 1)) return ret;
-                rngArg(c, args.get(0));
-                for (int i = 1; i < args.size(); i++) i64Arg(b, args.get(i));
-                return ret;
-            }
-            case SHUFFLE -> {
-                if (!arity(c, 2)) return Type.VOID;
-                sequenceArg(c, args.get(0));
-                rngArg(c, args.get(1));
-                return Type.VOID;
-            }
-            case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE -> {
-                boolean asText = ctx.text == c;
-                if (!arity(c, 1)) return Type.ERROR;
-                if (b == Builtin.URL_ENCODE) textArg(b, args.get(0));
-                else bytesArg(b, args.get(0));
-                return formatted(c, b, expected, asText);
-            }
-            case BASE64_DECODE, HEX_DECODE, URL_DECODE -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                // The bytes never outnumber the text, and a str of the text's capacity is what a caller stores them in.
-                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
-            }
-            case SEAL -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type want = Type.isSecret(expected) ? ((Type.StructT) expected).decl().fields.get(0).type : null;
-                Type t = value(args.get(0), want);
-                if (Type.isError(t)) return Type.ERROR;
-                if (t instanceof Type.Void || hasFunction(t)) {
-                    diags.error(Code.E0203, args.get(0).span(), "seal() needs a value, found " + t,
-                        t instanceof Type.Void ? "this call returns nothing" : "a secret holds data, not functions");
-                    return Type.ERROR;
-                }
-                if (want != null && !t.equals(want) && Type.assignable(t, want)) return expected;
-                return secretOf(t);
-            }
-            case TRUST -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = value(args.get(0), expected);
-                if (t instanceof Type.Void) {
-                    diags.error(Code.E0203, args.get(0).span(), "trust() needs a value, found " + t, "this call returns nothing");
-                    return Type.ERROR;
-                }
-                return t;
-            }
-            case DECLASSIFY -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = value(args.get(0), null);
-                if (!Type.isSecret(t)) {
-                    if (!Type.isError(t)) {
-                        diags.error(Code.E0203, args.get(0).span(), "declassify() needs a Secret<T>, found " + t,
-                            "a value that is not secret can be used as it is");
-                    }
-                    return Type.ERROR;
-                }
-                return ((Type.StructT) t).decl().fields.get(0).type;
-            }
-            case SECRET_EQ -> {
-                if (!arity(c, 2)) return Type.BOOL;
-                for (Arg a : args) secretTextArg(b, a, "a str or a Secret<str[N]>");
-                return Type.BOOL;
-            }
-            case HMAC_SHA256 -> {
-                Type ret = new Type.Str(64);
-                if (!arity(c, 2)) return ret;
-                secretTextArg(b, args.get(0), "a key: a str or a Secret<str[N]>");
-                bytesArg(b, args.get(1));
-                return ret;
-            }
-            case SHA256, CRC32 -> {
-                Type ret = b == Builtin.SHA256 ? new Type.Str(64) : Type.U32;
-                if (!arity(c, 1)) return ret;
-                bytesArg(b, args.get(0));
-                return ret;
-            }
-            case FORMAT_DATE, FORMAT_DATETIME -> {
-                Type ret = new Type.Str(b == Builtin.FORMAT_DATE ? 10 : 20);
-                if (!arity(c, 1)) return ret;
-                i64Arg(b, args.get(0));
-                return ret;
-            }
-            case NEXT_COMBINATION -> {
-                if (!arity(c, 2)) return Type.BOOL;
-                Arg idx = args.get(0);
-                Type t = mutArg(idx, "next_combination() changes its first argument",
-                    "write next_combination(mut " + exprText(idx.expr()) + ", " + exprText(args.get(1).expr()) + ")");
-                if (!Type.isError(t) && !((t instanceof Type.ListT || t instanceof Type.ArrayT) && Type.I64.equals(Type.elementOf(t)))) {
-                    diags.error(Code.E0203, idx.span(), "next_combination() needs a list or array of i64 positions, found " + t,
-                        "start from the first combination: var idx: [i64; 3] = [0, 1, 2];");
-                }
-                i64Arg(b, args.get(1));
-                return Type.BOOL;
-            }
-            case WINDOWS, CHUNKS -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type t = readArg(args.get(0));
-                intArg(b, args.get(1), "the size");
-                if (Type.isError(t)) return t;
-                Type piece = t instanceof Type.ArrayT a ? new Type.ListT(a.elem(), a.len()) : t instanceof Type.ListT || t instanceof Type.Str ? t : null;
-                if (piece == null) {
-                    diags.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t);
-                    return Type.ERROR;
-                }
-                if (ctx.pieces != c) {
-                    diags.error(Code.E0216, c.span, b.name + "() goes through its pieces in a for loop, and builds no list of them",
-                        "write for w in " + exprText(c) + " { }, and store what you need from each piece");
-                    return Type.ERROR;
-                }
-                // The list type is nominal: the loop never builds it.
-                return new Type.ListT(piece, 1);
-            }
-            case FREQUENCIES -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = readArg(args.get(0));
-                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT || t instanceof Type.Str ? Type.elementOf(t) : null;
-                if (elem == null) {
-                    if (!Type.isError(t)) diags.error(Code.E0203, args.get(0).span(), "frequencies() needs an array, list or str, found " + t);
-                    return Type.ERROR;
-                }
-                String example = "let c: map[" + (elem instanceof Type.Str ? "str[16]" : elem.toString()) + ", i64; 64] = " + exprText(c) + ";";
-                if (expected != null && Type.isError(expected)) return Type.ERROR;
-                if (ctx.stored != c || expected == null) {
-                    diags.error(Code.E0216, c.span, "frequencies() takes its type, and so its capacity, from the variable it is stored in",
-                        "make the call the whole right-hand side of a typed let/var, an assignment or a return: " + example);
-                    return Type.ERROR;
-                }
-                if (!(expected instanceof Type.MapT mt) || !mt.value().equals(Type.I64) || !Type.assignable(elem, mt.key())) {
-                    diags.error(Code.E0201, c.span, "frequencies() builds a map from the elements, " + elem + ", to i64, but " + expected
-                        + " is expected", "store it in a variable of that type: " + example);
-                    return Type.ERROR;
-                }
-                return expected;
-            }
-            case PREFIX_SUMS -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Arg a = args.get(0);
-                Type t = value(a, null);
-                readInPlace(a.expr());
-                if (Type.isError(t)) return t;
-                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
-                if (elem == null || !Type.isNumeric(elem)) {
-                    diags.error(Code.E0203, a.span(), "prefix_sums() needs an array or list of numbers, found " + t);
-                    return Type.ERROR;
-                }
-                return t;
-            }
-            case FIRST, LAST -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = readArg(args.get(0));
-                if (Type.isError(t)) return t;
-                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT || t instanceof Type.Str ? Type.elementOf(t) : null;
-                if (elem == null) {
-                    diags.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t,
-                        t instanceof Type.MapT || t instanceof Type.SetT ? "for the smallest or largest key, use " + b.name + "_key" : null);
-                    return Type.ERROR;
-                }
-                return optionOf(elem);
-            }
-            case IS_ASCII -> {
-                if (!arity(c, 1)) return Type.BOOL;
-                Expr e = args.get(0).expr();
-                Type t = value(args.get(0), isUntyped(e) ? Type.U8 : null);
-                readInPlace(e);
-                if (!t.equals(Type.U8) && !(t instanceof Type.Str) && !Type.isError(t)) {
-                    diags.error(Code.E0201, args.get(0).span(), "is_ascii() needs a u8 byte or a str, found " + t,
-                        Type.isInt(t) ? "convert it: is_ascii(u8(" + exprText(e) + "))" : null);
-                }
-                return Type.BOOL;
-            }
-            case EQ_IGNORE_CASE -> {
-                if (!arity(c, 2)) return Type.BOOL;
-                textArg(b, args.get(0));
-                textArg(b, args.get(1));
-                return Type.BOOL;
-            }
-            case PANIC -> {
-                if (!arity(c, 1)) return Type.VOID;
-                Type t = value(args.get(0), null);
-                if (!(t instanceof Type.Str) && !Type.isError(t)) {
-                    diags.error(Code.E0201, args.get(0).span(), "panic() needs a string message, found " + t);
-                }
-                return Type.VOID;
-            }
-        }
-        throw new IllegalStateException();
-    }
-
-    /**
-     * The second argument of contains, index_of, last_index_of or count (b), whose first, of type t, is a str, array or
-     * list: a pattern in a str ({@code pattern} names it), or an element.
-     */
-    private void needleArg(Builtin b, Type t, List<Arg> args, String pattern, String what) {
-        if (t instanceof Type.Str) {
-            textPattern(b, args.get(1), pattern);
-        } else if (t instanceof Type.ArrayT || t instanceof Type.ListT) {
-            noMut(args.get(1));
-            Type elem = Type.elementOf(t);
-            Type x = expr(args.get(1).expr(), elem);
-            if (!Type.comparable(x, elem)) {
-                diags.error(Code.E0201, args.get(1).span(), b.name + "() " + what + " of type " + elem + ", found " + x);
-            }
-        } else {
-            expr(args.get(1).expr(), null);
-            if (!Type.isError(t)) diags.error(Code.E0203, args.get(0).span(), b.name + "() needs a str, array or list, found " + t);
-        }
-    }
-
-    private void printable(Arg a) {
-        noMut(a);
-        warnCharLiteral(a);
-        Expr outer = ctx.text;
-        ctx.text = a.expr();
-        Type t = expr(a.expr(), null);
-        ctx.text = outer;
-        if (t instanceof Type.Str) readInPlace(a.expr());
-        if (t instanceof Type.Void) diags.error(Code.E0201, a.span(), "cannot print a call that returns nothing");
-    }
-
-    private void warnCharLiteral(Arg a) {
-        if (a.expr() instanceof IntLit lit && lit.isChar) {
-            diags.warning(Code.W0303, a.span(), "character literal " + exprText(a.expr()) + " is the number " + lit.value
-                + " and prints as digits", "to add the character to a str use push(mut s, " + exprText(a.expr()) + ")");
-        }
-    }
-
-    /** An integer argument, such as a width or a number of decimals. */
-    /** A regular expression: a str, compiled now when it is written out, so that a mistake in it is an error, not a trap. */
-    private Type regexArg(Builtin b, Arg a) {
-        Type t = textArg(b, a);
-        if (a.expr() instanceof StrLit lit) {
-            try {
-                alang.interp.Regex.compile(lit.value, lit.value.length);
-            } catch (alang.interp.Regex.BadPattern e) {
-                diags.error(Code.E0202, lit.span, "this pattern is not a valid regular expression: " + e.getMessage()
-                        + " at byte " + e.at,
-                    "special characters are . [ ] ( ) | * + ? { } ^ $ and \\; put a \\ before one to match it, and "
-                        + "write the pattern as a raw string, r\"...\", so that each \\ reaches it as it is");
-            }
-        }
-        return t;
-    }
-
-    /** A single u8 byte, such as a character literal. */
-    private void byteArg(Builtin b, Arg a, String what) {
-        Type t = value(a, Type.U8);
-        readInPlace(a.expr());
-        if (!Type.isError(t) && !t.equals(Type.U8)) {
-            diags.error(Code.E0201, a.span(), b.name + "() needs a u8 byte for " + what + ", found " + t,
-                t instanceof Type.Str ? "write the character in single quotes: ';'" : null);
-        }
-    }
-
-    /** A text of secret_eq, or the key of hmac_sha256: a str, read in place, or a Secret<str[N]>. */
-    private void secretTextArg(Builtin b, Arg a, String need) {
-        Type t = value(a, null);
-        if (t instanceof Type.Str) {
-            readInPlace(a.expr());
-            return;
-        }
-        if (Type.isSecret(t) && ((Type.StructT) t).decl().fields.get(0).type instanceof Type.Str) return;
-        if (!Type.isError(t)) diags.error(Code.E0203, a.span(), b.name + "() needs " + need + ", found " + t);
-    }
-
-    /** The data of hash, sha256, crc32 and the encoders: a str, or an array or list of u8, read in place. */
-    private void bytesArg(Builtin b, Arg a) {
-        Type t = readArg(a);
-        boolean bytes = t instanceof Type.Str
-            || (t instanceof Type.ListT || t instanceof Type.ArrayT) && Type.U8.equals(Type.elementOf(t));
-        if (!bytes && !Type.isError(t)) {
-            diags.error(Code.E0203, a.span(), b.name + "() needs a str or an array or list of u8, found " + t,
-                Type.isInt(t) ? "use its text: var s: str[24] = \"\"; append(mut s, " + exprText(a.expr()) + "); then "
-                    + b.name + "(s)" : null);
-        }
-    }
-
-    /** The generator of random_u64, random_int, random_f64 and shuffle: a `mut` u64 or i64 variable, its state. */
-    private void rngArg(Call c, Arg a) {
-        Type t;
-        if (!a.mut()) {
-            t = expr(a.expr(), null);
-            missingMut(a, c.name + "() advances the generator, so its state is passed as `mut`",
-                "write " + c.name + "(" + (c.builtin == Builtin.SHUFFLE ? "mut xs, " : "") + "mut " + exprText(a.expr())
-                    + (c.builtin == Builtin.RANDOM_INT ? ", lo, hi" : "") + ")");
-        } else {
-            t = mutPlace(a.expr());
-        }
-        if (!Type.isError(t) && !t.equals(Type.U64) && !t.equals(Type.I64)) {
-            diags.error(Code.E0201, a.span(), c.name + "() needs the generator's state, a u64 or i64 variable, found " + t,
-                "declare one with a seed: var rng: u64 = 42;");
-        }
-    }
-
-    /** An i64, as the date functions take: a narrower integer is converted with i64(x), as elsewhere. */
-    private void i64Arg(Builtin b, Arg a) {
-        Type t = value(a, Type.I64);
-        if (!Type.isError(t) && !t.equals(Type.I64)) {
-            diags.error(Code.E0201, a.span(), b.name + "() needs an i64, found " + t,
-                Type.isInt(t) ? "convert it: i64(" + exprText(a.expr()) + ")" : null);
-        }
-    }
-
-    private void intArg(Builtin b, Arg a, String what) {
-        Type t = value(a, Type.I64);
-        if (!Type.isInt(t) && !Type.isError(t)) {
-            diags.error(Code.E0201, a.span(), b.name + "() needs an integer for " + what + ", found " + t);
-        }
-    }
-
-    /**
-     * The type of fixed, pad_left and pad_right: written out by print or append, or padded, they build no str
-     * and have a nominal str[0]; otherwise they take the type of the variable they are stored in.
-     */
-    private Type formatted(Call c, Builtin b, Type expected, boolean asText) {
-        if (asText) {
-            c.asText = true;
-            return new Type.Str(0);
-        }
-        return storedType(c, b, expected);
-    }
-
     /**
      * `e?`: the value in e, an Option or a Result, which returns its Option.None or Result.Err from the function: one that
      * returns an Option for an Option, or a Result whose error type takes e's for a Result.
@@ -5328,23 +3975,17 @@ public final class Checker {
     }
 
     /** 1 if t is an Option, 2 if it is a Result, otherwise 0. */
-    private int fallible(Type t) {
+    int fallible(Type t) {
         if (!(t instanceof Type.EnumT et)) return 0;
         Item o = Ast.origin(et.decl());
         return o == enums.get("Option") ? 1 : o == enums.get("Result") ? 2 : 0;
     }
 
     /** The T of an Option<T> or a Result<T, E>: what Option.Some or Result.Ok holds; null for any other type. */
-    private Type successType(Type t) {
+    Type successType(Type t) {
         int k = fallible(t);
         if (k == 0) return null;
         return ((Type.EnumT) t).decl().variants.get(k == 1 ? 1 : 0).payload.get(0);
-    }
-
-    /** Secret<t>: the instance of the built-in Secret for t. */
-    private Type secretOf(Type t) {
-        Item made = instantiate(structs.get("Secret"), List.of(t));
-        return made == null ? Type.ERROR : typeOf(made);
     }
 
     /** E0802: code that would open a Secret<T> other than with declassify, or make one other than with seal. */
@@ -5353,30 +3994,13 @@ public final class Checker {
     }
 
     /**
-     * The builtins that may take a value holding a secret: those that only store, move, count or pass it on, or that use a
-     * secret by design without revealing it. heap_push and heap_pop order the values, so only with a `before` of the
-     * program's (which cannot look into a secret either).
-     */
-    private static boolean takesSecrets(Builtin b, int args) {
-        return switch (b) {
-            case LEN, CAP, PUSH, POP, CLEAR, UNWRAP_OR, IS_SOME, IS_NONE, IS_OK, IS_ERR, INSERT, REMOVE, POP_FRONT, SWAP, EXTEND,
-                 FILL, ROTATE, REVERSE, FIRST, LAST, ZIP, GET, GET_OR, KEYS, VALUES, SLICE, SHUFFLE, TRANSFORM, FOLD, ANY, ALL,
-                 COUNT_IF, FIND_INDEX, RETAIN, MIN_BY, MAX_BY, SORT_BY, SORT_BY_KEY, WINDOWS, CHUNKS, FIRST_KEY, LAST_KEY,
-                 FLOOR_KEY, CEIL_KEY, SEAL, DECLASSIFY, SECRET_EQ, HMAC_SHA256, TRUST -> true;
-            case HEAP_PUSH -> args == 3;
-            case HEAP_POP -> args == 2;
-            default -> false;
-        };
-    }
-
-    /**
      * E0801 for each argument of a builtin that holds a secret, unless the builtin only moves values (see
-     * {@link #takesSecrets}): print, append, to_json, ==, sort, hash and the rest would let the secret, or something of it,
+     * {@link BuiltinCalls#takesSecrets}): print, append, to_json, ==, sort, hash and the rest would let the secret, or something of it,
      * be seen. A sort_by_key whose key holds a secret orders by it. The errors since {@code mark} about such an argument
      * having another type than the builtin wants are dropped: that it is secret is what matters.
      */
     private void secretArgs(Call c, Builtin b, int mark) {
-        if (takesSecrets(b, c.args.size())) {
+        if (BuiltinCalls.takesSecrets(b, c.args.size())) {
             if (b == Builtin.SORT_BY_KEY && c.args.size() == 2 && c.args.get(1).expr().type instanceof Type.FnT ft
                 && Type.holdsSecret(ft.ret())) {
                 diags.error(Code.E0801, c.args.get(1).span(), "sort_by_key() would order by the secret in the key "
@@ -5401,156 +4025,11 @@ public final class Checker {
         }
     }
 
-    /** Option<t>: the instance of the built-in Option for t. */
-    private Type optionOf(Type t) {
-        Item made = instantiate(enums.get("Option"), List.of(t));
-        return made == null ? Type.ERROR : typeOf(made);
-    }
-
-    /**
-     * The function argument of any, all, count_if, find_index, retain and sort_by: a function of type {@code want},
-     * passed by name, which the call then calls.
-     */
-    private void fnArg(Call c, Arg a, Type.FnT want) {
-        // No type parameters to fix: the function must have exactly this type, type variables of the caller included.
-        FnDecl f = functionValue(a, want, null, new HashMap<>(), null);
-        if (f == null) return;
-        if (f == DYNAMIC) {
-            // A variable that holds a function value: the builtin calls whichever function it holds, as often as it
-            // calls one, so it must be a variable, which reading again gives the same.
-            if (a.expr() instanceof Name n && n.local != null) {
-                c.fnArgLocal = n.local;
-            } else {
-                diags.error(Code.E0201, a.span(), c.name + "() takes a function by its name, or a variable that holds one",
-                    "store it in a variable first: let f: " + want + " = " + exprText(a.expr()) + ";");
-            }
-            return;
-        }
-        c.fnArg = f;
-        if (ctx.routine != null) {
-            ctx.routine.fnValues.add(f);
-            ctx.routine.callees.add(f);
-        }
-    }
-
-    /**
-     * The declared result type of the function an argument names (f, a parameter of a function type, or ns.f),
-     * without reporting anything: what transform builds a list of. Null when it names no function with one type,
-     * which {@link #fnArg} then reports.
-     */
-    private Type resultOfFnArg(Arg a) {
-        if (a.mut()) return null;
-        if (a.expr() instanceof Name n) {
-            LocalVar lv = lookupLocal(n.name);
-            if (lv != null) return lv.type instanceof Type.FnT ft ? ft.ret() : null;
-            FnDecl d = fns.get(n.name);
-            if (d == null || d.generic()) return null;
-            signature(d);
-            return d.ret;
-        }
-        if (a.expr() instanceof FieldAccess fa && fa.target instanceof Name q && lookupLocal(q.name) == null
-            && aliasScope(q.name) != null) {
-            FnDecl d = fns.in(aliasScope(q.name), fa.name);
-            if (d == null || d.generic()) return null;
-            int saved = ctx.scope;
-            ctx.scope = d.scope;
-            signature(d);
-            ctx.scope = saved;
-            return d.ret;
-        }
-        return null;
-    }
-
-    /**
-     * variants(E): replaces the argument, the name of the enum E, with E.A, E.B, ... (once: a function checked again
-     * keeps them), and types them as an array.
-     */
-    private Type variantsOf(Call c) {
-        if (c.variantsOf == null) {
-            if (!arity(c, 1)) return Type.ERROR;
-            Arg a = c.args.get(0);
-            EnumDecl d = null;
-            String qual = null;
-            if (a.expr() instanceof Name n && lookupLocal(n.name) == null && !consts.containsKey(n.name)) {
-                d = enums.get(n.name);
-            } else if (a.expr() instanceof FieldAccess f && f.target instanceof Name q && lookupLocal(q.name) == null
-                && !consts.containsKey(q.name) && aliasScope(q.name) != null) {
-                d = enums.in(aliasScope(q.name), f.name);
-                qual = q.name;
-            }
-            if (d == null) {
-                Type t = a.mut() ? Type.ERROR : expr(a.expr(), null);
-                if (!Type.isError(t) || a.mut()) {
-                    diags.error(Code.E0203, a.span(), "variants() needs the name of an enum, as in variants(Color)"
-                        + (Type.isError(t) ? "" : ", found a value of type " + t));
-                }
-                return Type.ERROR;
-            }
-            if (!d.generics.params.isEmpty()) {
-                diags.error(Code.E0203, a.span(), "variants() needs an enum without type parameters, found `" + d.name + "`");
-                return Type.ERROR;
-            }
-            for (Variant v : d.variants) {
-                if (!v.payloadRefs.isEmpty()) {
-                    diags.error(Code.E0203, a.span(), "variants() needs an enum whose variants carry no values, but `"
-                        + d.name + "." + v.name + "` carries " + v.payloadRefs.size(),
-                        "list them yourself: [" + d.name + "." + v.name + "(...), ...]");
-                    return Type.ERROR;
-                }
-            }
-            Span sp = a.span();
-            c.args.clear();
-            for (Variant v : d.variants) {
-                Expr target = qual == null ? new Name(sp, d.name) : new FieldAccess(sp, new Name(sp, qual), d.name, sp);
-                c.args.add(new Arg(sp, false, new FieldAccess(sp, target, v.name, sp)));
-            }
-            c.variantsOf = d;
-        }
-        Type elem = Type.ERROR;
-        for (Arg a : c.args) elem = expr(a.expr(), null);
-        if (Type.isError(elem)) return Type.ERROR;
-        return new Type.ArrayT(elem, c.args.size());
-    }
-
-    private boolean arity(Call c, int n) {
-        if (c.args.size() == n) return true;
-        Builtin b = c.builtin;
-        diags.error(Code.E0204, c.span, b.name + "() takes " + n + " argument(s) but " + c.args.size() + " were given",
-            "signature: " + b.signature);
-        for (Arg a : c.args) expr(a.expr(), null);
-        return false;
-    }
-
     /** E0207 for a plain argument of a `mut` parameter; where it is a place, the fix writes `mut` before it. */
-    private void missingMut(Arg a, String message, String hint) {
+    void missingMut(Arg a, String message, String hint) {
         Span at = a.span();
         List<Edit> fix = a.expr().isPlace() ? List.of(new Edit(new Span(at.line(), at.col(), 0, at.file()), "mut ")) : List.of();
         diags.fixable(Code.E0207, at, message, hint, fix);
-    }
-
-    /** v, a value stored as an element of t (a list, array or str) unless t is an error. */
-    private void elementArg(Arg v, Type t) {
-        noMut(v);
-        Type elem = Type.isError(t) ? null : Type.elementOf(t);
-        Type vt = expr(v.expr(), elem);
-        if (elem != null) requireAssignable(v.expr(), vt, elem);
-    }
-
-    /** The type of an argument a builtin modifies: a `mut` place, or else E0207 with the message and hint. */
-    private Type mutArg(Arg a, String message, String hint) {
-        if (a.mut()) return mutPlace(a.expr());
-        Type t = expr(a.expr(), null);
-        missingMut(a, message, hint);
-        return t;
-    }
-
-    /** The str that append or push_char (b) adds to: a `mut` str place, the rest of whose example call is {@code rest}. */
-    private void strTarget(Builtin b, Arg target, String rest) {
-        Type t = mutArg(target, b.name + "() modifies its first argument", "write " + b.name + "(mut " + exprText(target.expr()) + rest);
-        if (target.mut() && !(t instanceof Type.Str) && !Type.isError(t)) {
-            diags.error(Code.E0203, target.span(), b.name + "() needs a str[N] target, found " + t,
-                t instanceof Type.ListT ? "use push(mut xs, value) for lists" : null);
-        }
     }
 
     /** E0207 for `mut` on a read-only argument; the fix deletes it. */
@@ -5562,249 +4041,14 @@ public final class Checker {
         diags.fixable(Code.E0207, at, message, hint, fix);
     }
 
-    private void noMut(Arg... as) {
+    void noMut(Arg... as) {
         for (Arg a : as) if (a.mut()) extraMut(a, "this argument is not modified; remove `mut`", null);
     }
 
-    /** Checks an argument read in place, such as the collection a search goes through. */
-    private Type readArg(Arg a) {
-        Type t = value(a, null);
-        readInPlace(a.expr());
-        return t;
-    }
-
     /** Checks an argument that is only read: no `mut`, and its expression against {@code hint}. */
-    private Type value(Arg a, Type hint) {
+    Type value(Arg a, Type hint) {
         noMut(a);
         return expr(a.expr(), hint);
-    }
-
-    /**
-     * Checks operands that share a type, the way {@link #sameTypeOperands} checks two: the first that is not
-     * a bare literal (or, among literals, the first float literal) gives the type, else {@code hint}.
-     * Returns the type, or ERROR after reporting operands of different types.
-     */
-    private Type sameType(Call c, List<Arg> args, Type hint) {
-        int anchor = 0;
-        for (int i = 0; i < args.size(); i++) {
-            Expr e = args.get(i).expr();
-            if (!isUntyped(e)) {
-                anchor = i;
-                break;
-            }
-            if (hint == null && hasFloatLiteral(e) && !hasFloatLiteral(args.get(anchor).expr())) anchor = i;
-        }
-        Type t = expr(args.get(anchor).expr(), hint);
-        Type[] ts = new Type[args.size()];
-        ts[anchor] = t;
-        for (int i = 0; i < args.size(); i++) {
-            if (i != anchor) ts[i] = expr(args.get(i).expr(), Type.isError(t) ? hint : t);
-        }
-        for (Type x : ts) {
-            if (Type.isError(x)) return Type.ERROR;
-        }
-        for (Type x : ts) {
-            if (!x.equals(t)) {
-                diags.error(Code.E0201, c.span, c.name + "() needs operands of the same type, found " + joinArgTypes(args),
-                    "convert them to one type, e.g. " + t + "(...)");
-                return Type.ERROR;
-            }
-        }
-        return t;
-    }
-
-    private static String joinArgTypes(List<Arg> args) {
-        return String.join(", ", args.stream().map(a -> String.valueOf(a.expr().type)).toList());
-    }
-
-    /** A read-only str argument; returns its type, or ERROR after reporting another type. */
-    private Type textArg(Builtin b, Arg a) {
-        Type t = value(a, null);
-        readInPlace(a.expr());
-        if (Type.isError(t) || t instanceof Type.Str) return t;
-        diags.error(Code.E0203, a.span(), b.name + "() needs a str, found " + t);
-        return Type.ERROR;
-    }
-
-    /** What a text function looks for, splits on or puts in: a str or a single u8 byte (a character literal). */
-    private void textPattern(Builtin b, Arg a, String what) {
-        Type t = value(a, isUntyped(a.expr()) ? Type.U8 : null);
-        readInPlace(a.expr());
-        if (!Type.isError(t) && !(t instanceof Type.Str) && !t.equals(Type.U8)) {
-            diags.error(Code.E0201, a.span(), b.name + "() needs a str or a u8 byte for " + what + ", found " + t,
-                Type.isInt(t) ? "convert it: u8(" + exprText(a.expr()) + ")" : null);
-        }
-    }
-
-    /** A position: an integer of any type, like an index. */
-    private void indexArg(Builtin b, Arg a) {
-        Type t = value(a, Type.I64);
-        if (!Type.isInt(t) && !Type.isError(t)) {
-            diags.error(Code.E0212, a.span(), b.name + "() needs an integer position, found " + t);
-        }
-    }
-
-    /**
-     * The type of split, words, join and replace: that of the variable they initialize or are assigned to,
-     * or of the function's return value, since the capacity of what they build cannot be computed.
-     */
-    private Type storedType(Call c, Builtin b, Type expected) {
-        boolean list = b == Builtin.SPLIT || b == Builtin.WORDS || b == Builtin.CHARS || b == Builtin.RE_SPLIT || b == Builtin.SPLIT_CSV;
-        boolean loops = b == Builtin.SPLIT || b == Builtin.WORDS;
-        String example = switch (b) {
-            case SPLIT, RE_SPLIT -> "let parts: list[str[32]; 16] = ";
-            case SPLIT_CSV -> "let fields: list[str[32]; 16] = ";
-            case WORDS -> "let ws: list[str[32]; 16] = ";
-            case CHARS -> "let cs: list[u32; 64] = ";
-            case JOIN -> "let line: str[256] = ";
-            case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, GROUP_DIGITS -> "let text: str[32] = ";
-            case TO_JSON -> "let json: str[256] = ";
-            default -> "let text: str[256] = ";
-        } + exprText(c) + ";";
-        if (b.formats() && (ctx.stored != c || expected == null)) {
-            diags.error(Code.E0216, c.span, b.name + "() makes text: write it out, or store it in a typed str",
-                "pass it to print or append, as in append(mut s, " + exprText(c) + "), or make it the whole right-hand "
-                    + "side of a typed let/var, an assignment or a return: " + example);
-            return Type.ERROR;
-        }
-        if (expected != null && Type.isError(expected)) return Type.ERROR;
-        if (ctx.stored != c || expected == null) {
-            diags.error(Code.E0216, c.span, b.name + "() takes its type, and so its capacity, from the variable it is stored in",
-                "make the call the whole right-hand side of a typed let/var, an assignment or a return: " + example
-                    + (b == Builtin.CHARS ? " or, to go through the code points one at a time without a list: for c in " + exprText(c) + " { }"
-                    : loops ? " or, to go through the pieces one at a time without a list: for p in " + exprText(c) + " { }" : ""));
-            return Type.ERROR;
-        }
-        boolean ok = b == Builtin.CHARS ? expected instanceof Type.ListT l && l.elem().equals(Type.U32)
-            : list ? expected instanceof Type.ListT l && l.elem() instanceof Type.Str : expected instanceof Type.Str;
-        if (!ok) {
-            diags.error(Code.E0201, c.span, b.name + "() builds a " + (b == Builtin.CHARS ? "list[u32; M]" : list ? "list[str[K]; M]" : "str[N]")
-                + ", but " + expected + " is expected", "store it in a variable of that type: " + example);
-            return Type.ERROR;
-        }
-        return expected;
-    }
-
-    /**
-     * W0307: split or words of text that is not a constant, stored in a list its pieces may not fit. A str[K]
-     * splits into up to K / L + 1 pieces on a separator of L bytes (L is 1 unless it is a literal), and into up
-     * to (K + 1) / 2 words, each of up to K bytes. Test blocks run on the text they choose, and are left alone.
-     */
-    private void warnSplitFit(Call c, Builtin b, Type.Str text, Type.ListT list, Type.Str piece) {
-        Expr source = c.args.get(0).expr();
-        if (isConst(source) || ctx.routine instanceof TestDecl) return;
-        boolean words = b == Builtin.WORDS;
-        long k = text.cap();
-        String from;
-        if (k < 0) {
-            from = "from a " + text + " of any length it can make any number of pieces of any length";
-        } else {
-            long sep = !words && c.args.get(1).expr() instanceof StrLit lit ? Math.max(1, lit.value.length) : 1;
-            long pieces = words ? (k + 1) / 2 : k / sep + 1;
-            if (pieces <= list.cap() && k <= piece.cap()) return;
-            from = "from a " + text + " it can make up to " + pieces + (words ? " words" : " pieces") + " of up to " + k + " bytes";
-        }
-        String target = words ? "ws" : "parts";
-        String rest = c.args.size() > 1 ? ", " + exprText(c.args.get(1).expr()) : "";
-        diags.warning(Code.W0307, c.span, b.name + "() may not fit " + list + ": " + from + ", and one that does not fit "
-                + "traps (R0004)",
-            "to handle any text, use try_" + b.name + ", which returns false instead of trapping: var " + target + ": " + list
-                + " = []; let ok: bool = try_" + b.name + "(mut " + target + ", " + exprText(source) + rest
-                + "); or go through the pieces one at a time: for p in " + exprText(c) + " { }");
-    }
-
-    /** The one argument of sum, min and max over a collection: an array or list of numbers, whose element type is the result. */
-    private Type numbersArg(Builtin b, Arg a) {
-        noMut(a);
-        return numbersOf(b, a, expr(a.expr(), null));
-    }
-
-    /** {@link #numbersArg} for an argument already checked, of type t. */
-    private Type numbersOf(Builtin b, Arg a, Type t) {
-        readInPlace(a.expr());
-        if (Type.isError(t)) return t;
-        Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
-        if (elem == null || !Type.isNumeric(elem)) {
-            diags.error(Code.E0203, a.span(), b.name + "() of one argument needs an array or list of numbers, found " + t,
-                b == Builtin.SUM ? null : "for two numbers, write " + b.name + "(a, b)");
-            return Type.ERROR;
-        }
-        return elem;
-    }
-
-    /** The argument of sort and reverse: a `mut` list, array or str. */
-    private Type sequenceArg(Call c, Arg a) {
-        if (!a.mut()) {
-            Type t = expr(a.expr(), null);
-            StringBuilder rest = new StringBuilder();
-            if (c.builtin == Builtin.FILL || c.builtin == Builtin.ROTATE) {
-                for (int i = 1; i < c.args.size(); i++) rest.append(", ").append(exprText(c.args.get(i).expr()));
-            }
-            missingMut(a, c.name + "() modifies its argument", "write " + c.name + "(mut " + exprText(a.expr()) + rest + ")");
-            return t;
-        }
-        Type t = mutPlace(a.expr());
-        if (Type.elementOf(t) == null && !Type.isError(t)) {
-            diags.error(Code.E0203, a.span(), c.name + "() needs a list, array or str, found " + t);
-            return Type.ERROR;
-        }
-        return t;
-    }
-
-    /**
-     * The first argument of clear, insert and remove when it is a map or set: checked as a `mut` place, and its
-     * type returned. Null for anything else, which the list and str forms then check.
-     */
-    private Type keyedArg(Call c, Arg a) {
-        if (!(a.expr() instanceof Name || a.expr() instanceof FieldAccess || a.expr() instanceof Index)) return null;
-        Diagnostics saved = diags;
-        diags = new Diagnostics(saved.source());
-        Type t = expr(a.expr(), null);
-        diags = saved;
-        if (!(t instanceof Type.MapT) && !(t instanceof Type.SetT)) return null;
-        if (!a.mut()) {
-            missingMut(a, c.name + "() modifies its first argument",
-                "write " + c.name + "(mut " + exprText(a.expr()) + switch (c.builtin) {
-                    case INSERT -> t instanceof Type.MapT ? ", key, value)" : ", x)";
-                    case REMOVE -> ", key)";
-                    default -> ")";
-                });
-            return t;
-        }
-        mutPlace(a.expr());
-        return t;
-    }
-
-    /** A key, value or element of a map or set: read-only, checked against its type. */
-    private void keyArg(Builtin b, Arg a, Type want) {
-        Type t = value(a, want);
-        if (!Type.assignable(t, want) && !Type.isError(t)) {
-            diags.error(Code.E0201, a.span(), b.name + "() needs a " + want + ", found " + t);
-        }
-    }
-
-    /** First argument of push/pop/clear: `mut` list or str. */
-    private Type collectionArg(Call c, Arg a) {
-        if (!a.mut()) {
-            Type t = expr(a.expr(), null);
-            missingMut(a, c.name + "() modifies its first argument",
-                "write " + c.name + "(mut " + exprText(a.expr()) + switch (c.builtin) {
-                    case PUSH -> ", value)";
-                    case INSERT -> ", i, value)";
-                    case REMOVE -> ", i)";
-                    default -> ")";
-                });
-            return t instanceof Type.ListT || t instanceof Type.Str ? t : Type.ERROR;
-        }
-        Type t = mutPlace(a.expr());
-        if (!(t instanceof Type.ListT) && !(t instanceof Type.Str) && !Type.isError(t)) {
-            diags.error(Code.E0203, a.span(), c.name + "() needs a list or str, found " + t,
-                t instanceof Type.ArrayT ? "arrays have a fixed length; use list[T; N] for a growable collection"
-                    : t instanceof Type.MapT ? "add to a map with m[key] = value or insert(mut m, key, value)"
-                    : t instanceof Type.SetT ? "add to a set with insert(mut s, x)" : null);
-            return Type.ERROR;
-        }
-        return t;
     }
 
     /** Whether `name(...)` takes its first argument as `mut`: push, pop, clear, append, or a function declared so. */
@@ -6300,7 +4544,7 @@ public final class Checker {
     }
 
     /** True for literals and operators on literals, whose type comes from context. */
-    private static boolean isUntyped(Expr e) {
+    static boolean isUntyped(Expr e) {
         return switch (e) {
             case IntLit i -> true;
             case FloatLit f -> true;
@@ -6317,7 +4561,7 @@ public final class Checker {
     }
 
     /** True if an untyped expression contains a float literal, so that it must be a float. */
-    private static boolean hasFloatLiteral(Expr e) {
+    static boolean hasFloatLiteral(Expr e) {
         return switch (e) {
             case FloatLit f -> true;
             case Unary u -> hasFloatLiteral(u.operand);
@@ -6330,7 +4574,7 @@ public final class Checker {
      * Checks the two arguments of b, which take the same type: that type when {@code ok} holds for it, else Type.ERROR,
      * after E0201 unless an argument failed to check.
      */
-    private Type sameTwo(Call c, Builtin b, Type hint, java.util.function.Predicate<Type> ok, String what, String fix) {
+    Type sameTwo(Call c, Builtin b, Type hint, java.util.function.Predicate<Type> ok, String what, String fix) {
         noMut(c.args.get(0), c.args.get(1));
         Type[] ts = sameTypeOperands(c.args.get(0).expr(), c.args.get(1).expr(), hint);
         if (Type.isError(ts[0]) || Type.isError(ts[1])) return Type.ERROR;
@@ -6345,7 +4589,7 @@ public final class Checker {
      * {@code 2 + 1.5} types like {@code 1.5 + 2}. An array literal takes its type from the other side
      * too, so that {@code [1, 2] == xs} types like {@code xs == [1, 2]} when {@code xs} is a list.
      */
-    private Type[] sameTypeOperands(Expr l, Expr r, Type hint) {
+    Type[] sameTypeOperands(Expr l, Expr r, Type hint) {
         Type lt;
         Type rt;
         boolean rightFirst = isUntyped(l)
@@ -6666,7 +4910,7 @@ public final class Checker {
      * Marks {@code e}, if it is a slice, as read where it is: its reader takes only its elements and length, at once,
      * so the C backend need not copy it.
      */
-    private static void readInPlace(Expr e) {
+    static void readInPlace(Expr e) {
         if (e instanceof SliceExpr s) s.view = true;
     }
 
@@ -6732,7 +4976,7 @@ public final class Checker {
 
     // =================================================================== helpers
 
-    private void requireAssignable(Expr e, Type from, Type to) {
+    void requireAssignable(Expr e, Type from, Type to) {
         if (Type.assignable(from, to)) return;
         mismatch(e, from, to);
     }
@@ -6979,7 +5223,7 @@ public final class Checker {
         return List.of(new Edit(v.span, sb.append(')').toString()));
     }
 
-    private String exprText(Expr e) {
+    String exprText(Expr e) {
         String t = (e.span.file() == null ? diags.source() : e.span.file()).text(e.span);
         return t.isEmpty() ? "x" : t;
     }
