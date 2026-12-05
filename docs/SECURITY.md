@@ -17,7 +17,27 @@ program runs, or by the runtime on every run, and breaking it is a coded diagnos
 | Bad arguments from the calling model | Tool arguments are validated against their exact types (capacities included) before the tool runs; `requires` clauses are checked on every call and listed in the tool's schema. `alang fuzz` calls each tool at its limits before it ships. | [SPEC §10](SPEC.md#10-tools-calling-alang-from-an-agent) |
 | A tampered dependency | Nothing is downloaded. Each package is pinned by the SHA-256 of its files, and one that no longer matches fails `check` (E0706). | [SPEC §3.2](SPEC.md#32-packages) |
 | A tampered toolchain | Each release is built and tested by CI from its tag, and its `SHA256SUMS` is signed keylessly with Sigstore by the release workflow; `install.sh` checks every download against it, and the signature with cosign when it is installed (`ALANG_VERIFY=1` requires it), over TLS 1.3 or newer only. Renovate proposes a new version of a dependency or a workflow action only once it has been out for 3 days, so a hijacked release is usually pulled before it could be merged. | [install.sh](../install.sh), [release.yml](../.github/workflows/release.yml), [renovate.json](../renovate.json) |
-| Attacks on `alang serve` | Without `--token-file`, HTTP listens on loopback only and refuses other `Host` names (DNS rebinding); with one, the bearer token is compared in constant time. HTTPS is TLS 1.3 or newer. Slow clients are cut off, JSON nesting is bounded, and the log escapes control and bidirectional characters that callers send. | [README](../README.md#tools-in-an-agent-host) |
+| Attacks on `alang serve` | Without `--token-file`, HTTP listens on loopback only and refuses other `Host` names (DNS rebinding); with one, the bearer token is compared in constant time. HTTPS is TLS 1.3 or newer, with a hybrid post-quantum key exchange first where Java has it ([below](#post-quantum-cryptography)). Slow clients are cut off, JSON nesting is bounded, and the log escapes control and bidirectional characters that callers send. | [README](../README.md#tools-in-an-agent-host) |
+
+## Post-quantum cryptography
+
+A quantum computer large enough to run Shor's algorithm would break RSA and elliptic-curve cryptography, the
+key exchanges and signatures of today's TLS among them. Traffic recorded now could be decrypted then ("harvest now,
+decrypt later"), so key exchange is what must move first. Grover's algorithm only halves the strength of hashes and
+symmetric keys, which leaves 256-bit ones at 128 bits: enough.
+
+| What | Uses | After a quantum computer |
+|------|------|-------------------------|
+| `sha256`, `hmac_sha256`, `secret_eq` in programs, and the C backend's | SHA-256, HMAC-SHA-256 with the host's key | Safe: no public-key cryptography in the language |
+| Package pins (E0706), release `SHA256SUMS`, `install.sh`'s check | SHA-256 | Safe |
+| `alang serve --tls-cert`: key exchange | `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` first, on Java 27 or newer; X25519 and ECDHE alone on Java 21 and the native binaries | Safe on Java 27; on Java 21 the log warns, and `--tls-pq-only` refuses to start ([SPEC §10](SPEC.md#10-tools-calling-alang-from-an-agent)) |
+| `alang serve --tls-cert`: the certificate | RSA, EC or Ed25519, as the operator gives it | Forgeable only once such a computer exists, not before: replace it with an ML-DSA one when CAs and Java's TLS offer them |
+| Bearer token, session and task ids | The operator's token (16 characters or more), compared in constant time; ids of 128 random bits | Safe, as the TLS that carries them is |
+| Release signature (`SHA256SUMS.sigstore.json`) | Sigstore, ECDSA P-256 | Forgeable only once such a computer exists; `SHA256SUMS` and the TLS 1.3 download still protect an install |
+| `install.sh` downloads | curl, TLS 1.3 or newer | Post-quantum where curl's TLS library and GitHub agree on `X25519MLKEM768` (OpenSSL 3.5 or newer) |
+
+Until the native binaries are built with Java 27, serve HTTPS with the jar on Java 27 or newer, or put a proxy in
+front that offers `X25519MLKEM768` (nginx or HAProxy on OpenSSL 3.5, Caddy 2.10) and keep `alang serve` on loopback.
 
 ## The escape hatches
 

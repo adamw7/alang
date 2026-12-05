@@ -527,6 +527,31 @@ jobs:
         timeout-minutes: 8
         run: python3 bench/bench.py selftest
 
+  post-quantum-tls:
+    name: Post-quantum TLS (Java 27)
+    # `serve --tls-cert` puts the hybrid key exchange X25519MLKEM768 first where Java has it (JEP 527, Java 27);
+    # Java 21 has none, so the test jobs skip the handshakes. This job runs them on Java 27, and fails if any
+    # is still skipped there. Until Java 27 is out (March 2027) it is an early-access build.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '27-ea'
+          cache: maven
+
+      - name: Test HTTPS
+        timeout-minutes: 6
+        run: |
+          mvn -B -ntp test -Dtest=HttpTransportTlsTest
+          grep -q 'Skipped: 0,' target/surefire-reports/alang.cli.HttpTransportTlsTest.txt \
+            || { cat target/surefire-reports/alang.cli.HttpTransportTlsTest.txt; echo "a TLS test was skipped on Java 27"; exit 1; }
+
   fuzz:
     name: Fuzz (3000 mutations per program)
     runs-on: ubuntu-latest

@@ -1219,6 +1219,16 @@ start: restart the server to serve a renewed certificate. The `"listening"` log 
 (or `false`); listening beyond loopback with a token but without TLS adds a `"warning"`, as the token then crosses the network
 in plain text (unless a proxy in front terminates TLS).
 
+The key exchange is post-quantum where the Java that runs the server has it, as from Java 27
+([JEP 527](https://openjdk.org/jeps/527)): the hybrid groups `X25519MLKEM768`, `SecP256r1MLKEM768` and
+`SecP384r1MLKEM1024` (each an elliptic-curve exchange and ML-KEM, FIPS 203, so a key stays secret unless both are
+broken) come first, then the classical ones for a client that has none of them. With HTTPS the `"listening"` line adds
+`"key_exchange"`, the groups offered in order, and `"post_quantum"`; without a post-quantum group it adds a `"warning"`
+that traffic recorded now could be decrypted by a future quantum computer. `--tls-pq-only` offers the hybrid groups
+alone: a client without one fails the handshake, and on a Java without them the server does not start. The native
+binaries are built with Java 21, which has none: serve with the jar on Java 27 or newer, or behind a proxy that offers
+`X25519MLKEM768` (OpenSSL 3.5 or newer does by default).
+
 Skills: `--skills DIR` (more than once for several) serves [Agent Skills](https://agentskills.io) beside the
 tools, by MCP's Skills extension, `io.modelcontextprotocol/skills`, which `initialize` then lists under
 `capabilities.extensions` with `{"directoryRead": true}`, beside `capabilities.resources`. A directory that

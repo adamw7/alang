@@ -38,6 +38,9 @@ import javax.net.ssl.*;
  *
  * <p>With a certificate and its key ({@code --tls-cert}, {@code --tls-key}) the server speaks HTTPS, and only
  * TLS 1.3 or newer ({@link #protocols}): a client that offers nothing newer than TLS 1.2 is refused in the handshake.
+ * Its key exchange prefers the hybrid post-quantum groups ({@link #namedGroups}) whenever the JDK has them, as from
+ * Java 27, so that traffic recorded today cannot be decrypted by a quantum computer later; with
+ * {@code --tls-pq-only} a client that offers none of them is refused too.
  *
  * <p>With a token ({@code --token-file}), every request but {@code /health} needs
  * {@code Authorization: Bearer TOKEN}. Without one the server only listens on a loopback address, and refuses a
@@ -79,6 +82,33 @@ final class HttpTransport implements McpServer.Observer {
 
     /** The oldest TLS version spoken with --tls-cert and --tls-key; any newer one the JDK has is spoken too. */
     static final String TLS_PROTOCOL = "TLSv1.3";
+
+    /**
+     * The hybrid key exchanges of TLS 1.3, each an elliptic-curve one and ML-KEM (FIPS 203) at once, so that a key
+     * stays secret unless both are broken: the first is the one browsers, OpenSSL 3.5 and Java 27 prefer.
+     */
+    static final List<String> PQ_GROUPS = List.of("X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024");
+
+    /**
+     * The key exchanges to offer, most preferred first: each of {@link #PQ_GROUPS} that the JDK {@code supported},
+     * then, unless {@code pqOnly}, its {@code defaults} (its classical groups, which a client without post-quantum
+     * support needs). Empty when {@code pqOnly} and the JDK has no post-quantum group.
+     */
+    static String[] namedGroups(String[] supported, String[] defaults, boolean pqOnly) {
+        List<String> has = Arrays.asList(supported);
+        List<String> groups = new ArrayList<>(PQ_GROUPS.stream().filter(has::contains).toList());
+        if (!pqOnly) {
+            for (String g : defaults) {
+                if (!groups.contains(g)) groups.add(g);
+            }
+        }
+        return groups.toArray(String[]::new);
+    }
+
+    /** Whether {@code groups} has a post-quantum key exchange. */
+    static boolean postQuantum(String[] groups) {
+        return Arrays.stream(groups).anyMatch(PQ_GROUPS::contains);
+    }
 
     /** A TLS version as the JDK names it: TLSv1.3, and, in a JDK to come, TLSv1.4 or TLSv2. */
     private static final Pattern TLS_VERSION = Pattern.compile("TLSv(\\d+)(?:\\.(\\d+))?");
@@ -123,12 +153,19 @@ final class HttpTransport implements McpServer.Observer {
 
     /**
      * How the server is set up: where it listens, the token (null: none), the origins allowed besides its own, and
-     * for HTTPS the PEM text of the certificate chain and of its private key (both null: plain HTTP).
+     * for HTTPS the PEM text of the certificate chain and of its private key (both null: plain HTTP), and whether
+     * HTTPS refuses a client that offers no post-quantum key exchange.
      */
-    record Config(String host, int port, String token, List<String> allowedOrigins, String tlsCert, String tlsKey) {
+    record Config(String host, int port, String token, List<String> allowedOrigins, String tlsCert, String tlsKey,
+                  boolean pqOnly) {
         /** Plain HTTP. */
         Config(String host, int port, String token, List<String> allowedOrigins) {
-            this(host, port, token, allowedOrigins, null, null);
+            this(host, port, token, allowedOrigins, null, null, false);
+        }
+
+        /** HTTPS that also speaks a classical key exchange to a client that has no post-quantum one. */
+        Config(String host, int port, String token, List<String> allowedOrigins, String tlsCert, String tlsKey) {
+            this(host, port, token, allowedOrigins, tlsCert, tlsKey, false);
         }
     }
 
@@ -137,6 +174,8 @@ final class HttpTransport implements McpServer.Observer {
     private final ServeLog log;
     private final boolean loopbackOnly;
     private final byte[] token;
+    /** The key exchanges HTTPS offers, most preferred first; null for plain HTTP. */
+    private final String[] groups;
     /** What serves HTTPS, or null for plain HTTP. */
     private final SSLContext tls;
     private final SecureRandom random = new SecureRandom();
@@ -189,7 +228,17 @@ final class HttpTransport implements McpServer.Observer {
         if ((config.tlsCert() == null) != (config.tlsKey() == null)) {
             throw new IllegalArgumentException("--tls-cert and --tls-key go together: HTTPS needs the certificate and its key");
         }
+        if (config.pqOnly() && config.tlsCert() == null) {
+            throw new IllegalArgumentException("--tls-pq-only goes with --tls-cert and --tls-key: plain HTTP has no key exchange");
+        }
         this.tls = config.tlsCert() == null ? null : tls(config.tlsCert(), config.tlsKey());
+        this.groups = tls == null ? null : namedGroups(tls.getSupportedSSLParameters().getNamedGroups(),
+            tls.getDefaultSSLParameters().getNamedGroups(), config.pqOnly());
+        if (groups != null && groups.length == 0) {
+            throw new IllegalArgumentException("--tls-pq-only: this Java (" + System.getProperty("java.version") + ") has no "
+                + "post-quantum key exchange (" + String.join(", ", PQ_GROUPS) + "), which comes with Java 27: serve on a "
+                + "newer Java, or behind a proxy that offers X25519MLKEM768");
+        }
         mcp.observe(this);
         mcp.logTo(log);
         // Modern requests share their tasks: an id that cannot be guessed keeps a client to its own.
@@ -225,6 +274,7 @@ final class HttpTransport implements McpServer.Observer {
                 public void configure(HttpsParameters params) {
                     SSLParameters p = tls.getDefaultSSLParameters();
                     p.setProtocols(protocols(tls.getSupportedSSLParameters().getProtocols()));
+                    p.setNamedGroups(groups);
                     params.setSSLParameters(p);
                 }
             });
@@ -240,12 +290,20 @@ final class HttpTransport implements McpServer.Observer {
         Map<String, Object> listening = Json.obj("event", "listening", "version", Main.VERSION, "host", config.host(), "port", port,
             "endpoint", ENDPOINT, "auth", token != null, "tls", tls == null ? false : TLS_PROTOCOL, "tools", mcp.toolCount(),
             "skills", mcp.skillCount(), "workers", mcp.workerCount());
+        if (tls != null) {
+            listening.put("key_exchange", List.of(groups));
+            listening.put("post_quantum", postQuantum(groups));
+        }
         if (token == null) {
             listening.put("warning", "no --token-file: every process and user on this machine can call the tools; "
                 + "give --token-file to require a token");
         } else if (tls == null && !loopbackOnly) {
             listening.put("warning", "the token crosses the network in plain text: give --tls-cert and --tls-key, "
                 + "or serve behind a proxy that terminates TLS");
+        } else if (tls != null && !postQuantum(groups)) {
+            listening.put("warning", "this Java (" + System.getProperty("java.version") + ") has no post-quantum key "
+                + "exchange: traffic recorded now could be decrypted once a quantum computer can break X25519; serve on "
+                + "Java 27 or newer, or behind a proxy that offers X25519MLKEM768");
         }
         logEvent(listening);
         return port;

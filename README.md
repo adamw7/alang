@@ -248,7 +248,8 @@ tasks (Claude Code does) gets a task for a call that runs longer than a second, 
 and `subscriptions/listen` come back as event streams (closing one cancels it), and with sessions for older
 ones (which hear no change notifications), bearer auth (`--token-file`;
 without it, loopback only, open to every local process and user, and only to requests addressed to localhost or a
-loopback address, against DNS rebinding), HTTPS with TLS 1.3 or newer (`--tls-cert`, `--tls-key`: PEM), `/health`, Prometheus
+loopback address, against DNS rebinding), HTTPS with TLS 1.3 or newer (`--tls-cert`, `--tls-key`: PEM; post-quantum key exchange first on Java 27 or newer,
+`--tls-pq-only` to require it), `/health`, Prometheus
 `/metrics`, a JSON log line per request, call and reload, and graceful SIGTERM. A client has 30 seconds to send its
 request (`JAVA_TOOL_OPTIONS=-Dsun.net.httpserver.maxReqTime=S` changes it, for the jar); a long call, once sent, is not cut off:
 

@@ -19,7 +19,7 @@ import javax.net.ssl.*;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 
-/** `alang serve --http --tls-cert FILE --tls-key FILE`: HTTPS, TLS 1.3 or newer. */
+/** `alang serve --http --tls-cert FILE --tls-key FILE`: HTTPS, TLS 1.3 or newer, post-quantum where Java has it. */
 class HttpTransportTlsTest {
     private static final String PROGRAM = """
         /// Adds two numbers.
@@ -95,6 +95,24 @@ class HttpTransportTlsTest {
         return b.build();
     }
 
+    /** A client that trusts {@code pair}'s certificate and offers only the key exchanges {@code groups}. */
+    private static HttpClient clientWithGroups(Pair pair, String... groups) throws Exception {
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(pair.trust());
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(null, tmf.getTrustManagers(), null);
+        SSLParameters params = ctx.getDefaultSSLParameters();
+        params.setNamedGroups(groups);
+        return HttpClient.newBuilder().sslContext(ctx).sslParameters(params).connectTimeout(Duration.ofSeconds(10)).build();
+    }
+
+    /** Whether this JDK has the hybrid key exchange X25519MLKEM768 (JEP 527, Java 27). */
+    private static boolean javaHasPostQuantumTls() throws Exception {
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(null, null, null);
+        return Arrays.asList(ctx.getSupportedSSLParameters().getNamedGroups()).contains("X25519MLKEM768");
+    }
+
     private static HttpResponse<String> send(HttpClient client, String url, String body, String... headers) throws Exception {
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30));
         b = body == null ? b.GET() : b.POST(HttpRequest.BodyPublishers.ofString(body));
@@ -108,9 +126,13 @@ class HttpTransportTlsTest {
     }
 
     private static void serving(Pair pair, Body body) throws Exception {
+        serving(pair, false, body);
+    }
+
+    private static void serving(Pair pair, boolean pqOnly, Body body) throws Exception {
         ByteArrayOutputStream log = new ByteArrayOutputStream();
         HttpTransport t = new HttpTransport(server(), new HttpTransport.Config("127.0.0.1", 0, TOKEN, List.of(), pair.cert(),
-            pair.key()), HttpTransport.jsonLog(new PrintStream(log, true, StandardCharsets.UTF_8)));
+            pair.key(), pqOnly), HttpTransport.jsonLog(new PrintStream(log, true, StandardCharsets.UTF_8)));
         int port = t.start();
         try {
             body.run(port, log);
@@ -145,8 +167,65 @@ class HttpTransportTlsTest {
             Map<?, ?> listening = (Map<?, ?>) Json.parse(log.toString(StandardCharsets.UTF_8).split("\n")[0]);
             assertEquals("listening", listening.get("event"));
             assertEquals("TLSv1.3", listening.get("tls"));
-            assertNull(listening.get("warning"));
+            boolean pq = javaHasPostQuantumTls();
+            assertEquals(pq, listening.get("post_quantum"));
+            List<?> groups = (List<?>) listening.get("key_exchange");
+            assertTrue(groups.contains("x25519"), groups.toString());
+            if (pq) {
+                assertEquals("X25519MLKEM768", groups.get(0));
+                assertNull(listening.get("warning"));
+            } else {
+                assertTrue(((String) listening.get("warning")).contains("no post-quantum key exchange"), listening.toString());
+            }
         });
+    }
+
+    @Test
+    void prefersHybridPostQuantumKeyExchange() {
+        String[] java21 = {"x25519", "secp256r1", "secp384r1", "secp521r1", "x448", "ffdhe2048"};
+        // Without post-quantum groups, the JDK's own defaults, in their order.
+        assertArrayEquals(java21, HttpTransport.namedGroups(java21, java21, false));
+        assertFalse(HttpTransport.postQuantum(java21));
+        assertArrayEquals(new String[0], HttpTransport.namedGroups(java21, java21, true));
+
+        // As Java 27 has them: every hybrid first, the best one leading, then the classical ones, none twice.
+        String[] java27 = {"X25519MLKEM768", "x25519", "secp256r1", "secp384r1", "secp521r1", "x448",
+            "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "ffdhe2048"};
+        String[] defaults = {"X25519MLKEM768", "x25519", "secp256r1", "secp384r1", "secp521r1", "x448", "ffdhe2048"};
+        String[] offered = HttpTransport.namedGroups(java27, defaults, false);
+        assertArrayEquals(new String[] {"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "x25519", "secp256r1",
+            "secp384r1", "secp521r1", "x448", "ffdhe2048"}, offered);
+        assertTrue(HttpTransport.postQuantum(offered));
+        assertArrayEquals(new String[] {"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"},
+            HttpTransport.namedGroups(java27, defaults, true));
+    }
+
+    @Test
+    void negotiatesPostQuantumWhereJavaHasIt() throws Exception {
+        Assumptions.assumeTrue(javaHasPostQuantumTls(), "this Java has no X25519MLKEM768 (it comes with Java 27)");
+        serving(rsa, (port, log) -> {
+            // A client that offers only the hybrid is served, and so is one that offers only the classical group.
+            String url = "https://127.0.0.1:" + port + "/health";
+            assertEquals(200, send(clientWithGroups(rsa, "X25519MLKEM768"), url, null).statusCode());
+            assertEquals(200, send(clientWithGroups(rsa, "x25519"), url, null).statusCode());
+        });
+        serving(rsa, true, (port, log) -> {
+            String url = "https://127.0.0.1:" + port + "/health";
+            assertEquals(200, send(clientWithGroups(rsa, "X25519MLKEM768", "x25519"), url, null).statusCode());
+            assertThrows(IOException.class, () -> send(clientWithGroups(rsa, "x25519"), url, null));
+            Map<?, ?> listening = (Map<?, ?>) Json.parse(log.toString(StandardCharsets.UTF_8).split("\n")[0]);
+            assertEquals(List.of("X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"), listening.get("key_exchange"));
+        });
+    }
+
+    @Test
+    void pqOnlyRefusesToStartOnAJavaWithoutIt() throws Exception {
+        Assumptions.assumeFalse(javaHasPostQuantumTls(), "this Java has a post-quantum key exchange");
+        ServeLog sink = HttpTransport.jsonLog(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        String why = assertThrows(IllegalArgumentException.class, () -> new HttpTransport(server(),
+            new HttpTransport.Config("127.0.0.1", 0, TOKEN, List.of(), rsa.cert(), rsa.key(), true), sink)).getMessage();
+        assertTrue(why.startsWith("--tls-pq-only: this Java"), why);
+        assertTrue(why.contains("Java 27"), why);
     }
 
     @Test
@@ -234,6 +313,8 @@ class HttpTransportTlsTest {
         assertEquals(2, cli("serve", p, "--http", "0", "--tls-key", key.toString()));
         assertEquals(2, cli("serve", p, "--http", "0", "--tls-cert", dir.resolve("missing.pem").toString(), "--tls-key", key.toString()));
         assertEquals(2, cli("serve", p, "--http", "0", "--tls-cert", cert.toString(), "--tls-key", wrongKey.toString()));
+        assertEquals(2, cli("serve", p, "--tls-pq-only"));
+        assertEquals(2, cli("serve", p, "--http", "0", "--tls-pq-only"));
     }
 
     private static int cli(String... args) {
