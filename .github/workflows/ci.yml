@@ -66,15 +66,15 @@ jobs:
           out="$RUNNER_TEMP/alang"
           mkdir -p "$out"
 
-          # Every example type-checks, passes its tests and prints its golden output; one whose main
-          # reads the standard input gets examples/NAME.in, and the others an empty stdin. Four at a time:
-          # each command is mostly JVM start-up. A failing example prints what its commands printed.
+          # Every example type-checks, passes its tests, finds no traps under `fuzz` and prints its golden
+          # output; one whose main reads the standard input gets examples/NAME.in, and the others an empty
+          # stdin. Four at a time: each command is mostly JVM start-up. A failing example prints what its commands printed.
           example() {
             n="$(basename "$1" .al)"
             input="examples/$n.in"
             [ -f "$input" ] || input=/dev/null
             start=$SECONDS
-            if { bin/alang check "$1" && bin/alang test "$1" && bin/alang run "$1" < "$input" > "$out/$n.out" &&
+            if { bin/alang check "$1" && bin/alang test "$1" && bin/alang fuzz "$1" && bin/alang run "$1" < "$input" > "$out/$n.out" &&
                  diff -u "tests/examples/$n.out" "$out/$n.out"; } > "$out/$n.log" 2>&1; then
               echo "ok $n ($((SECONDS - start)) s)"
             else
@@ -209,6 +209,8 @@ jobs:
           path/alang version | grep -qx "alang $version"
           JAVA_TOOL_OPTIONS=-Xss4m _JAVA_OPTIONS=-Xss4m path/alang version 2> options.err | grep -qx "alang $version"
           test ! -s options.err
+          # The first run wrote a start-up cache for this JVM (bin/alang: Java 25 keeps an AOT cache).
+          find "${XDG_CACHE_HOME:-$HOME/.cache}/alang" -name 'alang-*.aot' -size +1000k | grep -q .
           path/alang run "$home/examples/hello.al" | diff -u "$GITHUB_WORKSPACE/tests/examples/hello.out" -
           path/alang test "$home/examples/shapes.al"
           printf 'tool fn size(text: str[16]) -> i64 {\n    return len(text);\n}\n' > size.al

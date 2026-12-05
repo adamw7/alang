@@ -534,7 +534,7 @@ final class Debug implements Debugger {
                     try {
                         v = f.evaluate(c.expr, c.frame, EXPRESSION_STEPS, printed);
                     } catch (Trap t) {
-                        throw new EvalError("trap[" + t.code.name() + "]: " + t.getMessage(), t.code.explanation);
+                        throw new EvalError("trap[" + t.code.name() + "]: " + t.getMessage(), t.hint());
                     }
                 } catch (EvalError e) {
                     return error(e.getMessage(), e.hint);

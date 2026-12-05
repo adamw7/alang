@@ -1,10 +1,17 @@
 // Scores per player on the collection builtins: a map for the totals, and fold, transform, retain, zip,
 // extend and the ordered-map lookups in place of hand-written loops.
 const PLAYERS: i64 = 8;
+const ROUNDS: i64 = 16;
+/// The most points one round can score or lose.
+const MAX_POINTS: i64 = 1000000;
 
 struct Round {
     name: str[8],
     points: i64,
+}
+
+fn in_range(r: Round) -> bool {
+    return -MAX_POINTS <= r.points and r.points <= MAX_POINTS;
 }
 
 fn points_of(r: Round) -> i64 {
@@ -24,8 +31,11 @@ fn doubled(x: i64) -> i64 {
 }
 
 /// Adds up the points of each player: one total per player, in name order.
-tool fn totals(results: list[Round; 16]) -> list[i64; PLAYERS] {
-    var by_name: map[str[8], i64; PLAYERS] = [];
+tool fn totals(results: list[Round; ROUNDS]) -> list[i64; ROUNDS]
+    requires all(results, in_range)
+{
+    // As many players as rounds, so the map cannot fill up.
+    var by_name: map[str[8], i64; ROUNDS] = [];
     for r in results {
         by_name[r.name] = get_or(by_name, r.name, 0) + r.points;
     }
@@ -33,10 +43,12 @@ tool fn totals(results: list[Round; 16]) -> list[i64; PLAYERS] {
 }
 
 /// The sum of the positive points, doubled, and how many results there were.
-tool fn bonus(results: list[Round; 16]) -> (i64, i64) {
-    var scored: list[i64; 16] = transform(results, points_of);
+tool fn bonus(results: list[Round; ROUNDS]) -> (i64, i64)
+    requires all(results, in_range)
+{
+    var scored: list[i64; ROUNDS] = transform(results, points_of);
     retain(mut scored, is_positive);
-    let doubled_points: list[i64; 16] = transform(scored, doubled);
+    let doubled_points: list[i64; ROUNDS] = transform(scored, doubled);
     return (fold(doubled_points, 0, add), len(results));
 }
 
@@ -53,7 +65,7 @@ tool fn last_up_to(names: list[str[8]; PLAYERS], limit: str[8]) -> str[8] {
 }
 
 fn main() {
-    let rs: list[Round; 16] = [
+    let rs: list[Round; ROUNDS] = [
         Round(name: "ann", points: 7),
         Round(name: "bob", points: 12),
         Round(name: "ann", points: -2),
@@ -69,13 +81,25 @@ fn main() {
 }
 
 test "points add up per player in name order" {
-    let rs: list[Round; 16] = [Round(name: "bob", points: 1), Round(name: "ann", points: 5), Round(name: "bob", points: 2)];
+    let rs: list[Round; ROUNDS] = [Round(name: "bob", points: 1), Round(name: "ann", points: 5), Round(name: "bob", points: 2)];
     assert totals(rs) == [5, 3];
 }
 
 test "only positive points earn a bonus" {
-    let rs: list[Round; 16] = [Round(name: "a", points: 3), Round(name: "b", points: -4)];
+    let rs: list[Round; ROUNDS] = [Round(name: "a", points: 3), Round(name: "b", points: -4)];
     assert bonus(rs) == (6, 2);
+}
+
+test "every round may be a different player" {
+    var rs: list[Round; ROUNDS] = [];
+    for i in 0..ROUNDS {
+        push(mut rs, Round(name: str[8](i), points: MAX_POINTS));
+    }
+    assert len(totals(rs)) == ROUNDS;
+}
+
+test "points out of range break the contract" traps R0006 {
+    totals([Round(name: "a", points: i64.MAX)]);
 }
 
 test "last_up_to finds the floor key" {

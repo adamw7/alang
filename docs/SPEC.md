@@ -1488,8 +1488,10 @@ test "the page picks the verdict" with fetch = page_says, send = accept {
 ## 11. Runtime errors (traps)
 
 A trap stops the program (or the current test or tool call) and reports a code `R0001`–`R0016`, a
-message and the source location; the interpreter also prints the call stack. The exit code is 1. There
-are no exceptions: model recoverable failures as enum return values (see `examples/rpn_calculator.al`).
+message and the source location; the interpreter also prints the call stack and a hint. Where one fix
+answers the trap, the hint names it with the program's own names (`check \`len(seen) < cap(seen)\` before
+the push`, `checked_add(a, b) is Option.None on overflow`, `use try_split(...)`); otherwise it is the
+code's explanation. The exit code is 1. There are no exceptions: model recoverable failures as enum return values (see `examples/rpn_calculator.al`).
 [ERRORS.md](ERRORS.md) lists every trap.
 
 ## 12. The C backend
