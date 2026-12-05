@@ -72,7 +72,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
           # Writes a `github` server to settings.xml (the id in pom.xml's distributionManagement) that
           # signs in with GITHUB_TOKEN.
@@ -143,7 +143,7 @@ jobs:
           gh release upload "$TAG" "$assets"/* --clobber
 
           cat > "$RUNNER_TEMP/files.md" <<EOF
-          Install with \`pip install alang-toolchain\` on any OS, or on Linux or macOS with \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh\`, which puts the binary for your platform on your PATH; it needs no Java. Elsewhere, unpack \`alang-$FILES.tar.gz\` (or the \`.zip\`) and run \`alang-$FILES/bin/alang\`, or run the jar directly: \`java -jar alang-$FILES.jar\`; both need Java 21 or newer. Agents start with [AGENTS.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/AGENTS.md).
+          Install with \`pip install alang-toolchain\` on any OS, or on Linux or macOS with \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh\`, which puts the binary for your platform on your PATH; it needs no Java. Elsewhere, unpack \`alang-$FILES.tar.gz\` (or the \`.zip\`) and run \`alang-$FILES/bin/alang\`, or run the jar directly: \`java -jar alang-$FILES.jar\`; both need Java 25 or newer. Agents start with [AGENTS.md](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/AGENTS.md).
 
           | File | Contents |
           |------|----------|

@@ -126,7 +126,7 @@ enough:
   alang serve bill.al --http 0.0.0.0:8443 --token-file token.txt --tls-cert fullchain.pem --tls-key key.pem --tls-pq-only
   ```
 
-- **Not yet:** Java 21 and the native binaries (built with GraalVM 21) have no post-quantum key exchange. Until they
+- **Not yet:** Java 25 (upstream builds) and the native binaries (built with GraalVM 25) have no post-quantum key exchange. Until they
   move to Java 27, serve HTTPS with the jar on Java 27 or newer, or behind a proxy that offers `X25519MLKEM768`
   (nginx or HAProxy on OpenSSL 3.5, Caddy 2.10). Certificates and the release's Sigstore signature are still RSA or
   elliptic-curve; a quantum computer could forge them only once it exists, so they can move later, when CAs and
@@ -143,7 +143,7 @@ curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh  
 
 `pip` installs the `alang` command and a Python module ([below](#embedding-in-a-python-host)). Linux x64/arm64
 (glibc 2.35+), Apple-silicon macOS and Windows x64 get the native binary; elsewhere the jar, which needs Java
-21+ (`pip install "alang-toolchain[java]"` brings a Java runtime too).
+25+ (`pip install "alang-toolchain[java]"` brings a Java runtime too).
 
 It installs into `~/.alang` and links `~/.local/bin/alang`; when that directory is not on PATH, it asks to add
 it in your shell's startup file (`ALANG_MODIFY_PATH=1` adds it without asking, `0` never). It downloads only
@@ -165,7 +165,7 @@ grep ' alang-linux-x64.tar.gz$' SHA256SUMS | sha256sum -c    # your archive; on 
 ```
 
 Or unpack `alang-VERSION.tar.gz`/`.zip` from the [latest release](https://github.com/adamw7/alang/releases/latest)
-(Java 21+): `bin/alang` (`bin\alang.cmd` on Windows, where JSON arguments are best passed on stdin:
+(Java 25+): `bin/alang` (`bin\alang.cmd` on Windows, where JSON arguments are best passed on stdin:
 `alang call prog.al tool - < args.json`), `lib/alang.jar`, AGENTS.md, docs and examples. Releases also carry
 native binaries (`alang-{linux-x64,linux-arm64,macos-arm64}.tar.gz`, `alang-windows-x64.zip`), the runnable jar,
 and AGENTS.md at <https://github.com/adamw7/alang/releases/latest/download/AGENTS.md>. For JVM hosts the jar is
@@ -176,7 +176,7 @@ formatting, builtin hovers, and Run / Run test / Debug lenses.
 
 ## Quick start
 
-In a clone, `bin/alang` builds the jar itself (JDK 21+ and Maven). A C compiler is needed only for `build`.
+In a clone, `bin/alang` builds the jar itself (JDK 25+ and Maven). A C compiler is needed only for `build`.
 
 ```sh
 bin/alang run examples/hello.al

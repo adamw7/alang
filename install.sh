@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh
 #
 # On Linux (x64, arm64) and macOS (arm64) it installs the native binary, which needs no Java. Anywhere else it
-# installs the release archive with the jar, which needs Java 21 or newer. Either way the download is checked
+# installs the release archive with the jar, which needs Java 25 or newer. Either way the download is checked
 # against the release's SHA256SUMS, unpacked into ALANG_HOME and linked as ALANG_BIN_DIR/alang. With cosign
 # (https://docs.sigstore.dev/cosign/system_config/installation/) on PATH, SHA256SUMS is checked first against
 # its Sigstore signature, which only this repository's release workflow can make: so a download that matches
@@ -183,7 +183,7 @@ if [ -z "$platform" ]; then
   # The jar's archive is named by its version: alang-0.7.0.tar.gz.
   file="$(sed -n 's/^[0-9a-f]*  *\(alang-[0-9][^ ]*\.tar\.gz\)$/\1/p' "$tmp/SHA256SUMS" | head -n 1)"
   [ -n "$file" ] || fail "the release lists no archive in SHA256SUMS"
-  command -v java > /dev/null 2>&1 || say "warning: java is not on PATH; the toolchain needs Java 21 or newer"
+  command -v java > /dev/null 2>&1 || say "warning: java is not on PATH; the toolchain needs Java 25 or newer"
 fi
 
 say "downloading $file"

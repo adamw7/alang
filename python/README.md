@@ -10,7 +10,7 @@ alang version
 
 This installs the `alang` command and an `alang` Python module. On Linux (x64, arm64, glibc 2.35 or newer),
 macOS (arm64) and Windows (x64) the wheel carries the native binary, which needs no Java. Anywhere else pip
-installs the wheel with the jar, which needs Java 21 or newer: `ALANG_JAVA`, `JAVA_HOME` or `java` on PATH,
+installs the wheel with the jar, which needs Java 25 or newer: `ALANG_JAVA`, `JAVA_HOME` or `java` on PATH,
 or a Java runtime from pip with `pip install "alang-toolchain[java]"`.
 
 ## The command

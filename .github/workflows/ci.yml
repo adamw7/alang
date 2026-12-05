@@ -46,7 +46,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
 
       - name: Require gcc and clang
@@ -303,7 +303,7 @@ jobs:
 
       - uses: graalvm/setup-graalvm@v1
         with:
-          java-version: '21'
+          java-version: '25'
           distribution: graalvm-community
           github-token: ${{ secrets.GITHUB_TOKEN }}
           cache: maven
@@ -512,7 +512,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
 
       - uses: actions/setup-python@v7
@@ -530,7 +530,7 @@ jobs:
   post-quantum-tls:
     name: Post-quantum TLS (Java 27)
     # `serve --tls-cert` puts the hybrid key exchange X25519MLKEM768 first where Java has it (JEP 527, Java 27);
-    # Java 21 has none, so the test jobs skip the handshakes. This job runs them on Java 27, and fails if they
+    # Java 25 has none, so the test jobs skip the handshakes. This job runs them on Java 27, and fails if they
     # are still skipped there. Until Java 27 is out (March 2027) it is an early-access build.
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -570,7 +570,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
 
       - name: Fuzz the checker and interpreter
@@ -593,7 +593,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
 
       - uses: actions/setup-node@v7

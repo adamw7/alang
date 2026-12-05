@@ -4,7 +4,7 @@
     python3 python/build_wheels.py --jar target/alang.jar --out dist/python
     python3 python/build_wheels.py --native linux-x64=target/native/alang --out dist/python
 
---jar makes the wheel for every platform (py3-none-any), which runs the jar on Java 21 or newer; each
+--jar makes the wheel for every platform (py3-none-any), which runs the jar on Java 25 or newer; each
 --native PLATFORM=BINARY makes the wheel for that platform, which carries the native binary and needs no
 Java. pip picks the platform's wheel where there is one, and the jar's anywhere else.
 
@@ -68,7 +68,7 @@ def metadata(version):
         ("Requires-Python", ">=3.9"),
         # The same in every wheel, as installers expect of one version; only the jar's wheel uses it.
         ("Provides-Extra", "java"),
-        ("Requires-Dist", 'jdk4py>=21; extra == "java"'),
+        ("Requires-Dist", 'jdk4py>=25; extra == "java"'),
         ("Description-Content-Type", "text/markdown"),
     ]
     return "".join(f"{k}: {v}\n" for k, v in headers) + "\n" + readme

@@ -1227,7 +1227,7 @@ broken) that the Java enables come first, then the classical ones for a client t
 `"key_exchange"`, the groups offered in order, and `"post_quantum"`; without a post-quantum group it adds a `"warning"`
 that traffic recorded now could be decrypted by a future quantum computer. `--tls-pq-only` offers the hybrid groups
 alone: a client without one fails the handshake, and on a Java without them the server does not start. The native
-binaries are built with Java 21, which has none: serve with the jar on Java 27 or newer, or behind a proxy that offers
+binaries are built with Java 25, which has none: serve with the jar on Java 27 or newer, or behind a proxy that offers
 `X25519MLKEM768` (OpenSSL 3.5 or newer does by default).
 
 Skills: `--skills DIR` (more than once for several) serves [Agent Skills](https://agentskills.io) beside the

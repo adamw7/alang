@@ -96,14 +96,29 @@ class HttpTransportTlsTest {
     }
 
     /** A client that trusts {@code pair}'s certificate and offers only the key exchanges {@code groups}. */
-    private static HttpClient clientWithGroups(Pair pair, String... groups) throws Exception {
+    /**
+     * GET /health over a TLS socket that offers only {@code groups}; returns the status code. A raw socket, not
+     * java.net.http.HttpClient: before Java 27 the client ignores the named groups of the SSLParameters it is given.
+     */
+    private static int healthWithGroups(Pair pair, int port, String... groups) throws Exception {
         TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
         tmf.init(pair.trust());
         SSLContext ctx = SSLContext.getInstance("TLS");
         ctx.init(null, tmf.getTrustManagers(), null);
-        SSLParameters params = ctx.getDefaultSSLParameters();
-        params.setNamedGroups(groups);
-        return HttpClient.newBuilder().sslContext(ctx).sslParameters(params).connectTimeout(Duration.ofSeconds(10)).build();
+        try (SSLSocket socket = (SSLSocket) ctx.getSocketFactory().createSocket("127.0.0.1", port)) {
+            socket.setSoTimeout(10_000);
+            SSLParameters params = socket.getSSLParameters();
+            params.setNamedGroups(groups);
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            socket.setSSLParameters(params);
+            socket.startHandshake();
+            OutputStream out = socket.getOutputStream();
+            out.write("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            String status = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII)).readLine();
+            assertNotNull(status, "no response");
+            return Integer.parseInt(status.split(" ")[1]);
+        }
     }
 
     /** Whether this JDK has the hybrid key exchange X25519MLKEM768 (JEP 527, Java 27). */
@@ -210,14 +225,12 @@ class HttpTransportTlsTest {
         Assumptions.assumeTrue(javaHasPostQuantumTls(), "this Java has no X25519MLKEM768 (it comes with Java 27)");
         serving(rsa, (port, log) -> {
             // A client that offers only the hybrid is served, and so is one that offers only the classical group.
-            String url = "https://127.0.0.1:" + port + "/health";
-            assertEquals(200, send(clientWithGroups(rsa, "X25519MLKEM768"), url, null).statusCode());
-            assertEquals(200, send(clientWithGroups(rsa, "x25519"), url, null).statusCode());
+            assertEquals(200, healthWithGroups(rsa, port, "X25519MLKEM768"));
+            assertEquals(200, healthWithGroups(rsa, port, "x25519"));
         });
         serving(rsa, true, (port, log) -> {
-            String url = "https://127.0.0.1:" + port + "/health";
-            assertEquals(200, send(clientWithGroups(rsa, "X25519MLKEM768", "x25519"), url, null).statusCode());
-            assertThrows(IOException.class, () -> send(clientWithGroups(rsa, "x25519"), url, null));
+            assertEquals(200, healthWithGroups(rsa, port, "X25519MLKEM768", "x25519"));
+            assertThrows(IOException.class, () -> healthWithGroups(rsa, port, "x25519"));
             Map<?, ?> listening = (Map<?, ?>) Json.parse(log.toString(StandardCharsets.UTF_8).split("\n")[0]);
             // Only the hybrids this Java enables (Java 27: X25519MLKEM768 alone, unless jdk.tls.namedGroups adds others).
             List<?> groups = (List<?>) listening.get("key_exchange");

@@ -74,7 +74,7 @@ every case and on 40 more random inputs per task.
 
 ## Running it
 
-Requires JDK 21 and Maven (`target/alang.jar` is built on first use), Python 3.11 or newer, and the
+Requires JDK 25 and Maven (`target/alang.jar` is built on first use), Python 3.11 or newer, and the
 Anthropic SDK with an API key:
 
 ```sh

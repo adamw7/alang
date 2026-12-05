@@ -14,7 +14,7 @@ flowchart TB
     subgraph sys ["ALang [Software system]"]
         launcher["<b>bin/alang</b><br/><i>[Container: POSIX shell]</i><br/><br/>Rebuilds the jar when the sources are newer; runs it with a UTF-8 locale"]
         bench["<b>Benchmark harness</b><br/><i>[Container: Python 3.11, bench/bench.py]</i><br/><br/>Has a model write each task in ALang and in Python, then grades both"]
-        toolchain["<b>Toolchain</b><br/><i>[Container: Java 21, target/alang.jar]</i><br/><br/>Parser, checker, reference interpreter and C backend behind one CLI"]
+        toolchain["<b>Toolchain</b><br/><i>[Container: Java 25, target/alang.jar]</i><br/><br/>Parser, checker, reference interpreter and C backend behind one CLI"]
         tasks[("<b>Tasks and results</b><br/><i>[Container: bench/tasks, bench/results]</i><br/><br/>Prompts, signatures, reference solutions, cases; runs as JSONL")]
         programs[("<b>ALang programs</b><br/><i>[Container: .al files]</i><br/><br/>fn main, test blocks, tool fns")]
         native["<b>Compiled program</b><br/><i>[Container: C99 + runtime prelude]</i><br/><br/>Heap-free, stdio-free C that prints the same bytes as the interpreter"]

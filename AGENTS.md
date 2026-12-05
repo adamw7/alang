@@ -28,7 +28,7 @@ To see why a value is wrong, debug instead of adding `print`s: `--break LINE`, `
 
 No `bin/alang`? `pip install alang-toolchain` (then run `alang`), or
 `curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh`, or a
-[release](https://github.com/adamw7/alang/releases/latest) archive (Java 21+).
+[release](https://github.com/adamw7/alang/releases/latest) archive (Java 25+).
 
 ## Security first
 

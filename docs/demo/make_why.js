@@ -21,7 +21,7 @@
 // --tts-cache DIR (default: $TMPDIR/alang-demo-voice). ALANG_DEMO_TTS_MODELS and
 // ALANG_DEMO_TTS_PYTHON stand in for --tts-models and --tts-python.
 //
-// Needs everything make_demo.js does (JDK 21+ and Maven, Node with Playwright and Chromium, ffmpeg,
+// Needs everything make_demo.js does (JDK 25+ and Maven, Node with Playwright and Chromium, ffmpeg,
 // the fonts, and kokoro-onnx with its model files for the narration), plus python3, gcc and coreutils'
 // timeout on Linux. The outputs were recorded with Python 3.13, Node.js 22 and GCC 13.3 on x86-64.
 'use strict';
