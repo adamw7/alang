@@ -107,8 +107,12 @@ public final class Main {
           --allow-origin O   accept HTTP requests from browser origin O, e.g. https://app.example.com
                              (serve; may be given more than once)
           --tls-cert FILE    serve HTTPS, TLS 1.3 or newer, at https://HOST:PORT/mcp with the PEM
-                             certificate chain in FILE, the server's certificate first (serve; with --tls-key)
+                             certificate chain in FILE, the server's certificate first; the hybrid
+                             post-quantum key exchange X25519MLKEM768 comes first where Java has it, as
+                             from Java 27 (serve; with --tls-key)
           --tls-key FILE     the certificate's private key: PEM, unencrypted PKCS#8 (serve; with --tls-cert)
+          --tls-pq-only      refuse a client that offers no post-quantum key exchange, and refuse to start
+                             on a Java that has none (serve; with --tls-cert)
           --skills DIR       serve the Agent Skills in DIR (a skill, or directories of them, each with a
                              SKILL.md) by the MCP Skills extension: skills/list, skills/get, and their
                              files as skill:// resources (serve; may be given more than once)
@@ -134,7 +138,7 @@ public final class Main {
         Map.entry("call", Set.of("--json", "--max-steps", "--max-stack", "--timeout", "--hosts", "--replay")),
         Map.entry("fuzz", Set.of("--json", "--max-steps", "--max-stack")),
         Map.entry("serve", Set.of("--max-steps", "--max-stack", "--timeout", "--watch", "--workers", "--max-queued",
-            "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--hosts", "--skills")),
+            "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--tls-pq-only", "--hosts", "--skills")),
         Map.entry("build", Set.of("-o", "--max-stack")),
         Map.entry("fmt", Set.of("--write", "--check")),
         Map.entry("fix", Set.of("--write", "--json", "--max-stack")),
@@ -153,8 +157,8 @@ public final class Main {
 
     private static final Set<String> KNOWN_OPTIONS = Set.of("--json", "--memory", "--max-steps", "--max-stack", "--timeout",
         "--filter", "-o", "--write", "--check", "--lock", "--watch", "--break", "--input", "--test", "--call", "--max-stops",
-        "--workers", "--max-queued", "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--hosts",
-        "--replay", "--skills");
+        "--workers", "--max-queued", "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--tls-pq-only",
+        "--hosts", "--replay", "--skills");
 
     private final PrintStream out;
     private final PrintStream err;
@@ -182,6 +186,7 @@ public final class Main {
     private String tokenFile;
     private String tlsCert;
     private String tlsKey;
+    private boolean tlsPqOnly;
     private String hostsFile;
     private String replayFile;
     private final List<String> allowOrigins = new ArrayList<>();
@@ -256,6 +261,7 @@ public final class Main {
                         case "--allow-origin" -> allowOrigins.add(next(args, ++i, a));
                         case "--tls-cert" -> tlsCert = next(args, ++i, a);
                         case "--tls-key" -> tlsKey = next(args, ++i, a);
+                        case "--tls-pq-only" -> tlsPqOnly = true;
                         case "--hosts" -> hostsFile = next(args, ++i, a);
                         case "--replay" -> replayFile = next(args, ++i, a);
                         case "--skills" -> skillDirs.add(next(args, ++i, a));
@@ -1047,11 +1053,14 @@ public final class Main {
      * nothing else, the program's diagnostics included.
      */
     private int serve(Source src) {
-        if (http == null && (tokenFile != null || !allowOrigins.isEmpty() || tlsCert != null || tlsKey != null)) {
-            throw new UsageException("--token-file, --allow-origin, --tls-cert and --tls-key go with --http");
+        if (http == null && (tokenFile != null || !allowOrigins.isEmpty() || tlsCert != null || tlsKey != null || tlsPqOnly)) {
+            throw new UsageException("--token-file, --allow-origin, --tls-cert, --tls-key and --tls-pq-only go with --http");
         }
         if ((tlsCert == null) != (tlsKey == null)) {
             throw new UsageException("--tls-cert and --tls-key go together: HTTPS needs the certificate and its key");
+        }
+        if (tlsPqOnly && tlsCert == null) {
+            throw new UsageException("--tls-pq-only goes with --tls-cert and --tls-key: plain HTTP has no key exchange");
         }
         HttpTransport.Config config = http == null ? null : httpConfig();
         Skills skills = skillDirs.isEmpty() ? null : loadSkills();
@@ -1157,7 +1166,7 @@ public final class Main {
             if (token.length() < 16) throw new UsageException("--token-file: the token must be at least 16 characters");
         }
         return new HttpTransport.Config(host, p, token, List.copyOf(allowOrigins), readOption("--tls-cert", tlsCert),
-            readOption("--tls-key", tlsKey));
+            readOption("--tls-key", tlsKey), tlsPqOnly);
     }
 
     /** The text of the file an option names, or null without the option. */

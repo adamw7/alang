@@ -99,13 +99,40 @@ guarantee is in the language and its runtime, not in a review step:
 - **Two escape hatches, easy to find.** `declassify(s)` and `trust(x)` are the only ways around those checks:
   `grep -rn 'declassify(\|trust(' *.al` starts a review.
 - **Served carefully.** `alang serve --http` listens on loopback alone without a token, refuses DNS rebinding,
-  compares tokens in constant time and speaks TLS 1.3 or newer; host commands run as argument lists, never
-  through a shell.
+  compares tokens in constant time and speaks TLS 1.3 or newer, with a post-quantum key exchange first where Java
+  has it ([below](#post-quantum-readiness)); host commands run as argument lists, never through a shell.
 - **Shipped signed.** Releases carry a Sigstore signature of their checksums, made by the release workflow, which
   [install.sh](install.sh) checks with cosign.
 
 [docs/SECURITY.md](docs/SECURITY.md) has the threat model, its limits and how to report a vulnerability
 privately.
+
+### Post-quantum readiness
+
+A large enough quantum computer would break RSA and elliptic curves, and traffic recorded today could be decrypted
+then ("harvest now, decrypt later"). Hashes and symmetric keys only lose half their strength, which leaves SHA-256
+enough:
+
+- **Programs need no change.** The language has no public-key cryptography: `sha256`, `hmac_sha256` and
+  `secret_eq` are symmetric, in the interpreter and the C backend alike.
+- **Package pins and release checksums** are SHA-256, and stay sound.
+- **`alang serve --tls-cert`** puts the hybrid key exchange `X25519MLKEM768` (X25519 and ML-KEM, FIPS 203, at
+  once) first whenever the Java running it has it, as from Java 27, and the classical ones after it for older
+  clients; `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` join it when the Java enables them too. The `"listening"` log line reports
+  `"key_exchange"` and `"post_quantum"`, and warns when no post-quantum group is available. `--tls-pq-only`
+  refuses clients without one, and refuses to start on a Java that has none:
+
+  ```sh
+  alang serve bill.al --http 0.0.0.0:8443 --token-file token.txt --tls-cert fullchain.pem --tls-key key.pem --tls-pq-only
+  ```
+
+- **Not yet:** Java 21 and the native binaries (built with GraalVM 21) have no post-quantum key exchange. Until they
+  move to Java 27, serve HTTPS with the jar on Java 27 or newer, or behind a proxy that offers `X25519MLKEM768`
+  (nginx or HAProxy on OpenSSL 3.5, Caddy 2.10). Certificates and the release's Sigstore signature are still RSA or
+  elliptic-curve; a quantum computer could forge them only once it exists, so they can move later, when CAs and
+  Sigstore offer ML-DSA.
+
+[docs/SECURITY.md](docs/SECURITY.md#post-quantum-cryptography) lists every use of cryptography and where it stands.
 
 ## Install
 
@@ -248,7 +275,8 @@ tasks (Claude Code does) gets a task for a call that runs longer than a second, 
 and `subscriptions/listen` come back as event streams (closing one cancels it), and with sessions for older
 ones (which hear no change notifications), bearer auth (`--token-file`;
 without it, loopback only, open to every local process and user, and only to requests addressed to localhost or a
-loopback address, against DNS rebinding), HTTPS with TLS 1.3 or newer (`--tls-cert`, `--tls-key`: PEM), `/health`, Prometheus
+loopback address, against DNS rebinding), HTTPS with TLS 1.3 or newer (`--tls-cert`, `--tls-key`: PEM; post-quantum key exchange first on Java 27 or newer,
+`--tls-pq-only` to require it), `/health`, Prometheus
 `/metrics`, a JSON log line per request, call and reload, and graceful SIGTERM. A client has 30 seconds to send its
 request (`JAVA_TOOL_OPTIONS=-Dsun.net.httpserver.maxReqTime=S` changes it, for the jar); a long call, once sent, is not cut off:
 
