@@ -53,6 +53,12 @@ async function main() {
   const calls = path.join(root, 'calls');
   fs.mkdirSync(path.join(workspace, '.vscode'), { recursive: true });
   fs.mkdirSync(calls);
+  // Everything typed into the terminals and everything they print, for a test whose command never ran: on Linux
+  // the shell runs under util-linux `script`, which keeps the transcript (where there is none, the shell alone).
+  const transcript = path.join(root, 'terminal.log');
+  const linuxShell = process.platform === 'linux' && fs.existsSync('/usr/bin/script')
+    ? { path: '/usr/bin/script', args: ['-q', '-f', '-a', '-c', '/bin/sh', transcript] }
+    : { path: '/bin/sh' };
   const wrapper = path.join(root, 'alang');
   fs.writeFileSync(wrapper, [
     '#!/bin/sh',
@@ -74,7 +80,7 @@ async function main() {
   fs.writeFileSync(path.join(workspace, '.vscode', 'settings.json'), JSON.stringify({
     'alang.path': wrapper,
     'terminal.integrated.defaultProfile.linux': 'sh',
-    'terminal.integrated.profiles.linux': { sh: { path: '/bin/sh' } },
+    'terminal.integrated.profiles.linux': { sh: linuxShell },
     'terminal.integrated.defaultProfile.osx': 'sh',
     'terminal.integrated.profiles.osx': { sh: { path: '/bin/sh' } },
     // Saving is the extension's job here: "Run saves the file first" checks that it does.
@@ -90,7 +96,7 @@ async function main() {
       vscodeExecutablePath,
       extensionDevelopmentPath: extension,
       extensionTestsPath: path.join(__dirname, 'suite.js'),
-      extensionTestsEnv: { ALANG_E2E_WORKSPACE: workspace, ALANG_E2E_CALLS: calls },
+      extensionTestsEnv: { ALANG_E2E_WORKSPACE: workspace, ALANG_E2E_CALLS: calls, ALANG_E2E_TRANSCRIPT: transcript },
       launchArgs: [
         workspace,
         '--disable-extensions',

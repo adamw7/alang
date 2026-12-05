@@ -9,6 +9,7 @@ const vscode = require('vscode');
 
 const workspace = process.env.ALANG_E2E_WORKSPACE;
 const calls = process.env.ALANG_E2E_CALLS;
+const transcript = process.env.ALANG_E2E_TRANSCRIPT;
 const file = (name) => path.join(workspace, name);
 const uri = (name) => vscode.Uri.file(file(name));
 
@@ -106,13 +107,20 @@ function callsSince(since) {
   return JSON.stringify({ calls: calls_, files });
 }
 
-/** What became of the terminals, for a wait that timed out on a command sent to one. */
+/**
+ * What became of the terminals, for a wait that timed out on a command sent to one: each terminal, and the
+ * end of the transcript of what was typed into them and what they printed, if there is one.
+ */
 function terminalState() {
-  return JSON.stringify(vscode.window.terminals.map((t) => ({
+  const terminals = JSON.stringify(vscode.window.terminals.map((t) => ({
     name: t.name,
     exit: t.exitStatus ? t.exitStatus.code : null,
     active: vscode.window.activeTerminal === t,
   })));
+  if (!transcript) return terminals;
+  const kept = fs.existsSync(transcript) ? fs.readFileSync(transcript, 'utf8') : null;
+  const shown = kept === null ? 'none' : JSON.stringify(kept.length > 3000 ? `...${kept.slice(-3000)}` : kept);
+  return `${terminals}; the end of the terminal transcript: ${shown}`;
 }
 
 /** Runs a command that asks for text in an input box, and accepts what the box offers. */
