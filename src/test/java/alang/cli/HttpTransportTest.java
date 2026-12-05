@@ -526,6 +526,49 @@ class HttpTransportTest {
         awaitInFlight(0);
         assertTrue(transport.metrics().contains("alang_tool_calls_total{tool=\"spin\",outcome=\"cancelled\"} 1\n"),
             transport.metrics());
+        // The stream the client closed holds nothing up: stopping does not wait out its 5 s for requests in progress.
+        CompletableFuture.runAsync(transport::stop).get(2, TimeUnit.SECONDS);
+    }
+
+    /** Stopping waits for the requests in progress, and answers 503 to any that comes meanwhile. */
+    @Test
+    void stoppingFinishesTheRequestsInProgressAndRefusesNewOnes() throws Exception {
+        Watchdog limit = new Watchdog(1500);
+        HttpTransport t = new HttpTransport(server(0, limit, 1, 1), new HttpTransport.Config("127.0.0.1", 0, TOKEN, List.of()),
+            HttpTransport.jsonLog(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8)));
+        String saved = base;
+        try {
+            base = "http://127.0.0.1:" + t.start();
+            CompletableFuture<HttpResponse<String>> running = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return postModern(modern(9, "tools/call", "\"name\": \"spin\", \"arguments\": {\"n\": 1000000000000000}"),
+                        "tools/call", "spin");
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            for (int i = 0; !t.metrics().contains("alang_tool_calls_in_flight 1\n"); i++) {
+                assertTrue(i < 30_000, t.metrics());
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+            }
+            CompletableFuture<Void> stopping = CompletableFuture.runAsync(t::stop);
+            int status = 200;
+            for (int i = 0; status == 200; i++) {
+                assertTrue(i < 3000, "never refused while stopping");
+                status = send("GET", "/health", null).statusCode();
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+            }
+            assertEquals(503, status);
+            // It waits for the call, which its time limit stops, and not for the rest of the 5 s it allows.
+            stopping.get(4, TimeUnit.SECONDS);
+            HttpResponse<String> r = running.get(30, TimeUnit.SECONDS);
+            assertEquals(200, r.statusCode());
+            assertEquals(true, ((Map<?, ?>) answerOf(r).get("result")).get("isError"));
+        } finally {
+            base = saved;
+            t.stop();
+            limit.close();
+        }
     }
 
     /** A stream ends with the call's answer, here the error result of one stopped at its time limit. */

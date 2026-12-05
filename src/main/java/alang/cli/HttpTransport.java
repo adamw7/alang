@@ -145,6 +145,16 @@ final class HttpTransport implements McpServer.Observer {
     private HttpServer server;
     private ExecutorService handlers;
 
+    /**
+     * The requests whose handler has not returned, and whether stopping has begun, guarded by {@link #drain}.
+     * Stopping waits for these, not for the JDK's own count: in JDK 21 an event stream whose client went away
+     * never leaves that count (ChunkedOutputStream.close throws before it reports the exchange finished), so
+     * {@code HttpServer.stop(n)} would wait all n seconds once any client had closed a stream.
+     */
+    private final Object drain = new Object();
+    private int handling;
+    private boolean draining;
+
     // Metrics.
     private final Map<String, LongAdder> requests = new ConcurrentHashMap<>();
     private final Map<String, LongAdder> calls = new ConcurrentHashMap<>();
@@ -256,12 +266,21 @@ final class HttpTransport implements McpServer.Observer {
         }
     }
 
-    /** Stops listening, ends the sessions and waits for the calls still running. */
+    /**
+     * Stops listening, ends the sessions and waits, for at most {@link #DRAIN_SECONDS}, for the requests in
+     * progress; a request that comes meanwhile is answered 503.
+     */
     synchronized void stop() {
         if (stopped.getCount() == 0) return;
-        // First, so that each listening client hears the stream ended, and its request lets the server stop.
+        synchronized (drain) {
+            draining = true;
+        }
+        // So that each listening client hears the stream ended, and its request lets the server stop.
         mcp.endSubscriptions();
-        if (server != null) server.stop(DRAIN_SECONDS);
+        if (server != null) {
+            awaitHandlers(System.nanoTime() + TimeUnit.SECONDS.toNanos(DRAIN_SECONDS));
+            server.stop(0);
+        }
         mcp.stopSharedTasks("the server is shutting down");
         for (Entry e : sessions.values()) mcp.endSession(e.session, "the server is shutting down");
         sessions.clear();
@@ -271,9 +290,48 @@ final class HttpTransport implements McpServer.Observer {
         stopped.countDown();
     }
 
+    /** Waits until no request is in progress, or until {@code deadline} (System.nanoTime). */
+    private void awaitHandlers(long deadline) {
+        synchronized (drain) {
+            for (long left = deadline - System.nanoTime(); handling > 0 && left > 0; left = deadline - System.nanoTime()) {
+                try {
+                    TimeUnit.NANOSECONDS.timedWait(drain, left);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+        }
+    }
+
     // =================================================================== requests
 
+    /** Serves {@code ex}, counted in {@link #handling}; once the server is stopping, answers 503 instead. */
     private void exchange(HttpExchange ex) throws IOException {
+        boolean refused;
+        synchronized (drain) {
+            refused = draining;
+            if (!refused) handling++;
+        }
+        if (refused) {
+            try {
+                ex.getResponseHeaders().set("Connection", "close");
+                respond(ex, 503, Json.obj("error", "the server is shutting down"));
+            } finally {
+                ex.close();
+            }
+            return;
+        }
+        try {
+            serve(ex);
+        } finally {
+            synchronized (drain) {
+                if (--handling == 0) drain.notifyAll();
+            }
+        }
+    }
+
+    private void serve(HttpExchange ex) throws IOException {
         long start = System.nanoTime();
         Map<String, Object> entry = Json.obj("event", "request", "method", ex.getRequestMethod(),
             "path", ex.getRequestURI().getPath());

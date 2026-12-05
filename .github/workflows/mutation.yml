@@ -17,9 +17,10 @@ jobs:
   mutation:
     name: Mutation testing (PIT)
     runs-on: ubuntu-latest
-    # About 11,000 mutants take about 55 minutes, and the count grows with the toolchain: the limits
-    # leave room for that. At 12 minutes (when a run took 6) the run of 2026-11-21 was cut off a fifth of the way in.
-    timeout-minutes: 100
+    # The count of mutants grows with the toolchain, and so does the time: 13,576 took 76 minutes on
+    # 2026-11-28, and the run of 2026-12-05 was cut off at 90 minutes, 9,000 in. The limits leave room for
+    # that; a run that needs more is a reason to look for slow tests (each mutant runs the tests that reach it).
+    timeout-minutes: 190
     steps:
       - uses: actions/checkout@v7
 
@@ -32,7 +33,7 @@ jobs:
       - name: Mutate the toolchain and run the tests against every mutant
         # Fails when the mutation score or test strength drops below its threshold in pom.xml.
         # One test JVM per CPU: more only adds contention (private repositories get 2 CPUs).
-        timeout-minutes: 90
+        timeout-minutes: 180
         run: mvn -B -ntp test-compile pitest:mutationCoverage -Dpitest.threads="$(nproc)"
 
       - name: Upload the mutation report

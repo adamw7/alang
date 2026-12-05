@@ -1206,8 +1206,8 @@ and the server listens only locally. `GET /health` returns `{"status": "ok", "ve
 `GET /metrics` gives Prometheus counters `alang_tool_calls_total{tool, outcome}`,
 `alang_tool_call_steps_total`, `alang_tool_call_seconds_sum`/`_count`, `alang_tool_calls_in_flight`,
 `alang_sessions`, `alang_http_requests_total{status}`. Each request and call is logged on stderr as a JSON
-line (`"event": "request"` or `"call"`), as is all else the server logs (§10). SIGINT or SIGTERM stops accepting requests and finishes the calls
-under way.
+line (`"event": "request"` or `"call"`), as is all else the server logs (§10). SIGINT or SIGTERM answers new requests 503 and gives the
+calls under way up to 5 seconds to finish.
 
 `--tls-cert FILE --tls-key FILE` serve HTTPS at `https://HOST:PORT/mcp`, TLS 1.3 or newer: a client that offers
 nothing newer than TLS 1.2 fails the handshake. The certificate file holds the PEM certificate chain, the server's own
