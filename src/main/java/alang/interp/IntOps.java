@@ -15,7 +15,8 @@ final class IntOps {
     private static final double TWO_64 = 1.8446744073709551616E19;
 
     static Trap overflow(Span at, PrimKind k, String op) {
-        return new Trap(Code.R0001, at, "integer overflow: result of `" + op + "` does not fit in " + k.name);
+        return new Trap(Code.R0001, at, "integer overflow: result of `" + op + "` does not fit in " + k.name,
+            TrapHints.overflow(op, k));
     }
 
     private static long min(PrimKind k) {
@@ -68,7 +69,7 @@ final class IntOps {
     }
 
     static long div(PrimKind k, long a, long b, Span at) {
-        if (b == 0) throw new Trap(Code.R0002, at, "division by zero");
+        if (b == 0) throw new Trap(Code.R0002, at, "division by zero", TrapHints.divisionByZero(null));
         if (k == PrimKind.U64) return Long.divideUnsigned(a, b);
         // range() never fails for i64, whose only overflow is MIN / -1.
         if (k == PrimKind.I64 && a == Long.MIN_VALUE && b == -1) throw overflow(at, k, "/");
@@ -76,7 +77,7 @@ final class IntOps {
     }
 
     static long rem(PrimKind k, long a, long b, Span at) {
-        if (b == 0) throw new Trap(Code.R0002, at, "remainder by zero");
+        if (b == 0) throw new Trap(Code.R0002, at, "remainder by zero", TrapHints.divisionByZero(null));
         if (k == PrimKind.U64) return Long.remainderUnsigned(a, b);
         if (b == -1) return 0;
         return a % b;

@@ -255,6 +255,14 @@ error[E0215]: a call with `mut` arguments must be its own statement or the whole
 `--json` gives each diagnostic's `code`, `message`, `line`, `column`, `source_line`, `hint` and, where the
 change is mechanical, a `"fix"` with the edits (`alang fix --write` applies them). Habits from other
 languages (`&&`, `x++`, `Color::Red`, `xs.len()`, `let x = 5`, ...) are answered with the ALang spelling.
+A trap's hint names the fix where there is one, in the program's own names:
+
+```
+trap[R0004]: push to a full list (capacity 8)
+  ...
+  = hint: check `len(seen) < cap(seen)` before the push, give seen a capacity as large as its input can make it, or bound the input with `requires`
+```
+
 See [docs/ERRORS.md](docs/ERRORS.md).
 
 ## Tools in an agent host

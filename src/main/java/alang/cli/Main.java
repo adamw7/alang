@@ -545,7 +545,7 @@ public final class Main {
         j.put("column", t.span.col());
         j.put("source_line", file.line(t.span.line()));
         j.put("trace", t.trace);
-        j.put("hint", t.code.explanation);
+        j.put("hint", t.hint());
         return j;
     }
 
@@ -566,7 +566,7 @@ public final class Main {
         sb.append('\n');
         Diagnostics.excerpt(sb, src, t.span);
         for (String frame : t.trace) sb.append("  in ").append(frame).append('\n');
-        sb.append("  = hint: ").append(t.code.explanation).append('\n');
+        sb.append("  = hint: ").append(t.hint()).append('\n');
         bytes.writeBytes(sb.toString().getBytes(StandardCharsets.UTF_8));
         return bytes.toByteArray();
     }

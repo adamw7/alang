@@ -224,7 +224,8 @@ public final class Interpreter {
             LocalVar p = main.paramVars.get(0);
             int cap = ((Type.Str) p.type).cap();
             if (input.length > cap) {
-                Trap t = new Trap(Code.R0004, p.span, "standard input exceeds str capacity " + cap + " of `" + p.name + "`");
+                Trap t = new Trap(Code.R0004, p.span, "standard input exceeds str capacity " + cap + " of `" + p.name + "`",
+                    TrapHints.stdin(p.name, cap));
                 callStack.push(new Frame("fn main", main.nameSpan, main, new Object[main.locals.size()]));
                 fillTrace(t);
                 throw t;
@@ -315,7 +316,8 @@ public final class Interpreter {
         callStack.push(new Frame("fn " + f.name, site, f, slots));
         for (Expr r : f.requires) {
             if (!(Boolean) eval(r, slots)) {
-                throw new Trap(Code.R0006, site, "precondition of `" + f.name + "` failed: requires " + text(r.span));
+                throw new Trap(Code.R0006, site, "precondition of `" + f.name + "` failed: requires " + text(r.span),
+                    TrapHints.precondition(f.name));
             }
         }
         retVal = null;
@@ -581,7 +583,7 @@ public final class Interpreter {
         }
         Object rhs = eval(a.value, slots);
         Ref r = ref(a.target, slots);
-        r.set(arith(a.op, Type.kind(t), Type.kind(a.value.type), r.get(), rhs, a.span));
+        r.set(arith(a.op, Type.kind(t), Type.kind(a.value.type), r.get(), rhs, a.span, a.value));
     }
 
     /** What {@link #body} returns when the loop goes on with its next iteration. */
@@ -611,7 +613,7 @@ public final class Interpreter {
             boolean exceeded = lk == PrimKind.U64 ? Long.compareUnsigned(count, (Long) lim) >= 0 : count >= (Long) lim;
             if (exceeded) {
                 throw new Trap(Code.R0008, w.span, "while loop exceeded its limit of " + IntOps.toString(lk, (Long) lim)
-                    + " iterations");
+                    + " iterations", TrapHints.loopLimit());
             }
             count++;
             step(w.span);
@@ -978,7 +980,7 @@ public final class Interpreter {
                     return new SlotRef(m.vals, Stdlib.mapIndex(m, eval(ix.index, slots), mt.key(), ix.span, meter));
                 }
                 long i = (Long) eval(ix.index, slots);
-                return elementRef(container, i, Type.kind(ix.index.type), ix.span);
+                return elementRef(container, i, ix);
             }
             default -> throw new IllegalStateException("not a place");
         }
@@ -1000,10 +1002,12 @@ public final class Interpreter {
         return n;
     }
 
-    private Ref elementRef(Object container, long i, PrimKind ik, Span at) {
+    private Ref elementRef(Object container, long i, Index ix) {
+        PrimKind ik = Type.kind(ix.index.type);
         int len = length(container);
         if ((ik == PrimKind.U64 ? Long.compareUnsigned(i, len) >= 0 : (i < 0 || i >= len))) {
-            throw new Trap(Code.R0003, at, "index " + IntOps.toString(ik, i) + " is out of bounds for length " + len);
+            throw new Trap(Code.R0003, ix.span, "index " + IntOps.toString(ik, i) + " is out of bounds for length " + len,
+                TrapHints.index(text(ix.index.span), text(ix.target.span)));
         }
         return switch (container) {
             case ArrV a -> new SlotRef(a.items, (int) i);
@@ -1061,7 +1065,7 @@ public final class Interpreter {
                     yield Stdlib.mapGet((MapV) container, eval(ix.index, slots), mt.key(), ix.span, meter);
                 }
                 long i = (Long) eval(ix.index, slots);
-                yield elementRef(container, i, Type.kind(ix.index.type), ix.span).get();
+                yield elementRef(container, i, ix).get();
             }
             case Call c when c.asStruct != null -> eval(c.asStruct, slots);
             case Call c when c.builtin == null && c.fn == null -> callValue((FnDecl) local(c.fnParam, slots), c.args, c.span, slots);
@@ -1201,7 +1205,7 @@ public final class Interpreter {
         Object l = eval(b.left, slots);
         Object r = eval(b.right, slots);
         if (b.op.isEquality() || b.op.isOrdering()) return compare(b, l, r);
-        return arith(b.op, Type.kind(b.left.type), Type.kind(b.right.type), l, r, b.span);
+        return arith(b.op, Type.kind(b.left.type), Type.kind(b.right.type), l, r, b.span, b.right);
     }
 
     /**
@@ -1246,7 +1250,8 @@ public final class Interpreter {
         if (c.asText) return new StrV(bytes, bytes.length);
         int cap = ((Type.Str) c.type).cap();
         if (bytes.length > cap) {
-            throw new Trap(Code.R0004, c.span, c.name + " needs " + bytes.length + " bytes, more than str capacity " + cap);
+            throw new Trap(Code.R0004, c.span, c.name + " needs " + bytes.length + " bytes, more than str capacity " + cap,
+                TrapHints.resultText(c.name));
         }
         meter.bytes(cap);
         return new StrV(Arrays.copyOf(bytes, cap), bytes.length);
@@ -1276,7 +1281,8 @@ public final class Interpreter {
         };
     }
 
-    private Object arith(BinOp op, PrimKind k, PrimKind rk, Object l, Object r, Span at) {
+    /** l op r; {@code right} is the expression of r, which a division by zero names, or null. */
+    private Object arith(BinOp op, PrimKind k, PrimKind rk, Object l, Object r, Span at, Expr right) {
         if (k.isFloat) {
             double x = (Double) l;
             double y = (Double) r;
@@ -1291,6 +1297,10 @@ public final class Interpreter {
         }
         long x = (Long) l;
         long y = (Long) r;
+        if (y == 0 && (op == BinOp.DIV || op == BinOp.MOD)) {
+            throw new Trap(Code.R0002, at, op == BinOp.DIV ? "division by zero" : "remainder by zero",
+                TrapHints.divisionByZero(right == null ? null : text(right.span)));
+        }
         return switch (op) {
             case ADD -> IntOps.add(k, x, y, at);
             case SUB -> IntOps.sub(k, x, y, at);
@@ -1319,7 +1329,8 @@ public final class Interpreter {
             StrSink part = new StrSink(s.b, 0);
             Format.format(part, v, r.arg.type, false, meter);
             if (part.count > cap) {
-                throw new Trap(Code.R0004, r.span, "a str of " + part.count + " bytes does not fit in " + r.type);
+                throw new Trap(Code.R0004, r.span, "a str of " + part.count + " bytes does not fit in " + r.type,
+                    TrapHints.numberText(r.type.toString(), v instanceof Double));
             }
             s.len = (int) part.count;
             return s;
@@ -1329,7 +1340,7 @@ public final class Interpreter {
         if (n > cap) {
             String what = v instanceof StrV ? n + " bytes" : n + " elements";
             throw new Trap(Code.R0004, r.span, "a " + (v instanceof StrV ? "str" : "list") + " of " + what
-                + " does not fit in " + r.type);
+                + " does not fit in " + r.type, TrapHints.narrow(r.type.toString(), cap, v instanceof StrV, text(r.arg.span)));
         }
         if (v instanceof StrV s) {
             meter.bytes(cap);
@@ -1416,13 +1427,15 @@ public final class Interpreter {
                 Object v = Values.coerce(owned(args.get(1).expr(), slots), elem, meter);
                 if (container instanceof ListV l) {
                     if (l.len == l.items.length) {
-                        throw new Trap(Code.R0004, c.span, "push to a full list (capacity " + l.items.length + ")");
+                        throw new Trap(Code.R0004, c.span, "push to a full list (capacity " + l.items.length + ")",
+                            TrapHints.pushFull(text(args.get(0).expr().span)));
                     }
                     l.items[l.len++] = v;
                 } else {
                     StrV s = (StrV) container;
                     if (s.len == s.b.length) {
-                        throw new Trap(Code.R0004, c.span, "push to a full str (capacity " + s.b.length + ")");
+                        throw new Trap(Code.R0004, c.span, "push to a full str (capacity " + s.b.length + ")",
+                            TrapHints.pushFull(text(args.get(0).expr().span)));
                     }
                     s.b[s.len++] = (byte) (long) (Long) v;
                 }
@@ -1431,13 +1444,19 @@ public final class Interpreter {
             case POP -> {
                 Object container = ref(args.get(0).expr(), slots).get();
                 if (container instanceof ListV l) {
-                    if (l.len == 0) throw new Trap(Code.R0012, c.span, "pop from an empty list");
+                    if (l.len == 0) {
+                        throw new Trap(Code.R0012, c.span, "pop from an empty list",
+                            TrapHints.emptyPop("pop", text(args.get(0).expr().span)));
+                    }
                     Object v = l.items[--l.len];
                     l.items[l.len] = null;
                     return v;
                 }
                 StrV s = (StrV) container;
-                if (s.len == 0) throw new Trap(Code.R0012, c.span, "pop from an empty str");
+                if (s.len == 0) {
+                    throw new Trap(Code.R0012, c.span, "pop from an empty str",
+                        TrapHints.emptyPop("pop", text(args.get(0).expr().span)));
+                }
                 return (long) (s.b[--s.len] & 0xFF);
             }
             case CLEAR -> {
@@ -1467,7 +1486,8 @@ public final class Interpreter {
                     Format.format(part, values[i], args.get(i).expr().type, false, meter);
                     if (part.count > s.b.length - s.len) {
                         throw new Trap(Code.R0004, c.span, "append exceeds str capacity " + s.b.length
-                            + " (length " + s.len + ", appending " + part.count + " bytes)");
+                            + " (length " + s.len + ", appending " + part.count + " bytes)",
+                            TrapHints.appendFull(text(args.get(0).expr().span)));
                     }
                     s.len += (int) part.count;
                 }
@@ -1509,7 +1529,7 @@ public final class Interpreter {
                 if (out != null) meter.slots(items.length);
                 for (int i = 0; i < n; i++) {
                     meter.elements(1);
-                    total = arith(sum ? BinOp.ADD : BinOp.MUL, k, k, total, items[i], c.span);
+                    total = arith(sum ? BinOp.ADD : BinOp.MUL, k, k, total, items[i], c.span, null);
                     if (out != null) out[i] = total;
                 }
                 if (out == null) return total;
@@ -1692,7 +1712,10 @@ public final class Interpreter {
                 ListV l = (ListV) ref(args.get(0).expr(), slots).get();
                 Type elem = ((Type.ListT) args.get(0).expr().type).elem();
                 Object v = Values.coerce(owned(args.get(1).expr(), slots), elem, meter);
-                if (l.len == l.items.length) throw new Trap(Code.R0004, c.span, "push to a full list (capacity " + l.items.length + ")");
+                if (l.len == l.items.length) {
+                    throw new Trap(Code.R0004, c.span, "push to a full list (capacity " + l.items.length + ")",
+                        TrapHints.pushFull(text(args.get(0).expr().span)));
+                }
                 int i = l.len++;
                 l.items[i] = v;
                 while (i > 0) {
@@ -1706,7 +1729,10 @@ public final class Interpreter {
             case HEAP_POP -> {
                 ListV l = (ListV) ref(args.get(0).expr(), slots).get();
                 Type elem = ((Type.ListT) args.get(0).expr().type).elem();
-                if (l.len == 0) throw new Trap(Code.R0012, c.span, "pop from an empty list");
+                if (l.len == 0) {
+                    throw new Trap(Code.R0012, c.span, "pop from an empty list",
+                        TrapHints.emptyPop("heap_pop", text(args.get(0).expr().span)));
+                }
                 Object top = l.items[0];
                 l.len--;
                 l.items[0] = l.items[l.len];
@@ -2128,7 +2154,10 @@ public final class Interpreter {
                     pos = end;
                 }
                 if (parts != null) return parts;
-                if (need > cap) throw new Trap(Code.R0004, c.span, "re_replace needs " + need + " bytes, more than str capacity " + cap);
+                if (need > cap) {
+                    throw new Trap(Code.R0004, c.span, "re_replace needs " + need + " bytes, more than str capacity " + cap,
+                        TrapHints.resultText("re_replace"));
+                }
                 meter.bytes(cap + need);
                 return new StrV(out, (int) need);
             }
@@ -2201,7 +2230,8 @@ public final class Interpreter {
                 Object xs = ref(args.get(0).expr(), slots).get();
                 int n = xs instanceof StrV s ? s.len : ((ListV) xs).len;
                 if (n == 0) {
-                    throw new Trap(Code.R0012, c.span, "pop_front from an empty " + (xs instanceof StrV ? "str" : "list"));
+                    throw new Trap(Code.R0012, c.span, "pop_front from an empty " + (xs instanceof StrV ? "str" : "list"),
+                        TrapHints.emptyPop("pop_front", text(args.get(0).expr().span)));
                 }
                 return Stdlib.remove(xs, 0, PrimKind.I64, c.span, meter);
             }
@@ -2252,7 +2282,7 @@ public final class Interpreter {
                 int n = length(v);
                 if (n > l.items.length - l.len) {
                     throw new Trap(Code.R0004, c.span, "extend exceeds list capacity " + l.items.length + " (length " + l.len
-                        + ", adding " + n + ")");
+                        + ", adding " + n + ")", TrapHints.extendFull(text(args.get(0).expr().span)));
                 }
                 Type elem = Type.elementOf(args.get(0).expr().type);
                 boolean copy = stored(ys);

@@ -137,7 +137,7 @@ final class Stdlib {
 
     /** rem_euclid(a, m): a % m, plus abs(m) when that is negative; R0002 if m is 0. */
     static long remEuclid(PrimKind k, long a, long m, Span at) {
-        if (m == 0) throw new Trap(Code.R0002, at, "rem_euclid by zero");
+        if (m == 0) throw new Trap(Code.R0002, at, "rem_euclid by zero", TrapHints.divisionByZero(null));
         long r = IntOps.rem(k, a, m, at);
         // r - m, for m < 0, lies between 0 and -m, a value of k even when m is the minimum.
         if (k.signed && r < 0) r = m < 0 ? r - m : r + m;
@@ -146,7 +146,7 @@ final class Stdlib {
 
     /** div_euclid(a, m): a / m, moved down (m > 0) or up (m < 0) when a % m is negative; R0002 if m is 0. */
     static long divEuclid(PrimKind k, long a, long m, Span at) {
-        if (m == 0) throw new Trap(Code.R0002, at, "div_euclid by zero");
+        if (m == 0) throw new Trap(Code.R0002, at, "div_euclid by zero", TrapHints.divisionByZero(null));
         long q = IntOps.div(k, a, m, at);
         if (k.signed && IntOps.rem(k, a, m, at) < 0) q = m > 0 ? q - 1 : q + 1;
         return q;
@@ -676,10 +676,12 @@ final class Stdlib {
             return false;
         }
         if (r.len == r.items.length) {
-            throw new Trap(Code.R0004, at, name + " makes more than " + r.items.length + " pieces, the capacity of " + t);
+            throw new Trap(Code.R0004, at, name + " makes more than " + r.items.length + " pieces, the capacity of " + t,
+                TrapHints.pieces(name));
         }
         if (to - from > k) {
-            throw new Trap(Code.R0004, at, name + " piece of " + (to - from) + " bytes exceeds str capacity " + k);
+            throw new Trap(Code.R0004, at, name + " piece of " + (to - from) + " bytes exceeds str capacity " + k,
+                TrapHints.pieces(name));
         }
         cost.units(Meter.ELEMENT + k);
         byte[] b = new byte[k];
@@ -703,7 +705,8 @@ final class Stdlib {
             String bad = null;
             if (r.len == r.items.length) {
                 if (tryOnly) return emptied(r);
-                throw new Trap(Code.R0004, at, name + " makes more than " + r.items.length + " pieces, the capacity of " + t);
+                throw new Trap(Code.R0004, at, name + " makes more than " + r.items.length + " pieces, the capacity of " + t,
+                TrapHints.pieces(name));
             }
             int i = pos;
             int len = 0;
@@ -736,7 +739,8 @@ final class Stdlib {
             }
             if (len > k) {
                 if (tryOnly) return emptied(r);
-                throw new Trap(Code.R0004, at, name + " piece of " + len + " bytes exceeds str capacity " + k);
+                throw new Trap(Code.R0004, at, name + " piece of " + len + " bytes exceeds str capacity " + k,
+                    TrapHints.pieces(name));
             }
             cost.units(Meter.ELEMENT + k);
             byte[] b = new byte[k];
@@ -759,7 +763,8 @@ final class Stdlib {
         long need = 0;
         for (int i = 0; i < n; i++) need += ((StrV) items[i]).len + (i > 0 ? sep.length : 0);
         if (need > t.cap()) {
-            throw new Trap(Code.R0004, at, "join needs " + need + " bytes, more than str capacity " + t.cap());
+            throw new Trap(Code.R0004, at, "join needs " + need + " bytes, more than str capacity " + t.cap(),
+                TrapHints.resultText("join"));
         }
         cost.bytes(t.cap() + need);
         StrV r = new StrV(new byte[t.cap()], 0);
@@ -783,7 +788,8 @@ final class Stdlib {
             need += to.length - from.length;
         }
         if (need > t.cap()) {
-            throw new Trap(Code.R0004, at, "replace needs " + need + " bytes, more than str capacity " + t.cap());
+            throw new Trap(Code.R0004, at, "replace needs " + need + " bytes, more than str capacity " + t.cap(),
+                TrapHints.resultText("replace"));
         }
         cost.bytes(t.cap() + need);
         StrV r = new StrV(new byte[t.cap()], 0);
@@ -1336,7 +1342,8 @@ final class Stdlib {
             throw new Trap(Code.R0003, at, "insert position " + IntOps.toString(ik, i) + " is out of range for length " + len);
         }
         if (len == cap) {
-            throw new Trap(Code.R0004, at, "insert into a full " + (str ? "str" : "list") + " (capacity " + cap + ")");
+            throw new Trap(Code.R0004, at, "insert into a full " + (str ? "str" : "list") + " (capacity " + cap + ")",
+                TrapHints.insertFull("list"));
         }
         int at0 = (int) i;
         cost.slots(len - at0);
@@ -1413,7 +1420,7 @@ final class Stdlib {
             msg.writeBytes("key ".getBytes(StandardCharsets.UTF_8));
             msg.writeBytes(keyText(k, kt));
             msg.writeBytes(" is not in the map".getBytes(StandardCharsets.UTF_8));
-            throw new Trap(Code.R0003, at, msg.toByteArray());
+            throw new Trap(Code.R0003, at, msg.toByteArray(), TrapHints.missingKey());
         }
         return i;
     }
@@ -1425,7 +1432,9 @@ final class Stdlib {
             m.vals[i] = v;
             return;
         }
-        if (m.len == m.keys.length) throw new Trap(Code.R0004, at, "insert into a full map (capacity " + m.keys.length + ")");
+        if (m.len == m.keys.length) {
+            throw new Trap(Code.R0004, at, "insert into a full map (capacity " + m.keys.length + ")", TrapHints.insertFull("map"));
+        }
         int at0 = -i - 1;
         cost.slots(2L * (m.len - at0));
         System.arraycopy(m.keys, at0, m.keys, at0 + 1, m.len - at0);
@@ -1452,7 +1461,9 @@ final class Stdlib {
     static void setInsert(ListV s, Object x, Type t, Span at, Meter cost) {
         int i = find(s.items, s.len, x, t, cost);
         if (i >= 0) return;
-        if (s.len == s.items.length) throw new Trap(Code.R0004, at, "insert into a full set (capacity " + s.items.length + ")");
+        if (s.len == s.items.length) {
+            throw new Trap(Code.R0004, at, "insert into a full set (capacity " + s.items.length + ")", TrapHints.insertFull("set"));
+        }
         int at0 = -i - 1;
         cost.slots(s.len - at0);
         System.arraycopy(s.items, at0, s.items, at0 + 1, s.len - at0);

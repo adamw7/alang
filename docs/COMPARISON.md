@@ -45,7 +45,7 @@ trap[R0001]: integer overflow: result of `+` does not fit in i32
   |             ^^^^^^^
   in fn midpoint (called at 6:11)
   in fn main (entry point, line 5)
-  = hint: An arithmetic result does not fit its type. ALang never wraps silently. Use a wider type, or check before computing.
+  = hint: check before adding: checked_add(a, b) is Option.None on overflow; or bound the inputs with `requires`, or use a type wider than i32 (wrapping_add or saturating_add when that is meant)
 ```
 
 C (`gcc -O2`), Java, Go `int32` and release-build Rust all print `-97483648` (in C, by undefined
