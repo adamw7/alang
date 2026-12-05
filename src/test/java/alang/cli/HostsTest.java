@@ -34,6 +34,21 @@ class HostsTest {
         return p;
     }
 
+    /**
+     * A host command: the class {@code name} compiled from {@code source} into the directory of the hosts file, which
+     * the command runs in. Compiled once here rather than run as {@code java Name.java}, which compiles it again on
+     * every call: half a second each, paid again for every mutant these tests cover in mutation testing.
+     */
+    private List<String> command(String name, String source) throws IOException {
+        Path file = write(name + ".java", source);
+        javax.tools.JavaCompiler javac = javax.tools.ToolProvider.getSystemJavaCompiler();
+        ByteArrayOutputStream errors = new ByteArrayOutputStream();
+        int status = javac.run(null, errors, errors, "-d", dir.toString(), file.toString());
+        assertEquals(0, status, errors.toString(StandardCharsets.UTF_8));
+        String java = ProcessHandle.current().info().command().orElse("java");
+        return List.of(java, "-Xmx64m", "-cp", ".", name);
+    }
+
     private static final String SHOP = """
         /// The price of an item in cents, or Option.None when it is not sold.
         host fn price(sku: str[8]) -> Option<i64>;
@@ -75,9 +90,7 @@ class HostsTest {
         """;
 
     private Path program() throws IOException {
-        write("Host.java", HOST);
-        String java = ProcessHandle.current().info().command().orElse("java");
-        write("hosts.json", Json.write(Json.obj("price", Json.obj("command", List.of(java, "Host.java"), "timeout", 60))));
+        write("hosts.json", Json.write(Json.obj("price", Json.obj("command", command("Host", HOST), "timeout", 60))));
         return write("shop.al", SHOP);
     }
 
@@ -122,7 +135,7 @@ class HostsTest {
         assertEquals("R0015", failed.get("code"));
         // What it wrote on its standard error is the reason (after any notice of the JVM's own).
         String message = (String) failed.get("message");
-        assertTrue(message.contains("Host.java` exited with status 3: ") && message.endsWith("the price list is down"), message);
+        assertTrue(message.contains(" Host` exited with status 3: ") && message.endsWith("the price list is down"), message);
 
         Map<?, ?> bad = report(run("call", p.toString(), "total", "{\"skus\": [\"bad\"]}", "--hosts", hosts));
         assertEquals("host fn `price` replied with JSON that is not Option<i64>: reply: expected an integer",
@@ -146,15 +159,14 @@ class HostsTest {
     void aCommandThatNeverReadsLargeArgumentsStillTimesOut() throws IOException {
         // Arguments far past a pipe's buffer (64 KiB on Linux) to a command that sleeps without reading them: writing
         // them blocks until the command is killed, which only its timeout does.
-        write("Sleeper.java", """
+        List<String> sleeper = command("Sleeper", """
             public class Sleeper {
                 public static void main(String[] args) throws Exception {
                     Thread.sleep(120_000);
                 }
             }
             """);
-        String java = ProcessHandle.current().info().command().orElse("java");
-        Path hosts = write("slow.json", Json.write(Json.obj("slow", Json.obj("command", List.of(java, "Sleeper.java"), "timeout", 1))));
+        Path hosts = write("slow.json", Json.write(Json.obj("slow", Json.obj("command", sleeper, "timeout", 1))));
         Path p = write("slow.al", """
             host fn slow(text: str[300000]) -> i64;
 
@@ -230,9 +242,7 @@ class HostsTest {
 
     @Test
     void aSecretReachesTheHostButNoReport() throws IOException {
-        write("Vault.java", VAULT);
-        String java = ProcessHandle.current().info().command().orElse("java");
-        Path hosts = write("vault.json", Json.write(Json.obj("*", Json.obj("command", List.of(java, "Vault.java"), "timeout", 60))));
+        Path hosts = write("vault.json", Json.write(Json.obj("*", Json.obj("command", command("Vault", VAULT), "timeout", 60))));
         Path p = write("page.al", """
             /// The key of the service.
             host fn api_key() -> Secret<str[16]>;
@@ -299,9 +309,7 @@ class HostsTest {
 
     @Test
     void aFailingCallThatHoldsASecretQuotesNothingTheHostSentOrGot() throws IOException {
-        write("Leaky.java", LEAKY);
-        String java = ProcessHandle.current().info().command().orElse("java");
-        Path hosts = write("leaky.json", Json.write(Json.obj("*", Json.obj("command", List.of(java, "Leaky.java"), "timeout", 60))));
+        Path hosts = write("leaky.json", Json.write(Json.obj("*", Json.obj("command", command("Leaky", LEAKY), "timeout", 60))));
         Path p = write("leaky.al", """
             host fn bare_key() -> Secret<str[16]>;
             host fn api_key() -> Secret<str[16]>;
