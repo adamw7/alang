@@ -90,9 +90,10 @@ final class HttpTransport implements McpServer.Observer {
     static final List<String> PQ_GROUPS = List.of("X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024");
 
     /**
-     * The key exchanges to offer, most preferred first: each of {@link #PQ_GROUPS} that the JDK {@code supported},
-     * then, unless {@code pqOnly}, its {@code defaults} (its classical groups, which a client without post-quantum
-     * support needs). Empty when {@code pqOnly} and the JDK has no post-quantum group.
+     * The key exchanges to offer, most preferred first: each of {@link #PQ_GROUPS} that the JDK enables (its
+     * {@code supported} groups: Java 27 enables X25519MLKEM768 alone, unless {@code jdk.tls.namedGroups} names
+     * more), then, unless {@code pqOnly}, its {@code defaults} (its classical groups, which a client without
+     * post-quantum support needs). Empty when {@code pqOnly} and the JDK has no post-quantum group.
      */
     static String[] namedGroups(String[] supported, String[] defaults, boolean pqOnly) {
         List<String> has = Arrays.asList(supported);

@@ -188,7 +188,7 @@ class HttpTransportTlsTest {
         assertFalse(HttpTransport.postQuantum(java21));
         assertArrayEquals(new String[0], HttpTransport.namedGroups(java21, java21, true));
 
-        // As Java 27 has them: every hybrid first, the best one leading, then the classical ones, none twice.
+        // A Java that enables every hybrid: all of them first, the best one leading, then the classical ones, none twice.
         String[] java27 = {"X25519MLKEM768", "x25519", "secp256r1", "secp384r1", "secp521r1", "x448",
             "SecP256r1MLKEM768", "SecP384r1MLKEM1024", "ffdhe2048"};
         String[] defaults = {"X25519MLKEM768", "x25519", "secp256r1", "secp384r1", "secp521r1", "x448", "ffdhe2048"};
@@ -198,6 +198,11 @@ class HttpTransportTlsTest {
         assertTrue(HttpTransport.postQuantum(offered));
         assertArrayEquals(new String[] {"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"},
             HttpTransport.namedGroups(java27, defaults, true));
+
+        // As Java 27 enables them by default: X25519MLKEM768 alone.
+        String[] java27Default = {"X25519MLKEM768", "x25519", "secp256r1", "secp384r1", "secp521r1", "x448", "ffdhe2048"};
+        assertArrayEquals(java27Default, HttpTransport.namedGroups(java27Default, java27Default, false));
+        assertArrayEquals(new String[] {"X25519MLKEM768"}, HttpTransport.namedGroups(java27Default, java27Default, true));
     }
 
     @Test
@@ -214,7 +219,11 @@ class HttpTransportTlsTest {
             assertEquals(200, send(clientWithGroups(rsa, "X25519MLKEM768", "x25519"), url, null).statusCode());
             assertThrows(IOException.class, () -> send(clientWithGroups(rsa, "x25519"), url, null));
             Map<?, ?> listening = (Map<?, ?>) Json.parse(log.toString(StandardCharsets.UTF_8).split("\n")[0]);
-            assertEquals(List.of("X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"), listening.get("key_exchange"));
+            // Only the hybrids this Java enables (Java 27: X25519MLKEM768 alone, unless jdk.tls.namedGroups adds others).
+            List<?> groups = (List<?>) listening.get("key_exchange");
+            assertEquals("X25519MLKEM768", groups.get(0));
+            assertTrue(HttpTransport.PQ_GROUPS.containsAll(groups), groups.toString());
+            assertEquals(true, listening.get("post_quantum"));
         });
     }
 

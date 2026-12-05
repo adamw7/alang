@@ -30,7 +30,7 @@ symmetric keys, which leaves 256-bit ones at 128 bits: enough.
 |------|------|-------------------------|
 | `sha256`, `hmac_sha256`, `secret_eq` in programs, and the C backend's | SHA-256, HMAC-SHA-256 with the host's key | Safe: no public-key cryptography in the language |
 | Package pins (E0706), release `SHA256SUMS`, `install.sh`'s check | SHA-256 | Safe |
-| `alang serve --tls-cert`: key exchange | `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` first, on Java 27 or newer; X25519 and ECDHE alone on Java 21 and the native binaries | Safe on Java 27; on Java 21 the log warns, and `--tls-pq-only` refuses to start ([SPEC §10](SPEC.md#10-tools-calling-alang-from-an-agent)) |
+| `alang serve --tls-cert`: key exchange | `X25519MLKEM768` first on Java 27 or newer (and `SecP256r1MLKEM768`, `SecP384r1MLKEM1024` where Java enables them); X25519 and ECDHE alone on Java 21 and the native binaries | Safe on Java 27; on Java 21 the log warns, and `--tls-pq-only` refuses to start ([SPEC §10](SPEC.md#10-tools-calling-alang-from-an-agent)) |
 | `alang serve --tls-cert`: the certificate | RSA, EC or Ed25519, as the operator gives it | Forgeable only once such a computer exists, not before: replace it with an ML-DSA one when CAs and Java's TLS offer them |
 | Bearer token, session and task ids | The operator's token (16 characters or more), compared in constant time; ids of 128 random bits | Safe, as the TLS that carries them is |
 | Release signature (`SHA256SUMS.sigstore.json`) | Sigstore, ECDSA P-256 | Forgeable only once such a computer exists; `SHA256SUMS` and the TLS 1.3 download still protect an install |

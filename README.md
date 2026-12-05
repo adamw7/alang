@@ -116,9 +116,9 @@ enough:
 - **Programs need no change.** The language has no public-key cryptography: `sha256`, `hmac_sha256` and
   `secret_eq` are symmetric, in the interpreter and the C backend alike.
 - **Package pins and release checksums** are SHA-256, and stay sound.
-- **`alang serve --tls-cert`** puts the hybrid key exchanges `X25519MLKEM768`, `SecP256r1MLKEM768` and
-  `SecP384r1MLKEM1024` (an elliptic curve and ML-KEM, FIPS 203, at once) first whenever the Java running it has
-  them, as from Java 27, and the classical ones after them for older clients. The `"listening"` log line reports
+- **`alang serve --tls-cert`** puts the hybrid key exchange `X25519MLKEM768` (X25519 and ML-KEM, FIPS 203, at
+  once) first whenever the Java running it has it, as from Java 27, and the classical ones after it for older
+  clients; `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` join it when the Java enables them too. The `"listening"` log line reports
   `"key_exchange"` and `"post_quantum"`, and warns when no post-quantum group is available. `--tls-pq-only`
   refuses clients without one, and refuses to start on a Java that has none:
 
