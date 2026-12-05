@@ -123,6 +123,28 @@ function terminalState() {
   return `${terminals}; the end of the terminal transcript: ${shown}`;
 }
 
+/** The documents VS Code closed, oldest first, with the test that was running: see startingFrom. */
+const closed = [];
+/** The first toolchain call of each test so far. */
+const testStarts = [];
+
+/**
+ * Waits for what a test starts from, such as the diagnostic it fixes, which the test before left. It is normally
+ * there already. When it is not, something cleared it in between (on two runs a fix found main.al without
+ * diagnostics just after the test before had seen them): say what, and go on once it is back.
+ */
+async function startingFrom(f, what) {
+  const now = f();
+  if (now) return now;
+  const start = Date.now();
+  const since = testStarts.length > 1 ? testStarts[testStarts.length - 2] : 0;
+  const meanwhile = () => `closed since the test before: ${JSON.stringify(closed.filter((c) => c.call >= since))};`
+    + ` the toolchain calls since: ${callsSince(since)}`;
+  const back = await until(f, () => `${what}, missing at the start; ${meanwhile()}`);
+  console.log(`        note: ${what} was missing at the start, and back after ${Date.now() - start} ms; ${meanwhile()}`);
+  return back;
+}
+
 /** Runs a command that asks for text in an input box, and accepts what the box offers. */
 async function acceptingInput(run) {
   let done = false;
@@ -168,7 +190,7 @@ test('opening a file reports the first error, at the right place, linked to its 
 
 test('the quick fix replaces && with and, and saving re-checks', async () => {
   const doc = await open('main.al');
-  const andAnd = alangDiagnostics('main.al').find((d) => codeOf(d) === 'E0001');
+  const andAnd = await startingFrom(() => alangDiagnostics('main.al').find((d) => codeOf(d) === 'E0001'), 'E0001 on main.al');
   const actions = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, andAnd.range);
   assert.ok(actions.some((a) => a.title === 'Explain E0001'), actions.map((a) => a.title).join(', '));
   const fix = actions.find((a) => a.kind && a.kind.value === 'quickfix' && a.edit);
@@ -183,6 +205,7 @@ test('the quick fix replaces && with and, and saving re-checks', async () => {
 
 test('Apply every ALang fix, then errors in an imported file show on that file', async () => {
   const doc = await open('main.al');
+  await startingFrom(() => alangDiagnostics('main.al').find((d) => codeOf(d) === 'E0219'), 'E0219 on main.al');
   // Asked for exactly as "editor.codeActionsOnSave": {"source.fixAll.alang": "explicit"} asks.
   const actions = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri,
     new vscode.Range(0, 0, 0, 0), vscode.CodeActionKind.SourceFixAll.append('alang').value);
@@ -377,8 +400,14 @@ async function run() {
   fs.writeFileSync(file('sig.al'), 'fn main() {\n    let p: i64 = clamp(5, ');
 
   const failures = [];
+  let current = null;
+  vscode.workspace.onDidCloseTextDocument((d) => {
+    if (d.uri.scheme === 'file') closed.push({ file: path.basename(d.uri.fsPath), call: nextCall(), test: current });
+  });
   for (const t of tests) {
     const start = Date.now();
+    current = t.name;
+    testStarts.push(nextCall());
     try {
       await t.f();
       console.log(`  ok    ${t.name} (${Date.now() - start} ms)`);
