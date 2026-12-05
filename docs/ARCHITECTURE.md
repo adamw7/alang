@@ -12,7 +12,7 @@ flowchart TB
     dev("<b>Developer</b><br/><i>[Person]</i>")
 
     subgraph sys ["ALang [Software system]"]
-        launcher["<b>bin/alang</b><br/><i>[Container: POSIX shell]</i><br/><br/>Rebuilds the jar when the sources are newer; runs it with a UTF-8 locale"]
+        launcher["<b>bin/alang</b><br/><i>[Container: POSIX shell]</i><br/><br/>Rebuilds the jar when the sources are newer; runs it with a UTF-8 locale and an AOT cache of its start-up"]
         bench["<b>Benchmark harness</b><br/><i>[Container: Python 3.11, bench/bench.py]</i><br/><br/>Has a model write each task in ALang and in Python, then grades both"]
         toolchain["<b>Toolchain</b><br/><i>[Container: Java 25, target/alang.jar]</i><br/><br/>Parser, checker, reference interpreter and C backend behind one CLI"]
         tasks[("<b>Tasks and results</b><br/><i>[Container: bench/tasks, bench/results]</i><br/><br/>Prompts, signatures, reference solutions, cases; runs as JSONL")]
@@ -46,7 +46,7 @@ flowchart TB
 The toolchain never reaches out on its own: no network, clock, environment or randomness, and the only processes it
 starts are the commands a `--hosts` file names, to answer a program's `host fn` calls. It reads the
 source, its imports and the `alang.json` manifests of the packages they use (and stdin for `call -` and
-`fn main(input)`, and for `serve --skills` the skill directories it serves), and writes stdout, stderr, `build -o` and, for `deps --lock`, `alang.json`. `bin/alang` rebuilds the jar when sources are newer and runs it under `LC_ALL=C.UTF-8`. A
+`fn main(input)`, and for `serve --skills` the skill directories it serves), and writes stdout, stderr, `build -o` and, for `deps --lock`, `alang.json`. `bin/alang` rebuilds the jar when sources are newer and runs it under `LC_ALL=C.UTF-8`, from an AOT cache of the JVM's start-up (`target/alang-*.aot`, one per JVM, written by a training run of `fuzz` the first time; `ALANG_NO_AOT=1` turns it off). A
 compiled program is one C99 file: the program plus the [prelude](../src/main/resources/alang/cgen/prelude.c),
 writing with `write(2)` (`_write` on Windows, `AL_WRITE` freestanding). Only the
 [benchmark](../bench/README.md) talks to the Claude API.

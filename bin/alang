@@ -27,11 +27,44 @@ if [ -n "${reason:-}" ]; then
   echo "alang: building $JAR ($reason)..." >&2
   (cd "$ROOT" && MAVEN_OPTS="${MAVEN_OPTS:-}${MAVEN_OPTS:+${opts:+ }}$opts" mvn -q -B -DskipTests package >&2)
 fi
+# Start-up: most of a command's time is the JVM loading and linking the toolchain's classes. Java 25 keeps
+# that work in an AOT cache (JEP 483, 514): the first run with a new jar or JVM writes one for that JVM,
+# in a training run of `fuzz` on an example (a second or two), and later runs start from it in about two
+# thirds of the time. A JVM that cannot write one gets an empty file instead, so it does not try on
+# every run. The JVM logs to stdout, where `--json` output goes, so its log about the cache is off: a
+# cache it cannot use is skipped quietly. ALANG_NO_AOT=1 turns this off.
+use_aot=""
+if [ -z "${ALANG_NO_AOT:-}" ]; then
+  java_bin="$(command -v java || true)"
+  while [ -L "$java_bin" ]; do
+    link="$(readlink "$java_bin")"
+    case "$link" in
+      /*) java_bin="$link" ;;
+      *) java_bin="$(dirname -- "$java_bin")/$link" ;;
+    esac
+  done
+  cache="$ROOT/target/alang-$(printf '%s' "$java_bin" | cksum | cut -d ' ' -f 1).aot"
+  train="$ROOT/examples/text_tools.al"
+  aot_opts="-XX:+IgnoreUnrecognizedVMOptions -Xlog:aot=off -Xlog:cds=off"
+  if [ -n "$java_bin" ] && [ -f "$train" ] &&
+     { [ ! -f "$cache" ] || [ "$cache" -ot "$JAR" ] || [ "$cache" -ot "$java_bin" ]; }; then
+    tmp="$cache.$$"
+    # shellcheck disable=SC2086
+    (set -f; env LC_ALL=C.UTF-8 java $opts $aot_opts -XX:AOTCacheOutput="$tmp" -jar "$JAR" fuzz "$train") \
+      > /dev/null 2>&1 || true
+    if [ -s "$tmp" ]; then mv -f "$tmp" "$cache"; else rm -f "$tmp"; : > "$cache" 2> /dev/null || true; fi
+  fi
+  if [ -s "$cache" ]; then use_aot=1; fi
+fi
 # Java decodes command-line arguments (file names, `alang call` JSON) with the host locale's
 # charset; under a POSIX/C locale every non-ASCII byte would be replaced. Use UTF-8 so the
 # result never depends on the host locale (the toolchain's own output is locale-independent).
 set -f    # split the options on spaces, but never expand a `*` in them (as in http.nonProxyHosts)
 # shellcheck disable=SC2086
-set -- $opts -jar "$JAR" "$@"
+if [ -n "$use_aot" ]; then
+  set -- $opts $aot_opts "-XX:AOTCache=$cache" -jar "$JAR" "$@"
+else
+  set -- $opts -jar "$JAR" "$@"
+fi
 set +f
 exec env LC_ALL=C.UTF-8 java "$@"

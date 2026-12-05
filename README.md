@@ -143,7 +143,9 @@ curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh  
 
 `pip` installs the `alang` command and a Python module ([below](#embedding-in-a-python-host)). Linux x64/arm64
 (glibc 2.35+), Apple-silicon macOS and Windows x64 get the native binary; elsewhere the jar, which needs Java
-25+ (`pip install "alang-toolchain[java]"` brings a Java runtime too).
+25+ (`pip install "alang-toolchain[java]"` brings a Java runtime too). With Java, `bin/alang` starts about a
+third faster from the second run on: the first writes an AOT cache of the JVM's start-up, one per JVM
+(`target/` in a checkout, `~/.cache/alang` for a release archive; `ALANG_NO_AOT=1` turns it off).
 
 It installs into `~/.alang` and links `~/.local/bin/alang`; when that directory is not on PATH, it asks to add
 it in your shell's startup file (`ALANG_MODIFY_PATH=1` adds it without asking, `0` never). It downloads only
