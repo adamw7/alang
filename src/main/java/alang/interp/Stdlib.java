@@ -79,22 +79,31 @@ final class Stdlib {
      * value of k) or the nearest value of k. Neither traps.
      */
     static long wrapOrSaturate(Builtin b, PrimKind k, long a, long y) {
-        BigInteger x = IntOps.toBig(k, a);
-        BigInteger z = IntOps.toBig(k, y);
-        BigInteger r = switch (b) {
-            case WRAPPING_ADD, SATURATING_ADD -> x.add(z);
-            case WRAPPING_SUB, SATURATING_SUB -> x.subtract(z);
-            default -> x.multiply(z);
-        };
-        boolean wrap = b == Builtin.WRAPPING_ADD || b == Builtin.WRAPPING_SUB || b == Builtin.WRAPPING_MUL;
-        if (wrap) {
-            long low = r.longValue();
-            if (k.bits == 64) return low;
-            return k.signed ? (low << (64 - k.bits)) >> (64 - k.bits) : low & ((1L << k.bits) - 1);
+        // The low 64 bits of a sum, difference or product are the same for signed and unsigned operands.
+        long r;
+        boolean over;
+        boolean up;
+        switch (b) {
+            case WRAPPING_ADD, SATURATING_ADD -> {
+                r = a + y;
+                over = IntOps.addOverflows(k, a, y, r);
+                up = !k.signed || y > 0;
+            }
+            case WRAPPING_SUB, SATURATING_SUB -> {
+                r = a - y;
+                over = IntOps.subOverflows(k, a, y, r);
+                up = k.signed && y < 0;
+            }
+            default -> {
+                r = a * y;
+                over = IntOps.mulOverflows(k, a, y, r);
+                up = !k.signed || (a < 0) == (y < 0);
+            }
         }
-        if (r.compareTo(k.max()) > 0) r = k.max();
-        if (r.compareTo(k.min()) < 0) r = k.min();
-        return r.longValue();
+        boolean wrap = b == Builtin.WRAPPING_ADD || b == Builtin.WRAPPING_SUB || b == Builtin.WRAPPING_MUL;
+        if (wrap) return IntOps.truncate(k, r);
+        if (!over) return r;
+        return up ? IntOps.maxValue(k) : IntOps.minValue(k);
     }
 
     /** count_ones, leading_zeros and trailing_zeros of a value of k, over its k.bits bits. */
@@ -125,14 +134,11 @@ final class Stdlib {
      * as their bit pattern, as everywhere.
      */
     static Long checked(Builtin b, PrimKind k, long a, long y) {
-        BigInteger x = IntOps.toBig(k, a);
-        BigInteger z = IntOps.toBig(k, y);
-        BigInteger r = switch (b) {
-            case CHECKED_ADD -> x.add(z);
-            case CHECKED_SUB -> x.subtract(z);
-            default -> x.multiply(z);
+        return switch (b) {
+            case CHECKED_ADD -> IntOps.addOverflows(k, a, y, a + y) ? null : a + y;
+            case CHECKED_SUB -> IntOps.subOverflows(k, a, y, a - y) ? null : a - y;
+            default -> IntOps.mulOverflows(k, a, y, a * y) ? null : a * y;
         };
-        return r.compareTo(k.min()) < 0 || r.compareTo(k.max()) > 0 ? null : r.longValue();
     }
 
     /** rem_euclid(a, m): a % m, plus abs(m) when that is negative; R0002 if m is 0. */
