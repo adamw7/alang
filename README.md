@@ -198,7 +198,7 @@ bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -
 | `test FILE [--filter TEXT]` | Run the `test` blocks (`test "..." traps R0006 { }` must trap) |
 | `tools FILE` | JSON tool definitions for every `tool fn` |
 | `call FILE TOOL [JSON \| -] [--timeout S]` | Call a tool; `-` reads the arguments from stdin; `--hosts FILE` or `--replay FILE` answers its host fns |
-| `fuzz FILE` | Call every tool, and a `main` that reads input, with arguments at their limits |
+| `fuzz FILE` | Call every tool, and a `main` that reads input, with arguments at their limits; report each trap and each result JSON cannot hold (`bad_result`), with its arguments |
 | `serve FILE [--watch] [--http ADDR] [--skills DIR]` | Serve every tool, and the skills in DIR, over MCP |
 | `build FILE [-o out.c]` | Compile to heap-free C99 |
 | `fix FILE [--write]` | Apply every diagnostic's mechanical `= fix:` |
