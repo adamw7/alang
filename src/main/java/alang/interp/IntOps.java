@@ -13,6 +13,7 @@ final class IntOps {
 
     private static final double TWO_63 = 9.223372036854775808E18;
     private static final double TWO_64 = 1.8446744073709551616E19;
+    private static final BigInteger TWO_64_BIG = BigInteger.ONE.shiftLeft(64);
 
     static Trap overflow(Span at, PrimKind k, String op) {
         return overflow(at, k, op, TrapHints.overflow(op, k));
@@ -37,29 +38,45 @@ final class IntOps {
 
     static long add(PrimKind k, long a, long b, Span at) {
         long r = a + b;
-        boolean bad = switch (k) {
-            case I64 -> ((a ^ r) & (b ^ r)) < 0;
-            case U64 -> Long.compareUnsigned(r, a) < 0;
-            default -> r < min(k) || r > max(k);
-        };
-        if (bad) throw overflow(at, k, "+");
+        if (addOverflows(k, a, b, r)) throw overflow(at, k, "+");
         return r;
     }
 
     static long sub(PrimKind k, long a, long b, Span at) {
         long r = a - b;
-        boolean bad = switch (k) {
-            case I64 -> ((a ^ b) & (a ^ r)) < 0;
-            case U64 -> Long.compareUnsigned(a, b) < 0;
-            default -> r < min(k) || r > max(k);
-        };
-        if (bad) throw overflow(at, k, "-");
+        if (subOverflows(k, a, b, r)) throw overflow(at, k, "-");
         return r;
     }
 
     static long mul(PrimKind k, long a, long b, Span at) {
         long r = a * b;
-        boolean bad = switch (k) {
+        if (mulOverflows(k, a, b, r)) throw overflow(at, k, "*");
+        return r;
+    }
+
+    /*
+     * Whether a op b, whose 64-bit result is r (a + b, a - b or a * b in long arithmetic), lies outside k. For the
+     * kinds narrower than 64 bits the exact result is r, or for a u32 product that does not fit a long, a negative
+     * r; either way it is out of range exactly when r is.
+     */
+    static boolean addOverflows(PrimKind k, long a, long b, long r) {
+        return switch (k) {
+            case I64 -> ((a ^ r) & (b ^ r)) < 0;
+            case U64 -> Long.compareUnsigned(r, a) < 0;
+            default -> r < min(k) || r > max(k);
+        };
+    }
+
+    static boolean subOverflows(PrimKind k, long a, long b, long r) {
+        return switch (k) {
+            case I64 -> ((a ^ b) & (a ^ r)) < 0;
+            case U64 -> Long.compareUnsigned(a, b) < 0;
+            default -> r < min(k) || r > max(k);
+        };
+    }
+
+    static boolean mulOverflows(PrimKind k, long a, long b, long r) {
+        return switch (k) {
             case I64 -> {
                 long hi = Math.multiplyHigh(a, b);
                 yield (hi != 0 || r < 0) && (hi != -1 || r >= 0);
@@ -67,8 +84,15 @@ final class IntOps {
             case U64 -> Math.unsignedMultiplyHigh(a, b) != 0;
             default -> r < min(k) || r > max(k);
         };
-        if (bad) throw overflow(at, k, "*");
-        return r;
+    }
+
+    /** The smallest and the largest value of an integer kind, as carried in a long (u64's maximum is all ones). */
+    static long minValue(PrimKind k) {
+        return min(k);
+    }
+
+    static long maxValue(PrimKind k) {
+        return k == PrimKind.U64 ? -1L : max(k);
     }
 
     static long div(PrimKind k, long a, long b, Span at) {
@@ -107,7 +131,8 @@ final class IntOps {
         return ~a & max(k);
     }
 
-    private static long truncate(PrimKind k, long r) {
+    /** The low k.bits bits of r, as a value of k. */
+    static long truncate(PrimKind k, long r) {
         if (k.bits == 64) return r;
         if (k.signed) return (r << (64 - k.bits)) >> (64 - k.bits);
         return r & max(k);
@@ -140,7 +165,8 @@ final class IntOps {
     }
 
     static BigInteger toBig(PrimKind k, long v) {
-        return k == PrimKind.U64 ? new BigInteger(Long.toUnsignedString(v)) : BigInteger.valueOf(v);
+        BigInteger b = BigInteger.valueOf(v);
+        return k == PrimKind.U64 && v < 0 ? b.add(TWO_64_BIG) : b;
     }
 
     /** Integer to integer conversion with a range check. */
