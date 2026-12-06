@@ -18,8 +18,11 @@ jobs:
     name: Mutation testing (PIT)
     runs-on: ubuntu-latest
     # The count of mutants grows with the toolchain, and so does the time: 13,576 took 76 minutes on
-    # 2026-11-28, and the run of 2026-12-05 was cut off at 90 minutes, 9,000 in. The limits leave room for
-    # that; a run that needs more is a reason to look for slow tests (each mutant runs the tests that reach it).
+    # 2026-11-28. The run of 2026-12-05 was cut off at 90 minutes, 9,000 in, and the next lost its runner
+    # at 110: four HTTP tests that wait seconds on a clock ran for most interpreter mutants, and the run
+    # stalled for minutes at a time. Without them (pom.xml) 15,268 took 58 minutes on 4 CPUs. The limits
+    # leave room; a run that needs more is a reason to look for slow tests (each mutant runs the tests that
+    # reach it, and PIT logs the slowest).
     timeout-minutes: 190
     steps:
       - uses: actions/checkout@v7

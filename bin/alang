@@ -52,7 +52,14 @@ if [ -z "${ALANG_NO_AOT:-}" ]; then
     # shellcheck disable=SC2086
     (set -f; env LC_ALL=C.UTF-8 java $opts $aot_opts -XX:AOTCacheOutput="$tmp" -jar "$JAR" fuzz "$train") \
       > /dev/null 2>&1 || true
-    if [ -s "$tmp" ]; then mv -f "$tmp" "$cache"; else rm -f "$tmp"; : > "$cache" 2> /dev/null || true; fi
+    # The cache only saves time, so nothing here may stop the command. A JVM that wrote none leaves an
+    # empty file. Either goes in by renaming: a JVM running from the old cache keeps its copy, where
+    # truncating that file under it could crash it. Where the rename fails (on Windows while another
+    # JVM has the cache open, as when several commands start at once), the cache stays as it is. The
+    # empty file is made in a subshell: in sh a failed redirection on `:` ends the script, `|| true`
+    # or not.
+    if [ ! -s "$tmp" ]; then (: > "$tmp") 2> /dev/null || true; fi
+    mv -f "$tmp" "$cache" 2> /dev/null || rm -f "$tmp"
   fi
   if [ -s "$cache" ]; then use_aot=1; fi
 fi

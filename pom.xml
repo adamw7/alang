@@ -221,6 +221,14 @@
             <param>alang.DeterminismTest</param>
             <param>alang.FuzzTest</param>
           </excludedTestClasses>
+          <!-- The four HttpTransportTest tests that wait on a real clock (HttpTransportTest.WAITS), 1.5 to 4 s
+               each. They reach most of the interpreter through the tool they call, so every interpreter
+               mutant the faster tests let live ran all four, and each that hangs waited out a time limit
+               scaled to theirs. With them the run of 2026-12-05 stalled for minutes at a time and was cut
+               off at 90 minutes, 9,000 mutants in. They still run in `mvn verify`. -->
+          <excludedGroups>
+            <param>waits</param>
+          </excludedGroups>
           <threads>${pitest.threads}</threads>
           <!-- Print "N mutations completed" every 30 seconds instead of a spinner. The spinner never
                ends its line, so a CI log showed no output at all until the run was over. -->

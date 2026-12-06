@@ -41,8 +41,14 @@ class HttpTransportTlsTest {
     private static Pair ec;
     private static Pair ed25519;
 
+    /**
+     * Once per JVM: four keytool runs take about 3 s of CPU, and mutation testing runs this class's tests one
+     * at a time, each with its own {@code @BeforeAll}, against every mutant they reach. The keys are held
+     * in memory, so a later run does not need the temporary directory they were made in.
+     */
     @BeforeAll
     static void makeKeys() throws Exception {
+        if (ed25519 != null) return;
         rsa = pair("rsa", "-keyalg", "RSA", "-keysize", "2048");
         rsa2 = pair("rsa2", "-keyalg", "RSA", "-keysize", "2048");
         ec = pair("ec", "-keyalg", "EC", "-groupname", "secp256r1");
