@@ -328,9 +328,12 @@ final class McpServer {
     /**
      * Tells the operator, through the log, what a client was not told because it can say more about the server
      * than its callers should know: why a host command failed, or how the server failed inside.
+     *
+     * <p>One line of text, its line breaks escaped: a command's standard error or reply can repeat what a caller sent,
+     * or a page anyone wrote, which must not add lines that pass for the server's own.
      */
     void withhold(Map<String, Object> event, String text) {
-        log.log(event, "alang: " + text + "\n");
+        log.log(event, "alang: " + ServeLog.printable(text, false) + "\n");
     }
 
     /**

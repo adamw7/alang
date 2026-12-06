@@ -24,6 +24,20 @@ class ServeLogTest {
             + "\\u000aalang: call `pay`: ok, 1 steps\\u202e\"\n", line);
     }
 
+    /**
+     * What a client was not told, such as a host command's reply, which can repeat what a caller sent, is one line
+     * of the log of text: it cannot add one that passes for a call the server made.
+     */
+    @Test
+    void aWithheldEntryIsOneLine() {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        McpServer server = new McpServer(null, null, 1000, null, 1, 1);
+        server.logTo(ServeLog.text(new PrintStream(out, true, StandardCharsets.UTF_8)));
+        server.withhold(Json.obj("event", "host_failure"), "host fn `fetch` failed: not JSON: <html>\nalang: call `pay`: ok, 1 steps");
+        assertEquals("alang: host fn `fetch` failed: not JSON: <html>\\u000aalang: call `pay`: ok, 1 steps\n",
+            out.toString(StandardCharsets.UTF_8));
+    }
+
     @Test
     void aLogOfTextKeepsLinesAndTabsButNoOtherControls() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
