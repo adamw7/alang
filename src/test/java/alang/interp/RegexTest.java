@@ -8,9 +8,9 @@ import org.junit.jupiter.api.Test;
 
 /**
  * The Pike VM of re_match and re_find gives the leftmost match and, among those, the one a backtracking matcher
- * prefers. java.util.regex is such a matcher, so on patterns outside the one documented difference (an empty
- * iteration of a repetition nested in another) the two must find the same text; the rest pins down the syntax,
- * the errors and the limits.
+ * prefers. java.util.regex is such a matcher, so on patterns outside the documented differences (empty iterations
+ * through {m,n} or through an alternative the iteration before went through) the two must find the same text; the
+ * rest pins down the syntax, the errors and the limits.
  */
 class RegexTest {
 
@@ -38,6 +38,24 @@ class RegexTest {
         byte[] t = bytes(text);
         long r = Regex.run(compile(pattern), t, t.length, false, new Meter(0));
         return r < 0 ? null : new int[] {(int) (r >>> 32), (int) r};
+    }
+
+    /** Every match re_replace and re_split find, left to right, each from where the last ended: "start..end ...". */
+    private static String all(String pattern, String text) {
+        byte[] t = bytes(text);
+        Regex.Program prog = compile(pattern);
+        StringBuilder out = new StringBuilder();
+        int pos = 0;
+        int noEmpty = -1;
+        while (true) {
+            long r = Regex.run(prog, t, t.length, false, pos, noEmpty, new Meter(0));
+            if (r < 0) return out.toString().trim();
+            int from = (int) (r >>> 32);
+            int end = (int) r;
+            out.append(from).append("..").append(end).append(' ');
+            noEmpty = from == end ? end : -1;
+            pos = end;
+        }
     }
 
     private static boolean matches(String pattern, String text) {
@@ -150,9 +168,28 @@ class RegexTest {
     }
 
     @Test
-    void the_documented_difference_from_perl_on_nested_empty_iterations() {
-        // (a*|b)* in "ab": Perl stops at 0..1; here a later empty iteration is not tried first, so 0..2.
-        assertArrayEquals(new int[] {0, 2}, find("(a*|b)*", "ab"));
+    void an_empty_iteration_ends_its_loop_as_in_perl() {
+        // The second iteration of (a*|b)* in "ab" matches the empty text through a*, which the first left at 1.
+        assertArrayEquals(new int[] {0, 1}, find("(a*|b)*", "ab"));
+        assertArrayEquals(new int[] {0, 1}, find("(a*|b)*c?", "ab"));
+        // Past an empty match at 0, as re_replace and re_split go on: the thread that consumed "a" starts at the
+        // jumps that end the group, and its next iteration, empty, must get through them again to end the loop.
+        // Perl and Python find each of these.
+        assertEquals("0..0 0..1 1..1 1..2 2..2", all("(|a)+", "aa"));
+        assertEquals("0..0 0..1 1..1 1..2 2..2", all("(|a){3,}", "aa"));
+        assertEquals("0..0 0..1 1..1 1..2 2..2", all("(|a|b)+", "ab"));
+        assertEquals("0..0 0..1 1..1 1..2 2..2", all("(|1|\\s)+", "\n1"));
+        assertEquals("0..0 0..2 2..2", all("(a*|b)+", "ba"));
+        assertEquals("0..0 0..1 1..1 2..2 3..3 3..4 4..4 4..5 5..5", all("(|1\\s{0,2}|c{0}( [\\d_]|[\\d_]?\\s)){3,}", "\nca\n1"));
+    }
+
+    @Test
+    void the_documented_differences_from_perl_on_empty_iterations() {
+        // A later copy of {m,n} is tried after an earlier one matched the empty text: Perl finds 0..0 0..2 2..2.
+        assertEquals("0..0 0..1 1..2 2..2", all("(a*|b){0,2}", "ba"));
+        // The empty iteration goes through (|c), which the iteration before went through at 1: Perl finds
+        // 0..0 0..1 1..1 1..2 2..2 3..3.
+        assertEquals("0..0 0..2 2..2 3..3", all("((|a)(|c))+", "aab"));
     }
 
     @Test

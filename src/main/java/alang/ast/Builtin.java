@@ -208,10 +208,12 @@ public enum Builtin {
         "Where the regular expression pattern (see re_match) first matches in the str s: Option.Some((start, end)), the "
             + "byte positions of the match, s[start..end], or Option.None. Of the matches that start there it takes "
             + "the one Perl does: the left alternative first, each repetition as long as it can be, and a repetition "
-            + "ends at an iteration that matches the empty text (in \"a\", (|a)* finds (0, 0)). One case differs: an "
-            + "iteration that would match the empty text through a repetition inside the group that an earlier "
-            + "iteration already left at that byte is not tried first, so in \"ab\", (a*|b)* finds (0, 2) where Perl "
-            + "finds (0, 1)."),
+            + "ends at an iteration that matches the empty text (in \"a\", (|a)* finds (0, 0); in \"ab\", (a*|b)* "
+            + "finds (0, 1)). Two cases differ: a later copy of {m,n} is tried after an earlier one matched the empty "
+            + "text, and an iteration that would match the empty text through an alternative that the iteration "
+            + "before it went through at that byte is not tried first; so where an empty match is passed over, in "
+            + "\"ba\" re_replace with (a*|b){0,2} finds four matches where Perl finds three, and in \"aab\" with "
+            + "((|a)(|c))+ four where Perl finds six."),
     RE_REPLACE(Group.TEXT, true, "re_replace", "re_replace(s, pattern, to) -> str[N]",
         "s with every match of the regular expression pattern (see re_match) replaced by to, a str or u8 byte put in as "
             + "it is: re_replace(\"a1b22\", r\"\\d+\", \"#\") is \"a#b#\". Matches are found left to right, each where the "

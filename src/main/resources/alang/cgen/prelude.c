@@ -840,6 +840,9 @@ typedef struct {
     uint16_t cpc[AL_RE_PROGRAM], npc[AL_RE_PROGRAM];
     uint32_t cstart[AL_RE_PROGRAM], nstart[AL_RE_PROGRAM];
     uint32_t mark[AL_RE_PROGRAM];
+    /* For each jump, how many loops had been entered when it was last followed, and how many have been (see Regex.add). */
+    uint32_t walked[AL_RE_PROGRAM];
+    uint32_t entered;
     uint16_t stack[2 * AL_RE_PROGRAM + 1];
 } al_re;
 
@@ -1157,21 +1160,36 @@ static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len) {
     return 0;
 }
 
+/* Whether the instruction at pc is the split of a loop x*: the jump just before where it leaves goes back to it. */
+static int al_re_loop_at(const al_re *r, int pc) {
+    int back = r->y[pc] - 1;
+    return r->op[pc] == AL_RC_SPLIT && back > pc && r->op[back] == AL_RC_JMP && r->x[back] == pc;
+}
+
 static uint32_t al_re_add(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32_t ln, int pc0, uint32_t start, uint32_t pos, uint32_t len) {
     uint32_t gen = pos + 1;
     int sp = 0;
     r->stack[sp++] = (uint16_t)pc0;
     while (sp > 0) {
         int pc = r->stack[--sp];
-        if (r->mark[pc] == gen) continue;
+        if (r->op[pc] == AL_RC_JMP) {
+            /* The end of an iteration of x* whose loop was already entered here matched empty: leave the loop. A
+               jump is followed again once a loop has been entered here since it last was (see Regex.add). */
+            if (r->mark[pc] == gen && r->walked[pc] == r->entered) continue;
+            r->mark[pc] = gen;
+            r->walked[pc] = r->entered;
+            r->stack[sp++] = r->x[pc] < pc && r->mark[r->x[pc]] == gen ? r->y[r->x[pc]] : r->x[pc];
+            continue;
+        }
+        if (r->mark[pc] == gen) {
+            /* A loop already entered here, reached again from in front: go on after it (see Regex.add). */
+            if (al_re_loop_at(r, pc)) r->stack[sp++] = r->y[pc];
+            continue;
+        }
         r->mark[pc] = gen;
         switch (r->op[pc]) {
-        case AL_RC_JMP:
-            /* The end of an iteration of x* whose loop was already entered here matched empty: leave the loop
-               (see Regex.add). */
-            r->stack[sp++] = r->x[pc] < pc && r->mark[r->x[pc]] == gen ? r->y[r->x[pc]] : r->x[pc];
-            break;
         case AL_RC_SPLIT:
+            if (al_re_loop_at(r, pc)) r->entered++;
             r->stack[sp++] = r->y[pc];
             r->stack[sp++] = r->x[pc];
             break;
@@ -1194,7 +1212,8 @@ static int al_re_run(al_re *r, const uint8_t *s, uint32_t len, int whole, uint32
     uint32_t *cstart = r->cstart, *nstart = r->nstart, *ts;
     uint32_t cn = 0, pos, i;
     int matched = 0;
-    for (i = 0; i < (uint32_t)r->n; i++) r->mark[i] = 0;
+    for (i = 0; i < (uint32_t)r->n; i++) r->mark[i] = r->walked[i] = 0;
+    r->entered = 0;
     for (pos = begin; pos <= len; pos++) {
         uint32_t nn = 0;
         if (!matched && (!whole || pos == 0)) cn = al_re_add(r, cpc, cstart, cn, 0, pos, pos, len);
