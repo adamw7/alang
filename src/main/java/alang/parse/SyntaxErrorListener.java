@@ -413,6 +413,22 @@ final class SyntaxErrorListener extends BaseErrorListener {
         return null;
     }
 
+    /**
+     * `for mut x in xs`: `mut` goes before the collection, in the program's own names when the loop is written
+     * `for mut NAME in NAME`.
+     */
+    private static String forMut(TokenStream ts, Token mut) {
+        Token name = next(ts, mut);
+        Token in = name == null ? null : next(ts, name);
+        Token xs = in == null ? null : next(ts, in);
+        boolean own = name != null && name.getType() == ALangLexer.IDENT && in != null && in.getType() == ALangLexer.IN
+            && xs != null && xs.getType() == ALangLexer.IDENT;
+        String x = own ? name.getText() : "x";
+        String c = own ? xs.getText() : "xs";
+        return "`mut` goes before the collection: `for " + x + " in mut " + c + " { }` makes " + x
+            + " each element itself, so that changing " + x + " changes " + c;
+    }
+
     private static Token previous(TokenStream ts, Token tok) {
         for (int i = tok.getTokenIndex() - 1; i >= 0; i--) {
             Token t = ts.get(i);
@@ -590,6 +606,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
             return "a slice is a value, not a place; set the elements one at a time: for i in a..b { xs[i] = v; }";
         }
         if (p == ALangLexer.FOR && t == ALangLexer.LPAREN) return FOR_LOOPS;
+        if (p == ALangLexer.FOR && t == ALangLexer.MUT) return forMut(ts, tok);
         if (expected != null && expected.contains(ALangLexer.COLON)
             && (t == ALangLexer.COMMA || t == ALangLexer.RPAREN) && p == ALangLexer.IDENT) {
             return "parameters need explicit types: fn f(x: i32, ys: mut list[i32; 8])";

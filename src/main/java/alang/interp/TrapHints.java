@@ -39,6 +39,13 @@ final class TrapHints {
         };
     }
 
+    /** The hint of `-x` overflowing, which only the minimum of a signed type does. */
+    static String negation(PrimKind k) {
+        String type = k.name;
+        return "-" + type + ".MIN has no " + type + " value: check `x != " + type + ".MIN` first, bound x with "
+            + "`requires`, or use a type wider than " + type + " (checked_sub(0, x) is Option.None on overflow)";
+    }
+
     static String divisionByZero(String divisor) {
         if (divisor == null || divisor.isEmpty() || divisor.equals("?")) {
             return "check that the divisor is not 0 first, or require it of the caller with `requires`";

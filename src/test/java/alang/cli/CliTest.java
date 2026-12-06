@@ -1550,6 +1550,45 @@ class CliTest {
     }
 
     @Test
+    void fuzzFindsAResultJsonCannotHold() throws IOException {
+        // No call traps, but b = 0 gives NaN or an infinity, which `call` and `serve` refuse with bad_result.
+        Path p = write("ratio.al", """
+            /// The ratio of two amounts.
+            tool fn ratio(a: f64, b: f64) -> f64 {
+                return a / b;
+            }
+
+            /// The same, checked.
+            tool fn safe_ratio(a: f64, b: f64) -> Option<f64> {
+                if b == 0.0 or not is_finite(a / b) {
+                    return Option.None;
+                }
+                return Option.Some(a / b);
+            }
+            """);
+        Result r = run("fuzz", p.toString());
+        assertEquals(1, r.code(), r.out() + r.err());
+        assertTrue(r.out().startsWith("tool ratio: 15 call(s), 1 bad result(s)\n"
+            + "bad_result: result: the f64 value nan has no JSON representation;"), r.out());
+        assertTrue(r.out().contains("  = arguments: {\"a\": 0, \"b\": 0}\n"), r.out());
+        assertTrue(r.out().contains("tool safe_ratio: "), r.out());
+        assertTrue(r.out().matches("(?s).*tool safe_ratio: \\d+ call\\(s\\), no traps\n.*"), r.out());
+        assertTrue(r.out().matches("(?s).*\nfuzz: 1 bad result\\(s\\) in \\d+ call\\(s\\)\n"), r.out());
+
+        Result j = run("fuzz", p.toString(), "--json");
+        assertEquals(1, j.code());
+        Map<?, ?> report = (Map<?, ?>) Json.parse(j.out());
+        assertEquals(false, report.get("ok"));
+        Map<?, ?> entry = (Map<?, ?>) ((List<?>) report.get("entries")).get(0);
+        assertEquals(List.of(), entry.get("traps"));
+        Map<?, ?> bad = (Map<?, ?>) ((List<?>) entry.get("bad_results")).get(0);
+        assertEquals("bad_result", bad.get("code"));
+        assertEquals("{\"a\": 0, \"b\": 0}", Json.write(bad.get("arguments")));
+        Map<?, ?> safe = (Map<?, ?>) ((List<?>) report.get("entries")).get(1);
+        assertEquals(List.of(), safe.get("bad_results"));
+    }
+
+    @Test
     void fuzzLeavesOutTheToolsOwnPreconditionButNotANestedOne() throws IOException {
         Path p = write("pre.al", """
             fn halve(n: i64) -> i64

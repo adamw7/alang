@@ -233,6 +233,22 @@ class DebugTest {
     }
 
     @Test
+    void aBreakFlagThatSetsNothingIsAUsageError() throws IOException {
+        // Running on without it would end with "exited ok", as if the line were never reached.
+        Path p = write("p.al", PROGRAM);
+        Result line = debug("", p.toString(), "--break", "3", "--json");
+        assertEquals(2, line.code(), line.out());
+        List<Map<?, ?>> events = events(line.out());
+        assertEquals(1, events.size(), line.out());
+        assertEquals("error", events.get(0).get("event"));
+        assertEquals("no statement starts on line 3 of " + p, events.get(0).get("message"));
+        Result fn = debug("", p.toString(), "--break", "7", "--break", "nope");
+        assertEquals(2, fn.code(), fn.out());
+        assertTrue(fn.out().contains("error: no function `nope`"), fn.out());
+        assertFalse(fn.out().contains("exited"), fn.out());
+    }
+
+    @Test
     void aBreakpointCanGoInAnImportedFile() throws IOException {
         write("lib/util.al", """
             fn twice(n: i64) -> i64 {

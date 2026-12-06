@@ -15,8 +15,11 @@ final class IntOps {
     private static final double TWO_64 = 1.8446744073709551616E19;
 
     static Trap overflow(Span at, PrimKind k, String op) {
-        return new Trap(Code.R0001, at, "integer overflow: result of `" + op + "` does not fit in " + k.name,
-            TrapHints.overflow(op, k));
+        return overflow(at, k, op, TrapHints.overflow(op, k));
+    }
+
+    private static Trap overflow(Span at, PrimKind k, String op, String hint) {
+        return new Trap(Code.R0001, at, "integer overflow: result of `" + op + "` does not fit in " + k.name, hint);
     }
 
     private static long min(PrimKind k) {
@@ -83,8 +86,13 @@ final class IntOps {
         return a % b;
     }
 
+    /**
+     * -a. Of a signed kind only the minimum has no negation: its trap names `-`, as the C backend's does, with a
+     * hint of its own rather than subtraction's. Of an unsigned kind, which the checker refuses, only 0 has one.
+     */
     static long neg(PrimKind k, long a, Span at) {
-        if (k == PrimKind.I64 && a == Long.MIN_VALUE) throw overflow(at, k, "-");
+        if (k.signed && a == min(k)) throw overflow(at, k, "-", TrapHints.negation(k));
+        if (k == PrimKind.U64 && a != 0) throw overflow(at, k, "-");
         return range(k, -a, at, "-");
     }
 
