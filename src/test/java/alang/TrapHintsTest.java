@@ -64,6 +64,16 @@ class TrapHintsTest {
     }
 
     @Test
+    void negationIsNotSubtraction() {
+        // `-x` overflows only at the minimum: the hint names that, not checked_sub(a, b) as `a - b` would.
+        Trap t = trap("let x: i8 = -128;\nprint(-x);");
+        assertEquals("integer overflow: result of `-` does not fit in i8", t.getMessage());
+        assertTrue(t.hint().startsWith("-i8.MIN has no i8 value: check `x != i8.MIN` first"), t.hint());
+        assertFalse(t.hint().contains("subtracting"), t.hint());
+        hint("let x: i64 = i64.MIN;\nprint(-x);", Code.R0001, "-i64.MIN has no i64 value");
+    }
+
+    @Test
     void divisionNamesTheDivisor() {
         hint("let d: i64 = 0;\nprint(10 / d);", Code.R0002, "`d != 0`", "requires d != 0");
         hint("var x: i64 = 10;\nlet d: i64 = 0;\nx %= d;\nprint(x);", Code.R0002, "`d != 0`");

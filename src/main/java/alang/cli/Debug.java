@@ -166,12 +166,16 @@ final class Debug implements Debugger {
 
     /**
      * The session: commands until the program starts, the run with its stops, and its outcome. Returns the exit
-     * code: 0 when the program ran to its end, 1 when it trapped, also when the session was quit.
+     * code: 0 when the program ran to its end, 1 when it trapped, also when the session was quit, and 2 when a
+     * `--break` names no place a breakpoint can go, before anything runs: a run that went on without it would
+     * look like one whose line is never reached.
      */
     int session(Interpreter in, Target target, List<String> initialBreaks) {
         this.interp = in;
         in.attach(this);
-        for (String b : initialBreaks) addBreak(b);
+        boolean allSet = true;
+        for (String b : initialBreaks) allSet &= addBreak(b);
+        if (!allSet) return 2;
         try {
             commandLoop();
         } catch (Quit q) {
@@ -570,7 +574,8 @@ final class Debug implements Debugger {
         return false;
     }
 
-    private void addBreak(String spec) {
+    /** Sets the breakpoint {@code spec}, or reports why it cannot: whether it was set. */
+    private boolean addBreak(String spec) {
         String loc = spec.strip();
         String condition = null;
         int cond = loc.indexOf(" if ");
@@ -579,7 +584,7 @@ final class Debug implements Debugger {
             loc = loc.substring(0, cond).strip();
             if (condition.isEmpty()) {
                 error("`break " + loc + " if` needs a condition", "write `break " + loc + " if i == 3`");
-                return;
+                return false;
             }
         }
         Source file = src;
@@ -596,7 +601,7 @@ final class Debug implements Debugger {
                 List<String> paths = new ArrayList<>();
                 for (Source f : program.files) paths.add(f.path);
                 error("no file `" + path + "` in the program", "its files are: " + String.join(", ", paths));
-                return;
+                return false;
             }
         }
         if (!lineText.isEmpty() && lineText.chars().allMatch(Character::isDigit)) {
@@ -605,7 +610,7 @@ final class Debug implements Debugger {
                 n = Integer.parseInt(lineText);
             } catch (NumberFormatException e) {
                 error("no line " + lineText + " in " + file.path, "a breakpoint goes on a line a statement starts on");
-                return;
+                return false;
             }
             TreeSet<Integer> starts = lines.getOrDefault(file, new TreeSet<>());
             if (!starts.contains(n)) {
@@ -618,18 +623,18 @@ final class Debug implements Debugger {
                     near.isEmpty() ? file.path + " has no statements"
                         : near.size() == 1 ? "the nearest line with one is " + near.get(0)
                         : "the nearest lines with one are " + String.join(" and ", near));
-                return;
+                return false;
             }
             Breakpoint b = new Breakpoint(nextId++, file, n, null, condition, new int[1], new HashMap<>());
             breakpoints.add(b);
             Map<String, Object> j = Json.obj("event", "breakpoint", "id", b.id, "file", file.path, "line", n);
             if (condition != null) j.put("condition", condition);
             event(j, "breakpoint " + b.id + " at " + b.where());
-            return;
+            return true;
         }
         if (colon > 0 || !isName(loc)) {
             error("`" + loc + "` is not a location", "write a line (12), a line of a file (lib/fmt.al:12) or a function name");
-            return;
+            return false;
         }
         TreeMap<String, FnDecl> fns = new TreeMap<>();
         for (FnDecl f : program.itemsOf(FnDecl.class)) {
@@ -637,13 +642,14 @@ final class Debug implements Debugger {
         }
         if (!fns.containsKey(loc)) {
             error("no function `" + loc + "`", "the functions are: " + String.join(", ", fns.keySet()));
-            return;
+            return false;
         }
         Breakpoint b = new Breakpoint(nextId++, null, 0, loc, condition, new int[1], new HashMap<>());
         breakpoints.add(b);
         Map<String, Object> j = Json.obj("event", "breakpoint", "id", b.id, "function", loc);
         if (condition != null) j.put("condition", condition);
         event(j, "breakpoint " + b.id + " at " + b.where());
+        return true;
     }
 
     private static boolean isName(String s) {

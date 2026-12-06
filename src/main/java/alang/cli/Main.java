@@ -964,7 +964,8 @@ public final class Main {
 
     /**
      * Calls the tools, and a main that takes input, at their limits ({@link Fuzz}). Exit code 1 when a call
-     * traps: each distinct trap is reported once, with the first arguments that hit it.
+     * traps or a tool returns a result JSON cannot hold: each distinct trap, and each place in a result, is
+     * reported once, with the first arguments that hit it.
      */
     private int fuzz(Source src) {
         Frontend.Result r = compile(src);
@@ -973,14 +974,16 @@ public final class Main {
         List<Fuzz.Entry> entries = Fuzz.run(r.program(), src, maxSteps);
         int calls = 0;
         int traps = 0;
+        int badResults = 0;
         List<Object> list = new ArrayList<>();
         StringBuilder text = new StringBuilder();
         for (Fuzz.Entry e : entries) {
             calls += e.calls();
             traps += e.findings().size();
+            badResults += e.badResults().size();
             List<Object> found = new ArrayList<>();
             text.append(e.tool() ? "tool " : "fn ").append(e.name()).append(": ").append(e.calls()).append(" call(s), ")
-                .append(e.findings().isEmpty() ? "no traps" : e.findings().size() + " trap(s)").append('\n');
+                .append(problems(e.findings().size(), e.badResults().size())).append('\n');
             for (Fuzz.Finding f : e.findings()) {
                 Map<String, Object> t = trapJson(src, f.trap());
                 t.put(e.tool() ? "arguments" : "input", f.input());
@@ -1000,10 +1003,22 @@ public final class Main {
                 }
                 text.append("\n");
             }
-            list.add(Json.obj("name", e.name(), "kind", e.tool() ? "tool" : "main", "calls", e.calls(), "traps", found));
+            List<Object> bad = new ArrayList<>();
+            for (Fuzz.BadResult b : e.badResults()) {
+                Map<String, Object> o = Json.obj("code", "bad_result", "message", b.message(), "arguments", b.input());
+                if (!b.hostCalls().isEmpty()) o.put("host_calls", b.hostCalls());
+                bad.add(o);
+                text.append("bad_result: ").append(b.message()).append('\n');
+                text.append("  = arguments: ").append(abbreviated(b.input())).append("\n\n");
+            }
+            Map<String, Object> entry = Json.obj("name", e.name(), "kind", e.tool() ? "tool" : "main", "calls", e.calls(),
+                "traps", found);
+            if (e.tool()) entry.put("bad_results", bad);
+            list.add(entry);
         }
+        boolean clean = traps == 0 && badResults == 0;
         if (json) {
-            j.put("ok", traps == 0);
+            j.put("ok", clean);
             j.put("calls", calls);
             j.put("entries", list);
             line(out, Json.write(j));
@@ -1011,9 +1026,15 @@ public final class Main {
             line(out, "fuzz: " + src.path + " has no `tool fn` and no fn main(input: str[N]) to call");
         } else {
             out.print(text);
-            line(out, "fuzz: " + (traps == 0 ? "no traps" : traps + " trap(s)") + " in " + calls + " call(s)");
+            line(out, "fuzz: " + problems(traps, badResults) + " in " + calls + " call(s)");
         }
-        return traps == 0 ? 0 : 1;
+        return clean ? 0 : 1;
+    }
+
+    /** "no traps", "2 trap(s)", "1 bad result(s)" or both: what fuzz found. */
+    private static String problems(int traps, int badResults) {
+        if (badResults == 0) return traps == 0 ? "no traps" : traps + " trap(s)";
+        return (traps == 0 ? "" : traps + " trap(s), ") + badResults + " bad result(s)";
     }
 
     /** JSON with each string of more than 60 characters cut short: "a b c d … (1024 bytes)". */

@@ -15,7 +15,9 @@ import java.util.function.IntFunction;
  * their types and `requires` clauses: empty and full strs of many shapes (distinct words, separators,
  * numbers, lines), empty and full lists, the smallest and largest numbers. A trap in such a call is a
  * trap the program's callers can hit with input the tool says it accepts; only the entry point's own
- * precondition is left out, which the caller breaks. The calls are the same on every run.
+ * precondition is left out, which the caller breaks. So is a tool's result that JSON cannot hold (a NaN, an
+ * infinity, a str that is not UTF-8), which `alang call` and `serve` refuse with `bad_result`. The calls are
+ * the same on every run.
  */
 final class Fuzz {
     private Fuzz() {}
@@ -30,8 +32,15 @@ final class Fuzz {
      */
     record Finding(Trap trap, Object input, List<Object> hostCalls) {}
 
+    /**
+     * A tool's result that JSON cannot hold, which `alang call` reports as `bad_result` with {@code message}
+     * ("result: the f64 value inf has no JSON representation; ..."), and the arguments of the first call that
+     * returned one there, with its calls of host fns.
+     */
+    record BadResult(String message, Object input, List<Object> hostCalls) {}
+
     /** An entry point that was called: a tool, or main with its input. */
-    record Entry(String name, boolean tool, int calls, List<Finding> findings) {}
+    record Entry(String name, boolean tool, int calls, List<Finding> findings, List<BadResult> badResults) {}
 
     static List<Entry> run(Program program, Source src, long maxSteps) {
         List<Entry> out = new ArrayList<>();
@@ -88,6 +97,7 @@ final class Fuzz {
         }
         Set<String> seen = new LinkedHashSet<>();
         List<Finding> findings = new ArrayList<>();
+        List<BadResult> badResults = new ArrayList<>();
         Set<String> done = new LinkedHashSet<>();
         int n = 0;
         // The argument sweep first, then the replies, each with a budget of MAX_CALLS calls.
@@ -102,10 +112,14 @@ final class Fuzz {
                 if (t != null && !ownPrecondition(t, f) && !hostsFault(t, f) && seen.add(key(t))) {
                     findings.add(new Finding(t, c.args(), in.interp().hostCalls()));
                 }
+                // One report per place in the result: an inf and a NaN in the same field are the same fix.
+                if (in != null && in.badResult() != null && seen.add("bad_result " + in.badResult().where())) {
+                    badResults.add(new BadResult(in.badResult().message(), c.args(), in.interp().hostCalls()));
+                }
             }
             n += made;
         }
-        return new Entry(f.name, true, n, findings);
+        return new Entry(f.name, true, n, findings, badResults);
     }
 
     /** A host that answers each call of a host fn with value {@code k} of those of its result type (cycling). */
@@ -161,11 +175,17 @@ final class Fuzz {
             }
             if (t != null && !ownPrecondition(t, main) && !hostsFault(t, main) && seen.add(key(t))) findings.add(new Finding(t, input, in.hostCalls()));
         }
-        return new Entry("main", false, n, findings);
+        return new Entry("main", false, n, findings, List.of());
     }
 
-    /** A call that was made, and its trap or null. */
-    private record Made(Interpreter interp, Trap trap) {}
+    /** A call that was made, and its trap or null, and the problem of a result JSON cannot hold or null. */
+    private record Made(Interpreter interp, Trap trap, Unencodable badResult) {}
+
+    /**
+     * A result JSON cannot hold: the message `alang call` gives, and where in the result, with each index or key
+     * as {@code []}, so that one field of every element is one place.
+     */
+    private record Unencodable(String message, String where) {}
 
     /** Calls the tool with {@code args}, as `alang call` would: null for arguments its types do not take. */
     private static Made callTool(FnDecl f, Map<String, Object> args, Source src, long maxSteps, Host host) {
@@ -182,11 +202,18 @@ final class Fuzz {
         }
         Interpreter in = new Interpreter(src, new CappedOutput(0), maxSteps);
         in.host(host);
+        Object result;
         try {
-            in.call(f, values, f.nameSpan);
-            return new Made(in, null);
+            result = in.call(f, values, f.nameSpan);
         } catch (Trap t) {
-            return new Made(in, t);
+            return new Made(in, t, null);
+        }
+        if (f.ret instanceof Type.Void) return new Made(in, null, null);
+        try {
+            JsonValues.toJson(result, f.ret);
+            return new Made(in, null, null);
+        } catch (JsonValues.EncodeException e) {
+            return new Made(in, null, new Unencodable(e.messageAt("result"), e.path().replaceAll("\\[[^\\]]*\\]", "[]")));
         }
     }
 

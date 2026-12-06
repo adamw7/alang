@@ -1,0 +1,7 @@
+error[E0001]: unexpected 'mut', expected one of an expression, 'true', 'false', '(', '[', '_', a name, an operator
+ --> tests/errors/E0001_for_mut.al:4:9
+  |
+4 |     for mut p in prices {
+  |         ^^^
+  = hint: `mut` goes before the collection: `for p in mut prices { }` makes p each element itself, so that changing p changes prices
+

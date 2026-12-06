@@ -144,6 +144,11 @@ public final class JsonValues {
             return new EncodeException(segment + path, problem);
         }
 
+        /** Where the value is, relative to the one being encoded: "", ".items[2]". */
+        public String path() {
+            return path;
+        }
+
         /** The message, with the path starting at {@code root}: "result.items[2]: ...". */
         public String messageAt(String root) {
             return root + path + ": " + problem;

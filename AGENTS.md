@@ -20,7 +20,8 @@ bin/alang debug prog.al --break 12 --json < /dev/null  # every stop at line 12, 
 ```
 
 Fix the **first** diagnostic first, using its `hint`, and re-run `check` after every edit. Results are
-deterministic. `fuzz` reports each trap with its arguments: handle that input, or rule it out with `requires`.
+deterministic. `fuzz` reports each trap, and each result JSON cannot hold (`bad_result`: a NaN, an infinity, a str
+that is not UTF-8), with its arguments: handle that input, or rule it out with `requires`.
 
 To see why a value is wrong, debug instead of adding `print`s: `--break LINE`, `--break fn_name`,
 `--break "12 if i == 3"`, `--test NAME`, `--call TOOL '{...}'`; a trap always stops. Commands on stdin:
@@ -462,7 +463,8 @@ become `"minimum": 1, "maximum": 16`; test calls with literal arguments become `
 parameter with a constant default is optional.
 
 Before handing tools over, run `bin/alang fuzz prog.al` and handle each trap it reports, e.g.
-`trap[R0004]: push to a full list (capacity 16)` with `= arguments: {"text": "a b c d e ... (256 bytes)"}`.
+`trap[R0004]: push to a full list (capacity 16)` with `= arguments: {"text": "a b c d e ... (256 bytes)"}`,
+and each `bad_result`, such as `result: the f64 value nan has no JSON representation` for `a / b` with `b` 0.
 
 JSON: `str[N]` is a string of at most N UTF-8 *bytes*; arrays, lists, tuples and sets are arrays; maps with
 str keys are objects (others `[key, value]` pairs); structs are objects (every field required but those with

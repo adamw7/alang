@@ -1077,8 +1077,10 @@ any), then varies one parameter at a time within its bounds: extreme numbers, `0
 full strs of many shapes (one long word, distinct words with various separators, "name number" and
 "key: value" lines, rows of 1 to 6 fields, numbers, separators alone); empty, one-element and full
 collections, full ones also of extreme numbers; every enum variant; each struct field. It reports each
-distinct trap (code and place) with the first arguments that hit it, exiting 1 if any. A failed `requires`
-of the tool itself is left out; one of a function it calls is not. At most 200 calls per tool, the same
+distinct trap (code and place) with the first arguments that hit it, and each place in a tool's result that
+JSON cannot hold (a NaN, an infinity, a str that is not UTF-8, which `call` refuses with `bad_result`) as a
+`bad_result` with the first arguments that gave it (`"bad_results"` beside `"traps"` with `--json`), exiting 1
+if any. A failed `requires` of the tool itself is left out; one of a function it calls is not. At most 200 calls per tool, the same
 on every run, each within `--max-steps`.
 
 | ALang type | JSON |
@@ -1575,4 +1577,5 @@ debugger's share stdout, in the order they happen.
 
 The debugger only reads: a run under it prints the same output, takes the same steps and traps at the same
 place as `alang run`, and the same program, commands and input give the same transcript. The exit code is
-0 when the program ran to its end, 1 when it trapped or a `quit` stopped it, and 2 for a usage error.
+0 when the program ran to its end, 1 when it trapped or a `quit` stopped it, and 2 for a usage error, which a
+`--break` that sets no breakpoint is: the session reports why and ends before the program runs.
