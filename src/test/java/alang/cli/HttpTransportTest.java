@@ -18,6 +18,13 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** `alang serve --http`: MCP's Streamable HTTP transport, with sessions, a token, logs and metrics. */
 class HttpTransportTest {
+    /**
+     * The tag of a test that waits on a real clock: a keep-alive, a time limit, a deadline for slow clients,
+     * a drain. Each takes seconds. Mutation testing leaves them out (pom.xml), as it would otherwise run them
+     * for every mutant they reach that the faster tests let live, most of the interpreter among them.
+     */
+    static final String WAITS = "waits";
+
     private static final String PROGRAM = """
         /// Splits a bill evenly; the remainder goes to the first payers.
         tool fn split_bill(total_cents: i64, people: i64) -> list[i64; 4]
@@ -318,6 +325,7 @@ class HttpTransportTest {
      * token is checked; the tests' JVM sets that time to a few seconds (pom.xml), and by default it is 30.
      */
     @Test
+    @Tag(WAITS)
     void cutsOffAClientThatSendsTooSlowly() throws Exception {
         long seconds = HttpTransport.requestDeadlineSeconds();
         assertTrue(seconds > 0 && seconds <= 30, "the deadline is " + seconds + " s");
@@ -502,6 +510,7 @@ class HttpTransportTest {
      * client that closes it cancels the call.
      */
     @Test
+    @Tag(WAITS)
     void closingTheStreamOfAModernCallCancelsIt() throws Exception {
         String body = modern(7, "tools/call", "\"name\": \"spin\", \"arguments\": {\"n\": 1000000000000000}");
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
@@ -532,6 +541,7 @@ class HttpTransportTest {
 
     /** Stopping waits for the requests in progress, and answers 503 to any that comes meanwhile. */
     @Test
+    @Tag(WAITS)
     void stoppingFinishesTheRequestsInProgressAndRefusesNewOnes() throws Exception {
         Watchdog limit = new Watchdog(1500);
         HttpTransport t = new HttpTransport(server(0, limit, 1, 1), new HttpTransport.Config("127.0.0.1", 0, TOKEN, List.of()),
@@ -573,6 +583,7 @@ class HttpTransportTest {
 
     /** A stream ends with the call's answer, here the error result of one stopped at its time limit. */
     @Test
+    @Tag(WAITS)
     void aStreamedCallEndsWithItsAnswer() throws Exception {
         Watchdog limit = new Watchdog(1500);
         HttpTransport t = new HttpTransport(server(0, limit, 1, 1), new HttpTransport.Config("127.0.0.1", 0, TOKEN, List.of()),
