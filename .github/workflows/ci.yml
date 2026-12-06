@@ -141,6 +141,18 @@ jobs:
           # Options the JVM would announce on stderr ("Picked up ...") reach it on the command line instead.
           JAVA_TOOL_OPTIONS=-Xss4m _JAVA_OPTIONS=-Xss4m bin/alang version > /dev/null 2> "$out/options.err"
           test ! -s "$out/options.err"
+          # A command still runs when the start-up cache it would replace is open in another JVM, which
+          # Windows does not let it replace: when four examples started at once, one used to stop with
+          # "mv: ... Device or resource busy". The first command holds the cache until its stdin ends; the
+          # second finds the cache older than the jar and trains a new one meanwhile.
+          printf 'fn main(input: str[16]) {\n    print(len(input));\n}\n' > "$out/hold.al"
+          (sleep 20; echo hi) | bin/alang run "$out/hold.al" > "$out/hold.out" &
+          holder=$!
+          sleep 5
+          touch target/alang.jar
+          bin/alang version | grep -q '^alang '
+          wait "$holder"
+          grep -qx 3 "$out/hold.out"
 
           # C backend: the compiled program prints the same bytes as the interpreter. Windows has gcc
           # but no cc.
