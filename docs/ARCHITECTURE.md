@@ -64,8 +64,8 @@ flowchart TB
         api["<b>Embedding API</b><br/><i>[Component: alang.api]</i><br/><br/>The supported Java API: compile, diagnostics, tool definitions, calls with a step budget, time limit and cancellation"]
         cli["<b>CLI</b><br/><i>[Component: alang.cli]</i><br/><br/>Arguments, files and stdin; text or JSON output; exit codes; the MCP server of serve, over stdio or HTTP. Frontend reads the imported files, runs parse + check"]
         parse["<b>Parser</b><br/><i>[Component: alang.parse]</i><br/><br/>Nesting limit, syntax-error hints, parse tree to AST"]
-        check["<b>Checker</b><br/><i>[Component: alang.check]</i><br/><br/>Types, names, constants, recursion ban, memory bound"]
-        interp["<b>Interpreter</b><br/><i>[Component: alang.interp]</i><br/><br/>Reference semantics, the standard library, step budget, traps, formatting, JSON mapping"]
+        check["<b>Checker</b><br/><i>[Component: alang.check]</i><br/><br/>Types, names, constants, calls of builtins, recursion ban, memory bound"]
+        interp["<b>Interpreter</b><br/><i>[Component: alang.interp]</i><br/><br/>Reference semantics, the standard library, step budget, traps and their hints, formatting, JSON mapping"]
         cgen["<b>C backend</b><br/><i>[Component: alang.cgen]</i><br/><br/>Checked AST to one heap-free C99 file with the prelude"]
         gen["<b>Generated parser</b><br/><i>[Component: alang.parser, ANTLR 4]</i><br/><br/>ALangLexer and ALangParser"]
         model["<b>Model</b><br/><i>[Component: alang.ast, alang.types]</i><br/><br/>AST nodes, builtins and types; annotated once by the checker"]
@@ -143,6 +143,6 @@ sequenceDiagram
     CLI->>Interp: Interpreter.call, with the step budget
     Interp-->>CLI: result and captured print output, or a trap (R code)
     CLI->>Interp: JsonValues.toJson(result)
-    Interp-->>CLI: JSON value, or bad_result (NaN, infinity)
+    Interp-->>CLI: JSON value, or bad_result (NaN, infinity, a str that is not UTF-8)
     CLI-->>Host: {"ok": true, "result": [...], "stdout": "", "steps": 45}
 ```
