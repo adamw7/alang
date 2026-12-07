@@ -10,7 +10,7 @@ import java.util.function.Supplier;
  * ArchitectureTest). Over stdio it is text, written as each entry's {@code text}; over --http it is one JSON
  * object a line, each entry's {@code event} with the time first. Everything `serve` reports once it has decided
  * where to log goes here: the program's diagnostics, each call, reloads, what a client was not told, and why
- * the server could not start.
+ * the server could not start. Either way, no control character a caller sent reaches the terminal as one.
  *
  * <p>It reads no clock: the JSON log gets the time from the supplier it is given, which only the HTTP transport
  * makes ({@link HttpTransport#jsonLog}).
@@ -49,7 +49,9 @@ final class ServeLog implements McpServer.Log {
         } else {
             Map<String, Object> line = Json.obj("time", clock.get());
             line.putAll(event);
-            entry = Json.write(line) + "\n";
+            // JSON escapes C0 controls but not DEL, C1 or bidirectional controls, which a request's (decoded) path or
+            // a caller's argument can carry to whoever follows the log in a terminal; escaped, the line is still JSON.
+            entry = printable(Json.write(line), false) + "\n";
         }
         if (entry == null || entry.isEmpty()) return;
         synchronized (out) {
