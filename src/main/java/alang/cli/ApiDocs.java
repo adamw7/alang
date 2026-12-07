@@ -47,7 +47,7 @@ final class ApiDocs {
         if (item instanceof TestDecl) return false;
         if (item instanceof ConstDecl c && (c.defaultOf != null || c.fieldOf != null)) return false;
         if (item instanceof FnDecl f && f.origin != null) return false;
-        return true;
+        return !item.priv;
     }
 
     private static Entry entry(Item item, Source src) {

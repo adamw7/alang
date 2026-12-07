@@ -1,0 +1,56 @@
+error[E0109]: `helper` is private to tests/errors/lib/private.al
+  --> tests/errors/E0109_private_alias.al:11:11
+   |
+11 |     print(n.helper(1), n.EXTRA);
+   |           ^^^^^^^^^^^
+  = hint: only tests/errors/lib/private.al can use it: use what the file offers to others, or remove `priv` from its declaration if it is meant for other files too
+
+error[E0109]: `EXTRA` is private to tests/errors/lib/private.al
+  --> tests/errors/E0109_private_alias.al:11:24
+   |
+11 |     print(n.helper(1), n.EXTRA);
+   |                        ^^^^^^^
+  = hint: only tests/errors/lib/private.al can use it: use what the file offers to others, or remove `priv` from its declaration if it is meant for other files too
+
+error[E0109]: `Box` is private to tests/errors/lib/private.al
+  --> tests/errors/E0109_private_alias.al:12:12
+   |
+12 |     let b: n.Box = n.Box(n: 1);
+   |            ^^^^^
+  = hint: only tests/errors/lib/private.al can use it: use what the file offers to others, or remove `priv` from its declaration if it is meant for other files too
+
+error[E0109]: `Box` is private to tests/errors/lib/private.al
+  --> tests/errors/E0109_private_alias.al:12:20
+   |
+12 |     let b: n.Box = n.Box(n: 1);
+   |                    ^^^^^^^^^^^
+  = hint: only tests/errors/lib/private.al can use it: use what the file offers to others, or remove `priv` from its declaration if it is meant for other files too
+
+error[E0109]: `Mode` is private to tests/errors/lib/private.al
+  --> tests/errors/E0109_private_alias.al:13:12
+   |
+13 |     let m: n.Mode = n.Mode.Quiet;
+   |            ^^^^^^
+  = hint: only tests/errors/lib/private.al can use it: use what the file offers to others, or remove `priv` from its declaration if it is meant for other files too
+
+error[E0109]: `Mode` is private to tests/errors/lib/private.al
+  --> tests/errors/E0109_private_alias.al:13:21
+   |
+13 |     let m: n.Mode = n.Mode.Quiet;
+   |                     ^^^^^^
+  = hint: only tests/errors/lib/private.al can use it: use what the file offers to others, or remove `priv` from its declaration if it is meant for other files too
+
+error[E0109]: `Mode` is private to tests/errors/lib/private.al
+  --> tests/errors/E0109_private_alias.al:15:9
+   |
+15 |         n.Mode.Loud => { print(twice(n.helper, 1), b); }
+   |         ^^^^^^^^^^^
+  = hint: only tests/errors/lib/private.al can use it: use what the file offers to others, or remove `priv` from its declaration if it is meant for other files too
+
+error[E0109]: `helper` is private to tests/errors/lib/private.al
+  --> tests/errors/E0109_private_alias.al:15:38
+   |
+15 |         n.Mode.Loud => { print(twice(n.helper, 1), b); }
+   |                                      ^^^^^^^^
+  = hint: only tests/errors/lib/private.al can use it: use what the file offers to others, or remove `priv` from its declaration if it is meant for other files too
+

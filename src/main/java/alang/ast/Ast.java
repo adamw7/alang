@@ -84,6 +84,8 @@ public final class Ast {
         public int scope;
         /** A declaration every program has, Option and Result: seen from every scope, and reserved. */
         public boolean builtin;
+        /** `priv fn helper()`: a declaration that only the file declaring it can use (SPEC §3.1). */
+        public boolean priv;
 
         Item(Span span, String name) {
             this.span = span;

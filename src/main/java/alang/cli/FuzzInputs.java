@@ -59,7 +59,7 @@ final class FuzzInputs {
     // ------------------------------------------------------------------ mutation
 
     /** A small change of {@code v}, a value of type {@code t} within {@code schema}: one part of it, or all of it. */
-    static Object mutate(Type t, Object v, Map<String, Object> schema, SplittableRandom rnd, List<String> words) {
+    static Object mutate(Type t, Object v, Map<String, Object> schema, Seeded rnd, List<String> words) {
         switch (t) {
             case Type.Prim p when p.kind() == PrimKind.BOOL -> {
                 return !(v instanceof Boolean b && b);
@@ -157,7 +157,7 @@ final class FuzzInputs {
     }
 
     /** A text with a piece inserted, a run deleted, doubled or cut off, or a byte replaced, within min to max bytes. */
-    private static String mutateText(String s, int min, int max, SplittableRandom rnd, List<String> words) {
+    private static String mutateText(String s, int min, int max, Seeded rnd, List<String> words) {
         StringBuilder sb = new StringBuilder(s);
         int n = s.length();
         switch (rnd.nextInt(6)) {
@@ -200,7 +200,7 @@ final class FuzzInputs {
         return out;
     }
 
-    private static Object mutateList(Type elem, Object v, Map<String, Object> items, int min, int max, SplittableRandom rnd,
+    private static Object mutateList(Type elem, Object v, Map<String, Object> items, int min, int max, Seeded rnd,
                                      List<String> words) {
         List<Object> l = v instanceof List<?> list ? new ArrayList<>(list) : new ArrayList<>();
         int op = min == max ? 2 : rnd.nextInt(4);

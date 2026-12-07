@@ -516,9 +516,9 @@ final class SyntaxErrorListener extends BaseErrorListener {
         if (expr) names.add(0, "an expression");
         if (operator) names.add("an operator");
         if (names.isEmpty()) return null;
-        // The declarations a file may have next (end of file, import, fn, tool, host, const, struct, type, enum, test)
+        // The declarations a file may have next (end of file, import, fn, tool, host, const, struct, type, enum, test, priv)
         // are listed; a longer list is where a statement or expression could go.
-        if (names.size() > (names.contains("end of file") ? 10 : 8)) return "a statement or expression";
+        if (names.size() > (names.contains("end of file") ? 11 : 8)) return "a statement or expression";
         if (names.size() == 1) return names.get(0);
         if (names.size() == 2) return names.get(0) + " or " + names.get(1);
         return "one of " + String.join(", ", names);
@@ -749,8 +749,10 @@ final class SyntaxErrorListener extends BaseErrorListener {
                 case "pub", "export", "public", "private" -> true;
                 default -> false;
             }) {
-                return "there is no `" + word + "`: every top-level declaration can be used by the files that import "
-                    + "this one; remove it";
+                return word.equals("private")
+                    ? "write `priv`: priv fn helper() { } is for this file only, and the files that import it cannot use it"
+                    : "there is no `" + word + "`: every top-level declaration not marked `priv` can be used by the files "
+                        + "that import this one; remove it";
             }
             if (t == ALangLexer.IDENT && (word.equals("class") || word.equals("impl") || word.equals("trait")
                 || word.equals("interface"))) {

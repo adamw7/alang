@@ -14,7 +14,7 @@ const LANG = 'alang';
 const ERRORS_DOC = 'https://github.com/adamw7/alang/blob/main/docs/ERRORS.md';
 const KEYWORDS = ['fn', 'tool', 'struct', 'enum', 'const', 'let', 'var', 'mut', 'if', 'then', 'else', 'for', 'in',
   'while', 'limit', 'step', 'rev', 'match', 'return', 'break', 'continue', 'requires', 'ensures', 'assert', 'test',
-  'traps', 'prints', 'import', 'as', 'and', 'or', 'not', 'true', 'false', 'result'];
+  'traps', 'prints', 'priv', 'import', 'as', 'and', 'or', 'not', 'true', 'false', 'result'];
 const TYPES = ['bool', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'f32', 'f64', 'str', 'list', 'map', 'set',
   'Option', 'Result'];
 

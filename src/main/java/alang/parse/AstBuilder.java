@@ -72,6 +72,7 @@ final class AstBuilder {
             }
             Item item = item(ic);
             item.doc = docComment(ic.getStart());
+            item.priv = ic.PRIV() != null;
             items.add(item);
         }
         return new Program(file, items, imports);

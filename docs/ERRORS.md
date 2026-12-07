@@ -20,6 +20,7 @@ Codes are never reused for a different meaning.
 | [E0106](#e0106) | unknown field |
 | [E0107](#e0107) | unknown enum variant |
 | [E0108](#e0108) | reserved name |
+| [E0109](#e0109) | private declaration |
 | [E0201](#e0201) | type mismatch |
 | [E0202](#e0202) | literal out of range |
 | [E0203](#e0203) | invalid operand |
@@ -169,6 +170,18 @@ let c: Color = Color.Blue;  // error
 ```
 fn print() { }  // error: `print` is a builtin
 enum Option { None }  // error: Option<T> is built in
+```
+
+## E0109
+
+**private declaration**: A declaration marked `priv` belongs to the file that declares it: its constants, types and functions are its own helpers, which no other file can name, call or use as a type, whether it imports the file plainly or with `as`. Use one of the file's other declarations, or remove `priv` where the declaration is meant for other files. A `tool fn` and `fn main` are entry points, and cannot be private.
+
+```
+// lib.al
+priv fn clean(s: str[64]) -> str[64] { return trim(s); }
+// main.al
+import "lib.al";
+let t: str[64] = clean(" a ");  // error: `clean` is private to lib.al
 ```
 
 ## E0201

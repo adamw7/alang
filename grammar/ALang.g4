@@ -45,12 +45,13 @@ importDecl
     : IMPORT STRING_LIT (AS identifier)? SEMI
     ;
 
+// priv fn helper() { }: a declaration only its own file can use (priv const, struct, enum, type and fn).
 item
-    : constDecl
+    : PRIV? (constDecl
     | structDecl
     | enumDecl
     | typeAliasDecl
-    | functionDecl
+    | functionDecl)
     | testDecl
     ;
 
@@ -428,7 +429,7 @@ literal
     | FALSE
     ;
 
-// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `type` and
+// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `priv`, `type` and
 // `untrusted` are contextual keywords and remain usable as names.
 identifier
     : IDENT
@@ -447,6 +448,7 @@ identifier
     | AS
     | TRAPS
     | PRINTS
+    | PRIV
     | UNTRUSTED
     ;
 
@@ -489,6 +491,7 @@ ENSURES   : 'ensures' ;
 TEST      : 'test' ;
 TRAPS     : 'traps' ;
 PRINTS    : 'prints' ;
+PRIV      : 'priv' ;
 MUT       : 'mut' ;
 AND       : 'and' ;
 OR        : 'or' ;

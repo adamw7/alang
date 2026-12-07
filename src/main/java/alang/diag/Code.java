@@ -38,6 +38,13 @@ public enum Code {
         "The name is reserved for a builtin function, or for a built-in type every program has (Option<T>, "
             + "Result<T, E> and Secret<T>), and cannot be used for a declaration.",
         "fn print() { }  // error: `print` is a builtin\nenum Option { None }  // error: Option<T> is built in"),
+    E0109("private declaration",
+        "A declaration marked `priv` belongs to the file that declares it: its constants, types and functions are its own "
+            + "helpers, which no other file can name, call or use as a type, whether it imports the file plainly or with "
+            + "`as`. Use one of the file's other declarations, or remove `priv` where the declaration is meant for other "
+            + "files. A `tool fn` and `fn main` are entry points, and cannot be private.",
+        "// lib.al\npriv fn clean(s: str[64]) -> str[64] { return trim(s); }\n// main.al\nimport \"lib.al\";\n"
+            + "let t: str[64] = clean(\" a \");  // error: `clean` is private to lib.al"),
 
     // ---- types ----
     E0201("type mismatch",

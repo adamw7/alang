@@ -139,7 +139,7 @@ final class Fuzz {
         // Guided by coverage: small changes of the arguments that ran new code, one parameter (or reply) at a time.
         if (!f.paramVars.isEmpty()) {
             if (corpus.isEmpty()) corpus.add(new Call(base, 0));
-            SplittableRandom rnd = new SplittableRandom(f.name.hashCode() * 31L + 7);
+            Seeded rnd = new Seeded(f.name.hashCode() * 31L + 7);
             int made = 0;
             for (int tries = 0; made < MAX_CALLS && tries < 4 * MAX_CALLS; tries++) {
                 // Mostly from what ran new code; else from any call made, as a condition of several parts runs nothing
@@ -256,7 +256,7 @@ final class Fuzz {
         // A text input is guided by coverage too, and each trap's input shrunk (a JSON one is swept only).
         if (type instanceof Type.Str s) {
             if (corpus.isEmpty()) corpus.add("");
-            SplittableRandom rnd = new SplittableRandom(0x6d61696eL);
+            Seeded rnd = new Seeded(0x6d61696eL);
             Map<String, Object> schema = Map.of("maxLength", (long) s.cap());
             int made = 0;
             for (int tries = 0; made < MAX_CALLS && tries < 4 * MAX_CALLS; tries++) {

@@ -23,7 +23,7 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
 - Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`. `_` alone is the wildcard, not a name.
 - Reserved words: `fn let var const struct enum if else while for in match break continue return assert
   requires ensures mut and or not true false bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 str list`.
-  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `untrusted` and `result`
+  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `priv`, `untrusted` and `result`
   are contextual and may be used as names.
 - The names of the builtin functions, the standard library included (§9), cannot be redefined (E0108),
   but may be variable names.
@@ -230,7 +230,14 @@ a file, before any declaration (E0001), and:
   the same as the importer's or another library's. Inside geo.al, and in the files it imports plainly, the
   plain names are geo's own. A file shared by files of different scopes is imported with `as` in each, under
   any name; importing it with `as` in one place and plainly in another is E0702, as is giving two imports of
-  one file the same name. There are no private declarations.
+  one file the same name.
+- **`priv` keeps a declaration to its file.** `priv` before a `fn`, `const`, `struct`, `enum` or `type`
+  makes it the file's own: the file's code uses it as any other, a public function or generic function of
+  the file may call it for an importer, but no other file can name it, plainly or as `ns.name`, as a
+  value, a type, a pattern or a test's `with` binding (E0109). Its name still counts toward the names an
+  importer shares with a plainly imported file (E0104). A `tool fn`, a `host fn` and `fn main` are reached
+  from outside the program and cannot be `priv` (E0109). An uncalled private function is W0306 in an
+  imported file too, since nothing else can call it, and `alang doc` leaves private declarations out.
 - **Each file once.** A file reached through several imports is read once; importing the same file twice
   from one file is E0702. Files may not import each other, directly or through others (E0703, the import
   cycle).

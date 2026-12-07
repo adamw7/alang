@@ -335,7 +335,7 @@ public final class Interpreter {
                 case '\\' -> sb.append("\\\\");
                 default -> {
                     if (c >= 0x20 && c < 0x7f) sb.append((char) c);
-                    else sb.append(String.format("\\x%02x", c));
+                    else sb.append(String.format(java.util.Locale.ROOT, "\\x%02x", c));
                 }
             }
         }

@@ -222,7 +222,8 @@ test "counts repeated words" {
 20. **`import "lib/text.al";` at the top** adds that file's declarations by their plain names (path relative
     to the importing file; names must be unique). `import "lib/text.al" as text;` keeps them apart:
     `text.pad(s)`, `text.WIDTH`. Its `fn main`, tests and tools stay its own. Every top-level declaration is
-    visible to importers.
+    visible to importers but those marked `priv` (`priv fn helper()`, `priv const`, `priv struct`), which
+    are the file's own (E0109).
 
 ## Translating habits
 

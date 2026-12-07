@@ -318,6 +318,18 @@ public final class Checker {
         return true;
     }
 
+    /**
+     * E0109 when {@code d} is private (`priv`) to a file other than the one being checked, where {@code at} uses it; a
+     * declaration of a generic struct or function is the one its instances are made from.
+     */
+    private void visible(Item d, Span at) {
+        if (d == null || !d.priv || d.span.file() == ctx.file) return;
+        String file = d.span.file() == null ? "the main file" : d.span.file().path;
+        diags.error(Code.E0109, at, "`" + d.name + "` is private to " + file,
+            "only " + file + " can use it: use what the file offers to others, or remove `priv` from its declaration if "
+                + "it is meant for other files too");
+    }
+
     /** Plain names in {@code item}'s code are those of its scope, qualified ones the aliases of its file. */
     private void enterScope(Item item) {
         ctx.scope = item.scope;
@@ -514,6 +526,7 @@ public final class Checker {
      * them for the given type arguments, one per parameter.
      */
     private Type named(Item d, NamedRef n) {
+        visible(Ast.origin(d), n.span());
         Generics g = Ast.generics(d);
         String kind = d instanceof StructDecl ? "struct" : "enum";
         if (g.params.isEmpty()) {
@@ -727,6 +740,7 @@ public final class Checker {
      * declared, with the type arguments given standing for its type parameters.
      */
     private Type aliased(TypeAlias a, NamedRef n) {
+        visible(a, n.span());
         List<String> params = a.generics.params;
         if (n.args().size() != params.size()) {
             for (TypeRef r : n.args()) resolveType(r);
@@ -1156,6 +1170,12 @@ public final class Checker {
         if (f.name.equals("main") && !f.typeParams.isEmpty()) {
             diags.error(Code.E0602, f.typeParamSpans.get(0), "`main` cannot have type parameters");
         }
+        if (f.priv && (f.tool || f.host || f.name.equals("main"))) {
+            String what = f.tool ? "a tool" : f.host ? "a host fn" : "`main`";
+            diags.error(Code.E0109, f.nameSpan, what + " cannot be `priv`", f.tool
+                ? "a tool is for the agent that calls it, which no file's privacy limits; remove `priv`"
+                : f.host ? "the host answers it for every file; remove `priv`" : "`main` is where a run starts; remove `priv`");
+        }
     }
 
     /** A host fn's parameter is sent to the host as JSON: read-only, of a type with fixed capacities and no functions. */
@@ -1478,6 +1498,7 @@ public final class Checker {
         for (HostBinding b : t.bindings) {
             FnDecl h = fns.get(b.host());
             FnDecl impl = fns.get(b.fn());
+            visible(impl, b.fnSpan());
             if (h == null || !h.host) {
                 diags.error(Code.E0604, b.hostSpan(), "`" + b.host() + "` is not a host fn",
                     "`with` binds a function declared `host fn " + b.host() + "(...) -> T;` to one of your own");
@@ -2461,6 +2482,7 @@ public final class Checker {
         EnumDecl d = et.decl();
         EnumDecl named = v.qualifier == null ? enums.get(v.enumName)
             : aliasScope(v.qualifier) == null ? null : enums.in(aliasScope(v.qualifier), v.enumName);
+        visible(named, v.span);
         Variant variant = v.enumName.equals(d.name) && (named == null || named == Ast.origin(d)) ? d.variant(v.variantName) : null;
         if (!v.enumName.equals(d.name) || named != null && named != Ast.origin(d)) {
             diags.error(Code.E0308, v.span, "pattern of enum `" + v.enumName + "` cannot match a value of type " + d.name,
@@ -2495,6 +2517,7 @@ public final class Checker {
     private boolean structPattern(StructPat sp, Type t, Binder binder) {
         StructDecl named = sp.qualifier == null ? structs.get(sp.name)
             : aliasScope(sp.qualifier) == null ? null : structs.in(aliasScope(sp.qualifier), sp.name);
+        visible(named, sp.span);
         if (!(t instanceof Type.StructT st) || named == null || named != Ast.origin(st.decl())) {
             for (BindPat b : Ast.bindings(sp)) b.var = binder.bind(b, Type.ERROR);
             if (named == null && sp.qualifier == null && !structs.containsKey(sp.name)) {
@@ -2799,6 +2822,7 @@ public final class Checker {
         FnDecl fd = fns.get(n.name);
         if (fd != null) {
             // A function used as a value.
+            visible(fd, n.span);
             FnDecl got = fnValue(n, fd, expected);
             n.function = got;
             return got == null ? Type.ERROR : fnType(got);
@@ -2813,6 +2837,7 @@ public final class Checker {
         }
         ConstDecl c = consts.get(n.name);
         if (c != null) {
+            visible(c, n.span);
             ensureConst(c);
             n.constant = c;
             return c.type;
@@ -2868,6 +2893,7 @@ public final class Checker {
             if (c == null && fns.in(s, f.name) != null) {
                 // ns.f as a value.
                 FnDecl d = fns.in(s, f.name);
+                visible(d, f.span);
                 int saved = ctx.scope;
                 ctx.scope = d.scope;
                 FnDecl got = fnValue(f, d, expected);
@@ -2876,6 +2902,7 @@ public final class Checker {
                 return got == null ? Type.ERROR : fnType(got);
             }
             if (c == null) return error(Code.E0101, f.span, "`" + n.name + "` has no constant `" + f.name + "`");
+            visible(c, f.span);
             ensureConst(c);
             f.constant = c;
             return c.type;
@@ -2884,11 +2911,15 @@ public final class Checker {
             && !consts.containsKey(n.name) && !enums.containsKey(n.name) && aliasScope(n.name) != null) {
             EnumDecl d = enums.in(aliasScope(n.name), q.name);
             if (d == null) return error(Code.E0103, q.span, "`" + n.name + "` has no enum `" + q.name + "`");
+            visible(d, q.span);
             return variantRef(f, d, n.name + ".", expected);
         }
         if (f.target instanceof Name n && lookupLocal(n.name) == null && !consts.containsKey(n.name)) {
             EnumDecl d = enums.get(n.name);
-            if (d != null) return variantRef(f, d, "", expected);
+            if (d != null) {
+                visible(d, n.span);
+                return variantRef(f, d, "", expected);
+            }
         }
         Type t = expr(f.target, null);
         if (Type.isError(t)) return Type.ERROR;
@@ -2986,6 +3017,7 @@ public final class Checker {
             }
             return Type.ERROR;
         }
+        visible(f, c.nameSpan);
         return callFunction(c, f);
     }
 
@@ -3203,6 +3235,7 @@ public final class Checker {
             fn = boundFunction(lv);
         } else {
             FnDecl d = fns.get(n.name);
+            visible(d, n.span);
             if (d == null) {
                 Builtin b = Builtin.byName(n.name);
                 if (b != null) {
@@ -4093,6 +4126,7 @@ public final class Checker {
                 for (Arg a : v.args) expr(a.expr(), null);
                 return error(Code.E0102, v.span, "`" + v.enumName + "` has no function `" + v.variantName + "`");
             }
+            visible(f, v.span);
             v.asCall = new Call(v.span, v.variantName, v.span, v.args);
             ctx.mutCallAllowed = ctx.mutCallAllowed == v ? v.asCall : ctx.mutCallAllowed;
             Type t = callFunction(v.asCall, f);
@@ -4101,6 +4135,7 @@ public final class Checker {
         } else {
             d = enums.get(v.enumName);
         }
+        visible(d, v.span);
         if (d == null) {
             for (Arg a : v.args) expr(a.expr(), null);
             if (lookupLocal(v.enumName) != null || consts.containsKey(v.enumName)) {
@@ -4301,6 +4336,7 @@ public final class Checker {
         } else {
             d = structs.get(s.name);
         }
+        visible(d, s.span);
         if (d == null) {
             for (FieldInit f : s.fields) expr(f.value(), null);
             if (fns.containsKey(s.name) || Builtin.byName(s.name) != null) {

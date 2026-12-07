@@ -56,7 +56,8 @@ final class Uses {
                 for (Expr e : f.requires) s.read(e);
                 for (Expr e : f.ensures) s.read(e);
                 boolean main = r.span.file() == null || program.files.indexOf(r.span.file()) <= 0;
-                if (main && !f.tool && !f.name.equals("main") && !f.name.startsWith("_") && !called.contains(f)) {
+                // A private function of an imported file can be called by nothing but its own file.
+                if ((main || f.priv) && !f.tool && !f.name.equals("main") && !f.name.startsWith("_") && !called.contains(f)) {
                     diags.warning(Code.W0306, f.nameSpan, "function `" + f.name + "` is never called",
                         "call it, test it from a test block, or remove it");
                 }
