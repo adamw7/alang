@@ -1086,11 +1086,13 @@ public final class Interpreter {
                 Object v = slots[n.local.slot];
                 yield n.local.byRef ? ((Ref) v).get() : v;
             }
-            case FieldAccess f when f.constant != null -> f.constant.value;
-            case FieldAccess f when f.function != null -> f.function;
-            case VariantCall v when v.asCall != null -> callUser(v.asCall, slots);
-            case FieldAccess f -> f.variant != null ? new EnumV(f.variant.index, new Object[0])
-                : ((StructV) eval(f.target, slots)).fields[f.fieldIndex];
+            // One case for each kind of node, as a guarded case that fails starts the search for a case again.
+            case FieldAccess f -> {
+                if (f.constant != null) yield f.constant.value;
+                if (f.function != null) yield f.function;
+                yield f.variant != null ? new EnumV(f.variant.index, new Object[0])
+                    : ((StructV) eval(f.target, slots)).fields[f.fieldIndex];
+            }
             case Index ix -> {
                 Object container = eval(ix.target, slots);
                 if (ix.target.type instanceof Type.MapT mt) {
@@ -1099,12 +1101,15 @@ public final class Interpreter {
                 long i = (Long) eval(ix.index, slots);
                 yield elementRef(container, i, ix).get();
             }
-            case Call c when c.asStruct != null -> eval(c.asStruct, slots);
-            case Call c when c.builtin == null && c.fn == null -> callValue((FnDecl) local(c.fnParam, slots), c.args, c.span, slots);
-            case Call c -> c.builtin != null ? builtin(c, slots) : callUser(c, slots);
+            case Call c -> {
+                if (c.asStruct != null) yield eval(c.asStruct, slots);
+                if (c.builtin != null) yield builtin(c, slots);
+                yield c.fn != null ? callUser(c, slots) : callValue((FnDecl) local(c.fnParam, slots), c.args, c.span, slots);
+            }
             case CallValue c -> callValue((FnDecl) eval(c.callee, slots), c.args, c.span, slots);
-            case VariantCall v when v.asValueCall != null -> eval(v.asValueCall, slots);
             case VariantCall v -> {
+                if (v.asCall != null) yield callUser(v.asCall, slots);
+                if (v.asValueCall != null) yield eval(v.asValueCall, slots);
                 Object[] payload = new Object[v.args.size()];
                 for (int i = 0; i < payload.length; i++) {
                     payload[i] = Values.coerce(owned(v.args.get(i).expr(), slots), v.variant.payload.get(i), meter);
