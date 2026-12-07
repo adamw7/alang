@@ -520,12 +520,16 @@ steps: 113
 - [bench/](bench): do models write more correct tools in ALang or in Python?
 
 Tests: `tests/run/` (golden `.out`, `.trap`, `.in`), `tests/errors/` (expected `.err`), `tests/stack/`
-(memory bounds in C), `tests/examples/`.
+(memory bounds in C), `tests/examples/`. The integration tests in
+[src/test/java/alang/it](src/test/java/alang/it) run the packaged `target/alang.jar` in processes of its own:
+every example, the AGENTS.md loop from a first draft to C, tools over `call` and MCP (stdio and HTTP), host
+commands and replays, the debugger and packages.
 
 ## Development
 
 ```sh
-mvn verify                                    # all tests: conformance, docs, determinism, fuzzing, C backend, ArchUnit
+mvn verify                                    # all tests: conformance, docs, determinism, fuzzing, C backend, ArchUnit,
+                                              # then integration tests on the packaged jar (src/test/java/alang/it)
 mvn test -Dalang.fuzz=3000                    # longer fuzzing
 mvn test-compile pitest:mutationCoverage      # mutation testing (weekly in CI)
 python3 bench/bench.py selftest
