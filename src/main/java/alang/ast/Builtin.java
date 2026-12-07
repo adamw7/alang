@@ -108,6 +108,17 @@ public enum Builtin {
         "b to the power e, mod m, for three integers of the same type: computed exactly however large the power is "
             + "(by squaring with mul_mod), from 0 to m - 1, b reduced as rem_euclid reduces it; pow_mod(x, 0, m) is 1 % m. "
             + "Traps (R0013) unless e >= 0 and m > 0."),
+    DIV_ROUND(Group.MATH, true, "div_round", "div_round(a, b) -> T",
+        "a / b rounded to the nearest integer, a half away from zero as round rounds it, for two integers of the same "
+            + "type: div_round(7, 2) is 4, div_round(-7, 2) is -4, div_round(5, 3) is 2. For an average or a share in "
+            + "cents without floats. Traps (R0002) if b is 0, and (R0001) where / overflows."),
+    ALLOCATE(Group.MATH, true, "allocate", "allocate(total, weights) -> list[i64; N]",
+        "The i64 total split into whole parts in proportion to weights, an array or list of i64: the parts add up to "
+            + "total exactly, and each is within 1 of its exact share, the units left over going to the largest "
+            + "remainders (the first of equal ones first): allocate(1000, [1, 1, 1]) is [334, 333, 333], "
+            + "allocate(100, [50, 30, 20]) is [50, 30, 20]. A negative total gives parts of its sign. The list has the "
+            + "capacity of weights. Traps (R0013) if a weight is negative or they are all 0, and (R0001) if their sum "
+            + "does not fit an i64."),
     MEAN(Group.MATH, true, "mean", "mean(xs) -> f64",
         "The arithmetic mean of a non-empty array or list of numbers, as an f64: the elements converted with f64(x), "
             + "added first to last, then divided by their number. Traps (R0013) if it is empty."),
@@ -120,6 +131,15 @@ public enum Builtin {
     STDDEV(Group.MATH, true, "stddev", "stddev(xs) -> f64",
         "The population standard deviation of a non-empty array or list of numbers: sqrt(variance(xs)). Traps (R0013) "
             + "if it is empty."),
+    PERCENTILE(Group.MATH, true, "percentile", "percentile(xs, p) -> f64",
+        "The p-th percentile, p an f64 from 0.0 to 100.0, of a non-empty array or list of numbers, as an f64: with s "
+            + "the numbers in the order of sort and h = p / 100.0 * f64(len(xs) - 1), the value h of the way through s, "
+            + "interpolated linearly between s[floor(h)] and the next (PERCENTILE.INC of spreadsheets, and NumPy's "
+            + "default). percentile(xs, 0.0) is the smallest, percentile(xs, 100.0) the largest. xs is left as it is. "
+            + "Traps (R0013) if it is empty or p is not in 0.0..=100.0."),
+    MODE(Group.MATH, true, "mode", "mode(xs) -> T",
+        "The value that occurs most often in a non-empty array or list of integers; the smallest of those that occur "
+            + "most often: mode([3, 1, 3, 1, 2]) is 1. xs is left as it is. Traps (R0013) if it is empty."),
     RANDOM_U64(Group.MATH, false, "random_u64", "random_u64(mut rng) -> u64",
         "The next pseudo-random u64 of the generator whose state is the u64 or i64 variable rng, which it advances: "
             + "SplitMix64, the same numbers for the same seed on every run and backend. var rng: u64 = 42; "
@@ -150,6 +170,12 @@ public enum Builtin {
     ATAN(Group.MATH, true, "atan", "atan(x) -> f", "Arc tangent, in radians from -pi/2 to pi/2 (f32/f64)."),
     ATAN2(Group.MATH, true, "atan2", "atan2(y, x) -> f",
         "The angle of the point (x, y) from the positive x axis, in radians from -pi to pi (two floats of the same type)."),
+    HYPOT(Group.MATH, true, "hypot", "hypot(x, y) -> f",
+        "sqrt(x * x + y * y) for two floats of the same type, without overflow or underflow on the way: hypot(3.0, 4.0) "
+            + "is 5.0, hypot(1e200, 1e200) is about 1.414e200. Infinite if either is infinite, even with a NaN."),
+    CBRT(Group.MATH, true, "cbrt", "cbrt(x) -> f",
+        "The cube root of an f32/f64, negative for a negative x: cbrt(27.0) is 3.0, cbrt(-8.0) is -2.0."),
+    TANH(Group.MATH, true, "tanh", "tanh(x) -> f", "Hyperbolic tangent of x (f32/f64), from -1.0 to 1.0."),
     IS_NAN(Group.MATH, true, "is_nan", "is_nan(x) -> bool", "Whether an f32/f64 is NaN."),
     IS_FINITE(Group.MATH, true, "is_finite", "is_finite(x) -> bool", "Whether an f32/f64 is neither NaN nor infinite."),
 
@@ -261,6 +287,56 @@ public enum Builtin {
     URL_DECODE(Group.TEXT, true, "url_decode", "url_decode(s) -> Option<str[N]>",
         "s with each %XX (either case) replaced by the byte it stands for, as Option.Some of a str of the capacity of s, "
             + "or Option.None if a % is not followed by two hexadecimal digits. A + stays a +."),
+    BASE64URL_ENCODE(Group.TEXT, true, "base64url_encode", "base64url_encode(data) -> str[N]",
+        "The Base64 text of the bytes of a str, or of an array or list of u8, in the alphabet for URLs and file names "
+            + "(RFC 4648 section 5: - and _ for + and /) and without = padding, as JWTs use it: base64url_encode(\"hi?\") "
+            + "is \"aGk_\". " + Builtin.TEXT_USE),
+    BASE64URL_DECODE(Group.TEXT, true, "base64url_decode", "base64url_decode(s) -> Option<str[N]>",
+        "The bytes that the Base64 text s in the alphabet for URLs (- and _ for + and /), with or without its = padding, "
+            + "encodes, as Option.Some of a str of the capacity of s, or Option.None if s is not such text."),
+    URL_SCHEME(Group.TEXT, true, "url_scheme", "url_scheme(s) -> Option<str[N]>",
+        "The scheme of the URL s, in lowercase: url_scheme(\"HTTPS://a.com\") is Option.Some(\"https\"). A URL here "
+            + "is scheme://[userinfo@]host[:port][path][?query][#fragment] (RFC 3986): the scheme a letter, then letters, "
+            + "digits and + - .; the host letters, digits and - . _, or an IPv6 address in [ ]; the port 0 to 65535 (an empty one is none); the "
+            + "path empty or from a /. Option.None for any other text, and for a URL with a \\, a space, a second @ or "
+            + "any byte that is not printable ASCII, which browsers and servers read in different ways: so the parts "
+            + "these functions give are the ones whatever fetches the URL uses."),
+    URL_HOST(Group.TEXT, true, "url_host", "url_host(s) -> Option<str[N]>",
+        "The host of the URL s (see url_scheme), in lowercase: url_host(\"https://Example.com:8080/a\") is "
+            + "Option.Some(\"example.com\"), and url_host(\"https://good.com@evil.com/\") is Option.Some(\"evil.com\"), "
+            + "the host it goes to. Check the host, not how the URL starts: requires url_host(url) == \"api.example.com\". "
+            + "An IPv6 address keeps its [ ]. Option.None if s is not a URL."),
+    URL_PORT(Group.TEXT, true, "url_port", "url_port(s) -> Option<i64>",
+        "The port of the URL s (see url_scheme): the one written after the host, or else 80 for http and ws, 443 for "
+            + "https and wss: url_port(\"https://a.com/\") is Option.Some(443). Option.None if s is not a URL, or names no "
+            + "port and has another scheme."),
+    URL_PATH(Group.TEXT, true, "url_path", "url_path(s) -> Option<str[N]>",
+        "The path of the URL s (see url_scheme) as it is written, %XX left in, \"\" when there is none: "
+            + "url_path(\"https://a.com/x/y?z=1\") is Option.Some(\"/x/y\"). Option.None if s is not a URL."),
+    QUERY_GET(Group.TEXT, true, "query_get", "query_get(s, key) -> Option<str[N]>",
+        "The value of the first pair key=value in the query of the URL s (see url_scheme) whose key is key, decoded: "
+            + "query_get(\"https://a.com/?q=a+b%21&n=1\", \"q\") is Option.Some(\"a b!\"). The query is split at each &, "
+            + "and a + is a space and %XX a byte in keys and values; a key without = has the value \"\". Option.None if s "
+            + "is not a URL or has no such key, or if a % in the value is not followed by two hexadecimal digits."),
+    HTML_ESCAPE(Group.TEXT, true, "html_escape", "html_escape(s) -> str[N]",
+        "s with & < > \" and ' written as &amp; &lt; &gt; &quot; and &#39;, so that outside text put into HTML, in an "
+            + "element or a quoted attribute value, stays text and adds no tags or attributes: html_escape(\"<b>\") is "
+            + "\"&lt;b&gt;\". " + Builtin.TEXT_USE),
+    CSV_FIELD(Group.TEXT, true, "csv_field", "csv_field(s, sep = ',') -> str[N]",
+        "s as one field of a CSV line (RFC 4180), as split_csv reads it back: in double quotes, each \" doubled, when it "
+            + "holds the u8 byte sep, a \", a CR or a LF; as it is otherwise. A field that starts with = + - @, a tab or a "
+            + "CR and is not a number (is_float) gets a ' in front, so that a spreadsheet shows it rather than running it "
+            + "as a formula: csv_field(\"a,b\") is \"\\\"a,b\\\"\", csv_field(\"=1+2\") is \"'=1+2\", csv_field(\"-5\") "
+            + "is \"-5\". Join the fields with sep: append(mut line, csv_field(a), \",\", csv_field(b)). " + Builtin.TEXT_USE),
+    JSON_GET(Group.TEXT, true, "json_get", "json_get(s, pointer) -> Option<str[N]>",
+        "The value at pointer in the JSON text s, as Option.Some of a str of the capacity of s: a string's text, "
+            + "unescaped, or else the value's JSON as written (a number, true, false, null, an object or an array). "
+            + "pointer is a JSON Pointer (RFC 6901): \"\" for the whole value, \"/items/0/name\" for the member name of "
+            + "element 0 of the member items, with ~1 for / and ~0 for ~ in a key. json_get(\"{\\\"a\\\": [1, "
+            + "{\\\"b\\\": \\\"x\\\"}]}\", \"/a/1/b\") is Option.Some(\"x\"). Option.None if s is not one well-formed JSON "
+            + "value (nested at most 64 deep), if nothing is there, or if the object that holds a key has it more than "
+            + "once. For one field of a large reply; read it on with parse_i64, parse_decimal or from_json, or read "
+            + "the whole reply into a struct with from_json."),
     SHA256(Group.TEXT, true, "sha256", "sha256(data) -> str[64]",
         "The SHA-256 digest (FIPS 180-4) of the bytes of a str, or of an array or list of u8, as 64 lowercase "
             + "hexadecimal digits."),
@@ -357,6 +433,16 @@ public enum Builtin {
     PARSE_F64(Group.TEXT, true, "parse_f64", "parse_f64(s) -> Option<f64>",
         "The str as an f64, Option.Some(x), when is_float(s) holds (19.99, -0.5, 3, .25, 2.5e3); otherwise Option.None. "
             + "Strict: no spaces, so trim(s) first. Never traps, unlike f64(s)."),
+    PARSE_DECIMAL(Group.TEXT, true, "parse_decimal", "parse_decimal(s, places) -> Option<i64>",
+        "The decimal number in the str s as a whole number of units of 1/10^places, exactly, with no float on the way: "
+            + "parse_decimal(\"19.99\", 2) is Option.Some(1999), parse_decimal(\"-0.5\", 2) is Option.Some(-50), "
+            + "parse_decimal(\"7\", 2) is Option.Some(700). Option.None for any other text (digits, with at most one . "
+            + "and a + or - in front: no spaces, so trim(s) first, and no separators), for more decimals than places "
+            + "unless the extra ones are 0, and for a value that does not fit an i64. Traps (R0013) unless places is 0 to 18."),
+    FORMAT_DECIMAL(Group.TEXT, true, "format_decimal", "format_decimal(n, places) -> str[N]",
+        "The integer n, a number of units of 1/10^places, as decimal text with exactly places decimals, as "
+            + "parse_decimal reads it: format_decimal(1999, 2) is \"19.99\", format_decimal(-5, 2) is \"-0.05\", "
+            + "format_decimal(42, 0) is \"42\". Traps (R0013) unless places is 0 to 18. " + Builtin.TEXT_USE),
 
     DAYS_FROM_DATE(Group.DATES, true, "days_from_date", "days_from_date(year, month, day) -> i64",
         "The number of days from 1970-01-01 to the date, in the Gregorian calendar (negative before 1970), for three "
@@ -391,6 +477,17 @@ public enum Builtin {
         "The date written YYYY-MM-DD in the str s, as days_from_date counts it: parse_date(\"1970-01-31\") is "
             + "Option.Some(30). Option.None for any other text, or a date that does not exist (2026-02-30). Strict: "
             + "exactly ten bytes, so trim(s) first."),
+    PARSE_TIME(Group.DATES, true, "parse_time", "parse_time(s) -> Option<i64>",
+        "The seconds since midnight of a time of day written HH:MM or HH:MM:SS, on the 24-hour clock with two digits "
+            + "each: parse_time(\"09:30\") is Option.Some(34200). Option.None for any other text, or a time that does not "
+            + "exist (24:00, 12:60). Strict: trim(s) first."),
+    DAY_OF_YEAR(Group.DATES, true, "day_of_year", "day_of_year(days) -> i64",
+        "The day of the year of the date days (since 1970-01-01): 1 for January 1, to 365 or 366. Traps (R0013) unless "
+            + "it is in the years 1 to 9999."),
+    ISO_WEEK(Group.DATES, true, "iso_week", "iso_week(days) -> (i64, i64)",
+        "The ISO 8601 week of the date days (since 1970-01-01), as (year, week): weeks run Monday to Sunday, and week 1 "
+            + "is the one with the year's first Thursday, so the year can differ from the date's: iso_week(days_from_date"
+            + "(2027, 1, 1)) is (2026, 53). Traps (R0013) unless it is in the years 1 to 9999."),
 
     HASH(Group.TEXT, true, "hash", "hash(s) -> u64",
         "The 64-bit FNV-1a hash of the bytes of a str, or of an array or list of u8: the same number on every run and "
@@ -411,6 +508,14 @@ public enum Builtin {
     SLICE_CHARS(Group.TEXT, true, "slice_chars", "slice_chars(s, from, to) -> str[N]",
         "The code points from..to (half-open, counted as char_count counts them) of a str, as a str of the same capacity. "
             + "Traps (R0003) unless 0 <= from <= to <= char_count(s)."),
+    TRUNCATE(Group.TEXT, true, "truncate", "truncate(s, max, suffix = \"\") -> str[N]",
+        "s cut to at most max bytes without splitting a UTF-8 character, as a str of the capacity of s; when it is cut, "
+            + "suffix (a str) ends it, within the max bytes: truncate(\"hello world\", 8, \"...\") is \"hello...\", "
+            + "truncate(\"h\u00e9llo\", 2) is \"h\". s itself when it fits. To fit outside text into a smaller str, "
+            + "narrow it after: str[64](truncate(page, 64)) never traps. Traps (R0013) if max is less than len(suffix)."),
+    COLLAPSE_SPACE(Group.TEXT, true, "collapse_space", "collapse_space(s) -> str[N]",
+        "s without the ASCII whitespace at its start and end, and with each run of it inside replaced by one space: "
+            + "collapse_space(\"  a \\n\\t b \") is \"a b\". A str of the capacity of s."),
 
     // ---- collections
     SORT(Group.COLLECTIONS, false, "sort", "sort(mut xs)",
@@ -660,12 +765,14 @@ public enum Builtin {
     }
 
     /**
-     * Whether it makes text: fixed, pad_left, pad_right, to_base, repeat, variant_name, to_json, group_digits and the
-     * encoders base64_encode, hex_encode and url_encode, which print and append write out directly.
+     * Whether it makes text: fixed, pad_left, pad_right, to_base, repeat, variant_name, to_json, group_digits,
+     * format_decimal, html_escape, csv_field and the encoders base64_encode, base64url_encode, hex_encode and url_encode,
+     * which print and append write out directly.
      */
     public boolean formats() {
         return this == FIXED || this == PAD_LEFT || this == PAD_RIGHT || this == PAD_CENTER || this == TO_BASE || this == REPEAT || this == VARIANT_NAME
-            || this == TO_JSON || this == GROUP_DIGITS || this == BASE64_ENCODE || this == HEX_ENCODE || this == URL_ENCODE;
+            || this == TO_JSON || this == GROUP_DIGITS || this == BASE64_ENCODE || this == HEX_ENCODE || this == URL_ENCODE
+            || this == BASE64URL_ENCODE || this == FORMAT_DECIMAL || this == HTML_ESCAPE || this == CSV_FIELD;
     }
 
     /**

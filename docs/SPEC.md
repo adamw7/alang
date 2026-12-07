@@ -693,6 +693,8 @@ them all.
 | `div_euclid(a, m) -> T` | The quotient that goes with it, `a == div_euclid(a, m) * m + rem_euclid(a, m)`: `div_euclid(-7, 2)` is `-4`, where `-7 / 2` is `-3`. Traps (R0002) if `m` is 0, and (R0001) where `/` overflows. |
 | `mul_mod(a, b, m) -> T` | Same-type integers; `(a * b) mod m` computed exactly however large `a * b` is, from 0 to `m - 1` (`a` and `b` reduced as `rem_euclid` reduces them). Traps (R0013) unless `m > 0`. |
 | `pow_mod(b, e, m) -> T` | Same-type integers; `b` to the power `e`, mod `m`, exactly however large the power is (by squaring with `mul_mod`), from 0 to `m - 1`, `b` reduced as `rem_euclid` reduces it: `pow_mod(2, 10, 1000)` is 24, `pow_mod(x, 0, m)` is `1 % m`. Traps (R0013) unless `e >= 0` (first) and `m > 0`. |
+| `div_round(a, b) -> T` | Same-type integers; `a / b` rounded to the nearest integer, a half away from zero as `round` rounds: `div_round(7, 2)` is 4, `div_round(-7, 2)` is -4, `div_round(5, 3)` is 2. An average or a share in cents without floats. Traps (R0002) if `b` is 0, and (R0001) where `/` overflows. |
+| `allocate(total, weights) -> list[i64; N]` | The `i64` `total` split into whole parts in proportion to `weights`, an array or list of `i64`, as a list of their capacity: the parts add up to `total` exactly and each is within 1 of its exact share, the units left over going to the largest remainders (the first of equal ones first): `allocate(1000, [1, 1, 1])` is `[334, 333, 333]`. A negative `total` gives parts of its sign. Traps (R0013) if a weight is negative (first) or they are all 0, and (R0001) if their sum does not fit an `i64`. |
 | `abs_diff(a, b) -> T` | Same-type numbers; the distance `abs(a - b)`, without the subtraction that could trap first: `abs_diff(u8(3), 5)` is 2, where `u8(3) - 5` traps. Never traps for unsigned integers or floats; for signed ones, traps (R0001) when the distance does not fit, as `abs_diff(i64.MIN, 0)` does. |
 | `sign(x) -> T` | -1, 0 or 1 as the number `x` is negative, zero or positive, in its type (0 or 1 when unsigned); for a float -1.0 or 1.0, and `x` itself when it is 0.0, -0.0 or NaN. |
 | `count_ones(x) -> i64` | The number of 1 bits of an integer over the bits of its type (two's complement for a signed one): `count_ones(i8(-1))` is 8. |
@@ -701,11 +703,15 @@ them all.
 | `mean(xs) -> f64` | The mean of a non-empty array or list of numbers of any type: the elements converted with `f64(x)` and added first to last, then divided by their number. Traps (R0013) if it is empty. |
 | `median(xs) -> f64` | The middle element of a non-empty array or list of numbers, in the order of `sort`, as an `f64`; for an even number of them `(a + b) / 2.0` of the two in the middle. `xs` is left as it is. Traps (R0013) if it is empty. |
 | `variance(xs) -> f64`, `stddev(xs) -> f64` | The population variance of a non-empty array or list of numbers, the mean of `(f64(x) - mean(xs))^2` with the terms added first to last (divided by n, not n - 1), and its square root. Traps (R0013) if it is empty. |
+| `percentile(xs, p) -> f64` | The `p`-th percentile (`p` an `f64` from 0.0 to 100.0) of a non-empty array or list of numbers: with `s` the numbers in the order of `sort` and `h = p / 100.0 * f64(len(xs) - 1)`, linear interpolation between `s[floor(h)]` and the next (PERCENTILE.INC of spreadsheets, NumPy's default). `percentile(xs, 50.0)` is `median(xs)`. `xs` is left as it is. Traps (R0013) if it is empty or `p` is not in `0.0..=100.0` (NaN included). |
+| `mode(xs) -> T` | The value that occurs most often in a non-empty array or list of integers, the smallest of those tied: `mode([3, 1, 3, 1, 2])` is 1. Traps (R0013) if it is empty. |
 | `sqrt(x)`, `floor(x)`, `ceil(x)` | On `f32`/`f64`, correctly rounded. |
 | `round(x)`, `trunc(x)` | On `f32`/`f64`, exact: `round` halves away from zero (`round(2.5)` is `3.0`, `round(-0.5)` is `-1.0`); `trunc` drops the fraction (`trunc(-2.7)` is `-2.0`). |
 | `exp(x)`, `log(x)`, `log2(x)`, `log10(x)` | On `f32`/`f64`: e^x and the logarithms; `log` of 0 is `-inf` and of a negative number NaN. `log2` of a power of two and `log10` of a power of ten are exact. |
 | `sin(x)`, `cos(x)`, `tan(x)` | On `f32`/`f64`, in radians, for every finite `x` (a large argument is reduced exactly). |
 | `asin(x)`, `acos(x)`, `atan(x)`, `atan2(y, x)` | On `f32`/`f64`, in radians: `asin` and `atan` from -pi/2 to pi/2, `acos` from 0 to pi (NaN outside -1..1), `atan2` the angle of the point (x, y) from -pi to pi. |
+| `hypot(x, y)` | On two `f32`/`f64` of the same type: `sqrt(x * x + y * y)` without overflow or underflow on the way: `hypot(3.0, 4.0)` is `5.0`. Infinite if either is infinite, even with a NaN. |
+| `cbrt(x)`, `tanh(x)` | On `f32`/`f64`: the cube root, negative for a negative `x` (`cbrt(27.0)` is `3.0`), and the hyperbolic tangent, from -1.0 to 1.0. |
 | `is_nan(x)`, `is_finite(x)` | On `f32`/`f64`. |
 
 **Pseudo-random numbers** come from a generator whose state is a `u64` (or `i64`) variable of the program,
@@ -724,7 +730,7 @@ Each is a call with `mut` arguments, so it is its own statement or the whole rig
 
 The elementary functions are within one unit in the last place of the exact result (`tan` within two), and the
 same bits everywhere: ALang computes them itself (`exp`, `log`, `log10`, `sin`, `cos`, `asin`, `acos`, `atan` and
-`atan2` as fdlibm does, see THIRD-PARTY-NOTICES), and an `f32` result is the `f64` one rounded once.
+`atan2` as fdlibm does, see THIRD-PARTY-NOTICES; `hypot`, `cbrt` and `tanh` from those, within a few units), and an `f32` result is the `f64` one rounded once.
 
 A literal argument takes the type of the other arguments or, for `min`, `max`, `clamp`, `pow`, `gcd`,
 `lcm`, `rem_euclid`, `div_euclid`, `mul_mod`, `pow_mod`, `abs_diff`, `sign`, `rotl`, `rotr` and the wrapping and saturating functions, of the variable the result is
@@ -790,9 +796,19 @@ replaces or puts in, is a **pattern**: a str, or one `u8` byte (`split(line, ','
 | `base64_decode(s)`, `hex_decode(s)` -> `Option<str[N]>` | The bytes that the Base64 or hexadecimal text `s` stands for, as `Option.Some` of a str of the capacity of `s`, or `Option.None` for any other text: Base64 needs a multiple of 4 characters, `=` only in the last two places, and no spaces or newlines; hex an even number of digits, of either case. |
 | `url_encode(s)` | `s` with every byte but `A-Z`, `a-z`, `0-9` and `- . _ ~` written `%XX` with uppercase digits (RFC 3986), for a URL path or query part: `url_encode("a b&c")` is `a%20b%26c`. It makes text (§9.6). |
 | `url_decode(s) -> Option<str[N]>` | `s` with each `%XX` (either case) replaced by its byte, as `Option.Some` of a str of the capacity of `s`, or `Option.None` when a `%` is not followed by two hexadecimal digits. A `+` stays a `+`. |
+| `base64url_encode(data)` | The Base64 text in the alphabet for URLs and file names (RFC 4648 §5: `-` and `_` for `+` and `/`), without `=` padding, as JWTs use it: `base64url_encode("hi?")` is `aGk_`. It makes text (§9.6). |
+| `base64url_decode(s) -> Option<str[N]>` | The bytes of such text, with or without its `=` padding, as `Option.Some` of a str of the capacity of `s`, or `Option.None` for any other text. |
+| `url_scheme(s)`, `url_host(s)`, `url_path(s)` -> `Option<str[N]>` | The scheme (lowercase), host (lowercase; an IPv6 address keeps its `[ ]`) and path (as written, `""` when there is none) of the URL `s`, of the capacity of `s`. A URL here is `scheme://[userinfo@]host[:port][path][?query][#fragment]` (RFC 3986): the scheme a letter then letters, digits and `+ - .`; the host letters, digits and `- . _`, or an IPv6 address in `[ ]`; the port 0 to 65535 (an empty one is none); the path empty or from a `/`. `Option.None` for any other text, and for a URL with a `\\`, a space, a second `@` or a byte that is not printable ASCII, which browsers and servers read differently: so the parts are the ones whatever fetches the URL uses. `url_host("https://good.com@evil.com/")` is `Option.Some("evil.com")`: check the host, `requires url_host(url) == Option.Some("api.example.com")`, not how the URL starts. |
+| `url_port(s) -> Option<i64>` | The port written after the host, or else 80 for `http` and `ws`, 443 for `https` and `wss`; `Option.None` if `s` is not a URL, or names no port and has another scheme. |
+| `query_get(s, key) -> Option<str[N]>` | The value of the first `key=value` pair in the query of the URL `s` whose key is `key`, decoded (`+` a space, `%XX` a byte, in keys and values; a key without `=` has the value `""`): `query_get("https://a.com/?q=a+b%21", "q")` is `Option.Some("a b!")`. `Option.None` if `s` is not a URL, has no such key, or the value has a bad `%`. |
+| `html_escape(s)` | `s` with `& < > " '` written `&amp; &lt; &gt; &quot; &#39;`, so that outside text in an element or a quoted attribute value stays text. It makes text (§9.6). |
+| `csv_field(s, sep = ',')` | `s` as one field of a CSV line (RFC 4180), as `split_csv` reads it back: in double quotes, each `"` doubled, when it holds the byte `sep`, a `"`, a CR or a LF. A field that starts with `= + - @`, a tab or a CR and is not a number (`is_float`) gets a `'` in front, so a spreadsheet shows it rather than running it as a formula: `csv_field("=1+2")` is `'=1+2`, `csv_field("-5")` is `-5`. It makes text (§9.6). |
+| `json_get(s, pointer) -> Option<str[N]>` | The value at the JSON Pointer (RFC 6901) `pointer` in the JSON text `s`, of the capacity of `s`: a string's text, unescaped, or else the value's JSON as written. `""` is the whole value, `"/items/0/name"` the member `name` of element 0 of `items`, `~1` a `/` and `~0` a `~` in a key. `Option.None` if `s` is not one well-formed JSON value in UTF-8 (nested at most 64 deep), if nothing is there, or if an object on the way has the key more than once. |
 | `eq_ignore_case(a, b) -> bool` | Whether two strs are equal but for the case of ASCII letters. |
 | `capitalize(s) -> str[N]` | `s` with its first byte uppercase and the rest lowercase (ASCII letters only), of the type of `s`: `capitalize("hELLO")` is `Hello`. |
 | `parse_f64(s) -> Option<f64>` | `Option.Some(f64(s))` when `is_float(s)`, else `Option.None`: never traps. |
+| `parse_decimal(s, places) -> Option<i64>` | The decimal number in `s` as a whole number of units of 1/10^`places`, exactly, with no float on the way: `parse_decimal("19.99", 2)` is `Option.Some(1999)`, `parse_decimal("7", 2)` is `Option.Some(700)`. Digits with at most one `.` and an optional `+` or `-` in front (no spaces or separators: `trim` first); `Option.None` for other text, more decimals than `places` unless the extra ones are 0, or a value that does not fit an `i64`. Traps (R0013) unless `places` is 0 to 18. |
+| `format_decimal(n, places)` | Formatted text (§9.6). |
 | `fixed(x, n)`, `pad_left(v, w, fill)`, `pad_right(v, w, fill)` | Formatted text (§9.6). |
 
 **Results typed by where they are stored.** The size of what `split`, `words`, `join`, `replace`,
@@ -872,6 +888,8 @@ Text is bytes, and these read and write it as UTF-8:
 | `chars(s) -> list[u32; N]` | The code points of `s`; its type is that of the variable it is stored in, and too many trap (R0004). `for c in chars(s) { }` goes through them one at a time instead, each a `u32`, and never traps. |
 | `push_char(mut s, c)` | Appends the UTF-8 encoding of the code point `c` (any integer type), 1 to 4 bytes. Traps (R0013) unless `c` is 0 to 0x10FFFF and not a surrogate, and (R0004) if it does not fit. |
 | `slice_chars(s, from, to) -> str[N]` | The code points `from..to` of `s`, as a str of the capacity of `s`; never cuts a character in half. Traps (R0003) unless `0 <= from <= to <= char_count(s)`. |
+| `truncate(s, max, suffix = "") -> str[N]` | `s` cut to at most `max` bytes without splitting a UTF-8 character, as a str of the capacity of `s`; when it is cut, `suffix` ends it, within the `max` bytes: `truncate("hello world", 8, "...")` is `hello...`. `s` itself when it fits. `str[64](truncate(page, 64))` never traps. Traps (R0013) if `max` is less than `len(suffix)`. |
+| `collapse_space(s) -> str[N]` | `s` without the ASCII whitespace at its ends, each run inside it replaced by one space: `collapse_space("  a \n\t b ")` is `a b`. |
 
 A byte that does not start a well-formed sequence is one code point of its own, U+FFFD (65533), so every
 byte belongs to exactly one code point and the same bytes always decode the same way. Case changes and
@@ -963,8 +981,8 @@ The text of a value (for `print`, `append`, trap messages and the left/right val
   `append(mut s, 'a')` appends `97` (warning W0303).
 
 These functions make text: with a width, a number of decimals or a base, digits in groups, a pattern
-repeated, the name of a variant, JSON, and the encodings `base64_encode`, `hex_encode` and `url_encode`
-(§9.4):
+repeated, the name of a variant, JSON, an amount in cents, and the encodings `base64_encode`, `base64url_encode`,
+`hex_encode`, `url_encode`, `html_escape` and `csv_field` (§9.4):
 
 | Function | Text |
 |----------|------|
@@ -973,6 +991,7 @@ repeated, the name of a variant, JSON, and the encodings `base64_encode`, `hex_e
 | `pad_right(v, w, fill)` | The same with the fill after the text: `pad_right("ab", 4, '.')` is `ab..`. |
 | `pad_center(v, w, fill)` | The same with the fill split around the text, the odd byte after it: `pad_center("ab", 5, '*')` is `*ab**` (Python's `str.center` puts it before for some lengths). |
 | `group_digits(n, sep)` | The integer `n` in decimal with the pattern `sep` (a str or `u8` byte) between each group of three digits from the right, after any `-`: `group_digits(1234567, ',')` is `1,234,567`, `group_digits(-1000, ' ')` is `-1 000`. |
+| `format_decimal(n, places)` | The integer `n`, a number of units of 1/10^`places`, with exactly `places` decimals (0 to 18, otherwise R0013), as `parse_decimal` reads it: `format_decimal(1999, 2)` is `19.99`, `format_decimal(-5, 2)` is `-0.05`, `format_decimal(42, 0)` is `42`. |
 | `to_base(n, base)` | The integer `n` in a base from 2 to 36 (otherwise R0013), with the digits `0`-`9` then `a`-`z`, no prefix, and a `-` before a negative `n`: `to_base(255, 16)` is `ff`, `to_base(-5, 2)` is `-101`. `pad_left(to_base(b, 16), 2, '0')` gives two hex digits. |
 | `variant_name(e)` | The name of the variant of the enum value `e`: `variant_name(Color.Red)` is `Red` (§9.4). |
 | `to_json(v)` | The JSON text of `v` (§9.4): `print(to_json(order));`. |
@@ -995,6 +1014,8 @@ subtract to give the days between two dates and add to move one; nothing reads a
 | `date_from_days(days) -> (i64, i64, i64)` | The date `(year, month, day)` of a day: `let (y, m, d): (i64, i64, i64) = date_from_days(n);`. Traps (R0013) outside -719162 (0001-01-01) to 2932896 (9999-12-31). |
 | `weekday(days) -> i64` | The day of the week, as ISO 8601 numbers them: 1 for Monday to 7 for Sunday; `weekday(0)` is 4, a Thursday. Any `i64`. |
 | `parse_date(s) -> Option<i64>` | The days of the date written `YYYY-MM-DD` in `s`, exactly ten bytes, or `Option.None` for other text or a date that does not exist. |
+| `day_of_year(days) -> i64` | 1 for January 1, to 365 or 366. Traps (R0013) outside the years 1 to 9999. |
+| `iso_week(days) -> (i64, i64)` | The ISO 8601 `(year, week)`: weeks run Monday to Sunday and week 1 holds the year's first Thursday, so the year can differ from the date's: `iso_week(days_from_date(2027, 1, 1))` is `(2026, 53)`. Traps (R0013) outside the years 1 to 9999. |
 | `format_date(days) -> str[10]` | The date as `YYYY-MM-DD`, as `parse_date` reads it: `format_date(0)` is `1970-01-01`. Traps (R0013) outside the years 1 to 9999, as `date_from_days` does. |
 | `is_leap_year(y) -> bool` | Whether the year `y` (any `i64`) has a February 29: divisible by 4, and by 400 if by 100. |
 | `days_in_month(y, m) -> i64` | The days of month `m` of year `y`, 28 to 31. Traps (R0013) unless `1 <= m <= 12`. |
@@ -1007,6 +1028,7 @@ Times are counted in seconds since 1970-01-01T00:00:00Z, an `i64`, in UTC, with 
 |----------|-------------|
 | `parse_datetime(s) -> Option<i64>` | The seconds of an ISO 8601 / RFC 3339 date and time: `YYYY-MM-DD`, `T` (or `t` or a space), `HH:MM` or `HH:MM:SS` with any fraction of a second (dropped), then `Z` (or `z`), `+HH:MM`, `-HH:MM`, or nothing for UTC: `parse_datetime("2026-11-27T10:30:00+01:00")` is 1795771800. `Option.None` for any other text, or a date or time that does not exist (hours 0 to 23, minutes and seconds 0 to 59). |
 | `format_datetime(t) -> str[20]` | The instant as `YYYY-MM-DDTHH:MM:SSZ`, in UTC: `format_datetime(0)` is `1970-01-01T00:00:00Z`. Traps (R0013) outside the years 1 to 9999. |
+| `parse_time(s) -> Option<i64>` | The seconds since midnight of a time of day `HH:MM` or `HH:MM:SS`, 24-hour, two digits each: `parse_time("09:30")` is `Option.Some(34200)`. `Option.None` for other text or a time that does not exist (`24:00`, `12:60`). |
 
 ```alang
 test "thirty days after a date" {

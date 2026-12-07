@@ -1,0 +1,21 @@
+error[E0203]: allocate() needs the weights as an array or list of i64, found list[i32; 3]
+ --> tests/errors/E0203_money_stats.al:4:25
+  |
+4 |     print(allocate(100, small));
+  |                         ^^^^^
+  = hint: for equal parts, give equal weights: allocate(total, [1, 1, 1])
+
+error[E0203]: mode() needs an array or list of integers, found [f64; 2]
+ --> tests/errors/E0203_money_stats.al:5:16
+  |
+5 |     print(mode([1.5, 2.5]));
+  |                ^^^^^^^^^^
+  = hint: for other values, count them with frequencies(xs) and take the largest count
+
+error[E0201]: div_round() needs two integers of the same type, found f64 and f64
+ --> tests/errors/E0203_money_stats.al:6:11
+  |
+6 |     print(div_round(7, 2.0));
+  |           ^^^^^^^^^^^^^^^^^
+  = hint: for floats, use round(a / b)
+

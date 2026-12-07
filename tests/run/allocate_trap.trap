@@ -1,0 +1,2 @@
+R0013 3:11
+allocate() needs weights that are not negative, found -1

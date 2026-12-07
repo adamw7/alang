@@ -2649,6 +2649,143 @@ public final class Interpreter {
                 msg.write(s.b, 0, s.len);
                 throw new Trap(Code.R0010, c.span, msg.toByteArray());
             }
+            default -> {
+                return runBuiltin5(c, slots);
+            }
+        }
+    }
+
+    /** The builtins for money, the web, fitting text, statistics, dates and the rest of the math. */
+    private Object runBuiltin5(Call c, Object[] slots) {
+        List<Arg> args = c.args;
+        switch (c.builtin) {
+            case DIV_ROUND -> {
+                return Money.divRound(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
+            }
+            case ALLOCATE -> {
+                long total = num(c, 0, slots);
+                Object ws = eval(args.get(1).expr(), slots);
+                Object[] items = items(ws);
+                int n = length(ws);
+                long[] w = new long[n];
+                for (int i = 0; i < n; i++) w[i] = (Long) items[i];
+                long[] parts = Money.allocate(total, w, c.span, meter);
+                Object[] out = new Object[((Type.ListT) c.type).cap()];
+                for (int i = 0; i < n; i++) out[i] = parts[i];
+                meter.slots(out.length);
+                return new ListV(out, n);
+            }
+            case PARSE_DECIMAL -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                int places = Money.places(c.name, Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
+                return option(Money.parseDecimal(s, places, meter));
+            }
+            case FORMAT_DECIMAL -> {
+                PrimKind k = Type.kind(args.get(0).expr().type);
+                long n = num(c, 0, slots);
+                int places = Money.places(c.name, Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
+                return text(c, Money.formatDecimal(k, n, places));
+            }
+            case PERCENTILE, MODE -> {
+                Object xs = eval(args.get(0).expr(), slots);
+                Object[] items = items(xs);
+                int n = length(xs);
+                PrimKind k = Type.kind(Type.elementOf(args.get(0).expr().type));
+                double p = c.builtin == Builtin.PERCENTILE ? (Double) eval(args.get(1).expr(), slots) : 0.0;
+                nonEmpty(c, xs);
+                meter.elements((long) n * (65 - Long.numberOfLeadingZeros(n)));
+                if (c.builtin == Builtin.MODE) {
+                    long[] v = new long[n];
+                    for (int i = 0; i < n; i++) v[i] = (Long) items[i];
+                    return Stdlib.mode(v, k == PrimKind.U64);
+                }
+                if (!(p >= 0.0 && p <= 100.0)) {
+                    throw new Trap(Code.R0013, c.span, "percentile() needs a percentile from 0.0 to 100.0, found "
+                        + Format.formatFloat(p));
+                }
+                double[] d = new double[n];
+                for (int i = 0; i < n; i++) d[i] = Stdlib.toF64(k, items[i]);
+                return Stdlib.percentile(d, p);
+            }
+            case HYPOT -> {
+                double x = (Double) eval(args.get(0).expr(), slots);
+                double y = (Double) eval(args.get(1).expr(), slots);
+                meter.units(Meter.FLOAT_MATH);
+                return round(FloatMath.hypot(x, y), c.type);
+            }
+            case CBRT, TANH -> {
+                double x = (Double) eval(args.get(0).expr(), slots);
+                meter.units(Meter.FLOAT_MATH);
+                return round(c.builtin == Builtin.CBRT ? FloatMath.cbrt(x) : FloatMath.tanh(x), c.type);
+            }
+            case URL_SCHEME, URL_HOST, URL_PATH -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                return option(WebText.urlPart(s, c.builtin == Builtin.URL_SCHEME ? 0 : c.builtin == Builtin.URL_HOST ? 1 : 2, meter));
+            }
+            case URL_PORT -> {
+                return option(WebText.urlPort((StrV) eval(args.get(0).expr(), slots), meter));
+            }
+            case QUERY_GET, JSON_GET -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                StrV key = (StrV) eval(args.get(1).expr(), slots);
+                return option(c.builtin == Builtin.QUERY_GET ? WebText.queryGet(s, key, meter) : WebText.jsonGet(s, key, meter));
+            }
+            case HTML_ESCAPE, CSV_FIELD -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                meter.bytes(s.len);
+                if (c.builtin == Builtin.HTML_ESCAPE) return text(c, WebText.htmlEscape(s));
+                long sep = args.size() == 2 ? num(c, 1, slots) : ',';
+                return text(c, WebText.csvField(s, (int) sep));
+            }
+            case BASE64URL_ENCODE -> {
+                byte[] in = Codecs.bytesOf(eval(args.get(0).expr(), slots));
+                meter.bytes(in.length);
+                return text(c, WebText.base64UrlEncode(in));
+            }
+            case BASE64URL_DECODE -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                meter.bytesOneByOne(s.len);
+                byte[] out = WebText.base64UrlDecode(s);
+                if (out == null) return option(null);
+                return option(new StrV(Arrays.copyOf(out, s.b.length), out.length));
+            }
+            case TRUNCATE -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                long max = num(c, 1, slots);
+                PrimKind mk = Type.kind(args.get(1).expr().type);
+                StrV suffix = args.size() == 3 ? (StrV) eval(args.get(2).expr(), slots) : new StrV(new byte[0], 0);
+                if (mk == PrimKind.U64 && max < 0) max = Long.MAX_VALUE;
+                if (max < suffix.len) {
+                    throw new Trap(Code.R0013, c.span, "truncate() needs at least len(suffix), " + suffix.len + ", bytes, found "
+                        + IntOps.toString(mk, max));
+                }
+                meter.bytes(s.b.length);
+                int keep = WebText.truncateKeep(s, max, suffix.len);
+                byte[] out = Arrays.copyOf(s.b, s.b.length);
+                if (keep == s.len) return new StrV(out, s.len);
+                Arrays.fill(out, keep, out.length, (byte) 0);
+                System.arraycopy(suffix.b, 0, out, keep, suffix.len);
+                return new StrV(out, keep + suffix.len);
+            }
+            case COLLAPSE_SPACE -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                meter.bytes(s.b.length);
+                return WebText.collapseSpace(s);
+            }
+            case PARSE_TIME -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                meter.bytes(Math.min(s.len, 8));
+                long t = Stdlib.parseTime(s);
+                return option(t == Long.MIN_VALUE ? null : t);
+            }
+            case DAY_OF_YEAR -> {
+                return Stdlib.dayOfYear(days(c, num(c, 0, slots)));
+            }
+            case ISO_WEEK -> {
+                long[] yw = Stdlib.isoWeek(days(c, num(c, 0, slots)));
+                meter.elements(1);
+                return new StructV(new Object[] {yw[0], yw[1]});
+            }
         }
         throw new IllegalStateException();
     }

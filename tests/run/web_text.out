@@ -1,0 +1,46 @@
+Option.Some("https") Option.Some("example.com") Option.Some(8080) Option.Some("/a/b")
+Option.Some("https") Option.Some("evil.com") Option.Some(443) Option.Some("/x")
+Option.Some("https") Option.Some("[::1]") Option.Some(443) Option.Some("")
+Option.Some("http") Option.Some("a.b") Option.Some(80) Option.Some("")
+Option.Some("ws") Option.Some("h_1.example-2.org") Option.Some(65535) Option.Some("/")
+Option.Some("ftp") Option.Some("files.example.com") Option.None Option.Some("/pub")
+Option.Some("custom+v1.2-x") Option.Some("h") Option.None Option.Some("/p")
+Option.Some("https") Option.Some("a.com") Option.Some(443) Option.Some("/p")
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.None Option.None Option.None Option.None
+Option.Some("a b!") Option.Some("1") Option.Some("") Option.Some("") Option.Some("3")
+Option.None Option.None Option.None Option.None
+Option.Some("2") Option.Some("v") Option.None
+Option.Some("tea") Option.Some("4.5") Option.Some("café \"x\"")
+Option.Some("[]") Option.Some("true") Option.Some("null") Option.Some("0")
+Option.None Option.None Option.None Option.None Option.None
+Option.None Option.None Option.Some("[1, [2, 3]]") Option.Some("3")
+Option.None Option.Some("{\"k\": 1, \"k\": 2}") Option.Some("5") Option.Some("😀")
+Option.None Option.None Option.None Option.None Option.None Option.None
+Option.None Option.Some("[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]")
+Option.Some("-1.5e+3") Option.Some("{}") Option.None
+&lt;a href=&quot;x&quot;&gt;Tom &amp; &#39;Jerry&#39;&lt;/a&gt; 
+plain "a,b" "say ""hi""" "two
+lines" "a;b" a,b
+'=1+2 +33 -5 '-x '@sum "'=a,b" 
+"Smith, Ann",12.50,'=HYPERLINK()
+["Smith, Ann", "12.50", "'=HYPERLINK()"]
+ Zg Zm8 Zm9v aGk_Pg
+-_-_ fbffbf Option.Some("hi?") Option.Some("f") Option.Some("f")
+Option.None Option.None Option.None Option.Some("") Option.Some("foo")
+XZi0XJCiB_qZjOY5_qbwLsyMw_Nv74HWlPuFa00KKMo 43
+hello...|hello world|hel||
+h|hé|é~|ab|abc|
+a long page o... 16
+a b c|||x|

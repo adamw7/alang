@@ -875,4 +875,65 @@ public final class FloatMath {
         double r = isInteger(y) && Math.abs(y) <= TWO53 ? powInt(ax, y) : powGeneral(ax, y);
         return odd && negX ? -r : r;
     }
+
+    /**
+     * sqrt(x * x + y * y), scaled by a power of two first when the squares could overflow or underflow, so that
+     * hypot(3, 4) is exactly 5. Infinite if either is, even with a NaN.
+     */
+    public static double hypot(double x, double y) {
+        if (Double.isInfinite(x) || Double.isInfinite(y)) return INF;
+        if (Double.isNaN(x) || Double.isNaN(y)) return NAN;
+        double a = Math.abs(x);
+        double b = Math.abs(y);
+        if (a < b) {
+            double t = a;
+            a = b;
+            b = t;
+        }
+        if (a == 0.0) return 0.0;
+        double scale = 1.0;
+        if (a > 0x1p500) {
+            a *= 0x1p-600;
+            b *= 0x1p-600;
+            scale = 0x1p600;
+        } else if (a < 0x1p-500) {
+            a *= 0x1p600;
+            b *= 0x1p600;
+            scale = 0x1p-600;
+        }
+        return Math.sqrt(a * a + b * b) * scale;
+    }
+
+    /** The cube root: pow(|x|, 1/3) and a step of Newton's method, with the sign of x. */
+    public static double cbrt(double x) {
+        if (x == 0.0 || Double.isNaN(x) || Double.isInfinite(x)) return x;
+        double a = Math.abs(x);
+        double y = pow(a, 1.0 / 3.0);
+        y = y - (y - a / (y * y)) / 3.0;
+        return x < 0 ? -y : y;
+    }
+
+    /** e^x - 1, accurate near 0 (Kahan's way, from exp and log). */
+    private static double expm1(double x) {
+        double u = exp(x);
+        if (u == 1.0) return x;
+        double um1 = u - 1.0;
+        if (um1 == -1.0) return -1.0;
+        return um1 * x / log(u);
+    }
+
+    /** The hyperbolic tangent: expm1(2|x|) / (expm1(2|x|) + 2), with the sign of x. */
+    public static double tanh(double x) {
+        if (Double.isNaN(x)) return x;
+        double a = Math.abs(x);
+        if (a < 0x1p-28) return x;
+        double t;
+        if (a > 22.0) {
+            t = 1.0;
+        } else {
+            double e = expm1(2.0 * a);
+            t = e / (e + 2.0);
+        }
+        return x < 0 ? -t : t;
+    }
 }

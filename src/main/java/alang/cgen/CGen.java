@@ -2363,6 +2363,25 @@ public final class CGen {
             String fn = c.builtin == Builtin.BASE64_ENCODE ? "al_fmt_base64" : c.builtin == Builtin.HEX_ENCODE ? "al_fmt_hex" : "al_fmt_url";
             return sink -> emit(fn + "(" + sink + ", " + d[0] + ", " + d[1] + ");");
         }
+        if (c.builtin == Builtin.BASE64URL_ENCODE) {
+            String[] d = bytesOf(args.get(0).expr());
+            return sink -> emit("al_fmt_base64url(" + sink + ", " + d[0] + ", " + d[1] + ");");
+        }
+        if (c.builtin == Builtin.HTML_ESCAPE || c.builtin == Builtin.CSV_FIELD) {
+            String[] d = strPattern(lowerLvalue(args.get(0).expr()));
+            if (c.builtin == Builtin.HTML_ESCAPE) return sink -> emit("al_fmt_html(" + sink + ", " + d[0] + ", " + d[1] + ");");
+            String sep = args.size() > 1 ? tmp(Type.U8, lower(args.get(1).expr())) : "(uint8_t)','";
+            return sink -> emit("al_fmt_csv(" + sink + ", " + d[0] + ", " + d[1] + ", " + sep + ");");
+        }
+        if (c.builtin == Builtin.FORMAT_DECIMAL) {
+            Type nt = args.get(0).expr().type;
+            String n = tmp(nt, lower(args.get(0).expr()));
+            String d = places(c, args.get(1).expr(), at);
+            boolean signed = Type.kind(nt).signed;
+            String mag = signed ? "al_mag((int64_t)" + n + ")" : "(uint64_t)" + n;
+            String neg = signed ? "(" + n + " < 0)" : "0";
+            return sink -> emit("al_fmt_decimal(" + sink + ", " + mag + ", " + neg + ", " + d + ");");
+        }
         Consumer<String> value = text(args.get(0).expr());
         Type wt = args.get(1).expr().type;
         String w = tmp(wt, lower(args.get(1).expr()));
@@ -2408,6 +2427,16 @@ public final class CGen {
             if (!left) emit(pad);
             close("}");
         };
+    }
+
+    /** The decimals of parse_decimal or format_decimal (c) as an int64_t, trapping (R0013) unless they are 0 to 18. */
+    private String places(Call c, Expr e, String at) {
+        Type pt = e.type;
+        String d = tmp(pt, lower(e));
+        boolean signed = Type.kind(pt).signed;
+        rangeTrap((signed ? "(" + d + ") < 0 || " : "") + "(" + d + ") > 18" + (signed ? "" : "u"),
+            c.name + "() needs 0 to 18 decimals, found ", pt, d, at);
+        return "(int64_t)(" + d + ")";
     }
 
     /** The base of to_base or parse_i64 in a temporary, trapping (R0013) unless it is 2 to 36. */
@@ -3133,7 +3162,7 @@ public final class CGen {
                 return r;
             }
             case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, TO_JSON, GROUP_DIGITS, BASE64_ENCODE, HEX_ENCODE,
-                 URL_ENCODE -> {
+                 URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD -> {
                 // Stored in a str: the text is written into it, and must fit.
                 String target = takeInto();
                 Consumer<String> w = format(c);
@@ -4038,8 +4067,178 @@ public final class CGen {
                 close("}");
                 return null;
             }
+            default -> {
+                return builtinMore(c);
+            }
         }
-        throw new IllegalStateException();
+    }
+
+    /** The builtins for money, the web, fitting text, statistics, dates and the rest of the math. */
+    private String builtinMore(Call c) {
+        List<Arg> args = c.args;
+        String at = loc(c.span);
+        switch (c.builtin) {
+            case DIV_ROUND -> {
+                PrimKind k = Type.kind(c.type);
+                String a = tmp(c.type, lower(args.get(0).expr()));
+                String b = tmp(c.type, lower(args.get(1).expr()));
+                emit("if (" + b + " == 0) al_div_zero(\"div_round by zero\", " + at + ");");
+                String q = tmp(c.type, arith(BinOp.DIV, k, k, a, b, c.span));
+                String r = tmp(c.type, k.signed ? "(" + b + " == -1 ? 0 : (" + cPrim(k) + ")(" + a + " % " + b + "))" : "(" + cPrim(k) + ")(" + a + " % " + b + ")");
+                if (k.signed) {
+                    emit("if (" + r + " != 0 && al_mag((int64_t)" + r + ") >= al_mag((int64_t)" + b + ") - al_mag((int64_t)" + r + ")) " + q
+                        + " = (" + cPrim(k) + ")((" + a + " < 0) == (" + b + " < 0) ? " + q + " + 1 : " + q + " - 1);");
+                } else {
+                    emit("if (" + r + " != 0 && " + r + " >= " + b + " - " + r + ") " + q + " = (" + cPrim(k) + ")(" + q + " + 1u);");
+                }
+                return q;
+            }
+            case ALLOCATE -> {
+                String total = tmp(Type.I64, lower(args.get(0).expr()));
+                Expr ws = args.get(1).expr();
+                String h = lowerLvalue(ws);
+                String n = lenOf(ws.type, h);
+                String r = tmp(c.type, "{0}");
+                long cap = Math.max(1, ((Type.ListT) c.type).cap());
+                open("{");
+                emit("uint64_t al_rem[" + cap + "];");
+                emit("al_allocate(" + r + ".v, al_rem, (" + h + ").v, " + n + ", " + total + ", " + at + ");");
+                close("}");
+                emit(r + ".len = " + n + ";");
+                return r;
+            }
+            case PERCENTILE, MODE -> {
+                Expr xs = args.get(0).expr();
+                String h = lowerLvalue(xs);
+                boolean pct = c.builtin == Builtin.PERCENTILE;
+                String p = pct ? tmp(Type.F64, lower(args.get(1).expr())) : null;
+                String n = nonEmpty(c, xs, h, at);
+                Type elem = Type.elementOf(xs.type);
+                Type bt = pct ? Type.F64 : elem;
+                String i = fresh();
+                String buf = fresh();
+                String r = tmp(c.type, pct ? "0.0" : "0");
+                long cap = Math.max(1, xs.type instanceof Type.ArrayT arr ? arr.len() : Type.capacity(xs.type));
+                if (pct) {
+                    open("if (!(" + p + " >= 0.0 && " + p + " <= 100.0)) {");
+                    emit("al_out al_e = al_trap_begin(\"R0013\");");
+                    emit("AL_PUTS(&al_e, \"percentile() needs a percentile from 0.0 to 100.0, found \");");
+                    emit(fmtStmt(Type.F64, "&al_e", p, "0"));
+                    emit("al_trap_end(&al_e, " + at + ");");
+                    close("}");
+                }
+                open("{");
+                emit(ct(bt) + " " + buf + "[" + cap + "];");
+                openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
+                emit(buf + "[" + i + "] = (" + ct(bt) + ")(" + h + ").v[" + i + "];");
+                close(2);
+                emit("al_heapsort(" + buf + ", " + n + ", sizeof " + buf + "[0], " + ordFn(bt) + ");");
+                if (pct) {
+                    emit(r + " = al_percentile(" + buf + ", " + n + ", " + p + ");");
+                } else {
+                    String j = fresh();
+                    String best = fresh();
+                    emit("uint32_t " + best + " = 0, " + j + ";");
+                    openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + " = " + j + ") {");
+                    emit("for (" + j + " = " + i + "; " + j + " < " + n + " && " + buf + "[" + j + "] == " + buf + "[" + i + "]; " + j + "++) {}");
+                    emit("if (" + j + " - " + i + " > " + best + ") {");
+                    emit("    " + best + " = " + j + " - " + i + ";");
+                    emit("    " + r + " = " + buf + "[" + i + "];");
+                    emit("}");
+                    close(2);
+                }
+                close("}");
+                return r;
+            }
+            case HYPOT -> {
+                PrimKind k = Type.kind(c.type);
+                String x = tmp(c.type, lower(args.get(0).expr()));
+                String y = tmp(c.type, lower(args.get(1).expr()));
+                return tmp(c.type, "(" + cPrim(k) + ")al_m_hypot((double)" + x + ", (double)" + y + ")");
+            }
+            case CBRT, TANH -> {
+                PrimKind k = Type.kind(c.type);
+                String v = lower(args.get(0).expr());
+                return tmp(c.type, "(" + cPrim(k) + ")al_m_" + c.builtin.name + "((double)(" + v + "))");
+            }
+            case PARSE_DECIMAL -> {
+                String v = lowerLvalue(args.get(0).expr());
+                String d = places(c, args.get(1).expr(), at);
+                String out = fresh();
+                emit("int64_t " + out + " = 0;");
+                String ok = tmp(Type.BOOL, "al_parse_decimal((" + v + ").b, (" + v + ").len, " + d + ", &" + out + ") != 0");
+                return optionValue(c.type, ok, out);
+            }
+            case URL_SCHEME, URL_HOST, URL_PATH, QUERY_GET, JSON_GET, BASE64URL_DECODE -> {
+                String v = lowerLvalue(args.get(0).expr());
+                Type st = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+                String k = args.size() > 1 ? lowerLvalue(args.get(1).expr()) : null;
+                String r = tmp(st, "{0}");
+                String call = switch (c.builtin) {
+                    case URL_SCHEME, URL_HOST, URL_PATH -> "al_url_part(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len, "
+                        + (c.builtin == Builtin.URL_SCHEME ? 0 : c.builtin == Builtin.URL_HOST ? 1 : 2) + ")";
+                    case QUERY_GET -> "al_query_get(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len, (" + k + ").b, (" + k + ").len)";
+                    case JSON_GET -> "al_json_get(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len, (" + k + ").b, (" + k + ").len)";
+                    default -> "al_b64url_decode(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len)";
+                };
+                String ok = tmp(Type.BOOL, call + " != 0");
+                return optionValue(c.type, ok, r);
+            }
+            case URL_PORT, PARSE_TIME -> {
+                String v = lowerLvalue(args.get(0).expr());
+                String out = fresh();
+                emit("int64_t " + out + " = 0;");
+                String fn = c.builtin == Builtin.URL_PORT ? "al_url_port" : "al_parse_time";
+                String ok = tmp(Type.BOOL, fn + "((" + v + ").b, (" + v + ").len, &" + out + ") != 0");
+                return optionValue(c.type, ok, out);
+            }
+            case TRUNCATE -> {
+                String v = lowerLvalue(args.get(0).expr());
+                Type mt = args.get(1).expr().type;
+                String max = tmp(mt, lower(args.get(1).expr()));
+                String[] suffix = args.size() > 2 ? strPattern(lowerLvalue(args.get(2).expr())) : new String[] {"(const uint8_t *)\"\"", "0u"};
+                boolean signed = Type.kind(mt).signed;
+                // Without a suffix, an unsigned max is never too small, and C compilers reject a comparison that is always false.
+                boolean noSuffix = args.size() < 3;
+                String big = signed ? "(int64_t)(" + max + ") < " + (noSuffix ? "0" : "(int64_t)" + suffix[1])
+                    : noSuffix ? "0" : "(uint64_t)(" + max + ") < (uint64_t)" + suffix[1];
+                open("if (" + big + ") {");
+                emit("al_out al_e = al_trap_begin(\"R0013\");");
+                emit("AL_PUTS(&al_e, \"truncate() needs at least len(suffix), \");");
+                emit("al_fmt_u64(&al_e, (uint64_t)" + suffix[1] + ");");
+                emit("AL_PUTS(&al_e, \", bytes, found \");");
+                emit(fmtStmt(mt, "&al_e", max, "0"));
+                emit("al_trap_end(&al_e, " + at + ");");
+                close("}");
+                String r = tmp(c.type, "{0}");
+                String fits = signed ? "(int64_t)(" + v + ").len <= (int64_t)(" + max + ")" : "(uint64_t)(" + v + ").len <= (uint64_t)(" + max + ")";
+                open("if (" + fits + ") {");
+                emit(r + ".len = al_copy_bytes(" + r + ".b, (" + v + ").b, (" + v + ").len);");
+                close("} else {");
+                indent++;
+                emit(r + ".len = al_truncate_keep((" + v + ").b, (uint64_t)(" + max + "), " + suffix[1] + ");");
+                emit("(void)al_copy_bytes(" + r + ".b, (" + v + ").b, " + r + ".len);");
+                emit(r + ".len += al_copy_bytes(" + r + ".b + " + r + ".len, " + suffix[0] + ", " + suffix[1] + ");");
+                close("}");
+                return r;
+            }
+            case COLLAPSE_SPACE -> {
+                String v = lowerLvalue(args.get(0).expr());
+                String r = tmp(c.type, "{0}");
+                emit(r + ".len = al_collapse_space(" + r + ".b, (" + v + ").b, (" + v + ").len);");
+                return r;
+            }
+            case DAY_OF_YEAR -> {
+                return tmp(Type.I64, "al_day_of_year(" + lower(args.get(0).expr()) + ", " + at + ")");
+            }
+            case ISO_WEEK -> {
+                String z = tmp(Type.I64, lower(args.get(0).expr()));
+                String r = tmp(c.type, "{0}");
+                emit("al_iso_week(" + z + ", &" + r + ".e0, &" + r + ".e1, " + at + ");");
+                return r;
+            }
+            default -> throw new IllegalStateException(c.builtin.name);
+        }
     }
 
     // =================================================================== standard library helpers

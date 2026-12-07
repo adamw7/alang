@@ -207,6 +207,38 @@ final class Stdlib {
         return n % 2 == 1 ? d[n / 2] : (d[n / 2 - 1] + d[n / 2]) / 2.0;
     }
 
+    /** percentile(xs, p) of the numbers d, which it sorts: linear between the two nearest ranks. */
+    static double percentile(double[] d, double p) {
+        Arrays.sort(d);
+        int n = d.length;
+        double h = p / 100.0 * (double) (n - 1);
+        int lo = (int) Math.floor(h);
+        if (lo >= n - 1) return d[n - 1];
+        double frac = h - lo;
+        if (frac == 0.0 || d[lo] == d[lo + 1]) return d[lo];
+        return d[lo] + (d[lo + 1] - d[lo]) * frac;
+    }
+
+    /** mode(xs) of the integers v, which it sorts (as unsigned for a u64): the smallest of the most frequent. */
+    static long mode(long[] v, boolean unsigned) {
+        if (unsigned) {
+            for (int i = 0; i < v.length; i++) v[i] ^= Long.MIN_VALUE;
+        }
+        Arrays.sort(v);
+        long best = v[0];
+        int bestCount = 0;
+        for (int i = 0; i < v.length; ) {
+            int j = i;
+            while (j < v.length && v[j] == v[i]) j++;
+            if (j - i > bestCount) {
+                bestCount = j - i;
+                best = v[i];
+            }
+            i = j;
+        }
+        return unsigned ? best ^ Long.MIN_VALUE : best;
+    }
+
     /** SplitMix64: advances state[0] and returns the next number. */
     static long nextRandom(long[] state) {
         long z = state[0] += 0x9E3779B97F4A7C15L;
@@ -1146,6 +1178,34 @@ final class Stdlib {
         }
         if (!dateExists(parts[0], parts[1], parts[2])) return Long.MIN_VALUE;
         return daysFromDate(parts[0], parts[1], parts[2]);
+    }
+
+    /** parse_time: the seconds since midnight of HH:MM or HH:MM:SS, or Long.MIN_VALUE. */
+    static long parseTime(StrV s) {
+        if (s.len != 5 && s.len != 8 || s.b[2] != ':' || s.len == 8 && s.b[5] != ':') return Long.MIN_VALUE;
+        long t = 0;
+        for (int i = 0; i < s.len; i += 3) {
+            int a = s.b[i] & 0xFF;
+            int b = s.b[i + 1] & 0xFF;
+            if (a < '0' || a > '9' || b < '0' || b > '9') return Long.MIN_VALUE;
+            long v = (a - '0') * 10 + (b - '0');
+            if (v > (i == 0 ? 23 : 59)) return Long.MIN_VALUE;
+            t = t * 60 + v;
+        }
+        return s.len == 5 ? t * 60 : t;
+    }
+
+    /** day_of_year of a day within MIN_DAYS..MAX_DAYS. */
+    static long dayOfYear(long z) {
+        return z - daysFromDate(dateFromDays(z)[0], 1, 1) + 1;
+    }
+
+    /** iso_week of a day within MIN_DAYS..MAX_DAYS: {year, week}, from the Thursday of its week. */
+    static long[] isoWeek(long z) {
+        long weekday = (Math.floorMod(z, 7L) + 3) % 7 + 1;
+        long thursday = z - weekday + 4;
+        long y = dateFromDays(thursday)[0];
+        return new long[] {y, (thursday - daysFromDate(y, 1, 1)) / 7 + 1};
     }
 
     static long isqrt(long n) {

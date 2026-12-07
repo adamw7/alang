@@ -3510,9 +3510,27 @@ public final class Checker {
             case "powf", "powi", "fpow" -> "use pow(x, y): on floats it takes a float exponent, pow(2.0, 0.5)";
             case "exp2" -> "use pow(2.0, x)";
             case "ln" -> "use log(x), the natural logarithm";
-            case "hypot" -> "use sqrt(x * x + y * y)";
-            case "cbrt" -> "use pow(x, 1.0 / 3.0) for x >= 0";
-            case "sinh", "cosh", "tanh" -> "write it with exp: sinh(x) is (exp(x) - exp(-x)) / 2.0";
+            case "sinh", "cosh" -> "write it with exp: sinh(x) is (exp(x) - exp(-x)) / 2.0; tanh(x) is a builtin";
+            case "parse_url", "urlparse", "url_parse", "urlsplit", "url_host_of", "get_host" ->
+                "use url_scheme(s), url_host(s), url_port(s), url_path(s) and query_get(s, key), each an Option";
+            case "parse_qs", "query_param", "get_param", "query_value", "searchParams" -> "use query_get(url, key), an Option";
+            case "escape_html", "htmlspecialchars", "html_encode", "htmlescape" -> "use html_escape(s)";
+            case "csv_escape", "csv_quote", "quote_csv", "escape_csv" -> "use csv_field(s), or csv_field(s, ';') for another separator";
+            case "json_pointer", "json_path", "jsonpath", "json_extract", "json_lookup", "json_query" ->
+                "use json_get(s, \"/items/0/name\"), an Option of the value's text";
+            case "parse_money", "parse_cents", "to_cents", "parse_amount", "parse_fixed" -> "use parse_decimal(s, 2): cents, exactly, as an Option";
+            case "format_money", "format_cents", "format_amount", "cents_to_str" -> "use format_decimal(cents, 2): 1999 is \"19.99\"";
+            case "round_div", "div_round_half", "rounded_div", "divide_round" -> "use div_round(a, b), halves away from zero";
+            case "split_evenly", "distribute", "apportion", "split_amount" -> "use allocate(total, weights): parts that add up to total";
+            case "quantile", "percentile_cont", "nanpercentile" -> "use percentile(xs, p), p from 0.0 to 100.0";
+            case "most_common", "statistics_mode", "argmax_count" -> "use mode(xs) for integers, or frequencies(xs) for other values";
+            case "isocalendar", "week_number", "weeknum", "iso_week_number", "isoweek" -> "use iso_week(days): (year, week)";
+            case "yday", "dayofyear", "day_of_the_year", "ordinal_day" -> "use day_of_year(days): 1 to 366";
+            case "parse_hhmm", "time_parse", "strptime_time" -> "use parse_time(s): seconds since midnight of HH:MM or HH:MM:SS";
+            case "collapse_whitespace", "normalize_space", "normalize_whitespace", "squeeze", "squish" -> "use collapse_space(s)";
+            case "ellipsize", "shorten", "abbreviate", "truncate_bytes" -> "use truncate(s, max, \"...\"), which never splits a character";
+            case "urlsafe_b64encode", "base64_url_encode", "b64url_encode" -> "use base64url_encode(data)";
+            case "urlsafe_b64decode", "base64_url_decode", "b64url_decode" -> "use base64url_decode(s), an Option";
             case "fabs" -> "use abs(x)";
             case "fmin", "fmax" -> "use " + name.substring(1) + "(a, b)";
             case "isdigit", "isDigit" -> "use is_digit(c) on a u8 byte";

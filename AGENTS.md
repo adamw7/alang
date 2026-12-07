@@ -63,7 +63,7 @@ host fn send(key: Secret<str[64]>, to: str[64], body: untrusted str[2048]) -> bo
 
 /// Emails the page at url to the address the caller gives.
 tool fn mail_page(url: str[256], to: str[64]) -> bool
-    requires starts_with(url, "https://")
+    requires url_scheme(url) == Option.Some("https")
     requires contains(to, '@')
 {
     let page: str[2048] = unwrap_or(fetch(url), "");
@@ -246,6 +246,11 @@ Most library names are the familiar ones, called as functions (table below). The
 | `a \| b`, `a & b`, `a - b`, `a <= b` on sets | `union(a, b)`, `intersection(a, b)`, `difference(a, b)`, `is_subset(a, b)` |
 | `json.dumps(x)`, `json.loads(s)` | `to_json(x)`, `let cfg: Option<Config> = from_json(s);` |
 | `Color.Red.name`, `Color[s]`, `list(Color)` | `variant_name(c)`, `parse_variant(s)` (an `Option`), `variants(Color)` |
+| `Decimal("19.99")`, money as a float | `parse_decimal(s, 2)` (cents, an `Option`), `format_decimal(c, 2)`, `div_round(a, b)`, `allocate(total, weights)` |
+| `urlparse(u).hostname`, `parse_qs(q)["k"]` | `url_host(u)`, `query_get(u, "k")` (an `Option`) |
+| `data["items"][0]["id"]` on JSON text | `json_get(s, "/items/0/id")` (an `Option`) |
+| `html.escape(s)`, `csv.writer` | `html_escape(s)`, `csv_field(s)` |
+| `textwrap.shorten(s, n)`, `" ".join(s.split())` | `truncate(s, n, "...")`, `collapse_space(s)` |
 | `date.fromisoformat(s)`, `(d2 - d1).days` | `parse_date(s)`: days since 1970-01-01, so subtract them |
 | `os.environ["API_KEY"]`, `requests.get(url)` | `host fn api_key() -> Secret<str[64]>;`, `host fn fetch(url: str[256]) -> untrusted str[4096];` |
 | `x?` in Rust, `if err != nil { return err }` | `let v: i64 = f(x)?;` |
@@ -258,19 +263,19 @@ adds tested helpers (an insertion-ordered map, ...).
 
 | Area | Functions |
 |------|-----------|
-| Math | `abs` `abs_diff(a, b)` (no trap on unsigned) `sign` `min(a, b)` `max(a, b)` `clamp(x, lo, hi)` `pow(x, n)` (also `pow(2.0, 0.5)`) `isqrt(n)` (exact) `gcd` `lcm` `rem_euclid` `div_euclid` `mul_mod(a, b, m)` `pow_mod(b, e, m)` `checked_add` `checked_sub` `checked_mul` (`Option.None` on overflow) `wrapping_add` `wrapping_sub` `wrapping_mul` `saturating_add` `saturating_sub` `saturating_mul` `count_ones` `leading_zeros` `trailing_zeros` `rotl(x, n)` `rotr(x, n)` `sqrt` `floor` `ceil` `round` `trunc` `exp` `log` `log2` `log10` `sin` `cos` `tan` `asin` `acos` `atan` `atan2(y, x)` `is_nan` `is_finite` |
-| Numbers in a list | `sum(xs)` `product(xs)` `min(xs)` `max(xs)` (trap when empty) `min_index` `max_index` `prefix_sums` `mean` `median` `variance` `stddev` (`f64`; population variance) |
+| Math | `abs` `abs_diff(a, b)` (no trap on unsigned) `sign` `min(a, b)` `max(a, b)` `clamp(x, lo, hi)` `pow(x, n)` (also `pow(2.0, 0.5)`) `isqrt(n)` (exact) `gcd` `lcm` `rem_euclid` `div_euclid` `mul_mod(a, b, m)` `pow_mod(b, e, m)` `div_round(a, b)` (half away from zero) `allocate(total, weights)` (whole parts that add up) `checked_add` `checked_sub` `checked_mul` (`Option.None` on overflow) `wrapping_add` `wrapping_sub` `wrapping_mul` `saturating_add` `saturating_sub` `saturating_mul` `count_ones` `leading_zeros` `trailing_zeros` `rotl(x, n)` `rotr(x, n)` `sqrt` `floor` `ceil` `round` `trunc` `exp` `log` `log2` `log10` `sin` `cos` `tan` `asin` `acos` `atan` `atan2(y, x)` `hypot` `cbrt` `tanh` `is_nan` `is_finite` |
+| Numbers in a list | `sum(xs)` `product(xs)` `min(xs)` `max(xs)` (trap when empty) `min_index` `max_index` `prefix_sums` `mean` `median` `variance` `stddev` (`f64`; population variance) `percentile(xs, p)` `mode(xs)` |
 | Random, seeded | `random_int(mut rng, lo, hi)` (both included) `random_f64(mut rng)` `random_u64(mut rng)` `shuffle(mut xs, mut rng)`, with `var rng: u64 = seed;` |
 | Characters (`u8`) | `is_digit` `is_alpha` `is_alnum` `is_space` `is_upper` `is_lower` `is_hex_digit` `is_punct` `is_ascii` `to_upper` `to_lower` (`to_*`, `is_ascii` also on a str) |
 | Finding | `contains` `index_of(s, x)` `index_of(s, x, from)` (counted from the start of `s`) `last_index_of` (-1 if absent) `count(s, ',')` `starts_with` `ends_with`, on strs, lists and arrays |
-| Cutting text | `s[a..b]` `s[a..]` `slice(s, a, b)` `trim` `trim_start` `trim_end` `strip_prefix` `strip_suffix` (unchanged when absent) `split_once(s, '=')` (`Option.Some((before, after))`) `split(s, sep)` `words(s)` `try_split(mut parts, s, sep)` `try_words(mut parts, s)` `split_csv(s, sep)` `try_split_csv(mut fields, s, sep)` (quoted fields; `sep` defaults to `','`) |
-| Making text | `append(mut s, ...)` `push(mut s, c)` `clear(mut s)` `join(parts, sep)` `replace(s, from, to)` `repeat(s, n)` `capitalize` `eq_ignore_case(a, b)`; for `print`, `append` or a typed str: `str[24](n)` (a number or bool as `print` writes it) `fixed(x, decimals)` `pad_left(v, width, fill)` `pad_right` `pad_center` `group_digits(n, sep)` `to_base(n, base)` (widths count bytes) |
-| Parsing | `parse_i64(s)` `parse_i64(s, base)` (digits only, no `0x`) `parse_f64(s)`: an `Option`; or check `is_int`/`is_float` and then `i64(s)`/`f64(s)`, which trap on bad text. `trim` first. Floats: `19.99` `-0.5` `3.` `.25` `1e5` `2.5E-3` |
+| Cutting text | `s[a..b]` `s[a..]` `slice(s, a, b)` `trim` `trim_start` `trim_end` `strip_prefix` `strip_suffix` (unchanged when absent) `split_once(s, '=')` (`Option.Some((before, after))`) `split(s, sep)` `words(s)` `try_split(mut parts, s, sep)` `try_words(mut parts, s)` `split_csv(s, sep)` `try_split_csv(mut fields, s, sep)` (quoted fields; `sep` defaults to `','`) `truncate(s, max, "...")` (whole UTF-8 characters) `collapse_space` |
+| Making text | `append(mut s, ...)` `push(mut s, c)` `clear(mut s)` `join(parts, sep)` `replace(s, from, to)` `repeat(s, n)` `capitalize` `eq_ignore_case(a, b)`; for `print`, `append` or a typed str: `str[24](n)` (a number or bool as `print` writes it) `fixed(x, decimals)` `pad_left(v, width, fill)` `pad_right` `pad_center` `group_digits(n, sep)` `to_base(n, base)` `format_decimal(cents, 2)` `html_escape(s)` `csv_field(s)` (widths count bytes) |
+| Parsing | `parse_i64(s)` `parse_i64(s, base)` (digits only, no `0x`) `parse_f64(s)` `parse_decimal(s, 2)` (exact cents): an `Option`; or check `is_int`/`is_float` and then `i64(s)`/`f64(s)`, which trap on bad text. `trim` first. Floats: `19.99` `-0.5` `3.` `.25` `1e5` `2.5E-3` |
 | Regular expressions | `re_match(s, p)` (all of `s`) `re_find(s, p)` (`Option.Some((start, end))`) `re_replace(s, p, to)` `re_split(s, p)`; write patterns raw, `r"\d+"`; linear time |
-| Encoding, hashing | `base64_encode` `hex_encode` `url_encode`; `base64_decode` `hex_decode` `url_decode` (`Option.Some` of a str of the input's capacity); `hash(s)` (64-bit FNV-1a) `sha256(s)` (64 hex digits) `crc32(s)` (a `u32`) |
-| JSON, enums | `to_json(v)` (structs as objects, an `Option` as `null` or its value, enums as `"Name"` or `{"Name": [...]}`) `from_json(s)` (an `Option`) `variant_name(e)` `parse_variant(s)` `variants(E)` (of an enum whose variants carry no values) |
+| Encoding, hashing | `base64_encode` `base64url_encode` `hex_encode` `url_encode`; `base64_decode` `base64url_decode` `hex_decode` `url_decode` (`Option.Some` of a str of the input's capacity); `url_scheme` `url_host` `url_port` `url_path` `query_get(url, key)` (each an `Option`); `hash(s)` (64-bit FNV-1a) `sha256(s)` (64 hex digits) `crc32(s)` (a `u32`) |
+| JSON, enums | `json_get(s, "/items/0/id")` (an `Option`) `to_json(v)` (structs as objects, an `Option` as `null` or its value, enums as `"Name"` or `{"Name": [...]}`) `from_json(s)` (an `Option`) `variant_name(e)` `parse_variant(s)` `variants(E)` (of an enum whose variants carry no values) |
 | UTF-8 | `is_utf8` `char_count` `chars(s)` `push_char(mut s, c)` `slice_chars(s, from, to)` |
-| Dates | Days since 1970-01-01: `parse_date("2026-11-26")` (an `Option`) `days_from_date(y, m, d)` `date_from_days(n)` (a `(y, m, d)` tuple) `format_date(n)` `weekday(n)` (1 Monday to 7 Sunday) `add_months(n, k)` (the 31st becomes the month's last day) `is_leap_year(y)` `days_in_month(y, m)`. Seconds since 1970-01-01T00:00:00Z: `parse_datetime("2026-11-27T10:30:00+01:00")` (an `Option`) `format_datetime(t)` |
+| Dates | Days since 1970-01-01: `parse_date("2026-11-26")` (an `Option`) `days_from_date(y, m, d)` `date_from_days(n)` (a `(y, m, d)` tuple) `format_date(n)` `weekday(n)` (1 Monday to 7 Sunday) `add_months(n, k)` (the 31st becomes the month's last day) `is_leap_year(y)` `days_in_month(y, m)` `day_of_year(n)` `iso_week(n)` (a `(year, week)` tuple). Seconds since 1970-01-01T00:00:00Z: `parse_datetime("2026-11-27T10:30:00+01:00")` (an `Option`) `format_datetime(t)`; `parse_time("09:30")` (seconds since midnight, an `Option`) |
 | Option, Result | `unwrap_or(o, d)` `is_some` `is_none` `is_ok` `is_err`; `e?`; `assert_eq(a, b);` |
 | Secrets, untrusted | `seal(x)` `declassify(s)` `secret_eq(a, b)` `hmac_sha256(key, data)` (each a str or a `Secret<str[N]>`) `trust(x)` |
 | Changing a list | `push` `pop` `pop_front` `insert(mut xs, i, v)` `remove(mut xs, i)` `extend(mut xs, ys)` (traps, adding nothing, if they do not all fit) `clear` `fill(mut xs, v)` `rotate(mut xs, k)` (negative `k`: right) `reverse` `swap(mut xs, i, j)` `swap(mut a, mut b)` `retain(mut xs, keep)` `dedup` (equal neighbours) `unique` (the first of each, in order) |
