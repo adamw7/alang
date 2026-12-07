@@ -61,7 +61,7 @@ alang run hello.al
 alang run expenses.al < expenses.in      # sum a CSV per category
 alang test expenses.al
 alang call expenses.al summarize '{"csv": "date,category,amount\n2026-01-02,food,12.50"}'
-echo '{"jsonrpc": "2.0", "id": 1, "method": "skills/list"}' | alang serve expenses.al --skills skills
+echo '{"jsonrpc": "2.0", "id": 1, "method": "skills/list"}' | alang serve expenses.al --skills skills/summarizing-expenses
                                          # MCP: the tool, a skill that says how to use it, and
                                          # skill://alang/SKILL.md, how to write ALang
 ```
@@ -341,7 +341,9 @@ call, in what order, and what to do with the result. `alang serve --skills DIR` 
 so whoever installs the server gets both. A skill is a directory with a `SKILL.md`, whose YAML frontmatter
 gives its `name` (the directory's name) and a `description` that says when to use it, and any files it refers
 to. [examples/skills/summarizing-expenses](examples/skills/summarizing-expenses/SKILL.md) is one for
-`expenses.al`:
+`expenses.al`; [examples/skills](examples/skills) holds others, one for each program it is about, served with
+that program alone (`--skills examples/skills/quoting-orders` beside `orders.al`), so that no server offers a
+skill for a tool it does not have:
 
 ```text
 examples/skills/summarizing-expenses/
