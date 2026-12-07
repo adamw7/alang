@@ -313,7 +313,7 @@ public final class Interpreter {
     private Object invoke(FnDecl f, Object[] args, Span site) {
         Object[] slots = new Object[f.locals.size()];
         System.arraycopy(args, 0, slots, 0, args.length);
-        callStack.push(new Frame("fn " + f.name, site, f, slots));
+        callStack.push(new Frame(f, site, slots));
         for (Expr r : f.requires) {
             if (!(Boolean) eval(r, slots)) {
                 throw new Trap(Code.R0006, site, "precondition of `" + f.name + "` failed: requires " + text(r.span),
@@ -408,8 +408,9 @@ public final class Interpreter {
 
     private int execBlock(Block b, Object[] slots) {
         if (debugger != null) return debugBlock(b, slots);
-        for (Stmt s : b.stmts()) {
-            int r = exec(s, slots);
+        List<Stmt> stmts = b.stmts();
+        for (int k = 0, n = stmts.size(); k < n; k++) {
+            int r = exec(stmts.get(k), slots);
             if (r != NORMAL) return r;
         }
         return NORMAL;
@@ -578,10 +579,20 @@ public final class Interpreter {
                 Stdlib.mapPut(m, key, v, mt.key(), ix.span, meter);
                 return;
             }
+            if (a.target instanceof Name n && !n.local.byRef) {
+                slots[n.local.slot] = v;
+                return;
+            }
             ref(a.target, slots).set(v);
             return;
         }
         Object rhs = eval(a.value, slots);
+        if (a.target instanceof Name n && !n.local.byRef) {
+            // A variable of the function's own, the commonest target: no Ref to make.
+            int slot = n.local.slot;
+            slots[slot] = arith(a.op, Type.kind(t), Type.kind(a.value.type), slots[slot], rhs, a.span, a.value);
+            return;
+        }
         Ref r = ref(a.target, slots);
         r.set(arith(a.op, Type.kind(t), Type.kind(a.value.type), r.get(), rhs, a.span, a.value));
     }
@@ -1022,7 +1033,7 @@ public final class Interpreter {
     /** Evaluates an expression to a value that the caller may store (aggregates are copied). */
     private Object owned(Expr e, Object[] slots) {
         Object v = eval(e, slots);
-        return stored(e) && Type.isAggregate(e.type) ? Values.copy(v, meter) : v;
+        return Type.isAggregate(e.type) && stored(e) ? Values.copy(v, meter) : v;
     }
 
     /**
@@ -1048,8 +1059,20 @@ public final class Interpreter {
     }
 
     private Object eval(Expr e, Object[] slots) {
+        // The commonest expressions first, in a method small enough to inline: the switch of evalNode tries its cases
+        // one after another.
+        if (e instanceof Name n && n.function == null && n.capacity == null && n.local != null) {
+            Object v = slots[n.local.slot];
+            return n.local.byRef ? ((Ref) v).get() : v;
+        }
+        if (e instanceof Binary b) return binary(b, slots);
+        if (e instanceof IntLit i) return i.runtimeValue();
+        return evalNode(e, slots);
+    }
+
+    private Object evalNode(Expr e, Object[] slots) {
         return switch (e) {
-            case IntLit i -> Type.isFloat(i.type) ? (Object) i.floatValue(Type.kind(i.type)) : (Object) i.value.longValue();
+            case IntLit i -> i.runtimeValue();
             case FloatLit f -> f.valueAs(Type.kind(f.type));
             case StrLit s -> {
                 meter.bytes(s.value.length);
@@ -1268,6 +1291,19 @@ public final class Interpreter {
 
     private boolean compare(Binary b, Object l, Object r) {
         Type t = b.left.type;
+        if (l instanceof Long x && r instanceof Long y && t instanceof Type.Prim p) {
+            // Two integers, the commonest comparison: no need to go through equal or compare for their type.
+            long a = x;
+            long c = y;
+            return switch (b.op) {
+                case EQ -> a == c;
+                case NE -> a != c;
+                case LT -> p.kind() == PrimKind.U64 ? Long.compareUnsigned(a, c) < 0 : a < c;
+                case LE -> p.kind() == PrimKind.U64 ? Long.compareUnsigned(a, c) <= 0 : a <= c;
+                case GT -> p.kind() == PrimKind.U64 ? Long.compareUnsigned(a, c) > 0 : a > c;
+                default -> p.kind() == PrimKind.U64 ? Long.compareUnsigned(a, c) >= 0 : a >= c;
+            };
+        }
         if (b.op.isEquality()) return Values.equal(l, r, t, meter) == (b.op == BinOp.EQ);
         if (Type.isFloat(t)) {
             double x = (Double) l;

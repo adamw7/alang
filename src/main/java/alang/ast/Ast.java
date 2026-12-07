@@ -1046,6 +1046,25 @@ public final class Ast {
         public double floatValue(PrimKind k) {
             return k == PrimKind.F32 ? (double) value.floatValue() : value.doubleValue();
         }
+
+        /** The literal's run-time value, made once, with the type it was made for. */
+        private Boxed boxed;
+
+        private record Boxed(Type type, Object value) {}
+
+        /**
+         * The value the interpreter works with for the literal's type: a Long, or a Double for f32 or f64. It is made
+         * once and kept (again if the literal is given another type); it is immutable and published in one write of
+         * a record, so threads that run the same program may share it.
+         */
+        public Object runtimeValue() {
+            Boxed b = boxed;
+            if (b != null && b.type == type) return b.value;
+            Type t = type;
+            Object v = t instanceof Type.Prim p && p.kind().isFloat ? (Object) floatValue(p.kind()) : (Object) value.longValue();
+            boxed = new Boxed(t, v);
+            return v;
+        }
     }
 
     public static final class FloatLit extends Expr {
