@@ -1103,12 +1103,17 @@ deterministic cost (§8), reported also for a trap or `bad_result`, not for a ca
 any), then varies one parameter at a time within its bounds: extreme numbers, `0`, `1`, `-1`; empty and
 full strs of many shapes (one long word, distinct words with various separators, "name number" and
 "key: value" lines, rows of 1 to 6 fields, numbers, separators alone); empty, one-element and full
-collections, full ones also of extreme numbers; every enum variant; each struct field. It reports each
-distinct trap (code and place) with the first arguments that hit it, and each place in a tool's result that
-JSON cannot hold (a NaN, an infinity, a str that is not UTF-8, which `call` refuses with `bad_result`) as a
-`bad_result` with the first arguments that gave it (`"bad_results"` beside `"traps"` with `--json`), exiting 1
-if any. A failed `requires` of the tool itself is left out; one of a function it calls is not. At most 200 calls per tool, the same
-on every run, each within `--max-steps`.
+collections, full ones also of extreme numbers; every enum variant; each struct field. Then it is guided by
+coverage: each call that ran a statement no call before it had run is kept, and up to 200 more calls make one to
+three small changes to kept or earlier arguments (a piece inserted into a str, often a str or character literal of
+the program, at a line's start or anywhere; a run deleted, doubled or cut off; a number moved, doubled, halved or
+negated; an element added, removed or changed; another variant). It reports each distinct trap (code and place) with
+the smallest arguments it found that still hit it there (texts and lists cut down, numbers moved toward 0, in up to
+400 more calls), and each place in a tool's result that JSON cannot hold (a NaN, an infinity, a str that is not
+UTF-8, which `call` refuses with `bad_result`) as a `bad_result` with the first arguments that gave it
+(`"bad_results"` beside `"traps"` with `--json`), exiting 1 if any. A failed `requires` of the tool itself is left
+out; one of a function it calls is not. The calls are the same on every run (a seeded generator makes the changes),
+each within `--max-steps`.
 
 | ALang type | JSON |
 |------------|------|

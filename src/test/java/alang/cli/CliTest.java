@@ -1848,8 +1848,8 @@ class CliTest {
         assertEquals(1, r.code(), r.out() + r.err());
         assertTrue(r.out().startsWith("tool counts: "), r.out());
         assertTrue(r.out().contains("trap[R0004]: push to a full list (capacity 8)\n"), r.out());
-        assertTrue(r.out().contains("  = arguments: {\"text\": \"a b c d e f g h i j k l m n o p q r s t u v w x … (255 bytes)\"}\n"),
-            r.out());
+        // The smallest text found that still fills the list: nine different words.
+        assertTrue(r.out().contains("  = arguments: {\"text\": \"e f g h i l m n c\"}\n"), r.out());
         assertTrue(r.out().matches("(?s).*\nfuzz: 1 trap\\(s\\) in \\d+ call\\(s\\)\n"), r.out());
 
         Result j = run("fuzz", p.toString(), "--json");
@@ -1862,7 +1862,50 @@ class CliTest {
         Map<?, ?> trap = (Map<?, ?>) ((List<?>) entry.get("traps")).get(0);
         assertEquals("R0004", trap.get("code"));
         String text = (String) ((Map<?, ?>) trap.get("arguments")).get("text");
-        assertTrue(text.length() <= 256 && text.startsWith("a b c d "), text);
+        assertEquals(9, text.split(" ").length, text);
+    }
+
+    @Test
+    void fuzzIsGuidedByCoverageAndShrinksWhatTraps() throws IOException {
+        // No value of the sweep holds a '{' and a '}', or a line that starts with '#' and holds '=': changes of the inputs
+        // that reach new code find both, and each is reported with the smallest input found that traps there.
+        Path p = write("guided.al", """
+            /// Reads a template.
+            tool fn render(text: str[64]) -> i64 {
+                var n: i64 = 0;
+                if contains(text, '{') {
+                    n += 1;
+                    if contains(text, '}') {
+                        panic("a template");
+                    }
+                }
+                return n;
+            }
+
+            fn main(input: str[128]) {
+                var total: i64 = 0;
+                for line in split(input, '\\n') {
+                    if starts_with(line, "#") {
+                        if contains(line, '=') {
+                            total += i64(trim(str[64](line[1..])));
+                        }
+                    }
+                }
+                print(total);
+            }
+            """);
+        Result r = run("fuzz", p.toString(), "--json");
+        assertEquals(1, r.code(), r.out());
+        Map<?, ?> report = (Map<?, ?>) Json.parse(r.out());
+        List<?> entries = (List<?>) report.get("entries");
+        Map<?, ?> render = (Map<?, ?>) ((Map<?, ?>) ((List<?>) ((Map<?, ?>) entries.get(0)).get("traps")).get(0)).get("arguments");
+        String text = (String) render.get("text");
+        assertTrue(text.equals("{}") || text.equals("}{"), text);
+        Map<?, ?> main = (Map<?, ?>) ((List<?>) ((Map<?, ?>) entries.get(1)).get("traps")).get(0);
+        assertEquals("R0009", main.get("code"));
+        assertEquals("#=", main.get("input"));
+        // The same on every run.
+        assertEquals(r.out(), run("fuzz", p.toString(), "--json").out());
     }
 
     @Test
@@ -1884,8 +1927,8 @@ class CliTest {
             """);
         Result r = run("fuzz", p.toString());
         assertEquals(1, r.code(), r.out() + r.err());
-        assertTrue(r.out().startsWith("tool ratio: 15 call(s), 1 bad result(s)\n"
-            + "bad_result: result: the f64 value nan has no JSON representation;"), r.out());
+        assertTrue(r.out().matches("(?s)tool ratio: \\d+ call\\(s\\), 1 bad result\\(s\\)\n"
+            + "bad_result: result: the f64 value nan has no JSON representation;.*"), r.out());
         assertTrue(r.out().contains("  = arguments: {\"a\": 0, \"b\": 0}\n"), r.out());
         assertTrue(r.out().contains("tool safe_ratio: "), r.out());
         assertTrue(r.out().matches("(?s).*tool safe_ratio: \\d+ call\\(s\\), no traps\n.*"), r.out());

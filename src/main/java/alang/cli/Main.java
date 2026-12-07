@@ -51,7 +51,9 @@ public final class Main {
                                        stdin; omitted: {}, for a tool without parameters)
           fuzz <file.al>               call every `tool fn`, and a fn main that takes input, with arguments
                                        at their limits (empty and full strs and lists of many shapes, the
-                                       smallest and largest numbers); report each trap and what hit it
+                                       smallest and largest numbers), then with small changes of those
+                                       that reached new code; report each trap and the smallest input
+                                       found that hits it
           serve <file.al>              serve the `tool fn` functions to an agent host over MCP: JSON-RPC
                                        messages, one per line, on stdin and stdout, or over HTTP with
                                        --http; --watch serves each new version of the program's files

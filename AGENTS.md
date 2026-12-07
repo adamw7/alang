@@ -23,8 +23,9 @@ bin/alang debug prog.al --break 12 --json < /dev/null  # every stop at line 12, 
 ```
 
 Fix the **first** diagnostic first, using its `hint`, and re-run `check` after every edit. Results are
-deterministic. `fuzz` reports each trap, and each result JSON cannot hold (`bad_result`: a NaN, an infinity, a str
-that is not UTF-8), with its arguments: handle that input, or rule it out with `requires`.
+deterministic. `fuzz` reports each trap, with the smallest arguments it found that still hit it, and each result JSON
+cannot hold (`bad_result`: a NaN, an infinity, a str that is not UTF-8), with its arguments: handle that input, or
+rule it out with `requires`.
 
 To see why a value is wrong, debug instead of adding `print`s: `--break LINE`, `--break fn_name`,
 `--break "12 if i == 3"`, `--test NAME`, `--call TOOL '{...}'`; a trap always stops. Commands on stdin,
