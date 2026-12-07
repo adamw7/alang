@@ -288,4 +288,101 @@ class ApiTest {
             + "call holds a secret)", thrown.errorMessage());
         assertFalse(bare.toJson().contains("sk-live") || thrown.toJson().contains("sk-live"), bare.toJson() + thrown.toJson());
     }
+
+    /** Host fns whose arguments and replies hold secrets inside every kind of value that can hold one. */
+    private static final String NESTED_SECRETS = """
+        struct Login {
+            user: str[8],
+            token: Secret<str[16]>,
+        }
+
+        enum Auth {
+            Anonymous,
+            Token(str[8], Secret<str[16]>),
+        }
+
+        host fn login() -> Login;
+        host fn spares() -> list[Secret<str[16]>; 2];
+        host fn pin() -> (str[8], Secret<i64>);
+        host fn by_name() -> map[str[8], Secret<str[16]>; 2];
+        host fn by_port() -> map[i64, Secret<str[16]>; 2];
+        host fn maybe() -> Option<Secret<str[16]>>;
+        host fn auth() -> Auth;
+        host fn digits() -> [Secret<u8>; 2];
+        host fn connect(l: Login, a: Auth, ks: list[Secret<str[16]>; 2], p: (str[8], Secret<i64>),
+            byn: map[str[8], Secret<str[16]>; 2], byp: map[i64, Secret<str[16]>; 2], m: Option<Secret<str[16]>>,
+            d: [Secret<u8>; 2]) -> bool;
+
+        /// Connects with what the host keeps.
+        tool fn go() -> bool {
+            return connect(login(), auth(), spares(), pin(), by_name(), by_port(), maybe(), digits());
+        }
+        """;
+
+    @Test
+    void aSecretInsideAStructListTupleMapOptionEnumOrArrayIsRedactedInTheRecord() {
+        Program p = Alang.compile("vault.al", NESTED_SECRETS).program();
+        Map<String, String> replies = Map.of(
+            "login", "{\"user\": \"ann\", \"token\": \"sk-live-1\"}",
+            "spares", "[\"sk-live-2\", \"sk-live-3\"]",
+            "pin", "[\"ann\", 424242]",
+            "by_name", "{\"mail\": \"sk-live-4\"}",
+            "by_port", "[[443, \"sk-live-5\"]]",
+            "maybe", "\"sk-live-6\"",
+            "auth", "{\"Token\": [\"ann\", \"sk-live-7\"]}",
+            "digits", "[7, 9]");
+        List<String> connected = new ArrayList<>();
+        CallResult r = p.call("go", "{}", CallOptions.defaults().host((fn, args) -> {
+            if (!fn.equals("connect")) return replies.get(fn);
+            connected.add(args);
+            return "true";
+        }));
+        assertEquals("true", r.resultJson(), r::toJson);
+        // The host gets every secret as it is.
+        assertEquals(List.of("{\"l\": {\"user\": \"ann\", \"token\": \"sk-live-1\"}, \"a\": {\"Token\": [\"ann\", \"sk-live-7\"]}, "
+            + "\"ks\": [\"sk-live-2\", \"sk-live-3\"], \"p\": [\"ann\", 424242], \"byn\": {\"mail\": \"sk-live-4\"}, "
+            + "\"byp\": [[443, \"sk-live-5\"]], \"m\": \"sk-live-6\", \"d\": [7, 9]}"), connected);
+        // The record shows none, and keeps everything around them.
+        String secret = "{\"secret\": \"redacted\"}";
+        String calls = r.hostCallsJson();
+        assertFalse(calls.contains("sk-live") || calls.contains("424242"), calls);
+        assertEquals("[{\"fn\": \"login\", \"args\": {}, \"result\": {\"user\": \"ann\", \"token\": " + secret + "}}, "
+            + "{\"fn\": \"auth\", \"args\": {}, \"result\": {\"Token\": [\"ann\", " + secret + "]}}, "
+            + "{\"fn\": \"spares\", \"args\": {}, \"result\": [" + secret + ", " + secret + "]}, "
+            + "{\"fn\": \"pin\", \"args\": {}, \"result\": [\"ann\", " + secret + "]}, "
+            + "{\"fn\": \"by_name\", \"args\": {}, \"result\": {\"mail\": " + secret + "}}, "
+            + "{\"fn\": \"by_port\", \"args\": {}, \"result\": [[443, " + secret + "]]}, "
+            + "{\"fn\": \"maybe\", \"args\": {}, \"result\": " + secret + "}, "
+            + "{\"fn\": \"digits\", \"args\": {}, \"result\": [" + secret + ", " + secret + "]}, "
+            + "{\"fn\": \"connect\", \"args\": {\"l\": {\"user\": \"ann\", \"token\": " + secret + "}, \"a\": {\"Token\": [\"ann\", "
+            + secret + "]}, \"ks\": [" + secret + ", " + secret + "], \"p\": [\"ann\", " + secret + "], \"byn\": {\"mail\": "
+            + secret + "}, \"byp\": [[443, " + secret + "]], \"m\": " + secret + ", \"d\": [" + secret + ", " + secret + "]}, "
+            + "\"result\": true}]", calls);
+
+        // A replay answers each redacted secret with one that holds nothing, and matches a redacted argument with it.
+        CallResult again = p.call("go", "{}", CallOptions.defaults().host(Host.replay(calls)));
+        assertEquals(r.toJson(), again.toJson());
+    }
+
+    @Test
+    void aRecordWithoutASecretOrWithNoneInItIsUnchanged() {
+        // An Option that holds no secret, an enum variant without a payload: nothing to redact, nothing replaced.
+        Program p = Alang.compile("vault.al", NESTED_SECRETS).program();
+        CallResult r = p.call("go", "{}", CallOptions.defaults().host((fn, args) -> switch (fn) {
+            case "login" -> "{\"user\": \"bob\", \"token\": \"sk-live-1\"}";
+            case "spares" -> "[]";
+            case "pin" -> "[\"bob\", 1]";
+            case "by_name", "by_port" -> fn.equals("by_name") ? "{}" : "[]";
+            case "maybe" -> "null";
+            case "auth" -> "\"Anonymous\"";
+            case "digits" -> "[0, 0]";
+            default -> "false";
+        }));
+        assertEquals("false", r.resultJson(), r::toJson);
+        String calls = r.hostCallsJson();
+        assertTrue(calls.contains("{\"fn\": \"maybe\", \"args\": {}, \"result\": null}"), calls);
+        assertTrue(calls.contains("{\"fn\": \"auth\", \"args\": {}, \"result\": \"Anonymous\"}"), calls);
+        assertTrue(calls.contains("{\"fn\": \"spares\", \"args\": {}, \"result\": []}"), calls);
+        assertEquals(r.toJson(), p.call("go", "{}", CallOptions.defaults().host(Host.replay(calls))).toJson());
+    }
 }

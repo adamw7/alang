@@ -398,4 +398,75 @@ class DebugTest {
         assertTrue(r.out().contains("l.password: Secret<str[8]> = <secret>\n"), r.out());
         assertFalse(r.out().contains("hunter2"), r.out());
     }
+
+    @Test
+    void listShowsTheSourceAroundTheStopOrALine() throws IOException {
+        Path p = write("p.al", PROGRAM);
+        Result r = debug("list 2\nlist\nlist x\nbreak bump\nrun\nlist\nframe 1\nlist\nquit\n", p.toString());
+        String o = r.out();
+        // Before the program starts, only around a line, which is never marked.
+        assertTrue(o.contains("(alang) list 2\n   1 | struct Entry {\n   2 |     word: str[8],\n   3 |     count: i64,\n   4 | }\n"
+            + "   5 | \n   6 | fn bump(entries: mut list[Entry; 4], i: i64) {\n(alang) list\n"), o);
+        assertTrue(o.contains("error: `list` needs a line before the program starts\n  = hint: write `list 12`"), o);
+        assertTrue(o.contains("error: `list` takes a line number, found `x`\n  = hint: write `list 12`"), o);
+        // At a stop, around it, with the line numbers aligned and the stop marked.
+        assertTrue(o.contains("    6 | fn bump(entries: mut list[Entry; 4], i: i64) {\n=>  7 |     let before: i64 = entries[i].count;\n"
+            + "    8 |     entries[i].count = before + 1;\n"), o);
+        // In the frame `frame` selects.
+        assertTrue(o.contains("   13 |     for i in 0..2 {\n=> 14 |         bump(mut entries, 0);\n   15 |     }\n"), o);
+    }
+
+    @Test
+    void breakpointsCanBeDeletedOneOrAll() throws IOException {
+        Path p = write("p.al", PROGRAM);
+        Result r = debug("break 8\nbreak bump\ndelete 1\ndelete 7\nbreakpoints\nrun\ndelete\nbreakpoints\ncontinue\n", p.toString());
+        assertEquals(0, r.code(), r.out() + r.err());
+        String o = r.out();
+        assertTrue(o.contains("(alang) delete 1\ndeleted breakpoint 1\n"), o);
+        assertTrue(o.contains("error: no breakpoint 7\n  = hint: `breakpoints` lists them"), o);
+        assertTrue(o.contains("(alang) breakpoints\n2: fn bump, hit 0 time(s)\n"), o);
+        // Only the breakpoint left stops the run, and once it is gone the run goes on to the end.
+        assertTrue(o.contains("stopped at breakpoint 2 in fn bump, " + p + ":7:5"), o);
+        assertFalse(o.contains("breakpoint 1 in"), o);
+        assertTrue(o.contains("(alang) delete\ndeleted every breakpoint\n(alang) breakpoints\nno breakpoints\n"), o);
+        assertTrue(o.endsWith("3\nprogram exited normally after 12 step(s)\n"), o);
+    }
+
+    @Test
+    void displayShowsTheVariablesAtEveryStopUntilTurnedOff() throws IOException {
+        Path p = write("p.al", PROGRAM);
+        Result r = debug("break bump\nrun\ndisplay\ncontinue\ndisplay\nframe x\nhelp\nquit\n", p.toString());
+        String o = r.out();
+        assertTrue(o.contains("(alang) display\nthe variables are shown at every stop\n"), o);
+        assertTrue(o.contains("stopped at breakpoint 1 in fn bump, " + p + ":7:5\n  7 |     let before: i64 = entries[i].count;\n"
+            + "  entries: list[Entry; 4] = [Entry(word: \"a\", count: 2)]\n  i: i64 = 0\n(alang) display\n"
+            + "the variables are no longer shown at every stop\n"), o);
+        // The first stop, before display, shows no variables.
+        assertFalse(o.contains("count: 1)]\n  i: i64 = 0"), o);
+        assertTrue(o.contains("error: `frame` needs a number, found `x`\n  = hint: write `frame 1`; `where` lists the frames"), o);
+        assertTrue(o.contains("commands (a resuming command runs the program until the next stop):\n"), o);
+        assertTrue(o.contains("  quit           q   stop the program and end the session\n"), o);
+    }
+
+    @Test
+    void listDisplayDeleteHelpAndPrintAreJsonEvents() throws IOException {
+        Path p = write("p.al", PROGRAM);
+        Result r = debug("break 8\nrun\nlist\ndisplay\nhelp\ndelete\nprint entries[0]\ncontinue\n", p.toString(), "--json");
+        assertEquals(0, r.code(), r.out() + r.err());
+        List<Map<?, ?>> events = events(r.out());
+        List<Object> kinds = new ArrayList<>();
+        for (Map<?, ?> e : events) kinds.add(e.get("event"));
+        assertEquals(List.of("breakpoint", "stopped", "source", "display", "help", "deleted", "value", "output", "exited"), kinds);
+        Map<?, ?> source = events.get(2);
+        assertEquals(p.toString(), source.get("file"));
+        List<?> lines = (List<?>) source.get("lines");
+        assertEquals(9, lines.size());
+        assertEquals("{\"line\": 8, \"text\": \"    entries[i].count = before + 1;\", \"current\": true}", Json.write(lines.get(4)));
+        assertEquals(1, lines.stream().filter(l -> Boolean.TRUE.equals(((Map<?, ?>) l).get("current"))).count());
+        assertEquals(true, events.get(3).get("on"));
+        assertTrue(((String) events.get(4).get("text")).startsWith("commands"), r.out());
+        assertEquals(true, events.get(5).get("all"));
+        assertEquals("{\"event\": \"value\", \"expression\": \"entries[0]\", \"type\": \"Entry\", "
+            + "\"value\": \"Entry(word: \\\"a\\\", count: 1)\"}", Json.write(events.get(6)));
+    }
 }
