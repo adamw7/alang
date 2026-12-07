@@ -11,9 +11,10 @@ package alang.interp;
  * digit that character; `^` and `$` the start and end of the text; `( )` a group; `|` alternatives; `*`, `+`, `?`
  * and `{m}`, `{m,}`, `{m,n}` (m and n at most 100) repetition, greedy. A match is leftmost, and among the matches
  * that start there the one that prefers the left alternative and repeats as often as it can, as in Perl; as in
- * Perl, too, an iteration that matches the empty text ends its repetition. One case differs from Perl: a later
- * iteration that would match the empty text through an inner repetition that an earlier one already left at the
- * same byte is not tried first, as each instruction runs once per byte ({@code (a*|b)*} finds 0..2 in "ab", Perl 0..1).
+ * Perl, too, an iteration that matches the empty text ends its repetition ({@code (a*|b)*} finds 0..1 in "ab").
+ * Two cases differ from Perl, as each split runs once per byte: a later copy of {m,n} is tried after an earlier
+ * one matched the empty text, and an iteration that would match the empty text through an alternative that the
+ * iteration before it went through at the same byte is not tried first ({@code ((|a)(|c))+}).
  */
 public final class Regex {
     private Regex() {}
@@ -442,12 +443,14 @@ public final class Regex {
         int[] npc = new int[n];
         int[] nstart = new int[n];
         int[] mark = new int[n];
+        // For each jump, how many loops had been entered when it was last followed (see add); walked[n] counts them.
+        int[] walked = new int[n + 1];
         int[] stack = new int[2 * n + 1];
         long best = -1;
         boolean matched = false;
         int cn = 0;
         for (int pos = begin; pos <= len; pos++) {
-            if (!matched && (!whole || pos == 0)) cn = add(prog, cpc, cstart, cn, 0, pos, pos, len, mark, stack, meter);
+            if (!matched && (!whole || pos == 0)) cn = add(prog, cpc, cstart, cn, 0, pos, pos, len, mark, walked, stack, meter);
             if (cn == 0) {
                 if (matched || whole) break;
                 continue;
@@ -467,16 +470,16 @@ public final class Regex {
                     }
                     case CHAR -> {
                         if (pos < len && (s[pos] & 0xFF) == prog.x[pc]) {
-                            nn = add(prog, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len, mark, stack, meter);
+                            nn = add(prog, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len, mark, walked, stack, meter);
                         }
                     }
                     case ANY -> {
-                        if (pos < len && s[pos] != '\n') nn = add(prog, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len, mark, stack, meter);
+                        if (pos < len && s[pos] != '\n') nn = add(prog, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len, mark, walked, stack, meter);
                     }
                     default -> {
                         int c = pos < len ? s[pos] & 0xFF : -1;
                         if (c >= 0 && (prog.classes[prog.x[pc]][c >> 6] >>> (c & 63) & 1) != 0) {
-                            nn = add(prog, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len, mark, stack, meter);
+                            nn = add(prog, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len, mark, walked, stack, meter);
                         }
                     }
                 }
@@ -496,29 +499,51 @@ public final class Regex {
 
     /**
      * Adds the thread at {@code pc} that started at {@code start} to the list of position {@code pos}, following jumps,
-     * splits (the first branch first) and anchors, each instruction at most once per position, and leaving a loop whose
-     * iteration matched the empty text; returns the list's new length.
+     * splits (the first branch first) and anchors, and leaving a loop whose iteration matched the empty text; returns
+     * the list's new length. Each split, anchor and consuming instruction is taken at most once per position. A jump
+     * is followed again once a loop has been entered at this position since it last was ({@code walked[pc]} against
+     * the count in {@code walked[n]}), as only then can it lead somewhere new: out of that loop.
      */
     private static int add(Program prog, int[] lpc, int[] lstart, int ln, int pc0, int start, int pos, int len, int[] mark,
-                           int[] stack, Meter meter) {
+                           int[] walked, int[] stack, Meter meter) {
         int gen = pos + 1;
+        int entered = prog.n;
         int sp = 0;
         stack[sp++] = pc0;
         while (sp > 0) {
             int pc = stack[--sp];
-            if (mark[pc] == gen) continue;
+            if (prog.op[pc] == JMP) {
+                // A jump back is the end of an iteration of x*. If its loop was already entered at this position,
+                // this iteration matched the empty text: as in Perl, the loop ends here, so the thread goes on after
+                // it, at the priority it has now, rather than dying (when the loop was entered by an earlier thread,
+                // what follows it is already on the list, and this adds nothing). A thread that consumed the last
+                // byte of an iteration went through the jumps at the end of the group on its way to the next
+                // iteration, and that iteration, if empty, must get through them again to end the loop, so a jump is
+                // followed again after a loop is entered: (|a)+ and (|a|b)+ after "a" end there, as in Perl. A jump
+                // takes the place of the one it jumps from on the stack, so the stack still holds at most 2n + 1.
+                if (mark[pc] == gen && walked[pc] == walked[entered]) continue;
+                mark[pc] = gen;
+                walked[pc] = walked[entered];
+                meter.elements(1);
+                int to = prog.x[pc];
+                stack[sp++] = to < pc && mark[to] == gen ? prog.y[to] : to;
+                continue;
+            }
+            if (mark[pc] == gen) {
+                // A loop already entered at this position, reached again from in front: what its iterations
+                // reach is already on the list, so the thread goes on after it, as Perl's would once an
+                // iteration matched the empty text; in "ab", (a*|b)* finds (0, 1).
+                if (loopAt(prog, pc)) {
+                    meter.elements(1);
+                    stack[sp++] = prog.y[pc];
+                }
+                continue;
+            }
             mark[pc] = gen;
             meter.elements(1);
             switch (prog.op[pc]) {
-                case JMP -> {
-                    // A jump back is the end of an iteration of x*. If its loop was already entered at this
-                    // position, this iteration matched the empty text: as in Perl, the loop ends here, so the
-                    // thread goes on after it, at the priority it has now, rather than dying (when the loop was
-                    // entered by an earlier thread, what follows it is already on the list, and this adds nothing).
-                    int to = prog.x[pc];
-                    stack[sp++] = to < pc && mark[to] == gen ? prog.y[to] : to;
-                }
                 case SPLIT -> {
+                    if (loopAt(prog, pc)) walked[entered]++;
                     // The second branch waits under the first, which is followed first.
                     stack[sp++] = prog.y[pc];
                     stack[sp++] = prog.x[pc];
@@ -537,5 +562,12 @@ public final class Regex {
             }
         }
         return ln;
+    }
+
+    /** Whether the instruction at pc is the split of a loop x*: the jump just before where it leaves goes back to it. */
+    private static boolean loopAt(Program prog, int pc) {
+        if (prog.op[pc] != SPLIT) return false;
+        int back = prog.y[pc] - 1;
+        return back > pc && prog.op[back] == JMP && prog.x[back] == pc;
     }
 }
