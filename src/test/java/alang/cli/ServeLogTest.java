@@ -47,12 +47,19 @@ class ServeLogTest {
         assertSame("plain text", ServeLog.printable("plain text", false));
     }
 
-    /** JSON escapes control characters itself, so a JSON log is written as it was. */
+    /**
+     * JSON escapes C0 controls itself; the log escapes the rest a terminal acts on (DEL, C1 such as CSI, bidirectional
+     * controls), which a request's percent-decoded path can carry, and the line is still the same JSON.
+     */
     @Test
-    void aJsonLogEscapesAsJsonDoes() {
+    void aJsonLogEscapesEveryControl() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ServeLog log = ServeLog.json(new PrintStream(out, true, StandardCharsets.UTF_8), () -> "T");
-        log.log(Json.obj("event", "x", "detail", "\u001b[2J\n"), "ignored");
-        assertEquals("{\"time\": \"T\", \"event\": \"x\", \"detail\": \"\\u001b[2J\\n\"}\n", out.toString(StandardCharsets.UTF_8));
+        String path = java.net.URI.create("http://h/a%1B%C2%9B2J%7F%E2%80%AEb").getPath();
+        log.log(Json.obj("event", "x", "detail", "\u001b[2J\n", "path", path), "ignored");
+        String line = out.toString(StandardCharsets.UTF_8);
+        assertEquals("{\"time\": \"T\", \"event\": \"x\", \"detail\": \"\\u001b[2J\\n\", "
+            + "\"path\": \"/a\\u001b\\u009b2J\\u007f\\u202eb\"}\n", line);
+        assertEquals(path, ((Map<?, ?>) Json.parse(line.strip())).get("path"));
     }
 }
