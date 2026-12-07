@@ -30,7 +30,8 @@ import java.util.function.Consumer;
  * message is handled with the program current when it is read, so a call still runs one program from start
  * to end.
  *
- * <p>With {@link #skills} (`serve --skills DIR`) it also serves Agent Skills as the MCP Skills extension
+ * <p>With {@link #skills} (`serve` gives it the built-in skill, skill://alang/SKILL.md, unless --no-alang-skill,
+ * and those of `--skills DIR`) it also serves Agent Skills as the MCP Skills extension
  * ({@link Skills#EXTENSION}) defines: skills/list and skills/get describe them, and their files are resources,
  * listed with resources/list, read with resources/read and browsed with resources/directory/read. With
  * --watch, the skills are polled too, and a change is told with notifications/resources/list_changed.
@@ -67,8 +68,8 @@ final class McpServer {
         + "asked and its answer.";
 
     /** What {@link #INSTRUCTIONS} adds for a server with skills, before their URIs. */
-    static final String SKILL_INSTRUCTIONS = " Its skills say how to use the tools for a task: read one with resources/read "
-        + "when its task comes up (skills/list describes each): ";
+    static final String SKILL_INSTRUCTIONS = " Its skills say how to go about a task, such as using the tools or writing "
+        + "ALang: read one with resources/read when its task comes up (skills/list describes each): ";
 
     /** How many skills the instructions name; skills/list has them all. */
     static final int INSTRUCTION_SKILLS = 16;

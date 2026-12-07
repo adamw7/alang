@@ -3,7 +3,10 @@
     "includes": [
       {"pattern": "\\Qalang/version.txt\\E"},
       {"pattern": "\\Qalang/cgen/prelude.c\\E"},
-      {"pattern": "\\Qalang/AGENTS.md\\E"}
+      {"pattern": "\\Qalang/AGENTS.md\\E"},
+      {"pattern": "\\Qalang/docs/SPEC.md\\E"},
+      {"pattern": "\\Qalang/docs/ERRORS.md\\E"},
+      {"pattern": "\\Qalang/examples/helpers.al\\E"}
     ]
   }
 }

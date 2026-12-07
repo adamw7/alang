@@ -62,12 +62,15 @@ alang run expenses.al < expenses.in      # sum a CSV per category
 alang test expenses.al
 alang call expenses.al summarize '{"csv": "date,category,amount\n2026-01-02,food,12.50"}'
 echo '{"jsonrpc": "2.0", "id": 1, "method": "skills/list"}' | alang serve expenses.al --skills skills
-                                         # MCP: the tool, and a skill that says how to use it
+                                         # MCP: the tool, a skill that says how to use it, and
+                                         # skill://alang/SKILL.md, how to write ALang
 ```
 
 Then hand your agent [AGENTS.md](AGENTS.md) (installed as `~/.alang/AGENTS.md`) and ask it for a tool; serve
 what it writes to any MCP client with `alang serve prog.al`, and the [skills](#skills-instructions-that-ship-with-the-tools)
-that say how to use it with `--skills` ([how](#tools-in-an-agent-host)).
+that say how to use it with `--skills` ([how](#tools-in-an-agent-host)). The server hands over AGENTS.md too, as
+the [built-in skill](#the-built-in-skill-how-to-write-alang) `skill://alang/SKILL.md`, so an agent connected to
+it can also write and fix ALang.
 
 ## Why
 
@@ -80,7 +83,7 @@ that say how to use it with `--skills` ([how](#tools-in-an-agent-host)).
 | **Always terminates** | No recursion; every `while` states a `limit`. |
 | **Deterministic** | No clock, randomness, environment, threads or I/O but `print`; input arrives whole, and outside data only as the replies to `host fn` calls, which are recorded and can be replayed. No undefined behavior: overflow, bad indexes and conversions trap with fixed codes. Floats are correctly rounded, `sin`/`exp`/`pow` included. Tests compare the C backend byte for byte with the interpreter under gcc and clang, `-O0` to `-O3`, and across locales. |
 | **Easy for agents** | One way to do things, explicit types, no precedence puzzles, no shadowing. Every diagnostic has a stable code, location and fix hint, also as JSON. Built-in `test` blocks and `requires`/`ensures` contracts. |
-| **Ships its own instructions** | `alang serve --skills` serves [Agent Skills](https://agentskills.io) beside the tools over MCP, so the agent that calls them also learns when and how to. |
+| **Ships its own instructions** | `alang serve` serves [Agent Skills](https://agentskills.io) beside the tools over MCP: the built-in `skill://alang/SKILL.md`, so the agent that calls them can also write and fix ALang, and with `--skills` your own, so it learns when and how to call them. |
 | **Runs anywhere** | A JVM interpreter and a C99 backend emitting heap-free, stdio-free C. |
 
 [docs/COMPARISON.md](docs/COMPARISON.md) compares these with Python, JavaScript, Go, Rust, C and Java.
@@ -199,7 +202,7 @@ bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -
 | `tools FILE` | JSON tool definitions for every `tool fn` |
 | `call FILE TOOL [JSON \| -] [--timeout S]` | Call a tool; `-` reads the arguments from stdin; `--hosts FILE` or `--replay FILE` answers its host fns |
 | `fuzz FILE` | Call every tool, and a `main` that reads input, with arguments at their limits; report each trap and each result JSON cannot hold (`bad_result`), with its arguments |
-| `serve FILE [--watch] [--http ADDR] [--skills DIR]` | Serve every tool, and the skills in DIR, over MCP |
+| `serve FILE [--watch] [--http ADDR] [--skills DIR] [--no-alang-skill]` | Serve every tool, the built-in skill `skill://alang/SKILL.md` and the skills in DIR, over MCP |
 | `build FILE [-o out.c]` | Compile to heap-free C99 |
 | `fix FILE [--write]` | Apply every diagnostic's mechanical `= fix:` |
 | `fmt FILE [--write \| --check]` | Lay the file out the one way |
@@ -277,7 +280,8 @@ with `initialize`, back to 2024-11-05:
 ```
 
 Each `tool fn` is listed with its description, input and output schemas, and read-only, idempotent
-annotations; a failing call returns an error result the model can act on. `--watch` serves each new version
+annotations; a failing call returns an error result the model can act on. Beside the tools it serves the
+[skill](#the-built-in-skill-how-to-write-alang) `skill://alang/SKILL.md`, how to write ALang. `--watch` serves each new version
 that compiles and notifies the host. Up to four calls run at once (`--workers N`, `--max-queued N`), each
 within its step budget and `--timeout`, cancellable with `notifications/cancelled`. A client that takes MCP
 tasks (Claude Code does) gets a task for a call that runs longer than a second, and keeps working while it runs.
@@ -298,6 +302,35 @@ alang serve bill.al --http 0.0.0.0:8443 --token-file token.txt --tls-cert fullch
 Details: [SPEC.md §10](docs/SPEC.md#10-tools-calling-alang-from-an-agent).
 
 ### Skills: instructions that ship with the tools
+
+#### The built-in skill: how to write ALang
+
+Every `alang serve` serves one skill of its own, `skill://alang/SKILL.md`, so that an agent connected to the
+server can not only call the tools but also write, check, test, debug and serve ALang, without being handed
+AGENTS.md some other way. Its `SKILL.md` is [AGENTS.md](AGENTS.md) under frontmatter that names it `alang` and
+says when to use it (writing, fixing or reviewing a `.al` program or a tool fn, explaining a code such as E0215);
+the files AGENTS.md links to come with it, at the same paths, so its links resolve:
+
+```text
+skill://alang/SKILL.md                 AGENTS.md, under its frontmatter
+skill://alang/docs/SPEC.md             the language specification
+skill://alang/docs/ERRORS.md           every diagnostic and trap code
+skill://alang/examples/helpers.al      tested helpers AGENTS.md points to
+```
+
+```sh
+$ echo '{"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": "skill://alang/SKILL.md"}}' \
+    | alang serve bill.al
+{"jsonrpc": "2.0", "id": 1, "result": {"resultType": "complete", "contents": [{"uri": "skill://alang/SKILL.md",
+"mimeType": "text/markdown", "text": "---\nname: alang\ndescription: \"Write, check, test, debug and serve ...
+```
+
+The files are those of the toolchain serving them, carried in its jar or native binary, so the guide always
+matches the language the server runs. The server's `instructions` name the skill, so a client that does not
+know the Skills extension still finds it as a resource. `--no-alang-skill` leaves it out, for a server whose
+callers are only to call its tools; with no `--skills` either, the server then serves no skills at all.
+
+#### Skills of your own
 
 A tool's description says what one call does; a skill says how the tools go together for a task: which to
 call, in what order, and what to do with the result. `alang serve --skills DIR` serves the
@@ -329,12 +362,13 @@ examples/skills/summarizing-expenses/
   `resources/read` and browsed with `resources/directory/read`. The server's instructions name the skills, so
   an agent whose client does not know the extension can still read them as resources.
 - DIR may be one skill or a tree of them: `DIR/billing/refunds/SKILL.md` is `skill://billing/refunds/SKILL.md`.
-  `--skills` may be given more than once.
+  `--skills` may be given more than once. `skill://alang/` is the built-in skill's: a skill of yours there is
+  refused unless `--no-alang-skill` makes room for it.
 - Every file is read and checked at start, so a skill a client would refuse stops the server with the reason
   and the line: a `name` that is not its directory's, no `description`, more than 512 files or 16 MiB, a
   symbolic link. The frontmatter is sent as JSON, verbatim, so values that YAML parsers read differently
   must be quoted: `yes`, `010`, `2024-01-01`, and text holding `: ` (`description: "Use when: ..."`).
-- `--watch` serves each change to the skills too, and tells a client over stdio. Over `--http` the server
+- `--watch` serves each change to the skills in DIR too, and tells a client over stdio. Over `--http` the server
   sends nothing of its own, so each skills result says it is not to be cached (`"ttlMs": 0`) instead.
 
 ## Reaching outside data

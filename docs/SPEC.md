@@ -1139,14 +1139,15 @@ until stdin ends). It speaks both eras of MCP:
   skills' listings and reads are cacheable: `"ttlMs": 300000` (0 with `--watch`) and `"cacheScope": "private"`.
   `ping` is -32601. `subscriptions/listen {"notifications": {...}}` opens a stream: the server first sends
   `notifications/subscriptions/acknowledged` with what it agrees to send (`toolsListChanged`, and
-  `resourcesListChanged` with `--skills`, both only with `--watch`; never prompts or resource updates), then
+  `resourcesListChanged` with `--skills` DIR, both only with `--watch`; never prompts or resource updates), then
   those notifications, each with `_meta["io.modelcontextprotocol/subscriptionId"]`, the request's id.
   `notifications/cancelled` for that id ends it without an answer; the server answers it as it stops.
 - **Legacy** (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05): `initialize` fixes the revision (otherwise the
   newest legacy one, also when 2026-07-28 is asked for) and capabilities, and `ping` is answered. A request
   whose `_meta` names a legacy revision is served the legacy way.
 
-It answers `tools/list` and `tools/call` (and, with `--skills`, the methods of skills, below), and ignores
+It answers `tools/list` and `tools/call` (and the methods of skills, below, unless `--no-alang-skill` leaves it
+none), and ignores
 notifications. Tools carry the
 `alang tools` schema and description, an `outputSchema` `{"result": <return type schema>}` when they return
 a value, and the annotations read-only, not destructive, idempotent, closed-world (only open-world for one that
@@ -1263,9 +1264,29 @@ alone: a client without one fails the handshake, and on a Java without them the 
 binaries are built with Java 25, which has none: serve with the jar on Java 27 or newer, or behind a proxy that offers
 `X25519MLKEM768` (OpenSSL 3.5 or newer does by default).
 
-Skills: `--skills DIR` (more than once for several) serves [Agent Skills](https://agentskills.io) beside the
-tools, by MCP's Skills extension, `io.modelcontextprotocol/skills`, which `initialize` then lists under
-`capabilities.extensions` with `{"directoryRead": true}`, beside `capabilities.resources`. A directory that
+Skills: the server serves [Agent Skills](https://agentskills.io) beside the tools, by MCP's Skills extension,
+`io.modelcontextprotocol/skills`, which `initialize` then lists under `capabilities.extensions` with
+`{"directoryRead": true}`, beside `capabilities.resources`.
+
+The built-in skill, `skill://alang/SKILL.md`, is served unless `--no-alang-skill` is given: how to write,
+check, test, debug and serve ALang, for an agent that is to write or fix a program as well as call its tools.
+Its `SKILL.md` is [AGENTS.md](../AGENTS.md) under this frontmatter:
+
+```yaml
+---
+name: alang
+description: "Write, check, test, debug and serve programs in ALang, the agent-first language this server's tools are written in: no heap, deterministic, always terminating, with secrets and untrusted text tracked by the checker. Use when asked to write, fix, extend or review an ALang program (a .al file) or a tool fn, to explain an alang diagnostic or trap code (E0215, R0004, ...), or to serve ALang tools over MCP."
+---
+```
+
+and the files AGENTS.md links to are its other files, at the same paths, so that its links resolve:
+`skill://alang/docs/SPEC.md` (this specification), `skill://alang/docs/ERRORS.md` (every code, as
+`alang explain` gives it) and `skill://alang/examples/helpers.al`. The jar (and a native binary) carries
+them, so they are those of the toolchain serving them, and they do not change while it runs.
+
+`--skills DIR` (more than once for several) serves skills of your own beside it: how to use the tools for a
+task, say. A skill of DIR at `skill://alang/...` is refused, as it would be served in the built-in one's place;
+rename its directory, or give `--no-alang-skill` to serve it instead. A directory that
 holds a `SKILL.md` is one skill, served as `skill://NAME/...` (NAME: the directory's name); any other DIR is a
 tree in which each directory holding a `SKILL.md` is a skill at its path, `DIR/acme/refunds/SKILL.md` being
 `skill://acme/refunds/SKILL.md` (a skill inside another is one too, and its files are also the outer one's).
@@ -1300,10 +1321,10 @@ indentation.
   `"mimeType": "inode/directory"`.
 - Each result has `"resultType": "complete"`, `"ttlMs": 300000` (0 with `--watch`) and `"cacheScope":
   "private"`, so that a shared cache never hands what `--token-file` guards to a client without the token.
-  An unknown skill, file or directory, or a missing `uri`, is -32602; without `--skills` these methods are
-  -32601.
+  An unknown skill, file or directory, or a missing `uri`, is -32602; with `--no-alang-skill` and no
+  `--skills`, these methods are -32601 and `capabilities` has neither `resources` nor the extension.
 - The `instructions` name the skills' URIs (the first 16) and say to read one when its task comes up.
-- With `--watch` the directories are polled with the program and a change is served once two polls agree:
+- With `--watch` the directories of `--skills` are polled with the program and a change is served once two polls agree:
   `"listChanged": true` under `resources`, and `notifications/resources/list_changed` after
   `notifications/initialized`. Skills that cannot be served are logged once on stderr, and those before stay.
 

@@ -22,6 +22,10 @@ import java.util.regex.Pattern;
  * extension asks, so a skill that a host would refuse stops the server from starting instead: frontmatter
  * with a `name` that is its directory's name and a `description`, at most {@link #MAX_FILES} files and
  * {@link #MAX_BYTES} bytes.
+ *
+ * <p>Beside the skills of its directories, a catalogue may hold the built-in one, {@link #BUILTIN}, which the jar
+ * carries: how to write, check, test, debug and serve ALang. Its SKILL.md is AGENTS.md under {@link #BUILTIN_FRONTMATTER},
+ * and the files AGENTS.md links to are its other files, at the same paths, so that its links resolve.
  */
 final class Skills {
     /** The extension's identifier, under which initialize declares it. */
@@ -34,6 +38,30 @@ final class Skills {
     static final String SKILL_MD = "SKILL.md";
     static final String SCHEME = "skill://";
     static final String DIRECTORY = "inode/directory";
+
+    /** The name of the built-in skill, served at {@code skill://alang/SKILL.md} unless --no-alang-skill. */
+    static final String BUILTIN = "alang";
+
+    /** The frontmatter of the built-in skill's SKILL.md, before AGENTS.md. */
+    static final String BUILTIN_FRONTMATTER = """
+        ---
+        name: alang
+        description: "Write, check, test, debug and serve programs in ALang, the agent-first language this server's \
+        tools are written in: no heap, deterministic, always terminating, with secrets and untrusted text tracked by \
+        the checker. Use when asked to write, fix, extend or review an ALang program (a .al file) or a tool fn, to \
+        explain an alang diagnostic or trap code (E0215, R0004, ...), or to serve ALang tools over MCP."
+        ---
+        """;
+
+    /**
+     * The files of the built-in skill: each path in the skill, with the classpath resource it is read from. The
+     * first is its SKILL.md; the others are what AGENTS.md links to.
+     */
+    static final List<Map.Entry<String, String>> BUILTIN_FILES = List.of(
+        Map.entry(SKILL_MD, "/alang/AGENTS.md"),
+        Map.entry("docs/SPEC.md", "/alang/docs/SPEC.md"),
+        Map.entry("docs/ERRORS.md", "/alang/docs/ERRORS.md"),
+        Map.entry("examples/helpers.al", "/alang/examples/helpers.al"));
 
     /** No skills: what a server without --skills serves. */
     static final Skills NONE = new Skills(new TreeMap<>(), new TreeMap<>());
@@ -93,10 +121,26 @@ final class Skills {
      * refused, so that only what is under each directory is ever served.
      */
     static Skills load(List<String> dirs) throws InvalidException {
+        return load(dirs, false);
+    }
+
+    /**
+     * The skills in {@code dirs}, as {@link #load(List)} finds them, and with {@code builtin} the built-in one,
+     * {@link #BUILTIN}, too; a skill of the directories at {@code skill://alang/} is then refused, as it would be
+     * served beside it.
+     */
+    static Skills load(List<String> dirs, boolean builtin) throws InvalidException {
         SortedMap<String, Resource> files = new TreeMap<>();
         Map<String, String> from = new HashMap<>();
         // Each skill directory's URI, with the SKILL.md file it was found by.
         SortedMap<String, String> skillDirs = new TreeMap<>();
+        if (builtin) {
+            for (Resource r : builtinFiles()) {
+                files.put(r.uri(), r);
+                from.put(r.uri(), "the built-in skill");
+            }
+            skillDirs.put(SCHEME + BUILTIN, "the built-in skill " + SCHEME + BUILTIN + "/" + SKILL_MD);
+        }
         for (String dir : dirs) {
             Path root = Path.of(dir);
             if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) throw new InvalidException(dir + " is not a directory");
@@ -111,6 +155,11 @@ final class Skills {
                 segments.addAll(e.getKey());
                 String uri = uri(segments);
                 String path = e.getValue().toString();
+                if (builtin && uri.startsWith(SCHEME + BUILTIN + "/")) {
+                    throw new InvalidException(path + " would be served at " + uri + ", under skill://" + BUILTIN
+                        + ", the built-in skill's place: rename its directory, or give --no-alang-skill to serve it "
+                        + "instead of the built-in skill");
+                }
                 String earlier = from.put(uri, path);
                 if (earlier != null) throw new InvalidException(uri + " is served twice: from " + earlier + " and from " + path);
                 byte[] bytes;
@@ -147,6 +196,53 @@ final class Skills {
             for (Resource r : own) served.put(r.uri(), r);
         }
         return new Skills(served, skills);
+    }
+
+    /** The files of the built-in skill, read from the jar once: they do not change while it runs. */
+    private static List<Resource> builtinFiles() throws InvalidException {
+        if (BuiltinFiles.ERROR != null) throw new InvalidException(BuiltinFiles.ERROR);
+        return BuiltinFiles.FILES;
+    }
+
+    /** Holds the built-in skill's files, read when it is first used: its fields are set once, as the class loads. */
+    private static final class BuiltinFiles {
+        static final List<Resource> FILES;
+        /** Why they could not be read; null if they were. */
+        static final String ERROR;
+
+        static {
+            List<Resource> list = new ArrayList<>();
+            String error = null;
+            try {
+                for (Map.Entry<String, String> f : BUILTIN_FILES) list.add(read(f.getKey(), f.getValue()));
+            } catch (InvalidException e) {
+                error = e.getMessage();
+            }
+            FILES = List.copyOf(list);
+            ERROR = error;
+        }
+
+        /** The file of the built-in skill at {@code path} in it, from the classpath resource {@code resource}. */
+        private static Resource read(String path, String resource) throws InvalidException {
+            List<String> segments = new ArrayList<>(List.of(BUILTIN));
+            segments.addAll(List.of(path.split("/")));
+            String uri = uri(segments);
+            byte[] bytes;
+            try (java.io.InputStream in = Skills.class.getResourceAsStream(resource)) {
+                if (in == null) throw new InvalidException("the jar does not carry " + resource + ", a file of the built-in skill");
+                bytes = in.readAllBytes();
+            } catch (IOException e) {
+                throw new InvalidException("cannot read " + resource + ", a file of the built-in skill: " + e.getMessage());
+            }
+            if (path.equals(SKILL_MD)) {
+                byte[] head = BUILTIN_FRONTMATTER.getBytes(StandardCharsets.UTF_8);
+                byte[] md = Arrays.copyOf(head, head.length + bytes.length);
+                System.arraycopy(bytes, 0, md, head.length, bytes.length);
+                bytes = md;
+            }
+            String name = segments.get(segments.size() - 1);
+            return new Resource(uri, name, mimeType(name, bytes), bytes, digest(bytes));
+        }
     }
 
     /**
@@ -379,18 +475,25 @@ final class Skills {
      */
     static final class Watcher {
         private final List<String> dirs;
+        private final boolean builtin;
         private Skills changing;
         private String lastError;
 
         Watcher(List<String> dirs) {
+            this(dirs, false);
+        }
+
+        /** With {@code builtin}, each catalogue holds the built-in skill too, as {@link #load(List, boolean)}. */
+        Watcher(List<String> dirs, boolean builtin) {
             this.dirs = List.copyOf(dirs);
+            this.builtin = builtin;
         }
 
         /** The skills to serve instead of {@code current}, if they changed and settled; else null. */
         Skills poll(Skills current, McpServer.Log log) {
             Skills now;
             try {
-                now = load(dirs);
+                now = load(dirs, builtin);
             } catch (InvalidException e) {
                 changing = null;
                 if (!e.getMessage().equals(lastError)) {

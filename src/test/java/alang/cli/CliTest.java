@@ -946,7 +946,7 @@ class CliTest {
             + "\"structuredContent\": {\"result\": 1}, \"isError\": false}}", lines[1]);
         assertTrue(r.err().startsWith("warning[W0302]: "), r.err());
         // Stderr is the operator's log: what is served, each call, and the end.
-        assertTrue(r.err().contains("alang: serving 1 tool(s) of one.al over stdio\n"), r.err());
+        assertTrue(r.err().contains("alang: serving 1 tool(s) and 1 skill(s) of one.al over stdio\n"), r.err());
         assertTrue(r.err().contains("alang: call `one`: ok, 3 steps\n"), r.err());
         assertTrue(r.err().endsWith("alang: stdin ended; stopped\n"), r.err());
 
@@ -982,6 +982,20 @@ class CliTest {
         r = run("serve", dir.resolve("one.al").toString(), "--skills", dir.resolve("empty").toString());
         assertEquals(2, r.code(), r.err());
         assertTrue(r.err().contains("--skills: no skill in "), r.err());
+
+        // The built-in skill is served beside them, unless --no-alang-skill; then it takes none to serve none.
+        assertTrue(answer.contains("\"uri\": \"skill://alang/SKILL.md\", \"frontmatter\": {\"name\": \"alang\""), answer);
+        session = "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"skills/list\", \"params\": {}}\n";
+        r = runProcess("C.UTF-8", session.getBytes(StandardCharsets.UTF_8), false, "serve", "one.al", "--no-alang-skill");
+        assertEquals(0, r.code(), r.err());
+        assertTrue(r.out().contains("\"code\": -32601"), r.out());
+        assertTrue(r.err().contains("alang: serving 1 tool(s) of one.al over stdio\n"), r.err());
+        r = runProcess("C.UTF-8", session.getBytes(StandardCharsets.UTF_8), false, "serve", "one.al");
+        assertEquals(0, r.code(), r.err());
+        assertTrue(r.out().contains("\"skills\": [{\"uri\": \"skill://alang/SKILL.md\""), r.out());
+        r = run("check", dir.resolve("one.al").toString(), "--no-alang-skill");
+        assertEquals(2, r.code());
+        assertTrue(r.err().contains("--no-alang-skill does not apply to `alang check`"), r.err());
 
         r = run("check", dir.resolve("one.al").toString(), "--skills", "x");
         assertEquals(2, r.code());
