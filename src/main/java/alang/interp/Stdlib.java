@@ -161,9 +161,7 @@ final class Stdlib {
     /** mul_mod(a, b, m): (a * b) mod m, exactly, between 0 and m - 1; R0013 unless m > 0. */
     static long mulMod(PrimKind k, long a, long b, long m, Span at) {
         BigInteger bm = IntOps.toBig(k, m);
-        if (bm.signum() <= 0) {
-            throw new Trap(Code.R0013, at, "mul_mod() needs a modulus above 0, found " + IntOps.toString(k, m));
-        }
+        if (bm.signum() <= 0) throw new Trap(Code.R0013, at, "mul_mod() needs a modulus above 0, found " + IntOps.toString(k, m));
         return IntOps.toBig(k, a).multiply(IntOps.toBig(k, b)).mod(bm).longValue();
     }
 
@@ -328,17 +326,24 @@ final class Stdlib {
     static int find(byte[] h, int hn, byte[] n, int from, Meter cost) {
         cost.elements(1);
         if (n.length == 0) return from <= hn ? from : -1;
+        return scan(h, n, from, hn - n.length, 1, cost);
+    }
+
+    /**
+     * The first position from begin, stepping by step (1 or -1) and not past end, where n (not empty) occurs in h, or
+     * -1; what {@link #find} and {@link #findLast} cost.
+     */
+    private static int scan(byte[] h, byte[] n, int begin, int end, int step, Meter cost) {
         byte first = n[0];
-        int last = hn - n.length;
-        int i = from;
+        int i = begin;
         // The candidates' cost is passed on in batches, often enough that one search cannot outrun the budget.
         long pending = 0;
-        for (; i <= last; i++) {
+        for (; step > 0 ? i <= end : i >= end; i += step) {
             if (h[i] != first) continue;
             int k = Arrays.mismatch(h, i + 1, i + n.length, n, 1, n.length);
             pending += Meter.ELEMENT + (k < 0 ? n.length - 1 : k + 1);
             if (k < 0) {
-                cost.units(pending + (i - from + 1L));
+                cost.units(pending + (step * (i - begin) + 1L));
                 return i;
             }
             if (pending >= FIND_BATCH) {
@@ -346,7 +351,7 @@ final class Stdlib {
                 pending = 0;
             }
         }
-        cost.units(pending + Math.max(0, i - from));
+        cost.units(pending + Math.max(0, step * (i - begin)));
         return -1;
     }
 
@@ -370,22 +375,18 @@ final class Stdlib {
 
     /** The position of the first element of a list or array at or after from equal to x, or -1. */
     static long indexOf(Object xs, Object x, Type elem, int from, Meter cost) {
-        Object[] items = items(xs);
-        int n = length(xs);
-        for (int i = from; i < n; i++) {
+        for (int i = from; i < length(xs); i++) {
             cost.elements(1);
-            if (Values.equal(items[i], x, elem, cost)) return i;
+            if (Values.equal(items(xs)[i], x, elem, cost)) return i;
         }
         return -1;
     }
 
     /** The position of the last element of a list or array equal to x, or -1. */
     static long lastIndexOf(Object xs, Object x, Type elem, Meter cost) {
-        Object[] items = items(xs);
-        int n = length(xs);
-        for (int i = n - 1; i >= 0; i--) {
+        for (int i = length(xs) - 1; i >= 0; i--) {
             cost.elements(1);
-            if (Values.equal(items[i], x, elem, cost)) return i;
+            if (Values.equal(items(xs)[i], x, elem, cost)) return i;
         }
         return -1;
     }
@@ -397,25 +398,7 @@ final class Stdlib {
     static int findLast(byte[] h, int hn, byte[] n, Meter cost) {
         cost.elements(1);
         if (n.length == 0) return hn;
-        byte first = n[0];
-        int start = hn - n.length;
-        int i = start;
-        long pending = 0;
-        for (; i >= 0; i--) {
-            if (h[i] != first) continue;
-            int k = Arrays.mismatch(h, i + 1, i + n.length, n, 1, n.length);
-            pending += Meter.ELEMENT + (k < 0 ? n.length - 1 : k + 1);
-            if (k < 0) {
-                cost.units(pending + (start - i + 1L));
-                return i;
-            }
-            if (pending >= FIND_BATCH) {
-                cost.units(pending);
-                pending = 0;
-            }
-        }
-        cost.units(pending + Math.max(0, start - i));
-        return -1;
+        return scan(h, n, hn - n.length, 0, -1, cost);
     }
 
     /** dedup(mut xs): removes each element of a list (byte of a str) equal to the one before it. */

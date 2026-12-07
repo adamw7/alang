@@ -465,79 +465,59 @@ public final class CGen {
     private String fmtFn(Type t) {
         String name = "al_fmt_" + mangle(t);
         if (!doneHelpers.add(name)) return name;
-        String ty = ct(t);
-        StringBuilder sb = new StringBuilder();
+        StringBuilder sb = new StringBuilder("static void " + name + "(al_out *o, const " + ct(t) + " *x) {\n");
         switch (t) {
-            case Type.ArrayT a -> sequenceFmt(sb, name, ty, a.elem(), String.valueOf(a.len()));
-            case Type.ListT l -> sequenceFmt(sb, name, ty, l.elem(), "x->len");
-            case Type.SetT st -> sb.append("static void ").append(name).append("(al_out *o, const ").append(ty).append(" *x) {\n")
-                .append("    uint32_t i;\n    AL_PUTS(o, \"{\");\n")
-                .append("    for (i = 0; i < x->len; i++) {\n")
-                .append("        if (i > 0) AL_PUTS(o, \", \");\n        ").append(fmtStmt(st.elem(), "o", "x->v[i]", "1")).append("\n    }\n")
-                .append("    AL_PUTS(o, \"}\");\n}\n\n");
-            case Type.MapT m -> sb.append("static void ").append(name).append("(al_out *o, const ").append(ty).append(" *x) {\n")
-                .append("    uint32_t i;\n    AL_PUTS(o, \"{\");\n")
-                .append("    for (i = 0; i < x->len; i++) {\n")
-                .append("        if (i > 0) AL_PUTS(o, \", \");\n        ").append(fmtStmt(m.key(), "o", "x->k[i]", "1")).append("\n")
-                .append("        AL_PUTS(o, \": \");\n        ").append(fmtStmt(m.value(), "o", "x->v[i]", "1")).append("\n    }\n")
-                .append("    AL_PUTS(o, \"}\");\n}\n\n");
+            case Type.ArrayT a -> sequenceFmt(sb, "[", String.valueOf(a.len()), fmtStmt(a.elem(), "o", "x->v[i]", "1"), "]");
+            case Type.ListT l -> sequenceFmt(sb, "[", "x->len", fmtStmt(l.elem(), "o", "x->v[i]", "1"), "]");
+            case Type.SetT st -> sequenceFmt(sb, "{", "x->len", fmtStmt(st.elem(), "o", "x->v[i]", "1"), "}");
+            case Type.MapT m -> sequenceFmt(sb, "{", "x->len", fmtStmt(m.key(), "o", "x->k[i]", "1") + "\n        AL_PUTS(o, \": \");\n        "
+                + fmtStmt(m.value(), "o", "x->v[i]", "1"), "}");
             // As the interpreter shows it: never the value.
-            case Type.StructT s when Type.isSecret(s) -> sb.append("static void ").append(name).append("(al_out *o, const ")
-                .append(ty).append(" *x) {\n    (void)x;\n    AL_PUTS(o, \"<secret>\");\n}\n\n");
+            case Type.StructT s when Type.isSecret(s) -> sb.append("    (void)x;\n    AL_PUTS(o, \"<secret>\");\n");
             case Type.StructT s -> {
-                List<String> parts = new ArrayList<>();
-                for (Field f : s.decl().fields) parts.add(fmtStmt(f.type, "o", "x->f_" + f.name, "1"));
-                sb.append("static void ").append(name).append("(al_out *o, const ").append(ty).append(" *x) {\n")
-                    .append("    AL_PUTS(o, ").append(cString(utf8(s.decl().name + "("))).append(");\n");
+                sb.append("    AL_PUTS(o, ").append(cString(utf8(s.decl().name + "("))).append(");\n");
                 int i = 0;
                 for (Field f : s.decl().fields) {
-                    String label = (i > 0 ? ", " : "") + f.name + ": ";
+                    String label = (i++ > 0 ? ", " : "") + f.name + ": ";
                     sb.append("    AL_PUTS(o, ").append(cString(utf8(label))).append(");\n");
-                    sb.append("    ").append(parts.get(i)).append('\n');
-                    i++;
+                    sb.append("    ").append(fmtStmt(f.type, "o", "x->f_" + f.name, "1")).append('\n');
                 }
-                sb.append("    AL_PUTS(o, \")\");\n}\n\n");
+                sb.append("    AL_PUTS(o, \")\");\n");
             }
             case Type.TupleT tt -> {
-                sb.append("static void ").append(name).append("(al_out *o, const ").append(ty).append(" *x) {\n")
-                    .append("    AL_PUTS(o, \"(\");\n");
+                sb.append("    AL_PUTS(o, \"(\");\n");
                 for (int i = 0; i < tt.elems().size(); i++) {
                     if (i > 0) sb.append("    AL_PUTS(o, \", \");\n");
                     sb.append("    ").append(fmtStmt(tt.elems().get(i), "o", "x->e" + i, "1")).append('\n');
                 }
-                sb.append("    AL_PUTS(o, \")\");\n}\n\n");
+                sb.append("    AL_PUTS(o, \")\");\n");
             }
             case Type.EnumT e -> {
-                List<String> arms = new ArrayList<>();
+                boolean first = true;
                 for (Variant v : e.decl().variants) {
-                    StringBuilder arm = new StringBuilder();
-                    arm.append("    ").append(arms.isEmpty() ? "if" : "else if").append(" (x->tag == ").append(v.index).append("u) {\n");
-                    arm.append("        AL_PUTS(o, ").append(cString(utf8(e.decl().name + "." + v.name + (v.payload.isEmpty() ? "" : "(")))).append(");\n");
+                    sb.append("    ").append(first ? "if" : "else if").append(" (x->tag == ").append(v.index).append("u) {\n");
+                    first = false;
+                    sb.append("        AL_PUTS(o, ").append(cString(utf8(e.decl().name + "." + v.name + (v.payload.isEmpty() ? "" : "(")))).append(");\n");
                     for (int i = 0; i < v.payload.size(); i++) {
-                        if (i > 0) arm.append("        AL_PUTS(o, \", \");\n");
-                        arm.append("        ").append(fmtStmt(v.payload.get(i), "o", "x->u.v_" + v.name + ".p" + i, "1")).append('\n');
+                        if (i > 0) sb.append("        AL_PUTS(o, \", \");\n");
+                        sb.append("        ").append(fmtStmt(v.payload.get(i), "o", "x->u.v_" + v.name + ".p" + i, "1")).append('\n');
                     }
-                    if (!v.payload.isEmpty()) arm.append("        AL_PUTS(o, \")\");\n");
-                    arm.append("    }\n");
-                    arms.add(arm.toString());
+                    if (!v.payload.isEmpty()) sb.append("        AL_PUTS(o, \")\");\n");
+                    sb.append("    }\n");
                 }
-                sb.append("static void ").append(name).append("(al_out *o, const ").append(ty).append(" *x) {\n");
-                for (String a : arms) sb.append(a);
-                sb.append("}\n\n");
             }
             default -> throw new IllegalStateException();
         }
-        helpers.append(sb);
+        helpers.append(sb).append("}\n\n");
         return name;
     }
 
-    /** The formatter of an array or list: its first {@code n} elements, as [a, b, c]. */
-    private void sequenceFmt(StringBuilder sb, String name, String ty, Type elem, String n) {
-        sb.append("static void ").append(name).append("(al_out *o, const ").append(ty).append(" *x) {\n")
-            .append("    uint32_t i;\n    AL_PUTS(o, \"[\");\n")
+    /** The body of the formatter of an array, list, set or map: its first {@code n} items, each written by item, as [a, b, c]. */
+    private static void sequenceFmt(StringBuilder sb, String open, String n, String item, String close) {
+        sb.append("    uint32_t i;\n    AL_PUTS(o, \"").append(open).append("\");\n")
             .append("    for (i = 0; i < ").append(n).append("; i++) {\n")
-            .append("        if (i > 0) AL_PUTS(o, \", \");\n        ").append(fmtStmt(elem, "o", "x->v[i]", "1")).append("\n    }\n")
-            .append("    AL_PUTS(o, \"]\");\n}\n\n");
+            .append("        if (i > 0) AL_PUTS(o, \", \");\n        ").append(item).append("\n    }\n")
+            .append("    AL_PUTS(o, \"").append(close).append("\");\n");
     }
 
     /** A C boolean expression comparing two lvalues of type {@code t} (str/list capacities may differ). */
@@ -835,9 +815,7 @@ public final class CGen {
             if (p.type instanceof Type.FnT && i < f.fnArgs.size() && f.fnArgs.get(i) != null) continue;
             emit("(void)" + cName(p) + ";");
         }
-        if (f.resultVar != null) {
-            emit(ct(f.resultVar.type) + " " + cName(f.resultVar) + " = " + zero(f.resultVar.type) + ";");
-        }
+        if (f.resultVar != null) emit(ct(f.resultVar.type) + " " + cName(f.resultVar) + " = " + zero(f.resultVar.type) + ";");
         for (Expr r : f.requires) {
             open("{");
             String c = lower(r);
@@ -1719,9 +1697,7 @@ public final class CGen {
             case Call c when c.builtin == null && c.fn == null && c.asStruct == null -> callValue(varRef(c.fnParam), (Type.FnT) c.fnParam.type, c.args, c.span);
             case VariantCall v when v.asCall != null -> lower(v.asCall);
             case FieldAccess f -> {
-                if (f.variant == null && f.target.type instanceof Type.TupleT) {
-                    yield "(" + lower(f.target) + ").e" + f.fieldIndex;
-                }
+                if (f.variant == null && f.target.type instanceof Type.TupleT) yield "(" + lower(f.target) + ").e" + f.fieldIndex;
                 if (f.variant == null) {
                     StructDecl d = ((Type.StructT) f.target.type).decl();
                     yield "(" + lower(f.target) + ").f_" + d.fields.get(f.fieldIndex).name;
@@ -2095,15 +2071,13 @@ public final class CGen {
                 List<Field> fields = st.decl().fields;
                 int keyCap = 1;
                 for (Field f : fields) keyCap = Math.max(keyCap, utf8(f.name).length);
-                List<String> fns = new ArrayList<>();
-                for (Field f : fields) fns.add(jsonFn(f.type));
                 b.append("    uint8_t key[").append(keyCap).append("];\n    uint32_t klen;\n    uint8_t seen[").append(fields.size())
                     .append("] = {0};\n    if (!al_json_eat(j, '{')) return 0;\n    if (!al_json_eat(j, '}')) {\n        for (;;) {\n")
                     .append("            if (!al_json_key(j, key, &klen, ").append(keyCap).append("u) || !al_json_eat(j, ':')) return 0;\n");
                 for (int i = 0; i < fields.size(); i++) {
                     Field f = fields.get(i);
                     b.append("            ").append(i > 0 ? "else " : "").append("if (al_json_name_is(key, klen, ").append(cString(utf8(f.name)))
-                        .append(")) {\n                if (seen[").append(i).append("] || !").append(fns.get(i)).append("(j, &out->f_").append(f.name)
+                        .append(")) {\n                if (seen[").append(i).append("] || !").append(jsonFn(f.type)).append("(j, &out->f_").append(f.name)
                         .append(")) return 0;\n                seen[").append(i).append("] = 1;\n            }\n");
                 }
                 b.append("            else return 0;\n            if (al_json_eat(j, '}')) break;\n            if (!al_json_eat(j, ',')) return 0;\n")
@@ -2184,8 +2158,7 @@ public final class CGen {
             }
             default -> throw new IllegalStateException("no JSON for " + t);
         }
-        b.append("}\n\n");
-        helpers.append(b);
+        helpers.append(b).append("}\n\n");
         return name;
     }
 
@@ -2206,64 +2179,43 @@ public final class CGen {
                 b.append("    al_json_float(o, (double)*x, ").append(p.kind() == PrimKind.F32 ? 1 : 0).append(", line, col);\n");
             case Type.Prim p -> b.append(p.kind().signed ? "    al_fmt_i64(o, (int64_t)*x);\n" : "    al_fmt_u64(o, (uint64_t)*x);\n");
             case Type.Str s -> b.append("    al_json_quote(o, x->b, x->len, line, col);\n");
-            case Type.ArrayT a -> elementsJson(b, toJsonFn(a.elem()), a.len() + "u");
-            case Type.ListT l -> elementsJson(b, toJsonFn(l.elem()), "x->len");
-            case Type.SetT st -> elementsJson(b, toJsonFn(st.elem()), "x->len");
+            case Type.ArrayT a -> sequenceFmt(b, "[", a.len() + "u", toJsonFn(a.elem()) + "(o, &x->v[i], line, col);", "]");
+            case Type.ListT l -> sequenceFmt(b, "[", "x->len", toJsonFn(l.elem()) + "(o, &x->v[i], line, col);", "]");
+            case Type.SetT st -> sequenceFmt(b, "[", "x->len", toJsonFn(st.elem()) + "(o, &x->v[i], line, col);", "]");
             case Type.TupleT tt -> {
-                List<String> fns = new ArrayList<>();
-                for (Type e : tt.elems()) fns.add(toJsonFn(e));
                 b.append("    AL_PUTS(o, \"[\");\n");
-                for (int i = 0; i < fns.size(); i++) {
+                for (int i = 0; i < tt.elems().size(); i++) {
                     if (i > 0) b.append("    AL_PUTS(o, \", \");\n");
-                    b.append("    ").append(fns.get(i)).append("(o, &x->e").append(i).append(", line, col);\n");
+                    b.append("    ").append(toJsonFn(tt.elems().get(i))).append("(o, &x->e").append(i).append(", line, col);\n");
                 }
                 b.append("    AL_PUTS(o, \"]\");\n");
             }
             case Type.StructT st when Type.isSecret(st) ->
                 b.append("    ").append(toJsonFn(st.decl().fields.get(0).type)).append("(o, &x->f_value, line, col);\n");
             case Type.StructT st -> {
-                List<Field> fields = st.decl().fields;
-                List<String> fns = new ArrayList<>();
-                for (Field f : fields) fns.add(toJsonFn(f.type));
                 b.append("    AL_PUTS(o, \"{\");\n");
-                for (int i = 0; i < fields.size(); i++) {
-                    String key = (i > 0 ? ", " : "") + "\"" + fields.get(i).name + "\": ";
+                int i = 0;
+                for (Field f : st.decl().fields) {
+                    String key = (i++ > 0 ? ", " : "") + "\"" + f.name + "\": ";
                     b.append("    AL_PUTS(o, ").append(cString(utf8(key))).append(");\n");
-                    b.append("    ").append(fns.get(i)).append("(o, &x->f_").append(fields.get(i).name).append(", line, col);\n");
+                    b.append("    ").append(toJsonFn(f.type)).append("(o, &x->f_").append(f.name).append(", line, col);\n");
                 }
                 b.append("    AL_PUTS(o, \"}\");\n");
             }
-            case Type.MapT mt -> {
-                boolean strKeys = mt.key() instanceof Type.Str;
-                String kf = strKeys ? null : toJsonFn(mt.key());
-                String vf = toJsonFn(mt.value());
-                b.append("    uint32_t i;\n    AL_PUTS(o, \"").append(strKeys ? "{" : "[").append("\");\n")
-                    .append("    for (i = 0; i < x->len; i++) {\n        if (i > 0) AL_PUTS(o, \", \");\n");
-                if (strKeys) {
-                    b.append("        al_json_quote(o, x->k[i].b, x->k[i].len, line, col);\n        AL_PUTS(o, \": \");\n")
-                        .append("        ").append(vf).append("(o, &x->v[i], line, col);\n");
-                } else {
-                    b.append("        AL_PUTS(o, \"[\");\n        ").append(kf).append("(o, &x->k[i], line, col);\n")
-                        .append("        AL_PUTS(o, \", \");\n        ").append(vf).append("(o, &x->v[i], line, col);\n")
-                        .append("        AL_PUTS(o, \"]\");\n");
-                }
-                b.append("    }\n    AL_PUTS(o, \"").append(strKeys ? "}" : "]").append("\");\n");
-            }
+            case Type.MapT mt when mt.key() instanceof Type.Str -> sequenceFmt(b, "{", "x->len",
+                "al_json_quote(o, x->k[i].b, x->k[i].len, line, col);\n        AL_PUTS(o, \": \");\n        "
+                    + toJsonFn(mt.value()) + "(o, &x->v[i], line, col);", "}");
+            case Type.MapT mt -> sequenceFmt(b, "[", "x->len", "AL_PUTS(o, \"[\");\n        " + toJsonFn(mt.key())
+                + "(o, &x->k[i], line, col);\n        AL_PUTS(o, \", \");\n        " + toJsonFn(mt.value())
+                + "(o, &x->v[i], line, col);\n        AL_PUTS(o, \"]\");", "]");
             case Type.EnumT et when JsonValues.nullable(et) != null -> {
                 String inner = toJsonFn(JsonValues.nullable(et));
                 b.append("    if (x->tag == 0u) AL_PUTS(o, \"null\");\n    else ").append(inner)
                     .append("(o, &x->u.v_Some.p0, line, col);\n");
             }
             case Type.EnumT et -> {
-                List<Variant> vs = et.decl().variants;
-                List<List<String>> fns = new ArrayList<>();
-                for (Variant v : vs) {
-                    List<String> pf = new ArrayList<>();
-                    for (Type p : v.payload) pf.add(toJsonFn(p));
-                    fns.add(pf);
-                }
                 b.append("    switch (x->tag) {\n");
-                for (Variant v : vs) {
+                for (Variant v : et.decl().variants) {
                     b.append("    case ").append(v.index).append("u:\n");
                     if (v.payload.isEmpty()) {
                         b.append("        AL_PUTS(o, ").append(cString(utf8("\"" + v.name + "\""))).append(");\n");
@@ -2271,7 +2223,7 @@ public final class CGen {
                         b.append("        AL_PUTS(o, ").append(cString(utf8("{\"" + v.name + "\": ["))).append(");\n");
                         for (int i = 0; i < v.payload.size(); i++) {
                             if (i > 0) b.append("        AL_PUTS(o, \", \");\n");
-                            b.append("        ").append(fns.get(v.index).get(i)).append("(o, &x->u.v_").append(v.name).append(".p").append(i)
+                            b.append("        ").append(toJsonFn(v.payload.get(i))).append("(o, &x->u.v_").append(v.name).append(".p").append(i)
                                 .append(", line, col);\n");
                         }
                         b.append("        AL_PUTS(o, \"]}\");\n");
@@ -2282,16 +2234,8 @@ public final class CGen {
             }
             default -> throw new IllegalStateException("no JSON for " + t);
         }
-        b.append("}\n\n");
-        helpers.append(b);
+        helpers.append(b).append("}\n\n");
         return name;
-    }
-
-    /** The body of a JSON writer of n elements x->v[i], each written by fn. */
-    private static void elementsJson(StringBuilder b, String fn, String n) {
-        b.append("    uint32_t i;\n    AL_PUTS(o, \"[\");\n    for (i = 0; i < ").append(n).append("; i++) {\n")
-            .append("        if (i > 0) AL_PUTS(o, \", \");\n        ").append(fn).append("(o, &x->v[i], line, col);\n    }\n")
-            .append("    AL_PUTS(o, \"]\");\n");
     }
 
     /** The variant of an Option or Result type that holds a value: Option.Some or Result.Ok. */

@@ -22,9 +22,7 @@ public final class Formatter {
         if (Parser.parse(file, diags, false) == null) return null;
         List<Token> tokens = lex(file.text);
         String out = layout(tokens);
-        if (!sameTokens(tokens, lex(out))) {
-            throw new IllegalStateException("formatting would change the tokens of " + file.path);
-        }
+        if (!sameTokens(tokens, lex(out))) throw new IllegalStateException("formatting would change the tokens of " + file.path);
         return out;
     }
 

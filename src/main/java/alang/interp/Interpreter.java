@@ -1038,6 +1038,15 @@ public final class Interpreter {
         return e.isPlace() || e instanceof FieldAccess f && f.constant != null;
     }
 
+    /** The value of argument i of a builtin call. */
+    private Object arg(Call c, int i, Object[] slots) {
+        return eval(c.args.get(i).expr(), slots);
+    }
+
+    private long num(Call c, int i, Object[] slots) {
+        return (Long) arg(c, i, slots);
+    }
+
     private Object eval(Expr e, Object[] slots) {
         return switch (e) {
             case IntLit i -> Type.isFloat(i.type) ? (Object) i.floatValue(Type.kind(i.type)) : (Object) i.value.longValue();
@@ -1568,10 +1577,7 @@ public final class Interpreter {
                 return c.builtin == Builtin.IS_NAN ? Double.isNaN(d) : Double.isFinite(d);
             }
             case CLAMP -> {
-                Object x = eval(args.get(0).expr(), slots);
-                Object lo = eval(args.get(1).expr(), slots);
-                Object hi = eval(args.get(2).expr(), slots);
-                return Stdlib.clamp(c.type, x, lo, hi, c.span);
+                return Stdlib.clamp(c.type, arg(c, 0, slots), arg(c, 1, slots), arg(c, 2, slots), c.span);
             }
             case POW -> {
                 if (Type.isFloat(c.type)) {
@@ -1580,9 +1586,7 @@ public final class Interpreter {
                     meter.units(Meter.FLOAT_MATH);
                     return round(FloatMath.pow(x, n), c.type);
                 }
-                long x = (Long) eval(args.get(0).expr(), slots);
-                long n = (Long) eval(args.get(1).expr(), slots);
-                return Stdlib.pow(Type.kind(c.type), x, Type.kind(args.get(1).expr().type), n, c.span);
+                return Stdlib.pow(Type.kind(c.type), num(c, 0, slots), Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
             }
             case GCD, LCM -> {
                 long a = (Long) eval(args.get(0).expr(), slots);
@@ -1591,9 +1595,7 @@ public final class Interpreter {
                 return c.builtin == Builtin.GCD ? Stdlib.gcd(k, a, b, c.span) : Stdlib.lcm(k, a, b, c.span);
             }
             case WRAPPING_ADD, WRAPPING_SUB, WRAPPING_MUL, SATURATING_ADD, SATURATING_SUB, SATURATING_MUL -> {
-                long a = (Long) eval(args.get(0).expr(), slots);
-                long b = (Long) eval(args.get(1).expr(), slots);
-                return Stdlib.wrapOrSaturate(c.builtin, Type.kind(c.type), a, b);
+                return Stdlib.wrapOrSaturate(c.builtin, Type.kind(c.type), num(c, 0, slots), num(c, 1, slots));
             }
             case ISQRT -> {
                 long a = (Long) eval(args.get(0).expr(), slots);
@@ -1604,13 +1606,11 @@ public final class Interpreter {
                 return Stdlib.isqrt(a);
             }
             case COUNT_ONES, LEADING_ZEROS, TRAILING_ZEROS -> {
-                long a = (Long) eval(args.get(0).expr(), slots);
-                return Stdlib.bits(c.builtin, Type.kind(args.get(0).expr().type), a);
+                return Stdlib.bits(c.builtin, Type.kind(args.get(0).expr().type), num(c, 0, slots));
             }
             case ROTL, ROTR -> {
-                long a = (Long) eval(args.get(0).expr(), slots);
-                long n = (Long) eval(args.get(1).expr(), slots);
-                return Stdlib.rotate(c.builtin == Builtin.ROTL, Type.kind(c.type), a, Type.kind(args.get(1).expr().type), n);
+                return Stdlib.rotate(c.builtin == Builtin.ROTL, Type.kind(c.type), num(c, 0, slots), Type.kind(args.get(1).expr().type),
+                    num(c, 1, slots));
             }
             case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL -> {
                 long a = (Long) eval(args.get(0).expr(), slots);
@@ -1625,10 +1625,7 @@ public final class Interpreter {
                 return c.builtin == Builtin.REM_EUCLID ? Stdlib.remEuclid(k, a, m, c.span) : Stdlib.divEuclid(k, a, m, c.span);
             }
             case MUL_MOD -> {
-                long a = (Long) eval(args.get(0).expr(), slots);
-                long b = (Long) eval(args.get(1).expr(), slots);
-                long m = (Long) eval(args.get(2).expr(), slots);
-                return Stdlib.mulMod(Type.kind(c.type), a, b, m, c.span);
+                return Stdlib.mulMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span);
             }
             case PARSE_I64 -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
@@ -1980,13 +1977,10 @@ public final class Interpreter {
                     return Stdlib.setRemove(s, eval(args.get(1).expr(), slots), st.elem(), meter);
                 }
                 Object xs = ref(args.get(0).expr(), slots).get();
-                long i = (Long) eval(args.get(1).expr(), slots);
-                return Stdlib.remove(xs, i, Type.kind(args.get(1).expr().type), c.span, meter);
+                return Stdlib.remove(xs, num(c, 1, slots), Type.kind(args.get(1).expr().type), c.span, meter);
             }
             case COMPARE -> {
-                Object a = eval(args.get(0).expr(), slots);
-                Object b = eval(args.get(1).expr(), slots);
-                return (long) Integer.signum(Stdlib.compare(a, b, args.get(0).expr().type, meter));
+                return (long) Integer.signum(Stdlib.compare(arg(c, 0, slots), arg(c, 1, slots), args.get(0).expr().type, meter));
             }
             case KEYS, VALUES -> {
                 Type.MapT mt = (Type.MapT) args.get(0).expr().type;
@@ -2015,8 +2009,7 @@ public final class Interpreter {
                 return new StructV(new Object[] {ymd[0], ymd[1], ymd[2]});
             }
             case WEEKDAY -> {
-                long z = (Long) eval(args.get(0).expr(), slots);
-                return (Math.floorMod(z, 7L) + 3) % 7 + 1;
+                return (Math.floorMod(num(c, 0, slots), 7L) + 3) % 7 + 1;
             }
             case PARSE_DATE -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
@@ -2110,9 +2103,7 @@ public final class Interpreter {
                 List<Variant> vs = ((Type.EnumT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)).decl().variants;
                 for (Variant v : vs) {
                     byte[] name = v.name.getBytes(StandardCharsets.UTF_8);
-                    if (Arrays.equals(s.b, 0, s.len, name, 0, name.length)) {
-                        return option(new EnumV(v.index, new Object[0]));
-                    }
+                    if (Arrays.equals(s.b, 0, s.len, name, 0, name.length)) return option(new EnumV(v.index, new Object[0]));
                 }
                 return option(null);
             }
@@ -2434,10 +2425,7 @@ public final class Interpreter {
                 return x == 0 ? 0L : Type.kind(c.type).signed && x < 0 ? -1L : 1L;
             }
             case POW_MOD -> {
-                long b = (Long) eval(args.get(0).expr(), slots);
-                long e = (Long) eval(args.get(1).expr(), slots);
-                long m = (Long) eval(args.get(2).expr(), slots);
-                return Stdlib.powMod(Type.kind(c.type), b, e, m, c.span, meter);
+                return Stdlib.powMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span, meter);
             }
             default -> {
                 return runBuiltin4(c, slots);

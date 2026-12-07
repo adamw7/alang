@@ -232,9 +232,7 @@ public final class Checker {
             enterScope(item);
             switch (item) {
                 case StructDecl s -> {
-                    if (builtinType(s.name, s.span)) break;
-                    if (typeExists(s.name)) duplicate(s.span, "type", s.name, typeSpan(s.name));
-                    else structs.put(s);
+                    if (!declareType(s, structs)) break;
                     if (s.generics.generic()) s.generics.instantiate = args -> instantiate(s, args);
                     Set<String> seen = new HashSet<>();
                     for (Field f : s.fields) {
@@ -242,9 +240,7 @@ public final class Checker {
                     }
                 }
                 case EnumDecl e -> {
-                    if (builtinType(e.name, e.span)) break;
-                    if (typeExists(e.name)) duplicate(e.span, "type", e.name, typeSpan(e.name));
-                    else enums.put(e);
+                    if (!declareType(e, enums)) break;
                     if (e.generics.generic()) e.generics.instantiate = args -> instantiate(e, args);
                     Set<String> seen = new HashSet<>();
                     for (Variant v : e.variants) {
@@ -255,11 +251,7 @@ public final class Checker {
                     if (consts.containsKey(c.name)) duplicate(c.span, "constant", c.name, consts.get(c.name).span);
                     else consts.put(c);
                 }
-                case TypeAlias a -> {
-                    if (builtinType(a.name, a.span)) break;
-                    if (typeExists(a.name)) duplicate(a.span, "type", a.name, typeSpan(a.name));
-                    else aliases.put(a);
-                }
+                case TypeAlias a -> declareType(a, aliases);
                 case FnDecl f -> {
                     Builtin b = Builtin.byName(f.name);
                     if (b != null) {
@@ -279,28 +271,40 @@ public final class Checker {
         }
         for (ConstDecl c : consts.values()) {
             enterScope(c);
-            if (typeExists(c.name)) {
-                diags.error(Code.E0104, c.span, "constant `" + c.name + "` has the same name as a type");
-            }
+            if (typeExists(c.name)) diags.error(Code.E0104, c.span, "constant `" + c.name + "` has the same name as a type");
         }
         // Items share one namespace (SPEC §3), even where the syntax would tell them apart: Color() and Color.Red.
         for (FnDecl f : fns.values()) {
             enterScope(f);
-            if (structs.containsKey(f.name)) {
-                diags.error(Code.E0104, f.nameSpan, "function `" + f.name + "` has the same name as a struct",
-                    "struct literals and calls share syntax; rename one of them");
-            } else if (enums.containsKey(f.name)) {
-                diags.error(Code.E0104, f.nameSpan, "function `" + f.name + "` has the same name as an enum",
-                    "names are unique across functions, types and constants; rename one of them");
-            } else if (aliases.containsKey(f.name)) {
-                diags.error(Code.E0104, f.nameSpan, "function `" + f.name + "` has the same name as a type",
-                    "names are unique across functions, types and constants; rename one of them");
-            }
-            if (consts.containsKey(f.name)) {
-                diags.error(Code.E0104, f.nameSpan, "function `" + f.name + "` has the same name as a constant",
-                    "names are unique across functions, types and constants; rename one of them");
-            }
+            String clash = structs.containsKey(f.name) ? "a struct" : enums.containsKey(f.name) ? "an enum"
+                : aliases.containsKey(f.name) ? "a type" : null;
+            if (clash != null) sameName(f, clash);
+            if (consts.containsKey(f.name)) sameName(f, "a constant");
         }
+    }
+
+    /** Reports an error in an expression, whose type is then {@link Type#ERROR}. */
+    Type error(Code code, Span at, String message) {
+        return error(code, at, message, null);
+    }
+
+    Type error(Code code, Span at, String message, String hint) {
+        diags.error(code, at, message, hint);
+        return Type.ERROR;
+    }
+
+    private void sameName(FnDecl f, String what) {
+        diags.error(Code.E0104, f.nameSpan, "function `" + f.name + "` has the same name as " + what,
+            what.equals("a struct") ? "struct literals and calls share syntax; rename one of them"
+                : "names are unique across functions, types and constants; rename one of them");
+    }
+
+    /** Adds a struct, enum or alias to its table unless its name is taken (reported); whether it is a new type. */
+    private <T extends Item> boolean declareType(T item, Table<T> table) {
+        if (builtinType(item.name, item.span)) return false;
+        if (typeExists(item.name)) duplicate(item.span, "type", item.name, typeSpan(item.name));
+        else table.put(item);
+        return true;
     }
 
     /** E0108 for a declaration of a program with the name of a built-in type; whether it is one. */
@@ -514,20 +518,18 @@ public final class Checker {
         String kind = d instanceof StructDecl ? "struct" : "enum";
         if (g.params.isEmpty()) {
             if (!n.args().isEmpty()) {
-                diags.error(Code.E0103, n.span(), kind + " `" + d.name + "` has no type parameters", "write " + d.name);
-                return Type.ERROR;
+                return error(Code.E0103, n.span(), kind + " `" + d.name + "` has no type parameters", "write " + d.name);
             }
             return typeOf(d);
         }
         String example = d.name + "<" + String.join(", ", g.params) + ">";
         if (n.args().size() != g.params.size()) {
             for (TypeRef a : n.args()) resolveType(a);
-            diags.error(Code.E0103, n.span(), n.args().isEmpty()
+            return error(Code.E0103, n.span(), n.args().isEmpty()
                     ? kind + " `" + d.name + "` needs its type arguments: " + example
                     : kind + " `" + d.name + "` takes " + g.params.size() + " type argument(s) but " + n.args().size() + " were given",
                 "write a type for each parameter, as in " + d.name + "<" + String.join(", ", java.util.Collections.nCopies(g.params.size(), "i64"))
                     + ">");
-            return Type.ERROR;
         }
         List<Type> args = new ArrayList<>();
         boolean bad = false;
@@ -628,6 +630,18 @@ public final class Checker {
         return out;
     }
 
+    /** E0203 or E0801 unless the keys of a map or values of a set, of type t, can be kept in order; whether they can. */
+    private boolean orderable(Type t, Span at, String what, String fnHint, String secretHint) {
+        if (hasFunction(t)) {
+            diags.error(Code.E0203, at, what + " are kept in order, and functions have no order", fnHint);
+        } else if (Type.holdsSecret(t)) {
+            diags.error(Code.E0801, at, what + " are kept in order, which would reveal the order of the secrets in " + t, secretHint);
+        } else {
+            return true;
+        }
+        return false;
+    }
+
     private Type resolveType(TypeRef ref) {
         return switch (ref) {
             case PrimRef p -> Type.prim(p.kind());
@@ -647,14 +661,9 @@ public final class Checker {
             }
             case MapRef m -> {
                 Type k = resolveType(m.key());
-                if (hasFunction(k)) {
-                    diags.error(Code.E0203, m.key().span(), "the keys of a map are kept in order, and functions have no order",
-                        "key it by something else, such as a name, and keep the function in the value");
-                    yield Type.ERROR;
-                }
-                if (Type.holdsSecret(k)) {
-                    diags.error(Code.E0801, m.key().span(), "the keys of a map are kept in order, which would reveal the order of "
-                        + "the secrets in " + k, "key it by something that is not secret, and keep the secret in the value");
+                if (!orderable(k, m.key().span(), "the keys of a map",
+                    "key it by something else, such as a name, and keep the function in the value",
+                    "key it by something that is not secret, and keep the secret in the value")) {
                     yield Type.ERROR;
                 }
                 Type v = resolveType(m.value());
@@ -663,14 +672,7 @@ public final class Checker {
             }
             case SetRef st -> {
                 Type e = resolveType(st.elem());
-                if (hasFunction(e)) {
-                    diags.error(Code.E0203, st.elem().span(), "the values of a set are kept in order, and functions have no order",
-                        "keep them in a list instead");
-                    yield Type.ERROR;
-                }
-                if (Type.holdsSecret(e)) {
-                    diags.error(Code.E0801, st.elem().span(), "the values of a set are kept in order, which would reveal the order "
-                        + "of the secrets in " + e, "keep them in a list instead");
+                if (!orderable(e, st.elem().span(), "the values of a set", "keep them in a list instead", "keep them in a list instead")) {
                     yield Type.ERROR;
                 }
                 int cap = capacity(st.cap(), st.span(), "set[" + e + "; _]", "set capacity");
@@ -728,10 +730,9 @@ public final class Checker {
         List<String> params = a.generics.params;
         if (n.args().size() != params.size()) {
             for (TypeRef r : n.args()) resolveType(r);
-            diags.error(Code.E0103, n.span(), params.isEmpty() ? "type `" + a.name + "` has no type parameters"
+            return error(Code.E0103, n.span(), params.isEmpty() ? "type `" + a.name + "` has no type parameters"
                     : "type `" + a.name + "` takes " + params.size() + " type argument(s) but " + n.args().size() + " were given",
                 params.isEmpty() ? "write " + a.name : "write a type for each parameter: " + a.name + "<" + String.join(", ", params) + ">");
-            return Type.ERROR;
         }
         Map<String, Type> args = new HashMap<>();
         for (int i = 0; i < params.size(); i++) {
@@ -740,9 +741,8 @@ public final class Checker {
             args.put(params.get(i), t);
         }
         if (!resolvingAliases.add(a)) {
-            diags.error(Code.E0403, a.span, "type `" + a.name + "` is defined in terms of itself",
+            return error(Code.E0403, a.span, "type `" + a.name + "` is defined in terms of itself",
                 "an alias names a type that exists without it; store linked items in a list and refer to them by index");
-            return Type.ERROR;
         }
         int scope = ctx.scope;
         alang.diag.Source file = ctx.file;
@@ -1634,9 +1634,7 @@ public final class Checker {
             LocalVar v = scope.get(name);
             if (v != null) return v;
         }
-        if (ctx.inEnsures && name.equals("result") && ctx.fn != null && ctx.fn.resultVar != null) {
-            return ctx.fn.resultVar;
-        }
+        if (ctx.inEnsures && name.equals("result") && ctx.fn != null && ctx.fn.resultVar != null) return ctx.fn.resultVar;
         return null;
     }
 
@@ -2297,9 +2295,8 @@ public final class Checker {
             ctx.stored = outer;
             ctx.scopes.pop();
             if (vt instanceof Type.Void) {
-                diags.error(Code.E0201, arm.value().span, "an arm of a match expression returns nothing",
+                return error(Code.E0201, arm.value().span, "an arm of a match expression returns nothing",
                     "use a match statement: match e { P => { f(); } ... }");
-                return Type.ERROR;
             }
             if (Type.isError(vt)) ok = false;
             types.add(vt);
@@ -2312,10 +2309,9 @@ public final class Checker {
         if (!ok || result == null) return Type.ERROR;
         for (int i = 0; i < types.size(); i++) {
             if (!Type.assignable(types.get(i), result)) {
-                diags.error(Code.E0201, m.arms.get(i).value().span, "the arms of a match expression have different types: "
+                return error(Code.E0201, m.arms.get(i).value().span, "the arms of a match expression have different types: "
                     + types.get(0) + " and " + types.get(i), Type.isNumeric(types.get(0)) && Type.isNumeric(types.get(i))
                         ? "convert one: " + types.get(0) + "(" + exprText(m.arms.get(i).value()) + ")" : "give every arm the same type");
-                return Type.ERROR;
             }
         }
         return result;
@@ -2330,9 +2326,8 @@ public final class Checker {
             || t instanceof Type.Str || t instanceof Type.TupleT || t instanceof Type.StructT || t instanceof Type.ListT
             || t instanceof Type.ArrayT;
         if (!supported) {
-            diags.error(Code.E0308, subject.span, "cannot match on a value of type " + t,
+            return error(Code.E0308, subject.span, "cannot match on a value of type " + t,
                 "match works on enums, integers, bool, str, tuples, structs, arrays and lists; use if/else for other types");
-            return Type.ERROR;
         }
         return t;
     }
@@ -2748,8 +2743,7 @@ public final class Checker {
         }
         if (PrimKind.I64.fits(i.value)) return Type.I64;
         if (PrimKind.U64.fits(i.value)) return Type.U64;
-        diags.error(Code.E0202, i.span, "literal " + i.value + " does not fit in any integer type");
-        return Type.ERROR;
+        return error(Code.E0202, i.span, "literal " + i.value + " does not fit in any integer type");
     }
 
     private Type index(Index ix) {
@@ -2763,15 +2757,12 @@ public final class Checker {
         }
         if (tt instanceof Type.SetT st) {
             expr(ix.index, st.elem());
-            diags.error(Code.E0212, ix.target.span, "a set has no positions to index",
+            return error(Code.E0212, ix.target.span, "a set has no positions to index",
                 "ask whether it holds a value with contains(" + exprText(ix.target) + ", x), or go through it: for x in "
                     + exprText(ix.target) + " { }");
-            return Type.ERROR;
         }
         Type it = expr(ix.index, Type.I64);
-        if (!Type.isInt(it) && !Type.isError(it)) {
-            diags.error(Code.E0212, ix.index.span, "index must be an integer, found " + it);
-        }
+        if (!Type.isInt(it) && !Type.isError(it)) diags.error(Code.E0212, ix.index.span, "index must be an integer, found " + it);
         if (Type.isError(tt)) return Type.ERROR;
         Type elem = Type.elementOf(tt);
         if (elem == null) diags.error(Code.E0212, ix.target.span, "cannot index a value of type " + tt);
@@ -2827,14 +2818,12 @@ public final class Checker {
             return c.type;
         }
         if (enums.containsKey(n.name)) {
-            diags.error(Code.E0201, n.span, "`" + n.name + "` is an enum type, not a value",
+            return error(Code.E0201, n.span, "`" + n.name + "` is an enum type, not a value",
                 "use one of its variants: " + n.name + "." + enums.get(n.name).variants.get(0).name);
-            return Type.ERROR;
         }
         if (structs.containsKey(n.name)) {
-            diags.error(Code.E0201, n.span, "`" + n.name + "` is a struct type, not a value",
+            return error(Code.E0201, n.span, "`" + n.name + "` is a struct type, not a value",
                 "build a value with named fields: " + n.name + "(field: value, ...)");
-            return Type.ERROR;
         }
         unknownName(n);
         return Type.ERROR;
@@ -2886,10 +2875,7 @@ public final class Checker {
                 f.function = got;
                 return got == null ? Type.ERROR : fnType(got);
             }
-            if (c == null) {
-                diags.error(Code.E0101, f.span, "`" + n.name + "` has no constant `" + f.name + "`");
-                return Type.ERROR;
-            }
+            if (c == null) return error(Code.E0101, f.span, "`" + n.name + "` has no constant `" + f.name + "`");
             ensureConst(c);
             f.constant = c;
             return c.type;
@@ -2897,10 +2883,7 @@ public final class Checker {
         if (f.target instanceof FieldAccess q && q.target instanceof Name n && lookupLocal(n.name) == null
             && !consts.containsKey(n.name) && !enums.containsKey(n.name) && aliasScope(n.name) != null) {
             EnumDecl d = enums.in(aliasScope(n.name), q.name);
-            if (d == null) {
-                diags.error(Code.E0103, q.span, "`" + n.name + "` has no enum `" + q.name + "`");
-                return Type.ERROR;
-            }
+            if (d == null) return error(Code.E0103, q.span, "`" + n.name + "` has no enum `" + q.name + "`");
             return variantRef(f, d, n.name + ".", expected);
         }
         if (f.target instanceof Name n && lookupLocal(n.name) == null && !consts.containsKey(n.name)) {
@@ -2913,9 +2896,8 @@ public final class Checker {
             int n = tt.elems().size();
             int idx = f.name.matches("[0-9]{1,6}") ? Integer.parseInt(f.name) : -1;
             if (idx < 0 || idx >= n) {
-                diags.error(Code.E0106, f.nameSpan, "a tuple of " + n + " elements has no element `" + f.name + "`",
+                return error(Code.E0106, f.nameSpan, "a tuple of " + n + " elements has no element `" + f.name + "`",
                     "its elements are numbered from 0 to " + (n - 1) + ": " + exprText(f.target) + ".0");
-                return Type.ERROR;
             }
             f.fieldIndex = idx;
             return tt.elems().get(idx);
@@ -2927,9 +2909,8 @@ public final class Checker {
         if (t instanceof Type.StructT st) {
             int idx = st.decl().fieldIndex(f.name);
             if (idx < 0) {
-                diags.error(Code.E0106, f.nameSpan, "struct `" + st.decl().name + "` has no field `" + f.name + "`",
+                return error(Code.E0106, f.nameSpan, "struct `" + st.decl().name + "` has no field `" + f.name + "`",
                     didYouMean(f.name, st.decl().fieldNames()));
-                return Type.ERROR;
             }
             f.fieldIndex = idx;
             return st.decl().fields.get(idx).type;
@@ -3697,8 +3678,7 @@ public final class Checker {
             ? "the value is of type " + it + ", sized by a literal in it; write the type with the capacity the variable "
                 + "needs: " + decl + it + value
             : "write its type: " + decl + "T" + value;
-        diags.error(Code.E0219, at, message, hint);
-        return Type.ERROR;
+        return error(Code.E0219, at, message, hint);
     }
 
     /**
@@ -3933,9 +3913,8 @@ public final class Checker {
         if (Type.isError(it)) return Type.ERROR;
         int k = fallible(it);
         if (k == 0) {
-            diags.error(Code.E0310, t.span, "`?` needs an Option or a Result, found " + it,
+            return error(Code.E0310, t.span, "`?` needs an Option or a Result, found " + it,
                 "`?` takes the value out of an Option.Some or a Result.Ok, and returns an Option.None or Result.Err");
-            return Type.ERROR;
         }
         Type inner = successType(it);
         String kind = k == 1 ? "an Option" : "a Result";
@@ -4094,8 +4073,7 @@ public final class Checker {
             FnDecl f = fns.in(aliasScope(v.enumName), v.variantName);
             if (f == null) {
                 for (Arg a : v.args) expr(a.expr(), null);
-                diags.error(Code.E0102, v.span, "`" + v.enumName + "` has no function `" + v.variantName + "`");
-                return Type.ERROR;
+                return error(Code.E0102, v.span, "`" + v.enumName + "` has no function `" + v.variantName + "`");
             }
             v.asCall = new Call(v.span, v.variantName, v.span, v.args);
             ctx.mutCallAllowed = ctx.mutCallAllowed == v ? v.asCall : ctx.mutCallAllowed;
@@ -4120,9 +4098,8 @@ public final class Checker {
         Variant variant = d.variant(v.variantName);
         if (variant == null) {
             for (Arg a : v.args) expr(a.expr(), null);
-            diags.error(Code.E0107, v.span, "enum `" + d.name + "` has no variant `" + v.variantName + "`",
+            return error(Code.E0107, v.span, "enum `" + d.name + "` has no variant `" + v.variantName + "`",
                 didYouMean(v.variantName, variantNames(d)));
-            return Type.ERROR;
         }
         v.variant = variant;
         if (v.args.size() != variant.payload.size()) {
@@ -4168,8 +4145,7 @@ public final class Checker {
     private Type variantRef(FieldAccess f, EnumDecl d, String prefix, Type expected) {
         Variant v = d.variant(f.name);
         if (v == null) {
-            diags.error(Code.E0107, f.nameSpan, "enum `" + d.name + "` has no variant `" + f.name + "`", didYouMean(f.name, variantNames(d)));
-            return Type.ERROR;
+            return error(Code.E0107, f.nameSpan, "enum `" + d.name + "` has no variant `" + f.name + "`", didYouMean(f.name, variantNames(d)));
         }
         if (!v.payload.isEmpty()) {
             diags.error(Code.E0204, f.span, d.name + "." + v.name + " needs " + v.payload.size() + " value(s)",
@@ -4182,11 +4158,10 @@ public final class Checker {
         if (d.generics.generic()) {
             if (!(expected instanceof Type.EnumT et && Ast.origin(et.decl()) == d && ownTypeVarsOnly(expected))) {
                 String ps = String.join(", ", d.generics.params.stream().map(p -> "`" + p + "`").toList());
-                diags.error(Code.E0216, f.span, "cannot tell what type" + (d.generics.params.size() > 1 ? "s " : " ") + ps + " of `"
+                return error(Code.E0216, f.span, "cannot tell what type" + (d.generics.params.size() > 1 ? "s " : " ") + ps + " of `"
                     + d.name + "` stand" + (d.generics.params.size() > 1 ? "" : "s") + " for here",
                     "give the value a type: let x: " + d.name + "<" + String.join(", ", java.util.Collections.nCopies(d.generics.params.size(),
                         "i64")) + "> = " + exprText(f) + ";, or compare it with a value that has one");
-                return Type.ERROR;
             }
             d = et.decl();
             v = d.variant(v.name);
@@ -4515,9 +4490,8 @@ public final class Checker {
             case NOT -> {
                 Type t = expr(u.operand, Type.BOOL);
                 if (!Type.isBool(t) && !Type.isError(t)) {
-                    diags.error(Code.E0211, u.operand.span, "`not` needs a bool, found " + t,
+                    return error(Code.E0211, u.operand.span, "`not` needs a bool, found " + t,
                         Type.isInt(t) ? "for bitwise complement use ~x" : null);
-                    return Type.ERROR;
                 }
                 return Type.BOOL;
             }
@@ -4525,8 +4499,7 @@ public final class Checker {
                 Type t = expr(u.operand, Type.isNumeric(expected) ? expected : null);
                 if (Type.isError(t)) return t;
                 if (!Type.isNumeric(t) || !Type.kind(t).signed) {
-                    diags.error(Code.E0203, u.span, "unary `-` needs a signed integer or float, found " + t);
-                    return Type.ERROR;
+                    return error(Code.E0203, u.span, "unary `-` needs a signed integer or float, found " + t);
                 }
                 return t;
             }
@@ -4534,9 +4507,8 @@ public final class Checker {
                 Type t = expr(u.operand, Type.isInt(expected) ? expected : null);
                 if (Type.isError(t)) return t;
                 if (!Type.isInt(t)) {
-                    diags.error(Code.E0203, u.span, "`~` needs an integer, found " + t,
+                    return error(Code.E0203, u.span, "`~` needs an integer, found " + t,
                         Type.isBool(t) ? "for logical negation use `not`" : null);
-                    return Type.ERROR;
                 }
                 return t;
             }
@@ -4579,8 +4551,7 @@ public final class Checker {
         Type[] ts = sameTypeOperands(c.args.get(0).expr(), c.args.get(1).expr(), hint);
         if (Type.isError(ts[0]) || Type.isError(ts[1])) return Type.ERROR;
         if (ok.test(ts[0]) && ts[0].equals(ts[1])) return ts[0];
-        diags.error(Code.E0201, c.span, b.name + "() needs two " + what + " of the same type, found " + ts[0] + " and " + ts[1], fix);
-        return Type.ERROR;
+        return error(Code.E0201, c.span, b.name + "() needs two " + what + " of the same type, found " + ts[0] + " and " + ts[1], fix);
     }
 
     /**
@@ -4628,8 +4599,7 @@ public final class Checker {
             Type rt = expr(b.right, null);
             if (Type.isError(lt) || Type.isError(rt)) return Type.ERROR;
             if (!Type.isInt(lt) || !Type.isInt(rt)) {
-                diags.error(Code.E0203, b.span, "`" + op.text + "` needs integer operands, found " + lt + " and " + rt);
-                return Type.ERROR;
+                return error(Code.E0203, b.span, "`" + op.text + "` needs integer operands, found " + lt + " and " + rt);
             }
             return lt;
         }
@@ -4691,8 +4661,7 @@ public final class Checker {
             } else if (op == BinOp.MOD && Type.isFloat(lt)) {
                 hint2 = "% is only defined for integers";
             }
-            diags.error(Code.E0203, b.span, "`" + op.text + "` needs " + need + ", found " + lt + " and " + rt, hint2);
-            return Type.ERROR;
+            return error(Code.E0203, b.span, "`" + op.text + "` needs " + need + ", found " + lt + " and " + rt, hint2);
         }
         if (!lt.equals(rt)) {
             // With a numeric target, convert the operands to it; "convert one side to the left's type" would
@@ -4701,8 +4670,7 @@ public final class Checker {
             String fix = Type.isNumeric(expected) && (Type.isFloat(expected) || Type.isInt(lt) && Type.isInt(rt))
                 ? "convert the operands to " + expected + ": " + convertOperands(b, expected)
                 : "convert one side explicitly, e.g. " + lt + "(" + exprText(b.right) + ")";
-            diags.error(Code.E0201, b.span, "operands of `" + op.text + "` have different types: " + lt + " and " + rt, fix);
-            return Type.ERROR;
+            return error(Code.E0201, b.span, "operands of `" + op.text + "` have different types: " + lt + " and " + rt, fix);
         }
         return lt;
     }
@@ -4774,9 +4742,8 @@ public final class Checker {
         }
         if (a.elems.isEmpty()) {
             if (expected != null && Type.isError(expected)) return Type.ERROR;
-            diags.error(Code.E0216, a.span, "cannot infer the type of an empty list literal",
+            return error(Code.E0216, a.span, "cannot infer the type of an empty list literal",
                 "assign it to a typed variable: let xs: list[i32; 8] = [];");
-            return Type.ERROR;
         }
         // The element type comes from the first element that is not a bare literal (or, among
         // literals only, from a float literal), so that [1, x] types like [x, 1] and [1, 2.5] like
@@ -4813,9 +4780,7 @@ public final class Checker {
     /** The smaller of two str (or list) types widened to the larger capacity; otherwise {@code a}. */
     private static Type widen(Type a, Type b) {
         if (a instanceof Type.Str x && b instanceof Type.Str y) return y.cap() > x.cap() ? y : x;
-        if (a instanceof Type.ListT x && b instanceof Type.ListT y && x.elem().equals(y.elem())) {
-            return y.cap() > x.cap() ? y : x;
-        }
+        if (a instanceof Type.ListT x && b instanceof Type.ListT y && x.elem().equals(y.elem())) return y.cap() > x.cap() ? y : x;
         return a;
     }
 
@@ -4864,9 +4829,8 @@ public final class Checker {
         Type b = ts[1];
         if (Type.isError(a) || Type.isError(b)) return Type.ERROR;
         if (a instanceof Type.Void || b instanceof Type.Void) {
-            diags.error(Code.E0201, (a instanceof Type.Void ? i.then : i.otherwise).span,
+            return error(Code.E0201, (a instanceof Type.Void ? i.then : i.otherwise).span,
                 "a branch of an if expression returns nothing", "use an if statement: if c { f(); } else { g(); }");
-            return Type.ERROR;
         }
         Type t = widen(a, b);
         if (!Type.assignable(a, t) || !Type.assignable(b, t)) {
@@ -4880,8 +4844,7 @@ public final class Checker {
             } else {
                 hint = "give both branches the same type";
             }
-            diags.error(Code.E0201, i.span, "the branches of an if expression have different types: " + a + " and " + b, hint);
-            return Type.ERROR;
+            return error(Code.E0201, i.span, "the branches of an if expression have different types: " + a + " and " + b, hint);
         }
         return t;
     }
@@ -4902,8 +4865,7 @@ public final class Checker {
         if (Type.isError(t)) return t;
         if (t instanceof Type.ArrayT a) return a.len() < 0 ? new Type.ListT(a.elem(), a.len()) : new Type.ListT(a.elem(), a.len());
         if (t instanceof Type.Str || t instanceof Type.ListT) return t;
-        diags.error(Code.E0212, s.target.span, "cannot slice a value of type " + t, "a slice is part of a str, list or array: xs[1..3]");
-        return Type.ERROR;
+        return error(Code.E0212, s.target.span, "cannot slice a value of type " + t, "a slice is part of a str, list or array: xs[1..3]");
     }
 
     /**
@@ -4949,9 +4911,8 @@ public final class Checker {
         r.n = Math.max(n, 0);
         if (expected instanceof Type.MapT || expected instanceof Type.SetT) {
             expr(r.value, null);
-            diags.error(Code.E0201, r.span, "[v; n] repeats one value, which a " + (expected instanceof Type.MapT ? "map" : "set")
+            return error(Code.E0201, r.span, "[v; n] repeats one value, which a " + (expected instanceof Type.MapT ? "map" : "set")
                 + " holds once", "write the entries, or start empty: []");
-            return Type.ERROR;
         }
         if (expected instanceof Type.ArrayT at) {
             if (n >= 0 && n != at.len()) {
@@ -4967,9 +4928,8 @@ public final class Checker {
         }
         Type t = expr(r.value, null);
         if (t instanceof Type.Void) {
-            diags.error(Code.E0201, r.value.span, "`" + exprText(r.value) + "` returns nothing, "
+            return error(Code.E0201, r.value.span, "`" + exprText(r.value) + "` returns nothing, "
                 + "so it cannot be an element of an array", "call it as a statement of its own");
-            return Type.ERROR;
         }
         return n < 0 || Type.isError(t) ? Type.ERROR : new Type.ArrayT(t, n);
     }
@@ -5134,9 +5094,7 @@ public final class Checker {
 
     /** Whether every value of {@code from} converts to {@code to} exactly: a wider integer, or a float with enough bits. */
     private static boolean lossless(PrimKind from, PrimKind to) {
-        if (from.isInt() && to.isInt()) {
-            return to.min().compareTo(from.min()) <= 0 && to.max().compareTo(from.max()) >= 0;
-        }
+        if (from.isInt() && to.isInt()) return to.min().compareTo(from.min()) <= 0 && to.max().compareTo(from.max()) >= 0;
         if (from.isInt() && to.isFloat) return from.bits <= (to == PrimKind.F32 ? 16 : 32);
         return from == PrimKind.F32 && to == PrimKind.F64;
     }

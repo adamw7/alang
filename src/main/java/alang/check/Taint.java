@@ -425,9 +425,7 @@ final class Taint {
                 sinks.forEach((i, s) -> {
                     if (i < args.size()) reaches(args.get(i), s, c.args.get(i).span());
                 });
-                if (f.host) {
-                    return f.untrustedReply == null ? Label.CLEAN : new Label(new Origin(f.name, c.span), Set.of());
-                }
+                if (f.host) return f.untrustedReply == null ? Label.CLEAN : new Label(new Origin(f.name, c.span), Set.of());
                 Summary s = summary(f);
                 Label result = s.result.originOnly();
                 for (int i : s.result.params) if (i < args.size()) result = result.join(args.get(i));

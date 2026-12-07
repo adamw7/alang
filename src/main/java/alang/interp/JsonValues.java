@@ -333,18 +333,8 @@ public final class JsonValues {
                 StrV sv = (StrV) v;
                 yield utf8Text(sv);
             }
-            case Type.ArrayT a -> {
-                List<Object> out = new ArrayList<>();
-                Object[] items = ((ArrV) v).items;
-                for (int i = 0; i < items.length; i++) out.add(element(items[i], a.elem(), i));
-                yield out;
-            }
-            case Type.ListT l -> {
-                ListV lv = (ListV) v;
-                List<Object> out = new ArrayList<>();
-                for (int i = 0; i < lv.len; i++) out.add(element(lv.items[i], l.elem(), i));
-                yield out;
-            }
+            case Type.ArrayT a -> elements(((ArrV) v).items, ((ArrV) v).items.length, a.elem());
+            case Type.ListT l -> elements(((ListV) v).items, ((ListV) v).len, l.elem());
             case Type.StructT st when Type.isSecret(st) -> toJson(((StructV) v).fields[0], secretValue(st));
             case Type.StructT st -> {
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -363,12 +353,7 @@ public final class JsonValues {
                 for (int i = 0; i < tt.elems().size(); i++) out.add(element(((StructV) v).fields[i], tt.elems().get(i), i));
                 yield out;
             }
-            case Type.SetT st -> {
-                ListV lv = (ListV) v;
-                List<Object> out = new ArrayList<>();
-                for (int i = 0; i < lv.len; i++) out.add(element(lv.items[i], st.elem(), i));
-                yield out;
-            }
+            case Type.SetT st -> elements(((ListV) v).items, ((ListV) v).len, st.elem());
             case Type.MapT mt -> {
                 MapV mv = (MapV) v;
                 if (mt.key() instanceof Type.Str) {
@@ -427,6 +412,12 @@ public final class JsonValues {
     }
 
     /** An element of an array or list; its path is built only for an error. */
+    private static List<Object> elements(Object[] items, int n, Type t) {
+        List<Object> out = new ArrayList<>();
+        for (int i = 0; i < n; i++) out.add(element(items[i], t, i));
+        return out;
+    }
+
     private static Object element(Object v, Type t, int i) {
         try {
             return toJson(v, t);

@@ -691,9 +691,7 @@ final class McpServer {
                 }
                 case "resources/directory/read" -> {
                     List<Object> children = skills(method).directory(uri(params, method));
-                    if (children == null) {
-                        throw new RpcException(INVALID_PARAMS, "not a directory: " + uri(params, method));
-                    }
+                    if (children == null) throw new RpcException(INVALID_PARAMS, "not a directory: " + uri(params, method));
                     yield cacheable(Json.obj("resources", children));
                 }
                 case "skills/list" -> cacheable(Json.obj("skills", skills(method).list()));

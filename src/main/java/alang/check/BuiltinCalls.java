@@ -70,8 +70,7 @@ final class BuiltinCalls {
                 Type t = ck.value(args.get(0), null);
                 if (Type.isError(t)) return t;
                 if (!Type.isNumeric(t) || !Type.kind(t).signed) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), "abs() needs a signed integer or float, found " + t);
-                    return Type.ERROR;
+                    return ck.error(Code.E0203, args.get(0).span(), "abs() needs a signed integer or float, found " + t);
                 }
                 return t;
             }
@@ -97,9 +96,8 @@ final class BuiltinCalls {
                 Type t = ck.value(args.get(0), Type.F64);
                 if (Type.isError(t)) return t;
                 if (!Type.isFloat(t)) {
-                    ck.diags.error(Code.E0201, args.get(0).span(), b.name + "() needs f32 or f64, found " + t,
+                    return ck.error(Code.E0201, args.get(0).span(), b.name + "() needs f32 or f64, found " + t,
                         "convert first: " + b.name + "(f64(x))");
-                    return Type.ERROR;
                 }
                 return t;
             }
@@ -135,9 +133,8 @@ final class BuiltinCalls {
                 Type mt = ck.expr(args.get(2).expr(), ts[0]);
                 if (Type.isError(mt)) return Type.ERROR;
                 if (!Type.isInt(ts[0]) || !ts[0].equals(ts[1]) || !ts[0].equals(mt)) {
-                    ck.diags.error(Code.E0201, c.span, "mul_mod() needs three integers of the same type, found "
+                    return ck.error(Code.E0201, c.span, "mul_mod() needs three integers of the same type, found "
                         + ts[0] + ", " + ts[1] + " and " + mt);
-                    return Type.ERROR;
                 }
                 return ts[0];
             }
@@ -147,8 +144,7 @@ final class BuiltinCalls {
                 Type x = sameType(c, args, Type.isNumeric(expected) ? expected : null);
                 if (Type.isError(x)) return x;
                 if (!Type.isNumeric(x)) {
-                    ck.diags.error(Code.E0201, c.span, "clamp() needs three numbers of the same type, found " + joinArgTypes(args));
-                    return Type.ERROR;
+                    return ck.error(Code.E0201, c.span, "clamp() needs three numbers of the same type, found " + joinArgTypes(args));
                 }
                 return x;
             }
@@ -164,23 +160,20 @@ final class BuiltinCalls {
                     Type n = ck.expr(power, x);
                     if (Type.isError(n)) return Type.ERROR;
                     if (!n.equals(x)) {
-                        ck.diags.error(Code.E0201, args.get(1).span(), "pow() of an " + x + " needs an exponent of the same type, found " + n,
+                        return ck.error(Code.E0201, args.get(1).span(), "pow() of an " + x + " needs an exponent of the same type, found " + n,
                             "convert it: pow(" + ck.exprText(base) + ", " + x + "(" + ck.exprText(power) + "))");
-                        return Type.ERROR;
                     }
                     return x;
                 }
                 Type n = ck.expr(power, Type.I64);
                 if (Type.isError(x) || Type.isError(n)) return Type.ERROR;
                 if (!Type.isInt(x)) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), "pow() needs an integer or float base, found " + x);
-                    return Type.ERROR;
+                    return ck.error(Code.E0203, args.get(0).span(), "pow() needs an integer or float base, found " + x);
                 }
                 if (!Type.isInt(n)) {
-                    ck.diags.error(Code.E0203, args.get(1).span(), "pow() of an integer needs an integer exponent, found " + n,
+                    return ck.error(Code.E0203, args.get(1).span(), "pow() of an integer needs an integer exponent, found " + n,
                         Type.isFloat(n) ? "for a float result, make the base a float: pow(f64(" + ck.exprText(base) + "), "
                             + ck.exprText(power) + ")" : null);
-                    return Type.ERROR;
                 }
                 return x;
             }
@@ -216,12 +209,10 @@ final class BuiltinCalls {
                 Type n = ck.expr(args.get(1).expr(), Type.I64);
                 if (Type.isError(t) || Type.isError(n)) return Type.ERROR;
                 if (!Type.isInt(t)) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), b.name + "() needs an integer to rotate, found " + t);
-                    return Type.ERROR;
+                    return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an integer to rotate, found " + t);
                 }
                 if (!Type.isInt(n)) {
-                    ck.diags.error(Code.E0203, args.get(1).span(), b.name + "() needs an integer number of bits, found " + n);
-                    return Type.ERROR;
+                    return ck.error(Code.E0203, args.get(1).span(), b.name + "() needs an integer number of bits, found " + n);
                 }
                 return t;
             }
@@ -242,8 +233,7 @@ final class BuiltinCalls {
                 Type t = ck.expr(e, Checker.isUntyped(e) ? Type.U8 : null);
                 if (Type.isError(t)) return t;
                 if (!t.equals(Type.U8) && !(t instanceof Type.Str)) {
-                    ck.diags.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte or a str, found " + t);
-                    return Type.ERROR;
+                    return ck.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte or a str, found " + t);
                 }
                 return t;
             }
@@ -286,8 +276,7 @@ final class BuiltinCalls {
                 if (Type.isError(t)) return t;
                 if (t instanceof Type.ArrayT a) return new Type.ListT(a.elem(), a.len());
                 if (t instanceof Type.Str || t instanceof Type.ListT) return t;
-                ck.diags.error(Code.E0203, args.get(0).span(), "slice() needs a str, list or array, found " + t);
-                return Type.ERROR;
+                return ck.error(Code.E0203, args.get(0).span(), "slice() needs a str, list or array, found " + t);
             }
             case TRIM, TRIM_START, TRIM_END, CAPITALIZE -> {
                 if (!arity(c, 1)) return Type.ERROR;
@@ -682,9 +671,8 @@ final class BuiltinCalls {
                 Type t = ck.value(args.get(0), null);
                 Checker.readInPlace(args.get(0).expr());
                 if (!Type.isError(t) && (Checker.hasFunction(t) || Type.hasTypeVar(t) || Type.hasAnyCapacity(t))) {
-                    ck.diags.error(Code.E0201, args.get(0).span(), "to_json() writes values of types with JSON forms, and " + t + " has none",
+                    return ck.error(Code.E0201, args.get(0).span(), "to_json() writes values of types with JSON forms, and " + t + " has none",
                         "JSON holds no functions, and the type needs constant capacities and no type parameters");
-                    return Type.ERROR;
                 }
                 return formatted(c, b, expected, asText);
             }
@@ -693,16 +681,14 @@ final class BuiltinCalls {
                 textArg(b, args.get(0));
                 Type want = ck.successType(expected);
                 if (ck.fallible(expected) != 1 || !(want instanceof Type.EnumT et)) {
-                    ck.diags.error(Code.E0201, c.span, "parse_variant() takes its enum type from the Option<E> it is stored in",
+                    return ck.error(Code.E0201, c.span, "parse_variant() takes its enum type from the Option<E> it is stored in",
                         "store it in a variable of that type: let c: Option<Color> = parse_variant(text);");
-                    return Type.ERROR;
                 }
                 for (Variant v : et.decl().variants) {
                     if (!v.payload.isEmpty()) {
-                        ck.diags.error(Code.E0203, c.span, "parse_variant() needs an enum whose variants carry no values, but `"
+                        return ck.error(Code.E0203, c.span, "parse_variant() needs an enum whose variants carry no values, but `"
                             + et.decl().name + "." + v.name + "` carries " + v.payload.size(),
                             "match the name yourself: if text == \"" + v.name + "\" { ... }");
-                        return Type.ERROR;
                     }
                 }
                 return expected;
@@ -712,14 +698,12 @@ final class BuiltinCalls {
                 textArg(b, args.get(0));
                 Type want = ck.successType(expected);
                 if (ck.fallible(expected) != 1 || want == null) {
-                    ck.diags.error(Code.E0201, c.span, "from_json() takes its type from the Option<T> it is stored in",
+                    return ck.error(Code.E0201, c.span, "from_json() takes its type from the Option<T> it is stored in",
                         "store it in a variable of that type: let cfg: Option<Config> = from_json(text);");
-                    return Type.ERROR;
                 }
                 if (Checker.hasFunction(want) || Type.hasTypeVar(want) || Type.hasAnyCapacity(want)) {
-                    ck.diags.error(Code.E0201, c.span, "from_json() makes values of types with JSON forms, and " + want + " has none",
+                    return ck.error(Code.E0201, c.span, "from_json() makes values of types with JSON forms, and " + want + " has none",
                         "JSON holds no functions, and the type needs constant capacities and no type parameters");
-                    return Type.ERROR;
                 }
                 return expected;
             }
@@ -807,8 +791,7 @@ final class BuiltinCalls {
                 Type.SetT a = (Type.SetT) ts[0];
                 Type.SetT bt = (Type.SetT) ts[1];
                 if (!a.elem().equals(bt.elem())) {
-                    ck.diags.error(Code.E0201, c.span, b.name + "() needs two sets of the same element type, found " + a + " and " + bt);
-                    return Type.ERROR;
+                    return ck.error(Code.E0201, c.span, b.name + "() needs two sets of the same element type, found " + a + " and " + bt);
                 }
                 return a;
             }
@@ -969,8 +952,7 @@ final class BuiltinCalls {
                 if (known && !Type.isError(acc) && Type.assignable(acc, ret)) acc = ret;
                 if (Type.isError(acc)) return Type.ERROR;
                 if (acc instanceof Type.Void) {
-                    ck.diags.error(Code.E0201, args.get(1).span(), "fold() needs a starting value, found a call that returns nothing");
-                    return Type.ERROR;
+                    return ck.error(Code.E0201, args.get(1).span(), "fold() needs a starting value, found a call that returns nothing");
                 }
                 fnArg(c, args.get(2), new Type.FnT(List.of(acc, Type.elementOf(t)), acc));
                 return acc;
@@ -989,10 +971,9 @@ final class BuiltinCalls {
                 Type elem = Type.elementOf(t);
                 Type out = resultOfFnArg(args.get(1));
                 if (out instanceof Type.Void) {
-                    ck.diags.error(Code.E0201, args.get(1).span(), "transform() needs a function that returns a value, but `"
+                    return ck.error(Code.E0201, args.get(1).span(), "transform() needs a function that returns a value, but `"
                         + ck.exprText(args.get(1).expr()) + "` returns nothing", "for each element, write the loop: for x in "
                         + ck.exprText(xs.expr()) + " { " + ck.exprText(args.get(1).expr()) + "(x); }");
-                    return Type.ERROR;
                 }
                 if (out == null) {
                     fnArg(c, args.get(1), new Type.FnT(List.of(elem), Type.ERROR));
@@ -1022,10 +1003,7 @@ final class BuiltinCalls {
                 if (!arity(c, 1)) return Type.ERROR;
                 Type t = ck.value(args.get(0), Type.isNumeric(expected) ? expected : null);
                 if (Type.isError(t)) return t;
-                if (!Type.isNumeric(t)) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), "sign() needs a number, found " + t);
-                    return Type.ERROR;
-                }
+                if (!Type.isNumeric(t)) return ck.error(Code.E0203, args.get(0).span(), "sign() needs a number, found " + t);
                 return t;
             }
             case POW_MOD -> {
@@ -1034,9 +1012,8 @@ final class BuiltinCalls {
                 Type x = sameType(c, args, Type.isInt(expected) ? expected : null);
                 if (Type.isError(x)) return x;
                 if (!Type.isInt(x)) {
-                    ck.diags.error(Code.E0201, c.span, "pow_mod() needs three integers of the same type, found " + joinArgTypes(args),
+                    return ck.error(Code.E0201, c.span, "pow_mod() needs three integers of the same type, found " + joinArgTypes(args),
                         Type.isFloat(x) ? "for floats, use pow(x, n) and %" : null);
-                    return Type.ERROR;
                 }
                 return x;
             }
@@ -1083,9 +1060,8 @@ final class BuiltinCalls {
                 Type t = ck.value(args.get(0), want);
                 if (Type.isError(t)) return Type.ERROR;
                 if (t instanceof Type.Void || Checker.hasFunction(t)) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), "seal() needs a value, found " + t,
+                    return ck.error(Code.E0203, args.get(0).span(), "seal() needs a value, found " + t,
                         t instanceof Type.Void ? "this call returns nothing" : "a secret holds data, not functions");
-                    return Type.ERROR;
                 }
                 if (want != null && !t.equals(want) && Type.assignable(t, want)) return expected;
                 return secretOf(t);
@@ -1094,8 +1070,7 @@ final class BuiltinCalls {
                 if (!arity(c, 1)) return Type.ERROR;
                 Type t = ck.value(args.get(0), expected);
                 if (t instanceof Type.Void) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), "trust() needs a value, found " + t, "this call returns nothing");
-                    return Type.ERROR;
+                    return ck.error(Code.E0203, args.get(0).span(), "trust() needs a value, found " + t, "this call returns nothing");
                 }
                 return t;
             }
@@ -1154,13 +1129,11 @@ final class BuiltinCalls {
                 if (Type.isError(t)) return t;
                 Type piece = t instanceof Type.ArrayT a ? new Type.ListT(a.elem(), a.len()) : t instanceof Type.ListT || t instanceof Type.Str ? t : null;
                 if (piece == null) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t);
-                    return Type.ERROR;
+                    return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t);
                 }
                 if (ck.ctx.pieces != c) {
-                    ck.diags.error(Code.E0216, c.span, b.name + "() goes through its pieces in a for loop, and builds no list of them",
+                    return ck.error(Code.E0216, c.span, b.name + "() goes through its pieces in a for loop, and builds no list of them",
                         "write for w in " + ck.exprText(c) + " { }, and store what you need from each piece");
-                    return Type.ERROR;
                 }
                 // The list type is nominal: the loop never builds it.
                 return new Type.ListT(piece, 1);
@@ -1176,14 +1149,12 @@ final class BuiltinCalls {
                 String example = "let c: map[" + (elem instanceof Type.Str ? "str[16]" : elem.toString()) + ", i64; 64] = " + ck.exprText(c) + ";";
                 if (expected != null && Type.isError(expected)) return Type.ERROR;
                 if (ck.ctx.stored != c || expected == null) {
-                    ck.diags.error(Code.E0216, c.span, "frequencies() takes its type, and so its capacity, from the variable it is stored in",
+                    return ck.error(Code.E0216, c.span, "frequencies() takes its type, and so its capacity, from the variable it is stored in",
                         "make the call the whole right-hand side of a typed let/var, an assignment or a return: " + example);
-                    return Type.ERROR;
                 }
                 if (!(expected instanceof Type.MapT mt) || !mt.value().equals(Type.I64) || !Type.assignable(elem, mt.key())) {
-                    ck.diags.error(Code.E0201, c.span, "frequencies() builds a map from the elements, " + elem + ", to i64, but " + expected
+                    return ck.error(Code.E0201, c.span, "frequencies() builds a map from the elements, " + elem + ", to i64, but " + expected
                         + " is expected", "store it in a variable of that type: " + example);
-                    return Type.ERROR;
                 }
                 return expected;
             }
@@ -1195,8 +1166,7 @@ final class BuiltinCalls {
                 if (Type.isError(t)) return t;
                 Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
                 if (elem == null || !Type.isNumeric(elem)) {
-                    ck.diags.error(Code.E0203, a.span(), "prefix_sums() needs an array or list of numbers, found " + t);
-                    return Type.ERROR;
+                    return ck.error(Code.E0203, a.span(), "prefix_sums() needs an array or list of numbers, found " + t);
                 }
                 return t;
             }
@@ -1206,9 +1176,8 @@ final class BuiltinCalls {
                 if (Type.isError(t)) return t;
                 Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT || t instanceof Type.Str ? Type.elementOf(t) : null;
                 if (elem == null) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t,
+                    return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t,
                         t instanceof Type.MapT || t instanceof Type.SetT ? "for the smallest or largest key, use " + b.name + "_key" : null);
-                    return Type.ERROR;
                 }
                 return optionOf(elem);
             }
@@ -1483,15 +1452,13 @@ final class BuiltinCalls {
                 return Type.ERROR;
             }
             if (!d.generics.params.isEmpty()) {
-                ck.diags.error(Code.E0203, a.span(), "variants() needs an enum without type parameters, found `" + d.name + "`");
-                return Type.ERROR;
+                return ck.error(Code.E0203, a.span(), "variants() needs an enum without type parameters, found `" + d.name + "`");
             }
             for (Variant v : d.variants) {
                 if (!v.payloadRefs.isEmpty()) {
-                    ck.diags.error(Code.E0203, a.span(), "variants() needs an enum whose variants carry no values, but `"
+                    return ck.error(Code.E0203, a.span(), "variants() needs an enum whose variants carry no values, but `"
                         + d.name + "." + v.name + "` carries " + v.payloadRefs.size(),
                         "list them yourself: [" + d.name + "." + v.name + "(...), ...]");
-                    return Type.ERROR;
                 }
             }
             Span sp = a.span();
@@ -1575,9 +1542,8 @@ final class BuiltinCalls {
         }
         for (Type x : ts) {
             if (!x.equals(t)) {
-                ck.diags.error(Code.E0201, c.span, c.name + "() needs operands of the same type, found " + joinArgTypes(args),
+                return ck.error(Code.E0201, c.span, c.name + "() needs operands of the same type, found " + joinArgTypes(args),
                     "convert them to one type, e.g. " + t + "(...)");
-                return Type.ERROR;
             }
         }
         return t;
@@ -1592,8 +1558,7 @@ final class BuiltinCalls {
         Type t = ck.value(a, null);
         Checker.readInPlace(a.expr());
         if (Type.isError(t) || t instanceof Type.Str) return t;
-        ck.diags.error(Code.E0203, a.span(), b.name + "() needs a str, found " + t);
-        return Type.ERROR;
+        return ck.error(Code.E0203, a.span(), b.name + "() needs a str, found " + t);
     }
 
     /** What a text function looks for, splits on or puts in: a str or a single u8 byte (a character literal). */
@@ -1632,25 +1597,22 @@ final class BuiltinCalls {
             default -> "let text: str[256] = ";
         } + ck.exprText(c) + ";";
         if (b.formats() && (ck.ctx.stored != c || expected == null)) {
-            ck.diags.error(Code.E0216, c.span, b.name + "() makes text: write it out, or store it in a typed str",
+            return ck.error(Code.E0216, c.span, b.name + "() makes text: write it out, or store it in a typed str",
                 "pass it to print or append, as in append(mut s, " + ck.exprText(c) + "), or make it the whole right-hand "
                     + "side of a typed let/var, an assignment or a return: " + example);
-            return Type.ERROR;
         }
         if (expected != null && Type.isError(expected)) return Type.ERROR;
         if (ck.ctx.stored != c || expected == null) {
-            ck.diags.error(Code.E0216, c.span, b.name + "() takes its type, and so its capacity, from the variable it is stored in",
+            return ck.error(Code.E0216, c.span, b.name + "() takes its type, and so its capacity, from the variable it is stored in",
                 "make the call the whole right-hand side of a typed let/var, an assignment or a return: " + example
                     + (b == Builtin.CHARS ? " or, to go through the code points one at a time without a list: for c in " + ck.exprText(c) + " { }"
                     : loops ? " or, to go through the pieces one at a time without a list: for p in " + ck.exprText(c) + " { }" : ""));
-            return Type.ERROR;
         }
         boolean ok = b == Builtin.CHARS ? expected instanceof Type.ListT l && l.elem().equals(Type.U32)
             : list ? expected instanceof Type.ListT l && l.elem() instanceof Type.Str : expected instanceof Type.Str;
         if (!ok) {
-            ck.diags.error(Code.E0201, c.span, b.name + "() builds a " + (b == Builtin.CHARS ? "list[u32; M]" : list ? "list[str[K]; M]" : "str[N]")
+            return ck.error(Code.E0201, c.span, b.name + "() builds a " + (b == Builtin.CHARS ? "list[u32; M]" : list ? "list[str[K]; M]" : "str[N]")
                 + ", but " + expected + " is expected", "store it in a variable of that type: " + example);
-            return Type.ERROR;
         }
         return expected;
     }
@@ -1695,9 +1657,8 @@ final class BuiltinCalls {
         if (Type.isError(t)) return t;
         Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
         if (elem == null || !Type.isNumeric(elem)) {
-            ck.diags.error(Code.E0203, a.span(), b.name + "() of one argument needs an array or list of numbers, found " + t,
+            return ck.error(Code.E0203, a.span(), b.name + "() of one argument needs an array or list of numbers, found " + t,
                 b == Builtin.SUM ? null : "for two numbers, write " + b.name + "(a, b)");
-            return Type.ERROR;
         }
         return elem;
     }
@@ -1715,8 +1676,7 @@ final class BuiltinCalls {
         }
         Type t = ck.mutPlace(a.expr());
         if (Type.elementOf(t) == null && !Type.isError(t)) {
-            ck.diags.error(Code.E0203, a.span(), c.name + "() needs a list, array or str, found " + t);
-            return Type.ERROR;
+            return ck.error(Code.E0203, a.span(), c.name + "() needs a list, array or str, found " + t);
         }
         return t;
     }
@@ -1768,11 +1728,10 @@ final class BuiltinCalls {
         }
         Type t = ck.mutPlace(a.expr());
         if (!(t instanceof Type.ListT) && !(t instanceof Type.Str) && !Type.isError(t)) {
-            ck.diags.error(Code.E0203, a.span(), c.name + "() needs a list or str, found " + t,
+            return ck.error(Code.E0203, a.span(), c.name + "() needs a list or str, found " + t,
                 t instanceof Type.ArrayT ? "arrays have a fixed length; use list[T; N] for a growable collection"
                     : t instanceof Type.MapT ? "add to a map with m[key] = value or insert(mut m, key, value)"
                     : t instanceof Type.SetT ? "add to a set with insert(mut s, x)" : null);
-            return Type.ERROR;
         }
         return t;
     }

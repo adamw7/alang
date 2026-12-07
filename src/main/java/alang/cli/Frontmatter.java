@@ -242,9 +242,7 @@ final class Frontmatter {
                 return null;
             }
             char c = t.charAt(0);
-            if (c == '&' || c == '*' || c == '!') {
-                throw error(line, "anchors, aliases and tags are not supported in frontmatter");
-            }
+            if (c == '&' || c == '*' || c == '!') throw error(line, "anchors, aliases and tags are not supported in frontmatter");
             if (ofKey && (t.equals("-") || t.startsWith("- ")) || complexKey(t)) {
                 // YAML reads `- ` as a sequence, which may not start on a key's line, and `? ` as a key, anywhere.
                 throw error(line, "a value cannot begin with `" + c + " `, which YAML reads as a "

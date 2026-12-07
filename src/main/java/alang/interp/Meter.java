@@ -159,9 +159,7 @@ public final class Meter {
     }
 
     private void check() {
-        if (steps > maxSteps && maxSteps > 0) {
-            throw new Trap(Code.R0011, at, "step budget of " + maxSteps + " steps exhausted");
-        }
+        if (steps > maxSteps && maxSteps > 0) throw new Trap(Code.R0011, at, "step budget of " + maxSteps + " steps exhausted");
         Stopped s = stopped;
         if (s != null) throw s;
     }
