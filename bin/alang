@@ -16,6 +16,20 @@ for var in JAVA_TOOL_OPTIONS _JAVA_OPTIONS; do
     *) opts="$opts${opts:+${value:+ }}$value"; unset "$var" ;;
   esac
 done
+# The toolchain needs Java 25 or newer. An older one fails with a Maven or class-version error that does not
+# say so, so its version is looked at, but only where the command is slow anyway: before a build, with the
+# JDK Maven uses (JAVA_HOME's, else the `java` on PATH), and when the start-up cache is made for a new jar or
+# JVM (below), with the `java` on PATH that runs the toolchain.
+check_java() {
+  spec="$("$1" -XshowSettings:properties -version 2>&1 | sed -n 's/^ *java\.specification\.version = //p' | head -n 1)"
+  case "$spec" in
+    "") echo "alang: needs Java 25 or newer, and $2 was not found" >&2; exit 1 ;;
+    1.* | [0-9] | 1[0-9] | 2[0-4])
+      echo "alang: needs Java 25 or newer, and $2 is Java $spec: $3," >&2
+      echo "       or install the native binary, which needs no Java (see install.sh)" >&2
+      exit 1 ;;
+  esac
+}
 if [ ! -f "$JAR" ]; then
   reason="first run"
 elif [ -n "$(find "$ROOT/pom.xml" "$ROOT/grammar" "$ROOT/src/main" -newer "$JAR" -print | head -n 1)" ]; then
@@ -24,6 +38,11 @@ elif [ -n "$(find "$ROOT/pom.xml" "$ROOT/grammar" "$ROOT/src/main" -newer "$JAR"
   reason="sources changed"
 fi
 if [ -n "${reason:-}" ]; then
+  if [ -n "${JAVA_HOME:-}" ]; then
+    check_java "$JAVA_HOME/bin/java" "the JDK in JAVA_HOME ($JAVA_HOME)" "set JAVA_HOME to a newer one"
+  else
+    check_java java "the \`java\` on PATH" "put a newer JDK's bin first on PATH"
+  fi
   echo "alang: building $JAR ($reason)..." >&2
   (cd "$ROOT" && MAVEN_OPTS="${MAVEN_OPTS:-}${MAVEN_OPTS:+${opts:+ }}$opts" mvn -q -B -DskipTests package >&2)
 fi
@@ -48,6 +67,7 @@ if [ -z "${ALANG_NO_AOT:-}" ]; then
   aot_opts="-XX:+IgnoreUnrecognizedVMOptions -Xlog:aot=off -Xlog:cds=off"
   if [ -n "$java_bin" ] && [ -f "$train" ] &&
      { [ ! -f "$cache" ] || [ "$cache" -ot "$JAR" ] || [ "$cache" -ot "$java_bin" ]; }; then
+    check_java "$java_bin" "the \`java\` on PATH ($java_bin)" "put a newer JDK's bin first on PATH"
     tmp="$cache.$$"
     # shellcheck disable=SC2086
     (set -f; env LC_ALL=C.UTF-8 java $opts $aot_opts -XX:AOTCacheOutput="$tmp" -jar "$JAR" fuzz "$train") \

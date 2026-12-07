@@ -1,0 +1,7 @@
+error[E0001]: unexpected '|', expected a statement or expression
+ --> tests/errors/E0001_closure.al:4:21
+  |
+4 |     sort_by(mut xs, |a, b| a < b);
+  |                     ^
+  = hint: there are no closures or lambdas; declare a function and pass it by name: fn before(a: T, b: T) -> bool { ... } then sort_by(mut xs, before)
+

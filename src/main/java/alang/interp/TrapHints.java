@@ -16,9 +16,35 @@ final class TrapHints {
         return name == null || name.isEmpty() || name.equals("?") ? fallback : name;
     }
 
-    /** An expression to put beside an operator: a name or a field as it is, anything else in parentheses. */
+    /** An expression to put beside an operator: a number, name, field, call or index as it is, anything else in parentheses. */
     private static String operand(String e) {
-        return e.matches("[A-Za-z_][A-Za-z0-9_.]*|[0-9]+") ? e : "(" + e + ")";
+        return e.matches("[0-9]+") || primary(e) ? e : "(" + e + ")";
+    }
+
+    /**
+     * Whether {@code e} needs no parentheses to be an operand: a name, a call or an index, as `n`, `p.x`, `len(xs)`,
+     * `xs[i].qty`; outside brackets and quotes it holds nothing but names, dots and the brackets themselves.
+     */
+    private static boolean primary(String e) {
+        if (e.isEmpty() || !(Character.isLetter(e.charAt(0)) || e.charAt(0) == '_')) return false;
+        int depth = 0;
+        for (int i = 0; i < e.length(); i++) {
+            char c = e.charAt(i);
+            if (c == '"' || c == '\'') {
+                // A string or character literal: up to its closing quote, over escapes.
+                int j = i + 1;
+                while (j < e.length() && e.charAt(j) != c) j += e.charAt(j) == '\\' ? 2 : 1;
+                if (j >= e.length() || depth == 0) return false;
+                i = j;
+            } else if (c == '(' || c == '[') {
+                depth++;
+            } else if (c == ')' || c == ']') {
+                if (--depth < 0) return false;
+            } else if (depth == 0 && !(Character.isLetterOrDigit(c) || c == '_' || c == '.')) {
+                return false;
+            }
+        }
+        return depth == 0;
     }
 
     static String overflow(String op, PrimKind k) {

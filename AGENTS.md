@@ -24,8 +24,9 @@ deterministic. `fuzz` reports each trap, and each result JSON cannot hold (`bad_
 that is not UTF-8), with its arguments: handle that input, or rule it out with `requires`.
 
 To see why a value is wrong, debug instead of adding `print`s: `--break LINE`, `--break fn_name`,
-`--break "12 if i == 3"`, `--test NAME`, `--call TOOL '{...}'`; a trap always stops. Commands on stdin:
-`step`, `next`, `finish`, `continue`, `where`, `frame N`, `locals`, `print EXPR`, `help`.
+`--break "12 if i == 3"`, `--test NAME`, `--call TOOL '{...}'`; a trap always stops. Commands on stdin,
+read before the program starts (so begin with `run` or `step`): `run`, `step`, `next`, `finish`, `continue`,
+`where`, `frame N`, `locals`, `print EXPR`, `help`.
 
 No `bin/alang`? `pip install alang-toolchain` (then run `alang`), or
 `curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh`, or a

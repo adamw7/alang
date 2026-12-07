@@ -356,6 +356,41 @@ final class SyntaxErrorListener extends BaseErrorListener {
         return false;
     }
 
+    /**
+     * Whether {@code tok}, a `{`, opens the body of a `while` with a condition and no `limit`: back over balanced
+     * brackets to the `while`, so that a condition ending in a call, an index or parentheses counts too
+     * (`while i < len(xs) {`), where the parser reports the error inside those brackets.
+     */
+    private static boolean whileWithoutLimit(TokenStream ts, Token tok) {
+        int depth = 0;
+        for (int i = tok.getTokenIndex() - 1; i >= 0; i--) {
+            Token tk = ts.get(i);
+            if (tk.getChannel() != Token.DEFAULT_CHANNEL) continue;
+            int t = tk.getType();
+            if (t == ALangLexer.RPAREN || t == ALangLexer.RBRACK) {
+                depth++;
+            } else if (t == ALangLexer.LPAREN || t == ALangLexer.LBRACK) {
+                if (depth-- == 0) return false;
+            } else if (t == ALangLexer.SEMI || t == ALangLexer.LBRACE || t == ALangLexer.RBRACE
+                || (t == ALangLexer.LIMIT && depth == 0)) {
+                return false;
+            } else if (t == ALangLexer.WHILE) {
+                // `while {` has no condition either: missingFeature says so.
+                return depth == 0 && i < tok.getTokenIndex() - 1;
+            }
+        }
+        return false;
+    }
+
+    /** Whether {@code tok}, a `{` after a capitalized name, opens a struct value: `Name { field: ...` or `Name {}`. */
+    private static boolean structBraces(TokenStream ts, Token tok) {
+        Token first = next(ts, tok);
+        if (first == null) return false;
+        if (first.getType() == ALangLexer.RBRACE) return true;
+        Token second = next(ts, first);
+        return first.getType() == ALangLexer.IDENT && second != null && second.getType() == ALangLexer.COLON;
+    }
+
     private static boolean slicedBefore(TokenStream ts, Token close) {
         int depth = 0;
         for (int i = close.getTokenIndex() - 1; i >= 0; i--) {
@@ -526,6 +561,12 @@ final class SyntaxErrorListener extends BaseErrorListener {
         };
     }
 
+    private static final String WHILE_LIMIT = "while loops must state an iteration limit: while cond limit 1000 { ... }";
+
+    private static String structValues(String name) {
+        return "struct values are built with named arguments: " + name + "(field: value, ...)";
+    }
+
     private static String hint(TokenStream ts, Token tok, Token prev, Token prev2, IntervalSet expected) {
         int t = tok.getType();
         int p = prev == null ? -1 : prev.getType();
@@ -586,21 +627,34 @@ final class SyntaxErrorListener extends BaseErrorListener {
             return "a loop that gives a value ends with `else` and the value it has when no break leaves it: "
                 + "let i: i64 = for i, x in xs { if x == 0 { break i; } } else -1;";
         }
+        if (t == ALangLexer.LBRACE && whileLetWithoutLimit(ts, tok)) {
+            return "while loops must state an iteration limit: while let Option.Some(x) = next(xs) limit 1000 { ... }";
+        }
+        if (t == ALangLexer.LBRACE && whileWithoutLimit(ts, tok)) return WHILE_LIMIT;
+        if (t == ALangLexer.LBRACE && p == ALangLexer.IDENT && Character.isUpperCase(prev.getText().charAt(0))
+            && structBraces(ts, tok)) {
+            return structValues(prev.getText());
+        }
+        // `|a, b| a < b` where an argument or value starts.
+        if (t == ALangLexer.PIPE && expected != null && expected.contains(ALangLexer.INT_LIT) && switch (p) {
+            case ALangLexer.LPAREN, ALangLexer.COMMA, ALangLexer.ASSIGN, ALangLexer.RETURN -> true;
+            default -> false;
+        }) {
+            return "there are no closures or lambdas; declare a function and pass it by name: "
+                + "fn before(a: T, b: T) -> bool { ... } then sort_by(mut xs, before)";
+        }
         String missing = missingFeature(ts, tok, prev, prev2, expected);
         if (missing != null) return missing;
         if (t == ALangLexer.LPAREN && p == ALangLexer.IDENT && prev2 != null && prev2.getType() == ALangLexer.DOT) {
             return "there are no methods; call functions with the value as an argument, e.g. len(xs) instead of xs.len()";
         }
-        if (t == ALangLexer.LBRACE && p == ALangLexer.IDENT && Character.isUpperCase(prev.getText().charAt(0))) {
-            return "struct values are built with named arguments: " + prev.getText() + "(field: value, ...)";
-        }
-        if (t == ALangLexer.LBRACE && whileLetWithoutLimit(ts, tok)) {
-            return "while loops must state an iteration limit: while let Option.Some(x) = next(xs) limit 1000 { ... }";
-        }
         // `limit` is also a name, so it is expected where an expression starts too: not a `while` there.
         if (expected != null && expected.contains(ALangLexer.LIMIT) && t == ALangLexer.LBRACE
             && !expected.contains(ALangLexer.INT_LIT)) {
-            return "while loops must state an iteration limit: while cond limit 1000 { ... }";
+            return WHILE_LIMIT;
+        }
+        if (t == ALangLexer.LBRACE && p == ALangLexer.IDENT && Character.isUpperCase(prev.getText().charAt(0))) {
+            return structValues(prev.getText());
         }
         if (t == ALangLexer.ASSIGN && p == ALangLexer.RBRACK && slicedBefore(ts, prev)) {
             return "a slice is a value, not a place; set the elements one at a time: for i in a..b { xs[i] = v; }";
