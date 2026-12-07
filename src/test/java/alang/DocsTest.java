@@ -86,6 +86,26 @@ class DocsTest {
             "docs/ERRORS.md is stale; run: bin/alang explain markdown > docs/ERRORS.md");
     }
 
+    /**
+     * The catalog quotes code without backticks, so docs/ERRORS.md must escape what Markdown would read
+     * otherwise: Option<T> as an HTML tag (GitHub drops it), str[N](s) as a link, '*' as emphasis.
+     */
+    @Test
+    void errorCatalogRendersAsWritten() {
+        String text = Harness.read(Harness.ROOT.resolve("docs/ERRORS.md"));
+        text = Pattern.compile("```.*?```", Pattern.DOTALL).matcher(text).replaceAll("");
+        text = text.replaceAll("<!--.*?-->", "").replaceAll("`[^`\\n]+`", "");
+        for (String line : text.split("\n")) {
+            String prose = line.replaceAll("\\[(E|W|R)\\d{4}\\]\\(#[ewr]\\d{4}\\)", "").replaceAll("\\[SPEC\\.md\\]\\(SPEC\\.md\\)", "");
+            assertFalse(Pattern.compile("(?<!\\\\)\\]\\(").matcher(prose).find(), () -> "reads as a link: " + line);
+            assertFalse(Pattern.compile("(?<!\\\\)<[A-Za-z/]").matcher(prose).find(), () -> "reads as HTML: " + line);
+            assertFalse(Pattern.compile("(?<!\\\\)\\*(?!\\*)").matcher(prose.replace("**", "")).find(),
+                () -> "reads as emphasis: " + line);
+        }
+        assertEquals("Option\\<T> is str[N\\](s) \\* 2", Main.markdownText("Option<T> is str[N](s) * 2", false));
+        assertEquals("`a\\|b` \\| 0 <= x", Main.markdownText("`a|b` | 0 <= x", true));
+    }
+
     @Test
     void componentDiagramShowsEveryPackage() throws IOException {
         Set<String> packages = new TreeSet<>();

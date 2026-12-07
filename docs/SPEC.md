@@ -1150,8 +1150,8 @@ a trap's error has its `code`, `message`, `line`, `column`, `trace` and `hint`, 
 trap in an imported file names that file by its name alone (`"file": "text.al"`). A host command that fails
 (§10.1) fails the call with a brief reason, such as `the host command exited with status 3 (the server's log
 says more)`, that names no command and quotes none of its output; and a call the server fails to run is -32603
-`the server failed to run the call`. What was held back goes to stderr: a line `alang: host fn `stock` failed:
-...` (`alang: tool `t` failed inside the server: ...`), and over `--http` a JSON log line with `"event":
+`the server failed to run the call`. What was held back goes to stderr: a line ``alang: host fn `stock` failed:
+...`` (``alang: tool `t` failed inside the server: ...``), and over `--http` a JSON log line with `"event":
 "host_failure"` (`"fn"`, `"detail"`) or `"internal_error"` (`"tool"`, `"detail"`).
 
 `--watch` polls the program's files (imports included, even missing ones) and serves a new version once
@@ -1500,8 +1500,8 @@ test "the page picks the verdict" with fetch = page_says, send = accept {
 
 A trap stops the program (or the current test or tool call) and reports a code `R0001`–`R0016`, a
 message and the source location; the interpreter also prints the call stack and a hint. Where one fix
-answers the trap, the hint names it with the program's own names (`check \`len(seen) < cap(seen)\` before
-the push`, `checked_add(a, b) is Option.None on overflow`, `use try_split(...)`); otherwise it is the
+answers the trap, the hint names it with the program's own names (``check `len(seen) < cap(seen)` before
+the push``, `checked_add(a, b) is Option.None on overflow`, `use try_split(...)`); otherwise it is the
 code's explanation. The exit code is 1. There are no exceptions: model recoverable failures as enum return values (see `examples/rpn_calculator.al`).
 [ERRORS.md](ERRORS.md) lists every trap.
 
