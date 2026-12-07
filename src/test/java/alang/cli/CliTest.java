@@ -1553,6 +1553,48 @@ class CliTest {
     }
 
     @Test
+    void aTestWithPrintsComparesItsWholeOutput() throws IOException {
+        Path p = write("prints.al", """
+            fn greet(name: str[16]) {
+                print("hello, ", name);
+            }
+
+            test "same" prints "hello, ann\\n" {
+                greet("ann");
+            }
+
+            test "lines" prints \"""
+                hello, a
+                hello, b
+                \""" {
+                greet("a");
+                greet("b");
+            }
+
+            test "after its trap" traps R0010 prints "hello, x\\n" {
+                greet("x");
+                panic("stop");
+            }
+
+            test "different" prints "hello, bob\\n" {
+                greet("ann");
+                greet("cy");
+            }
+
+            test "too short" prints "hello, a\\nhello, b\\n" {
+                greet("a");
+            }
+            """);
+        Result r = run("test", p.toString());
+        assertEquals(1, r.code(), r.err());
+        assertTrue(r.out().contains("test \"same\" ... ok\ntest \"lines\" ... ok\ntest \"after its trap\" ... ok\n"), r.out());
+        assertTrue(r.err().contains("trap[R0005]: the test printed 21 byte(s), not what `prints` expects: line 1 is "
+            + "\"hello, ann\\n\", expected \"hello, bob\\n\"\n"), r.err());
+        assertTrue(r.err().contains("line 2 is missing, expected \"hello, b\\n\""), r.err());
+        assertTrue(r.out().contains("5 test(s): 3 passed, 2 failed"), r.out());
+    }
+
+    @Test
     void truncatedOutputNeverEndsInHalfACharacter() {
         // "a", "é" and "€" are 1, 2 and 3 bytes long; a cap that cuts a character drops all of it.
         byte[] text = "a\u00e9\u20ac".getBytes(StandardCharsets.UTF_8);

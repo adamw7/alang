@@ -376,6 +376,12 @@ public final class Ast {
          */
         public final alang.diag.Code expectedTrap;
         public final Span trapSpan;
+        /**
+         * `test "..." prints "hello\n" { }`: the bytes the body must print, exactly, for the test to pass, and where the
+         * text is written; null for a test whose output is not checked.
+         */
+        public byte[] expectedOutput;
+        public Span outputSpan;
         /** `test "..." with price = fixed_price { }`: each host fn the test binds, to a function of the program. */
         public final List<HostBinding> bindings = new ArrayList<>();
         /** Set by the checker: for each bound host fn, the function its calls run in this test. */

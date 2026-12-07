@@ -125,14 +125,18 @@ final class AstBuilder {
             return new TypeAlias(span(a.identifier()), a.identifier().getText(), generics(a.typeParams()), type(a.type()));
         }
         TestDeclContext t = ctx.testDecl();
-        String name = new String(unescape(t.STRING_LIT().getSymbol()), StandardCharsets.UTF_8);
+        String name = new String(unescape(t.STRING_LIT(0).getSymbol()), StandardCharsets.UTF_8);
         Code expected = null;
         Span trapSpan = null;
         if (t.TRAPS() != null) {
             trapSpan = span(t.identifier());
             expected = trapCode(t.identifier().getText(), trapSpan);
         }
-        TestDecl test = new TestDecl(span(t.STRING_LIT().getSymbol()), name, block(t.block()), expected, trapSpan);
+        TestDecl test = new TestDecl(span(t.STRING_LIT(0).getSymbol()), name, block(t.block()), expected, trapSpan);
+        if (t.PRINTS() != null) {
+            test.expectedOutput = literalBytes(t.STRING_LIT(1).getSymbol());
+            test.outputSpan = span(t.STRING_LIT(1).getSymbol());
+        }
         for (HostBindingContext b : t.hostBinding()) {
             test.bindings.add(new HostBinding(b.identifier(0).getText(), span(b.identifier(0)), b.identifier(1).getText(),
                 span(b.identifier(1))));

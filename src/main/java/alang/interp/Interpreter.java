@@ -68,6 +68,7 @@ public final class Interpreter {
         }
 
         void drain() {
+            if (recording != null) recording.write(buf, 0, len);
             try {
                 out.write(buf, 0, len);
             } catch (IOException e) {
@@ -78,6 +79,8 @@ public final class Interpreter {
     }
 
     private final PrintSink printSink = new PrintSink();
+    /** While a test written `prints "..."` runs: what it prints, which is compared with that text when it ends. */
+    private ByteArrayOutputStream recording;
 
     /**
      * append() formats into the target's spare capacity. Bytes past the capacity are only counted, so
@@ -242,6 +245,7 @@ public final class Interpreter {
     public void runTest(TestDecl t) {
         String entry = "test \"" + t.name + "\"";
         Trap got = null;
+        if (t.expectedOutput != null) recording = new ByteArrayOutputStream();
         try {
             Object[] slots = new Object[t.locals.size()];
             callStack.push(new Frame(entry, t.span, t, slots));
@@ -255,7 +259,18 @@ public final class Interpreter {
             bound = Map.of();
             flush();
         }
+        byte[] printed = recording == null ? null : recording.toByteArray();
+        recording = null;
         Code want = t.expectedTrap;
+        // The output counts once the body has ended as the test expects: run to its end, or stopped with its trap.
+        if (printed != null && (want == null ? got == null : got != null && got.code == want)
+            && !Arrays.equals(printed, t.expectedOutput)) {
+            Trap differs = new Trap(Code.R0005, t.outputSpan, outputDifference(t.expectedOutput, printed),
+                "the text after `prints` is the whole output, byte for byte: each print ends its line with \\n, so "
+                    + "`print(\"hi\")` prints \"hi\\n\"; a \"\"\" literal holds several lines");
+            differs.trace.add(entry + " (entry point, line " + t.span.line() + ")");
+            throw differs;
+        }
         if (want == null) {
             if (got != null) throw got;
             return;
@@ -274,6 +289,57 @@ public final class Interpreter {
             wrong.trace.addAll(got.trace);
             throw wrong;
         }
+    }
+
+    /**
+     * Why a test's output is not the text its `prints` gives: the first line that differs, both ways, with the bytes
+     * that are not printable ASCII escaped as in a str literal.
+     */
+    static byte[] outputDifference(byte[] want, byte[] got) {
+        List<byte[]> w = lines(want);
+        List<byte[]> g = lines(got);
+        int i = 0;
+        while (i < w.size() && i < g.size() && Arrays.equals(w.get(i), g.get(i))) i++;
+        ByteArrayOutputStream msg = new ByteArrayOutputStream();
+        msg.writeBytes(utf8("the test printed " + got.length + " byte(s), not what `prints` expects: line " + (i + 1) + " is "));
+        msg.writeBytes(utf8(i < g.size() ? quoted(g.get(i)) : "missing"));
+        msg.writeBytes(utf8(", expected "));
+        msg.writeBytes(utf8(i < w.size() ? quoted(w.get(i)) : "no line"));
+        return msg.toByteArray();
+    }
+
+    /** The lines of {@code text}, each with its '\n'; the last without one when the text does not end with a newline. */
+    private static List<byte[]> lines(byte[] text) {
+        List<byte[]> out = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < text.length; i++) {
+            if (text[i] == '\n') {
+                out.add(Arrays.copyOfRange(text, start, i + 1));
+                start = i + 1;
+            }
+        }
+        if (start < text.length) out.add(Arrays.copyOfRange(text, start, text.length));
+        return out;
+    }
+
+    /** A line as a str literal would write it: "total: 3\n". */
+    private static String quoted(byte[] line) {
+        StringBuilder sb = new StringBuilder("\"");
+        for (byte b : line) {
+            int c = b & 0xff;
+            switch (c) {
+                case '\n' -> sb.append("\\n");
+                case '\t' -> sb.append("\\t");
+                case '\r' -> sb.append("\\r");
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                default -> {
+                    if (c >= 0x20 && c < 0x7f) sb.append((char) c);
+                    else sb.append(String.format("\\x%02x", c));
+                }
+            }
+        }
+        return sb.append('"').toString();
     }
 
     private void fillTrace(Trap t) {

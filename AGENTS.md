@@ -7,7 +7,7 @@ rules: [docs/SPEC.md](docs/SPEC.md); every code: [docs/ERRORS.md](docs/ERRORS.md
 
 ```sh
 bin/alang check prog.al --json    # 1. diagnostics: code, line, column, message, hint
-bin/alang test  prog.al --json    # 2. run every `test "..." { }` (`test "..." traps R0006 { }` must trap); --filter X
+bin/alang test  prog.al --json    # 2. run every `test "..." { }` (`traps R0006` must trap, `prints "hi\n"` must print that); --filter X
 bin/alang fuzz  prog.al           # 3. call each tool fn, and a main that reads input, at its limits
 bin/alang run   prog.al < in.txt  # 4. run fn main(); a fn main(input: str[N]) gets all of stdin
 bin/alang fix   prog.al --write   #    apply every `= fix:`: &&, x++, xs.len(), a missing ;, mut or type

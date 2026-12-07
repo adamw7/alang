@@ -117,8 +117,9 @@ contract
 // test "sum of empty list is zero" { assert sum([]) == 0; }
 // test "zero is refused" traps R0006 { let _q: i64 = div(1, 0); }  passes only if the body stops with that trap
 // test "priced" with price = fixed_price { }  each call to host fn price runs fixed_price instead
+// test "greets" prints "hello\n" { greet(); }  passes only if the body prints exactly that text
 testDecl
-    : TEST STRING_LIT (TRAPS identifier)? (WITH hostBinding (COMMA hostBinding)*)? block
+    : TEST STRING_LIT (TRAPS identifier)? (PRINTS STRING_LIT)? (WITH hostBinding (COMMA hostBinding)*)? block
     ;
 
 hostBinding
@@ -427,7 +428,7 @@ literal
     | FALSE
     ;
 
-// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `type` and
+// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `type` and
 // `untrusted` are contextual keywords and remain usable as names.
 identifier
     : IDENT
@@ -445,6 +446,7 @@ identifier
     | SET
     | AS
     | TRAPS
+    | PRINTS
     | UNTRUSTED
     ;
 
@@ -486,6 +488,7 @@ REQUIRES  : 'requires' ;
 ENSURES   : 'ensures' ;
 TEST      : 'test' ;
 TRAPS     : 'traps' ;
+PRINTS    : 'prints' ;
 MUT       : 'mut' ;
 AND       : 'and' ;
 OR        : 'or' ;

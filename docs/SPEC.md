@@ -23,7 +23,7 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
 - Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`. `_` alone is the wildcard, not a name.
 - Reserved words: `fn let var const struct enum if else while for in match break continue return assert
   requires ensures mut and or not true false bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 str list`.
-  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `tool`, `import`, `untrusted` and `result`
+  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `untrusted` and `result`
   are contextual and may be used as names.
 - The names of the builtin functions, the standard library included (§9), cannot be redefined (E0108),
   but may be variable names.
@@ -175,6 +175,7 @@ host fn name(param: Type) -> ReturnType requires cond ensures cond;
 host fn name(param: Type, param: untrusted Type) -> untrusted ReturnType;
 test "description" { ... }
 test "description" traps R0006 { ... }
+test "description" prints "expected output\n" { ... }
 test "description" with host_fn = fn_name, ... { ... }
 ```
 
@@ -195,12 +196,16 @@ test "description" with host_fn = fn_name, ... { ... }
 - **`test "..."`** blocks are run by `alang test`, each from a fresh state. A test passes when its body runs
   to its end; one written `test "..." traps R0006 { ... }` passes only when its body stops with that trap,
   and fails with R0005 when it runs to its end or stops with another trap (whose code and message the
-  failure gives). The code is one of R0001 to R0016 (§11); anything else is E0001. In such a test, a call
+  failure gives). The code is one of R0001 to R0016 (§11); anything else is E0001.
+  `test "..." prints "hi\n" { ... }` passes only when what its body prints is exactly that text, byte for byte,
+  every print's newline included (a `"""` literal holds several lines); otherwise it fails with R0005, which names the
+  first line that differs. With `traps` as well (`traps R0006 prints "..."`), the output is compared once the body has
+  stopped with that trap. In such a test, a call
   whose result is not used and a variable changed but never read are not warned about (W0302, W0305): they
   are there to trap. Its calls do not become a tool's `input_examples` (§10).
   `test "..." with price = fixed_price { ... }` runs `fixed_price` for each call of host fn `price` in that
   test, at any depth: a function with a body of exactly the host fn's type (E0604), which may not call back
-  into what calls `price` (E0401 otherwise, as recursion). `traps` comes before `with`. Each test binds its
+  into what calls `price` (E0401 otherwise, as recursion). `traps` comes before `prints`, and `prints` before `with`. Each test binds its
   own host fns; one it does not bind gets no answer (R0015).
 
 Names are unique: two items cannot share a name, and **locals cannot shadow** (E0105): a local may not

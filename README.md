@@ -198,7 +198,7 @@ bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -
 |---------|---------|
 | `check FILE [--json] [--memory]` | Type-check; diagnostics and the static memory bound |
 | `run FILE` | Run `fn main()`; `fn main(input: str[N])` gets all of stdin |
-| `test FILE [--filter TEXT]` | Run the `test` blocks (`test "..." traps R0006 { }` must trap) |
+| `test FILE [--filter TEXT]` | Run the `test` blocks (`test "..." traps R0006 { }` must trap; `test "..." prints "hi\n" { }` must print exactly that) |
 | `tools FILE` | JSON tool definitions for every `tool fn` |
 | `call FILE TOOL [JSON \| -] [--timeout S]` | Call a tool; `-` reads the arguments from stdin; `--hosts FILE` or `--replay FILE` answers its host fns |
 | `fuzz FILE` | Call every tool, and a `main` that reads input, with arguments at their limits; report each trap and each result JSON cannot hold (`bad_result`), with its arguments |
