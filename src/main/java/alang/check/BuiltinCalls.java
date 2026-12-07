@@ -1198,6 +1198,148 @@ final class BuiltinCalls {
                 textArg(b, args.get(1));
                 return Type.BOOL;
             }
+            case DIV_ROUND -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                return ck.sameTwo(c, b, Type.isInt(expected) ? expected : null, Type::isInt, "integers",
+                    "for floats, use round(a / b)");
+            }
+            case ALLOCATE -> {
+                Type ret = new Type.ListT(Type.I64, 1);
+                if (!arity(c, 2)) return Type.ERROR;
+                i64Arg(b, args.get(0));
+                Type t = readArg(args.get(1));
+                if (Type.isError(t)) return Type.ERROR;
+                if (!((t instanceof Type.ListT || t instanceof Type.ArrayT) && Type.I64.equals(Type.elementOf(t)))) {
+                    return ck.error(Code.E0203, args.get(1).span(), "allocate() needs the weights as an array or list of i64, found " + t,
+                        "for equal parts, give equal weights: allocate(total, [1, 1, 1])");
+                }
+                return new Type.ListT(Type.I64, t instanceof Type.ArrayT a ? a.len() : ((Type.ListT) t).cap());
+            }
+            case PERCENTILE -> {
+                if (!arity(c, 2)) return Type.F64;
+                Arg a = args.get(0);
+                Type t = ck.value(a, null);
+                Checker.readInPlace(a.expr());
+                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
+                if ((elem == null || !Type.isNumeric(elem)) && !Type.isError(t)) {
+                    ck.diags.error(Code.E0203, a.span(), "percentile() needs an array or list of numbers, found " + t);
+                }
+                Type p = ck.value(args.get(1), Type.F64);
+                if (!Type.isError(p) && !p.equals(Type.F64)) {
+                    ck.diags.error(Code.E0201, args.get(1).span(), "percentile() needs the percentile as an f64 from 0.0 to 100.0, found " + p,
+                        Type.isNumeric(p) ? "convert it: f64(" + ck.exprText(args.get(1).expr()) + ")" : null);
+                }
+                return Type.F64;
+            }
+            case MODE -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Arg a = args.get(0);
+                Type t = ck.value(a, null);
+                Checker.readInPlace(a.expr());
+                if (Type.isError(t)) return t;
+                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
+                if (elem == null || !Type.isInt(elem)) {
+                    return ck.error(Code.E0203, a.span(), "mode() needs an array or list of integers, found " + t,
+                        "for other values, count them with frequencies(xs) and take the largest count");
+                }
+                return elem;
+            }
+            case HYPOT -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                return ck.sameTwo(c, b, Type.isFloat(expected) ? expected : Type.F64, Type::isFloat, "floats",
+                    "convert them: hypot(f64(x), f64(y))");
+            }
+            case CBRT, TANH -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = ck.value(args.get(0), Type.F64);
+                if (Type.isError(t)) return t;
+                if (!Type.isFloat(t)) {
+                    return ck.error(Code.E0201, args.get(0).span(), b.name + "() needs f32 or f64, found " + t,
+                        "convert first: " + b.name + "(f64(x))");
+                }
+                return t;
+            }
+            case PARSE_DECIMAL -> {
+                Type ret = optionOf(Type.I64);
+                if (!arity(c, 2)) return ret;
+                textArg(b, args.get(0));
+                intArg(b, args.get(1), "the number of decimals");
+                return ret;
+            }
+            case FORMAT_DECIMAL -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 2)) return Type.ERROR;
+                Type t = ck.value(args.get(0), Type.I64);
+                if (!Type.isInt(t) && !Type.isError(t)) {
+                    ck.diags.error(Code.E0201, args.get(0).span(), "format_decimal() needs an integer number of units, found " + t,
+                        Type.isFloat(t) ? "for a float, use fixed(x, decimals)" : null);
+                }
+                intArg(b, args.get(1), "the number of decimals");
+                return formatted(c, b, expected, asText);
+            }
+            case HTML_ESCAPE, CSV_FIELD -> {
+                boolean asText = ck.ctx.text == c;
+                if (b == Builtin.CSV_FIELD ? args.size() != 1 && !arity(c, 2) : !arity(c, 1)) return Type.ERROR;
+                textArg(b, args.get(0));
+                if (args.size() == 2) byteArg(b, args.get(1), "the separator");
+                return formatted(c, b, expected, asText);
+            }
+            case URL_SCHEME, URL_HOST, URL_PATH -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = textArg(b, args.get(0));
+                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
+            }
+            case URL_PORT -> {
+                Type ret = optionOf(Type.I64);
+                if (!arity(c, 1)) return ret;
+                textArg(b, args.get(0));
+                return ret;
+            }
+            case QUERY_GET, JSON_GET -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                Type t = textArg(b, args.get(0));
+                textArg(b, args.get(1));
+                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
+            }
+            case TRUNCATE -> {
+                if (args.size() != 2 && !arity(c, 3)) return Type.ERROR;
+                Type t = textArg(b, args.get(0));
+                intArg(b, args.get(1), "the most bytes");
+                if (args.size() == 3) textArg(b, args.get(2));
+                return t;
+            }
+            case COLLAPSE_SPACE -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                return textArg(b, args.get(0));
+            }
+            case BASE64URL_ENCODE -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 1)) return Type.ERROR;
+                bytesArg(b, args.get(0));
+                return formatted(c, b, expected, asText);
+            }
+            case BASE64URL_DECODE -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = textArg(b, args.get(0));
+                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
+            }
+            case PARSE_TIME -> {
+                Type ret = optionOf(Type.I64);
+                if (!arity(c, 1)) return ret;
+                textArg(b, args.get(0));
+                return ret;
+            }
+            case DAY_OF_YEAR -> {
+                if (!arity(c, 1)) return Type.I64;
+                i64Arg(b, args.get(0));
+                return Type.I64;
+            }
+            case ISO_WEEK -> {
+                Type ret = new Type.TupleT(List.of(Type.I64, Type.I64));
+                if (!arity(c, 1)) return ret;
+                i64Arg(b, args.get(0));
+                return ret;
+            }
             case PANIC -> {
                 if (!arity(c, 1)) return Type.VOID;
                 Type t = ck.value(args.get(0), null);
@@ -1592,7 +1734,7 @@ final class BuiltinCalls {
             case WORDS -> "let ws: list[str[32]; 16] = ";
             case CHARS -> "let cs: list[u32; 64] = ";
             case JOIN -> "let line: str[256] = ";
-            case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, GROUP_DIGITS -> "let text: str[32] = ";
+            case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, GROUP_DIGITS, FORMAT_DECIMAL -> "let text: str[32] = ";
             case TO_JSON -> "let json: str[256] = ";
             default -> "let text: str[256] = ";
         } + ck.exprText(c) + ";";

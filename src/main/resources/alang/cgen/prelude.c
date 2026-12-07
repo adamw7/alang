@@ -4164,3 +4164,772 @@ static void al_heapsort(void *base, uint32_t n, size_t size, int (*cmp)(const vo
         }
     }
 }
+
+/* ---------------------------------------------------------------- money: as the interpreter's Money */
+
+/* parse_decimal(): 1 and the value in *out, or 0. places is 0 to 18. */
+static int al_parse_decimal(const uint8_t *s, uint32_t n, int64_t places, int64_t *out) {
+    const uint64_t limit = (uint64_t)1 << 63;
+    uint64_t mag = 0;
+    uint32_t i = 0, digits = 0;
+    int64_t decimals = -1, d;
+    int neg = 0;
+    if (i < n && (s[i] == '+' || s[i] == '-')) neg = s[i++] == '-';
+    for (; i < n; i++) {
+        uint8_t c = s[i];
+        if (c == '.') {
+            if (decimals >= 0) return 0;
+            decimals = 0;
+            continue;
+        }
+        if (c < '0' || c > '9') return 0;
+        digits++;
+        if (decimals >= 0 && decimals == places) {
+            if (c != '0') return 0;
+            continue;
+        }
+        if (decimals >= 0) decimals++;
+        if (mag > (limit - (uint64_t)(c - '0')) / 10u) return 0;
+        mag = mag * 10u + (uint64_t)(c - '0');
+    }
+    if (digits == 0) return 0;
+    for (d = decimals > 0 ? decimals : 0; d < places; d++) {
+        if (mag > limit / 10u) return 0;
+        mag *= 10u;
+    }
+    if (mag == limit) {
+        if (!neg) return 0;
+        *out = INT64_MIN;
+        return 1;
+    }
+    *out = neg ? -(int64_t)mag : (int64_t)mag;
+    return 1;
+}
+
+static void al_places_trap(const char *fn, int neg, int64_t s, uint64_t u, int line, int col) {
+    al_out e = al_trap_begin("R0013");
+    al_puts_c(&e, fn);
+    AL_PUTS(&e, "() needs 0 to 18 decimals, found ");
+    if (neg) al_fmt_i64(&e, s); else al_fmt_u64(&e, u);
+    al_trap_end(&e, line, col);
+}
+
+/* format_decimal(): the magnitude mag, after a - if neg, with places decimals. */
+static void al_fmt_decimal(al_out *o, uint64_t mag, int neg, int64_t places) {
+    uint8_t d[20];
+    uint32_t n = 0, total, k, p = (uint32_t)places;
+    do {
+        d[n++] = (uint8_t)('0' + mag % 10u);
+        mag /= 10u;
+    } while (mag > 0);
+    if (neg) AL_PUTS(o, "-");
+    total = n > p ? n : p + 1u;
+    for (k = total; k > 0; k--) {
+        uint8_t c = k <= n ? d[k - 1] : (uint8_t)'0';
+        if (p > 0 && k == p) AL_PUTS(o, ".");
+        al_put(o, &c, 1);
+    }
+}
+
+/* (a * b) / m, which must be below 2^64, and its remainder: the 128-bit product of 32-bit halves, divided bit by bit. */
+static uint64_t al_mul_div(uint64_t a, uint64_t b, uint64_t m, uint64_t *rem) {
+    uint64_t a0 = a & 0xFFFFFFFFu, a1 = a >> 32, b0 = b & 0xFFFFFFFFu, b1 = b >> 32;
+    uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+    uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
+    uint64_t lo = (mid << 32) | (p00 & 0xFFFFFFFFu);
+    uint64_t hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+    uint64_t q = 0, r = 0;
+    int i;
+    for (i = 127; i >= 0; i--) {
+        uint64_t bit = i >= 64 ? hi >> (i - 64) & 1u : lo >> i & 1u;
+        uint64_t carry = r >> 63;
+        r = r << 1 | bit;
+        q <<= 1;
+        if (carry || r >= m) {
+            r -= m;
+            q |= 1u;
+        }
+    }
+    *rem = r;
+    return q;
+}
+
+/* allocate(): the n parts of total in proportion to w, using rem (n of them) for the remainders. */
+static void al_allocate(int64_t *parts, uint64_t *rem, const int64_t *w, uint32_t n, int64_t total, int line, int col) {
+    uint64_t sum = 0, mag = total < 0 ? 0u - (uint64_t)total : (uint64_t)total, given = 0, left, k;
+    uint32_t i;
+    int ovf = 0;
+    for (i = 0; i < n; i++) {
+        if (w[i] < 0) {
+            al_out e = al_trap_begin("R0013");
+            AL_PUTS(&e, "allocate() needs weights that are not negative, found ");
+            al_fmt_i64(&e, w[i]);
+            al_trap_end(&e, line, col);
+        }
+    }
+    for (i = 0; i < n; i++) {
+        if ((uint64_t)w[i] > (uint64_t)INT64_MAX - sum) ovf = 1;
+        else sum += (uint64_t)w[i];
+    }
+    if (!ovf && sum == 0) AL_TRAP("R0013", "allocate() needs a weight above 0", line, col);
+    if (ovf) al_overflow("+", "i64", line, col);
+    for (i = 0; i < n; i++) {
+        uint64_t q = al_mul_div(mag, (uint64_t)w[i], sum, &rem[i]);
+        parts[i] = (int64_t)q;
+        given += q;
+    }
+    left = mag - given;
+    for (k = 0; k < left; k++) {
+        uint32_t best = n;
+        for (i = 0; i < n; i++) {
+            if (rem[i] > 0 && (best == n || rem[i] > rem[best])) best = i;
+        }
+        parts[best] = (int64_t)((uint64_t)parts[best] + 1u);
+        rem[best] = 0;
+    }
+    if (total < 0) {
+        for (i = 0; i < n; i++) parts[i] = (int64_t)(0u - (uint64_t)parts[i]);
+    }
+}
+
+/* ---------------------------------------------------------------- statistics and more math */
+
+/* percentile() of the n numbers d, sorted: linear between the two nearest ranks. */
+static double al_percentile(const double *d, uint32_t n, double p) {
+    double h = al_rnd(p / 100.0 * (double)(n - 1u)), frac;
+    uint32_t lo;
+    double fl = floor(h);
+    lo = (uint32_t)fl;
+    if (lo >= n - 1u) return d[n - 1u];
+    frac = h - (double)lo;
+    if (frac == 0.0 || d[lo] == d[lo + 1u]) return d[lo];
+    return d[lo] + al_rnd((d[lo + 1u] - d[lo]) * frac);
+}
+
+static double al_m_hypot(double x, double y) {
+    double a = x < 0 ? -x : x, b = y < 0 ? -y : y, t, scale = 1.0;
+    if (isinf(x) || isinf(y)) return HUGE_VAL;
+    if (x != x || y != y) return NAN;
+    if (a < b) {
+        t = a;
+        a = b;
+        b = t;
+    }
+    if (a == 0.0) return 0.0;
+    if (a > 0x1p500) {
+        a = al_rnd(a * 0x1p-600);
+        b = al_rnd(b * 0x1p-600);
+        scale = 0x1p600;
+    } else if (a < 0x1p-500) {
+        a = al_rnd(a * 0x1p600);
+        b = al_rnd(b * 0x1p600);
+        scale = 0x1p-600;
+    }
+    return al_rnd(sqrt(al_rnd(a * a) + al_rnd(b * b)) * scale);
+}
+
+static double al_m_cbrt(double x) {
+    double a, y;
+    if (x == 0.0 || x != x || isinf(x)) return x;
+    a = x < 0 ? -x : x;
+    y = al_m_pow(a, 1.0 / 3.0);
+    y = y - (y - a / al_rnd(y * y)) / 3.0;
+    return x < 0 ? -y : y;
+}
+
+static double al_m_expm1(double x) {
+    double u = al_m_exp(x), um1;
+    if (u == 1.0) return x;
+    um1 = u - 1.0;
+    if (um1 == -1.0) return -1.0;
+    return al_rnd(um1 * x) / al_m_log(u);
+}
+
+static double al_m_tanh(double x) {
+    double a, t, e;
+    if (x != x) return x;
+    a = x < 0 ? -x : x;
+    if (a < 0x1p-28) return x;
+    if (a > 22.0) {
+        t = 1.0;
+    } else {
+        e = al_m_expm1(al_rnd(2.0 * a));
+        t = e / (e + 2.0);
+    }
+    return x < 0 ? -t : t;
+}
+
+/* ---------------------------------------------------------------- dates: as the interpreter's Stdlib */
+
+/* parse_time(): HH:MM or HH:MM:SS. */
+static int al_parse_time(const uint8_t *b, uint32_t n, int64_t *out) {
+    int64_t t = 0, v;
+    uint32_t i;
+    if ((n != 5 && n != 8) || b[2] != ':' || (n == 8 && b[5] != ':')) return 0;
+    for (i = 0; i < n; i += 3) {
+        if (b[i] < '0' || b[i] > '9' || b[i + 1] < '0' || b[i + 1] > '9') return 0;
+        v = (b[i] - '0') * 10 + (b[i + 1] - '0');
+        if (v > (i == 0 ? 23 : 59)) return 0;
+        t = t * 60 + v;
+    }
+    *out = n == 5 ? t * 60 : t;
+    return 1;
+}
+
+static int64_t al_day_of_year(int64_t z, int line, int col) {
+    int64_t y, m, d;
+    if (z < -719162 || z > 2932896) al_days_range_trap("day_of_year", z, line, col);
+    al_date_from_days(z, &y, &m, &d, line, col);
+    return z - al_days_of(y, 1, 1) + 1;
+}
+
+static void al_iso_week(int64_t z, int64_t *year, int64_t *week, int line, int col) {
+    int64_t y, m, d, thursday;
+    if (z < -719162 || z > 2932896) al_days_range_trap("iso_week", z, line, col);
+    thursday = z - al_weekday(z) + 4;
+    al_date_from_days(thursday, &y, &m, &d, line, col);
+    *year = y;
+    *week = (thursday - al_days_of(y, 1, 1)) / 7 + 1;
+}
+
+/* ---------------------------------------------------------------- the web: as the interpreter's WebText */
+
+static int al_alpha(uint8_t c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static int al_digit(uint8_t c) {
+    return c >= '0' && c <= '9';
+}
+
+static int al_hexd(uint8_t c) {
+    return al_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static uint32_t al_hexv(uint8_t c) {
+    return al_digit(c) ? (uint32_t)(c - '0') : (uint32_t)((c | 0x20) - 'a' + 10);
+}
+
+/*
+ * The URL in b: 1 and its parts in p, as offsets: the scheme 0..p[0], the host p[1]..p[2], the port p[3]..p[4], the path
+ * p[5]..p[6], the query p[7]..p[8] (p[7] is n + 1 when there is no ?); or 0.
+ */
+static int al_url_parse(const uint8_t *b, uint32_t n, uint32_t *p) {
+    uint32_t i, end, at = n, from, k, portFrom, portTo, pathTo, port = 0;
+    for (i = 0; i < n; i++) {
+        if (b[i] < 0x21 || b[i] > 0x7e || b[i] == '\\') return 0;
+    }
+    if (n == 0 || !al_alpha(b[0])) return 0;
+    i = 1;
+    while (i < n && (al_alpha(b[i]) || al_digit(b[i]) || b[i] == '+' || b[i] == '-' || b[i] == '.')) i++;
+    if (i + 2 >= n || b[i] != ':' || b[i + 1] != '/' || b[i + 2] != '/') return 0;
+    p[0] = i;
+    from = i + 3;
+    end = from;
+    while (end < n && b[end] != '/' && b[end] != '?' && b[end] != '#') end++;
+    for (k = from; k < end; k++) {
+        if (b[k] == '@') {
+            if (at != n) return 0;
+            at = k;
+        }
+    }
+    p[1] = at != n ? at + 1 : from;
+    k = p[1];
+    if (k < end && b[k] == '[') {
+        k++;
+        while (k < end && (al_hexd(b[k]) || b[k] == ':' || b[k] == '.')) k++;
+        if (k >= end || b[k] != ']' || k == p[1] + 1) return 0;
+        p[2] = ++k;
+    } else {
+        while (k < end && (al_alpha(b[k]) || al_digit(b[k]) || b[k] == '-' || b[k] == '.' || b[k] == '_')) k++;
+        if (k == p[1]) return 0;
+        p[2] = k;
+    }
+    portFrom = p[2];
+    portTo = p[2];
+    if (k < end) {
+        if (b[k] != ':') return 0;
+        portFrom = ++k;
+        while (k < end && al_digit(b[k]) && k - portFrom < 5) port = port * 10u + (uint32_t)(b[k++] - '0');
+        if (k < end || port > 65535u) return 0;
+        portTo = k;
+    }
+    p[3] = portFrom;
+    p[4] = portTo;
+    pathTo = end;
+    while (pathTo < n && b[pathTo] != '?' && b[pathTo] != '#') pathTo++;
+    p[5] = end;
+    p[6] = pathTo;
+    p[7] = n + 1;
+    p[8] = n + 1;
+    if (pathTo < n && b[pathTo] == '?') {
+        p[7] = pathTo + 1;
+        p[8] = p[7];
+        while (p[8] < n && b[p[8]] != '#') p[8]++;
+    }
+    return 1;
+}
+
+/* url_scheme (0), url_host (1) or url_path (2) of b into out: 1, or 0 if b is not a URL. */
+static int al_url_part(uint8_t *out, uint32_t *len, const uint8_t *b, uint32_t n, int which) {
+    uint32_t p[9], from, to, i;
+    if (!al_url_parse(b, n, p)) return 0;
+    from = which == 0 ? 0u : which == 1 ? p[1] : p[5];
+    to = which == 0 ? p[0] : which == 1 ? p[2] : p[6];
+    for (i = from; i < to; i++) out[i - from] = which < 2 && b[i] >= 'A' && b[i] <= 'Z' ? (uint8_t)(b[i] + 32) : b[i];
+    *len = to - from;
+    return 1;
+}
+
+static int al_scheme_is(const uint8_t *b, uint32_t n, const char *s) {
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        uint8_t c = b[i] >= 'A' && b[i] <= 'Z' ? (uint8_t)(b[i] + 32) : b[i];
+        if (s[i] == 0 || (uint8_t)s[i] != c) return 0;
+    }
+    return s[n] == 0;
+}
+
+/* url_port(): 1 and the port in *out, or 0. */
+static int al_url_port(const uint8_t *b, uint32_t n, int64_t *out) {
+    uint32_t p[9], i;
+    int64_t port = 0;
+    if (!al_url_parse(b, n, p)) return 0;
+    if (p[4] > p[3]) {
+        for (i = p[3]; i < p[4]; i++) port = port * 10 + (b[i] - '0');
+        *out = port;
+        return 1;
+    }
+    if (al_scheme_is(b, p[0], "http") || al_scheme_is(b, p[0], "ws")) {
+        *out = 80;
+        return 1;
+    }
+    if (al_scheme_is(b, p[0], "https") || al_scheme_is(b, p[0], "wss")) {
+        *out = 443;
+        return 1;
+    }
+    return 0;
+}
+
+/* b[from..to] with + as a space and %XX as its byte, into out: its length, or -1 for a bad %. */
+static int64_t al_form_decode(const uint8_t *b, uint32_t from, uint32_t to, uint8_t *out) {
+    uint32_t i, n = 0;
+    for (i = from; i < to; i++) {
+        if (b[i] == '%') {
+            if (i + 2 >= to || !al_hexd(b[i + 1]) || !al_hexd(b[i + 2])) return -1;
+            out[n++] = (uint8_t)(al_hexv(b[i + 1]) * 16u + al_hexv(b[i + 2]));
+            i += 2;
+        } else {
+            out[n++] = b[i] == '+' ? (uint8_t)' ' : b[i];
+        }
+    }
+    return (int64_t)n;
+}
+
+/* query_get(): 1 and the value in out, or 0. out holds n bytes. */
+static int al_query_get(uint8_t *out, uint32_t *len, const uint8_t *b, uint32_t n, const uint8_t *key, uint32_t kn) {
+    uint32_t p[9], i, end, eq;
+    int64_t m;
+    if (!al_url_parse(b, n, p) || p[7] > n) return 0;
+    i = p[7];
+    while (i <= p[8]) {
+        end = i;
+        while (end < p[8] && b[end] != '&') end++;
+        eq = i;
+        while (eq < end && b[eq] != '=') eq++;
+        if (end > i) {
+            m = al_form_decode(b, i, eq, out);
+            uint32_t k = 0;
+            while (m == (int64_t)kn && k < kn && out[k] == key[k]) k++;
+            if (m == (int64_t)kn && k == kn) {
+                m = eq < end ? al_form_decode(b, eq + 1, end, out) : 0;
+                if (m < 0) return 0;
+                *len = (uint32_t)m;
+                return 1;
+            }
+        }
+        i = end + 1;
+    }
+    return 0;
+}
+
+/* ---- json_get */
+
+static uint32_t al_jws(const uint8_t *b, uint32_t n, uint32_t i) {
+    while (i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r')) i++;
+    return i;
+}
+
+static int64_t al_jhex4(const uint8_t *b, uint32_t n, uint32_t i) {
+    int64_t v = 0;
+    uint32_t k;
+    if (i + 4 > n) return -1;
+    for (k = 0; k < 4; k++) {
+        if (!al_hexd(b[i + k])) return -1;
+        v = v * 16 + (int64_t)al_hexv(b[i + k]);
+    }
+    return v;
+}
+
+static uint32_t al_jput_utf8(uint8_t *out, uint32_t o, uint32_t cp) {
+    uint32_t n = cp < 0x80u ? 1u : cp < 0x800u ? 2u : cp < 0x10000u ? 3u : 4u, k;
+    if (out != 0) {
+        if (n == 1) {
+            out[o] = (uint8_t)cp;
+        } else {
+            for (k = n - 1; k > 0; k--) {
+                out[o + k] = (uint8_t)(0x80u | (cp & 0x3fu));
+                cp >>= 6;
+            }
+            out[o] = (uint8_t)((n == 2 ? 0xc0u : n == 3 ? 0xe0u : 0xf0u) | cp);
+        }
+    }
+    return o + n;
+}
+
+/* The escape at b[*i], a backslash: its code point, a surrogate pair joined, with *i moved past it; or -1. */
+static int64_t al_jescape(const uint8_t *b, uint32_t n, uint32_t *at) {
+    uint32_t i = *at;
+    uint8_t e;
+    int64_t cp, lo;
+    if (i + 1 >= n) return -1;
+    e = b[i + 1];
+    i += 2;
+    switch (e) {
+    case '"': case '\\': case '/': cp = e; break;
+    case 'b': cp = 8; break;
+    case 'f': cp = 12; break;
+    case 'n': cp = 10; break;
+    case 'r': cp = 13; break;
+    case 't': cp = 9; break;
+    case 'u':
+        cp = al_jhex4(b, n, i);
+        if (cp < 0) return -1;
+        i += 4;
+        if (cp >= 0xdc00 && cp <= 0xdfff) return -1;
+        if (cp >= 0xd800 && cp <= 0xdbff) {
+            if (i + 1 >= n || b[i] != '\\' || b[i + 1] != 'u') return -1;
+            lo = al_jhex4(b, n, i + 2);
+            if (lo < 0xdc00 || lo > 0xdfff) return -1;
+            i += 6;
+            cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+        }
+        break;
+    default: return -1;
+    }
+    *at = i;
+    return cp;
+}
+
+/* The JSON string at b[i], decoded into out unless out is 0: the position after it, and its length in *len; or -1. */
+static int64_t al_jstring(const uint8_t *b, uint32_t n, uint32_t i, uint8_t *out, uint32_t *len) {
+    uint32_t o = 0;
+    i++;
+    while (i < n) {
+        uint8_t c = b[i];
+        int64_t cp;
+        if (c == '"') {
+            *len = o;
+            return (int64_t)i + 1;
+        }
+        if (c < 0x20) return -1;
+        if (c != '\\') {
+            if (out != 0) out[o] = c;
+            o++;
+            i++;
+            continue;
+        }
+        cp = al_jescape(b, n, &i);
+        if (cp < 0) return -1;
+        o = al_jput_utf8(out, o, (uint32_t)cp);
+    }
+    return -1;
+}
+
+static int64_t al_jnumber(const uint8_t *b, uint32_t n, uint32_t i) {
+    if (i < n && b[i] == '-') i++;
+    if (i >= n || !al_digit(b[i])) return -1;
+    if (b[i] == '0') {
+        i++;
+    } else {
+        while (i < n && al_digit(b[i])) i++;
+    }
+    if (i < n && b[i] == '.') {
+        i++;
+        if (i >= n || !al_digit(b[i])) return -1;
+        while (i < n && al_digit(b[i])) i++;
+    }
+    if (i < n && (b[i] == 'e' || b[i] == 'E')) {
+        i++;
+        if (i < n && (b[i] == '+' || b[i] == '-')) i++;
+        if (i >= n || !al_digit(b[i])) return -1;
+        while (i < n && al_digit(b[i])) i++;
+    }
+    return (int64_t)i;
+}
+
+static int64_t al_jword(const uint8_t *b, uint32_t n, uint32_t i, const char *w) {
+    uint32_t k;
+    for (k = 0; w[k] != 0; k++) {
+        if (i + k >= n || b[i + k] != (uint8_t)w[k]) return -1;
+    }
+    return (int64_t)(i + k);
+}
+
+/* A key of an object at b[i] and its ':': the position after the ':', or -1. */
+static int64_t al_jkey(const uint8_t *b, uint32_t n, uint32_t i) {
+    uint32_t len;
+    int64_t r;
+    if (i >= n || b[i] != '"') return -1;
+    r = al_jstring(b, n, i, 0, &len);
+    if (r < 0) return -1;
+    i = al_jws(b, n, (uint32_t)r);
+    if (i >= n || b[i] != ':') return -1;
+    return (int64_t)i + 1;
+}
+
+/* The JSON value at b[i]: the position after it, or -1 if it is not well-formed or nested more than 64 deep. */
+static int64_t al_jskip(const uint8_t *b, uint32_t n, uint32_t i) {
+    uint64_t in_object = 0;
+    int depth = 0, want = 1;
+    uint32_t len;
+    int64_t r;
+    for (;;) {
+        i = al_jws(b, n, i);
+        if (want) {
+            uint8_t c;
+            if (i >= n) return -1;
+            c = b[i];
+            if (c == '[' || c == '{') {
+                if (depth == 64) return -1;
+                in_object = in_object << 1 | (c == '{' ? 1u : 0u);
+                depth++;
+                i = al_jws(b, n, i + 1);
+                if (i < n && b[i] == (c == '[' ? ']' : '}')) {
+                    i++;
+                    depth--;
+                    in_object >>= 1;
+                    want = 0;
+                } else if (c == '{') {
+                    r = al_jkey(b, n, i);
+                    if (r < 0) return -1;
+                    i = (uint32_t)r;
+                }
+                continue;
+            }
+            r = c == '"' ? al_jstring(b, n, i, 0, &len) : c == 't' ? al_jword(b, n, i, "true")
+                : c == 'f' ? al_jword(b, n, i, "false") : c == 'n' ? al_jword(b, n, i, "null") : al_jnumber(b, n, i);
+            if (r < 0) return -1;
+            i = (uint32_t)r;
+            want = 0;
+            continue;
+        }
+        if (depth == 0) return (int64_t)i;
+        if (i >= n) return -1;
+        if (b[i] == ((in_object & 1u) ? '}' : ']')) {
+            i++;
+            depth--;
+            in_object >>= 1;
+            continue;
+        }
+        if (b[i] != ',') return -1;
+        i = al_jws(b, n, i + 1);
+        if (in_object & 1u) {
+            r = al_jkey(b, n, i);
+            if (r < 0) return -1;
+            i = (uint32_t)r;
+        }
+        want = 1;
+    }
+}
+
+/* Whether the well-formed JSON string at b[i] decodes to the n bytes of t. */
+static int al_jkey_is(const uint8_t *b, uint32_t bn, uint32_t i, const uint8_t *t, uint32_t n) {
+    uint8_t one[4];
+    uint32_t o = 0, m, k;
+    i++;
+    while (b[i] != '"') {
+        if (b[i] != '\\') {
+            if (o >= n || t[o] != b[i]) return 0;
+            o++;
+            i++;
+            continue;
+        }
+        m = al_jput_utf8(one, 0, (uint32_t)al_jescape(b, bn, &i));
+        for (k = 0; k < m; k++) {
+            if (o >= n || t[o] != one[k]) return 0;
+            o++;
+        }
+    }
+    return o == n;
+}
+
+/* json_get(): 1 and the value in out (which holds n bytes), or 0. */
+static int al_json_get(uint8_t *out, uint32_t *olen, const uint8_t *b, uint32_t n, const uint8_t *ptr, uint32_t pn) {
+    uint32_t at, p = 0, i, len, tlen;
+    int64_t r;
+    if (!al_is_utf8(b, n) || (pn > 0 && ptr[0] != '/')) return 0;
+    at = al_jws(b, n, 0);
+    r = al_jskip(b, n, at);
+    if (r < 0 || al_jws(b, n, (uint32_t)r) != n) return 0;
+    while (p < pn) {
+        /* The next token, unescaped into out. */
+        p++;
+        tlen = 0;
+        while (p < pn && ptr[p] != '/') {
+            if (ptr[p] == '~') {
+                if (p + 1 >= pn || (ptr[p + 1] != '0' && ptr[p + 1] != '1')) return 0;
+                out[tlen++] = ptr[p + 1] == '0' ? (uint8_t)'~' : (uint8_t)'/';
+                p += 2;
+            } else {
+                out[tlen++] = ptr[p++];
+            }
+        }
+        if (b[at] == '{') {
+            int64_t found = -1;
+            i = al_jws(b, n, at + 1);
+            while (b[i] == '"') {
+                int match = al_jkey_is(b, n, i, out, tlen);
+                r = al_jstring(b, n, i, 0, &len);
+                i = al_jws(b, n, al_jws(b, n, (uint32_t)r) + 1);
+                if (match) {
+                    if (found >= 0) return 0;
+                    found = (int64_t)i;
+                }
+                i = al_jws(b, n, (uint32_t)al_jskip(b, n, i));
+                if (b[i] == ',') i = al_jws(b, n, i + 1);
+            }
+            if (found < 0) return 0;
+            at = (uint32_t)found;
+        } else if (b[at] == '[') {
+            uint64_t index = 0, k;
+            if (tlen == 0 || (tlen > 1 && out[0] == '0')) return 0;
+            for (k = 0; k < tlen; k++) {
+                if (!al_digit(out[k]) || index > 2147483647u) return 0;
+                index = index * 10u + (uint64_t)(out[k] - '0');
+            }
+            i = al_jws(b, n, at + 1);
+            if (b[i] == ']') return 0;
+            for (k = 0; k < index; k++) {
+                i = al_jws(b, n, (uint32_t)al_jskip(b, n, i));
+                if (b[i] == ']') return 0;
+                i = al_jws(b, n, i + 1);
+            }
+            at = i;
+        } else {
+            return 0;
+        }
+    }
+    if (b[at] == '"') {
+        (void)al_jstring(b, n, at, out, olen);
+        return 1;
+    }
+    r = al_jskip(b, n, at);
+    for (i = at; i < (uint32_t)r; i++) out[i - at] = b[i];
+    *olen = (uint32_t)r - at;
+    return 1;
+}
+
+/* ---- escaping */
+
+static void al_fmt_html(al_out *o, const uint8_t *s, uint32_t n) {
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        switch (s[i]) {
+        case '&': AL_PUTS(o, "&amp;"); break;
+        case '<': AL_PUTS(o, "&lt;"); break;
+        case '>': AL_PUTS(o, "&gt;"); break;
+        case '"': AL_PUTS(o, "&quot;"); break;
+        case '\'': AL_PUTS(o, "&#39;"); break;
+        default: al_put(o, s + i, 1); break;
+        }
+    }
+}
+
+static void al_fmt_csv(al_out *o, const uint8_t *s, uint32_t n, uint8_t sep) {
+    uint32_t i;
+    int quote = 0;
+    int guard = n > 0 && (s[0] == '=' || s[0] == '+' || s[0] == '-' || s[0] == '@' || s[0] == '\t' || s[0] == '\r')
+        && !al_is_float(s, n);
+    for (i = 0; i < n; i++) {
+        if (s[i] == sep || s[i] == '"' || s[i] == '\r' || s[i] == '\n') quote = 1;
+    }
+    if (quote) AL_PUTS(o, "\"");
+    if (guard) AL_PUTS(o, "'");
+    for (i = 0; i < n; i++) {
+        if (s[i] == '"') AL_PUTS(o, "\"");
+        al_put(o, s + i, 1);
+    }
+    if (quote) AL_PUTS(o, "\"");
+}
+
+/* ---- Base64 for URLs */
+
+static void al_fmt_base64url(al_out *o, const uint8_t *d, uint32_t n) {
+    static const char chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    uint32_t i;
+    for (i = 0; i < n; i += 3) {
+        uint32_t k = n - i < 3 ? n - i : 3;
+        uint32_t v = (uint32_t)d[i] << 16 | (k > 1 ? (uint32_t)d[i + 1] << 8 : 0u) | (k > 2 ? (uint32_t)d[i + 2] : 0u);
+        uint8_t q[4];
+        q[0] = (uint8_t)chars[v >> 18 & 63u];
+        q[1] = (uint8_t)chars[v >> 12 & 63u];
+        q[2] = (uint8_t)chars[v >> 6 & 63u];
+        q[3] = (uint8_t)chars[v & 63u];
+        al_put(o, q, k + 1);
+    }
+}
+
+/* base64url_decode(): 1 and the bytes in out, or 0; with or without the = padding. */
+static int al_b64url_decode(uint8_t *out, uint32_t *len, const uint8_t *s, uint32_t n) {
+    uint32_t pad = (4u - n % 4u) % 4u, total = n + pad, i, w = 0;
+    if (n % 4u == 1u) return 0;
+    for (i = 0; i < total; i += 4) {
+        int last = i + 4 == total, pads = 0, j;
+        uint32_t v = 0;
+        for (j = 0; j < 4; j++) {
+            uint32_t idx = i + (uint32_t)j;
+            uint8_t c = idx < n ? s[idx] : (uint8_t)'=';
+            int x;
+            if (c == '+' || c == '/' || (c == '=' && idx < n && pad > 0)) return 0;
+            c = c == '-' ? (uint8_t)'+' : c == '_' ? (uint8_t)'/' : c;
+            if (c == '=' && last && j >= 2) {
+                pads++;
+                v <<= 6;
+                continue;
+            }
+            x = al_sextet(c);
+            if (x < 0 || pads > 0) return 0;
+            v = v << 6 | (uint32_t)x;
+        }
+        out[w++] = (uint8_t)(v >> 16);
+        if (pads < 2) out[w++] = (uint8_t)(v >> 8);
+        if (pads < 1) out[w++] = (uint8_t)v;
+    }
+    *len = w;
+    return 1;
+}
+
+/* ---- fitting text */
+
+/* truncate(): the bytes of s kept before the suffix when s is longer than max bytes. */
+static uint32_t al_truncate_keep(const uint8_t *s, uint64_t max, uint32_t suffix) {
+    uint32_t keep = (uint32_t)(max - suffix);
+    while (keep > 0 && (s[keep] & 0xC0u) == 0x80u) keep--;
+    return keep;
+}
+
+static uint32_t al_collapse_space(uint8_t *out, const uint8_t *s, uint32_t n) {
+    uint32_t i, w = 0;
+    int space = 0;
+    for (i = 0; i < n; i++) {
+        if (al_is_space(s[i])) {
+            space = w > 0;
+        } else {
+            if (space) out[w++] = ' ';
+            space = 0;
+            out[w++] = s[i];
+        }
+    }
+    return w;
+}

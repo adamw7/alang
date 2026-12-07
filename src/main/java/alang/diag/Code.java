@@ -351,9 +351,12 @@ public enum Code {
             + "to 20 for fixed, a modulus that is not above 0 for mul_mod, a number that is not a Unicode code point for "
             + "push_char, a base outside 2 to 36 for to_base or parse_i64, a pattern that is not valid for re_match or "
             + "re_find, an exponent below 0 or a modulus not above 0 for pow_mod, lo > hi for random_int, an empty list for "
-            + "mean, median, variance or stddev, a size below 1 for windows or chunks, more positions than n for "
+            + "mean, median, variance, stddev, percentile or mode, a percentile outside 0.0 to 100.0, decimals outside 0 "
+            + "to 18 for parse_decimal or format_decimal, a negative weight or none above 0 for allocate, a max below the "
+            + "length of the suffix for truncate, a size below 1 for windows or chunks, more positions than n for "
             + "next_combination, a month outside 1 to 12 for days_in_month, a date or time outside the years 1 to 9999 for "
-            + "date_from_days, add_months, format_date or format_datetime, or a step of a range that is not positive.",
+            + "date_from_days, add_months, format_date, format_datetime, day_of_year or iso_week, or a step of a range that "
+            + "is not positive.",
         "let p: i64 = pow(2, -1);  // trap\nlet c: i64 = clamp(x, 10, 0);  // trap"),
     R0014("input is not JSON of its type",
         "A fn main whose parameter is not a str, fn main(input: Config), receives its standard input as JSON for that type, "

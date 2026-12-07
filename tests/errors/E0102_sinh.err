@@ -1,0 +1,7 @@
+error[E0102]: unknown function `sinh`
+ --> tests/errors/E0102_sinh.al:3:18
+  |
+3 |     let y: f64 = sinh(1.0);
+  |                  ^^^^
+  = hint: write it with exp: sinh(x) is (exp(x) - exp(-x)) / 2.0; tanh(x) is a builtin
+

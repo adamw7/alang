@@ -1,0 +1,25 @@
+error[E0203]: url_host() needs a str, found i64
+ --> tests/errors/E0203_web_text.al:3:20
+  |
+3 |     print(url_host(42));
+  |                    ^^
+
+error[E0203]: json_get() needs a str, found i64
+ --> tests/errors/E0203_web_text.al:4:26
+  |
+4 |     print(json_get("{}", 0));
+  |                          ^
+
+error[E0201]: csv_field() needs a u8 byte for the separator, found str[1]
+ --> tests/errors/E0203_web_text.al:5:26
+  |
+5 |     print(csv_field("a", ","));
+  |                          ^^^
+  = hint: write the character in single quotes: ';'
+
+error[E0201]: truncate() needs an integer for the most bytes, found f64
+ --> tests/errors/E0203_web_text.al:6:27
+  |
+6 |     print(truncate("abc", 2.0));
+  |                           ^^^
+

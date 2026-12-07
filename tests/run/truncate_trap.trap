@@ -1,0 +1,2 @@
+R0013 3:11
+truncate() needs at least len(suffix), 3, bytes, found 2
