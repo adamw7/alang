@@ -66,13 +66,37 @@ final class Alang {
         assertTrue(Files.isRegularFile(JAR), JAR + " does not exist: run `mvn verify`, or `mvn package` before running "
             + "an integration test on its own");
         List<String> command = new ArrayList<>(List.of(java(), "-jar", JAR.toString()));
-        command.addAll(List.of(args));
+        for (String a : args) command.add(WINDOWS ? windowsArgument(a) : a);
         ProcessBuilder pb = new ProcessBuilder(command).directory(dir.toFile());
         // The JVM announces these on stderr ("Picked up ..."), which the tests read.
         pb.environment().remove("JAVA_TOOL_OPTIONS");
         pb.environment().remove("_JAVA_OPTIONS");
         pb.environment().remove("JDK_JAVA_OPTIONS");
         return pb;
+    }
+
+    private static final boolean WINDOWS = System.getProperty("os.name").startsWith("Windows");
+
+    /**
+     * An argument as the Windows command line must carry it. There a process gets one string, which the java
+     * launcher splits by the Microsoft C runtime's rules, and ProcessBuilder puts quotes around an argument
+     * with a space without escaping the quotes inside it: the JSON {"n": 1} would arrive as {n: 1}. So an
+     * argument with a quote is quoted here, each quote escaped as \" and the backslashes before it doubled;
+     * ProcessBuilder passes an argument that is quoted already unchanged.
+     */
+    static String windowsArgument(String a) {
+        if (a.indexOf('"') < 0) return a;
+        StringBuilder b = new StringBuilder("\"");
+        int backslashes = 0;
+        for (char c : a.toCharArray()) {
+            if (c == '\\') {
+                backslashes++;
+                continue;
+            }
+            b.append("\\".repeat(c == '"' ? 2 * backslashes + 1 : backslashes)).append(c);
+            backslashes = 0;
+        }
+        return b.append("\\".repeat(2 * backslashes)).append('"').toString();
     }
 
     /** Runs a command in {@code dir} with an empty stdin. */
