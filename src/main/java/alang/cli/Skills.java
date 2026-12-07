@@ -199,34 +199,50 @@ final class Skills {
     }
 
     /** The files of the built-in skill, read from the jar once: they do not change while it runs. */
-    private static volatile List<Resource> builtinFiles;
-
     private static List<Resource> builtinFiles() throws InvalidException {
-        List<Resource> cached = builtinFiles;
-        if (cached != null) return cached;
-        List<Resource> list = new ArrayList<>();
-        for (Map.Entry<String, String> f : BUILTIN_FILES) {
+        if (BuiltinFiles.ERROR != null) throw new InvalidException(BuiltinFiles.ERROR);
+        return BuiltinFiles.FILES;
+    }
+
+    /** Holds the built-in skill's files, read when it is first used: its fields are set once, as the class loads. */
+    private static final class BuiltinFiles {
+        static final List<Resource> FILES;
+        /** Why they could not be read; null if they were. */
+        static final String ERROR;
+
+        static {
+            List<Resource> list = new ArrayList<>();
+            String error = null;
+            try {
+                for (Map.Entry<String, String> f : BUILTIN_FILES) list.add(read(f.getKey(), f.getValue()));
+            } catch (InvalidException e) {
+                error = e.getMessage();
+            }
+            FILES = List.copyOf(list);
+            ERROR = error;
+        }
+
+        /** The file of the built-in skill at {@code path} in it, from the classpath resource {@code resource}. */
+        private static Resource read(String path, String resource) throws InvalidException {
             List<String> segments = new ArrayList<>(List.of(BUILTIN));
-            segments.addAll(List.of(f.getKey().split("/")));
+            segments.addAll(List.of(path.split("/")));
             String uri = uri(segments);
             byte[] bytes;
-            try (java.io.InputStream in = Skills.class.getResourceAsStream(f.getValue())) {
-                if (in == null) throw new InvalidException("the jar does not carry " + f.getValue() + ", a file of the built-in skill");
+            try (java.io.InputStream in = Skills.class.getResourceAsStream(resource)) {
+                if (in == null) throw new InvalidException("the jar does not carry " + resource + ", a file of the built-in skill");
                 bytes = in.readAllBytes();
             } catch (IOException e) {
-                throw new InvalidException("cannot read " + f.getValue() + ", a file of the built-in skill: " + e.getMessage());
+                throw new InvalidException("cannot read " + resource + ", a file of the built-in skill: " + e.getMessage());
             }
-            if (f.getKey().equals(SKILL_MD)) {
+            if (path.equals(SKILL_MD)) {
                 byte[] head = BUILTIN_FRONTMATTER.getBytes(StandardCharsets.UTF_8);
                 byte[] md = Arrays.copyOf(head, head.length + bytes.length);
                 System.arraycopy(bytes, 0, md, head.length, bytes.length);
                 bytes = md;
             }
             String name = segments.get(segments.size() - 1);
-            list.add(new Resource(uri, name, mimeType(name, bytes), bytes, digest(bytes)));
+            return new Resource(uri, name, mimeType(name, bytes), bytes, digest(bytes));
         }
-        builtinFiles = List.copyOf(list);
-        return builtinFiles;
     }
 
     /**
