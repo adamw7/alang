@@ -33,6 +33,38 @@ class CliTest {
         return new Result(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
     }
 
+    /**
+     * `alang --help` names, after each option, the commands that take it, and so does OPTIONS, which
+     * enforces it: the two must agree, or the help sends an agent to an option its command refuses, or
+     * hides one it takes.
+     */
+    @Test
+    void helpListsTheCommandsEachOptionTakes() {
+        String help = run("--help").out();
+        String options = help.substring(help.indexOf("\noptions"), help.indexOf("\nexit codes"));
+        Matcher m = Pattern.compile("\n  (-[-a-z]+)[^\n]*((?:\n {4,}[^\n]*)*)").matcher(options);
+        int seen = 0;
+        while (m.find()) {
+            String option = m.group(1);
+            String text = m.group().replaceAll("\\s+", " ");
+            Set<String> listed = new TreeSet<>();
+            Matcher group = Pattern.compile("\\(([^()]*)\\)").matcher(text);
+            while (group.find() && listed.isEmpty()) {
+                for (String word : group.group(1).split(";")[0].split(", ")) {
+                    if (Main.OPTIONS.containsKey(word.strip())) listed.add(word.strip());
+                }
+            }
+            Set<String> taking = new TreeSet<>();
+            Main.OPTIONS.forEach((command, accepted) -> {
+                if (accepted.contains(option)) taking.add(command);
+            });
+            if (option.equals("--json")) taking.remove("call"); // "call always prints JSON", and allows it
+            assertEquals(taking, listed, "alang --help: the commands that take " + option);
+            seen++;
+        }
+        assertTrue(seen >= 20, "expected the options in alang --help, found " + seen);
+    }
+
     private Path write(String name, String text) throws IOException {
         Path p = dir.resolve(name);
         Files.writeString(p, text, StandardCharsets.UTF_8);

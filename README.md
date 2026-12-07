@@ -203,9 +203,10 @@ bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -
 | `build FILE [-o out.c]` | Compile to heap-free C99 |
 | `fix FILE [--write]` | Apply every diagnostic's mechanical `= fix:` |
 | `fmt FILE [--write \| --check]` | Lay the file out the one way |
-| `debug FILE [--break LOC]... [--test NAME \| --call TOOL]` | Debugger driven by commands on stdin ([SPEC.md §13](docs/SPEC.md#13-the-debugger)) |
+| `debug FILE [--break LOC]... [--test NAME \| --call TOOL] [--json]` | Debugger driven by commands on stdin ([SPEC.md §13](docs/SPEC.md#13-the-debugger)) |
 | `deps FILE [--lock]` | List the packages `alang.json` declares; `--lock` pins each to the SHA-256 of its files |
 | `explain CODE \| --all \| --markdown` | Explain a diagnostic or trap code |
+| `version`, `grammar` | Print the version, or the path of the ANTLR grammar |
 
 Most commands take `--json`, `--max-steps N` and `--max-stack B`. Exit codes: `0` success, `1` errors,
 traps or failing tests, `2` usage errors. `call` always answers in JSON; its error codes are `usage_error`,

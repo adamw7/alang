@@ -17,6 +17,32 @@ const extension = path.resolve(__dirname, '../..');
 const repo = path.resolve(extension, '../..');
 const real = path.join(repo, 'bin', 'alang');
 
+// A download fails now and then for a moment (a reset connection, a DNS answer that does not connect:
+// Node reports an AggregateError), so it is tried again after a pause before the run gives up.
+const DOWNLOAD_ATTEMPTS = 4;
+
+async function download(version) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await downloadAndUnzipVSCode(version);
+    } catch (err) {
+      if (attempt >= DOWNLOAD_ATTEMPTS) throw err;
+      const seconds = 5 * 2 ** (attempt - 1);
+      console.error(`test:e2e: getting VS Code ${version} failed (${describe(err)}); trying again in ${seconds} s`);
+      await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+    }
+  }
+}
+
+// An AggregateError's message is often empty: what went wrong is in the errors it holds.
+function describe(err) {
+  if (!err) return String(err);
+  const inner = Array.isArray(err.errors) && err.errors.length
+    ? ` (${err.errors.map((e) => (e && (e.code || e.message)) || String(e)).join(', ')})`
+    : '';
+  return `${err.message || err.name || err}${inner}`;
+}
+
 async function main() {
   if (process.platform === 'win32') {
     console.log('test:e2e: skipped on Windows (the toolchain wrapper is a shell script)');
@@ -35,10 +61,10 @@ async function main() {
     }
   } else {
     try {
-      vscodeExecutablePath = await downloadAndUnzipVSCode(version);
+      vscodeExecutablePath = await download(version);
     } catch (err) {
       console.error([
-        `test:e2e: could not get VS Code ${version}: ${err && err.message ? err.message : err}`,
+        `test:e2e: could not get VS Code ${version} in ${DOWNLOAD_ATTEMPTS} attempts: ${describe(err)}`,
         '  It is downloaded from update.code.visualstudio.com and vscode.download.prss.microsoft.com into',
         '  .vscode-test/: allow those hosts, or set ALANG_VSCODE_EXECUTABLE to a VS Code that is already here.',
       ].join('\n'));

@@ -119,7 +119,7 @@ let n: i64 = length(xs);  // error: the builtin is `len`
 
 ## E0103
 
-**unknown type**: A type name is not a primitive type and no struct or enum with that name exists, or a struct or enum is given the wrong number of type arguments: one per type parameter, as in Option<i64> or Pair<i64, str[8]>, and none for one without type parameters.
+**unknown type**: A type name is not a primitive type and no struct or enum with that name exists, or a struct or enum is given the wrong number of type arguments: one per type parameter, as in Option\<i64> or Pair\<i64, str[8]>, and none for one without type parameters.
 
 ```
 let p: Pointt = Point(x: 1, y: 2);  // typo
@@ -164,7 +164,7 @@ let c: Color = Color.Blue;  // error
 
 ## E0108
 
-**reserved name**: The name is reserved for a builtin function, or for a built-in type every program has (Option<T>, Result<T, E> and Secret<T>), and cannot be used for a declaration.
+**reserved name**: The name is reserved for a builtin function, or for a built-in type every program has (Option\<T>, Result\<T, E> and Secret\<T>), and cannot be used for a declaration.
 
 ```
 fn print() { }  // error: `print` is a builtin
@@ -286,7 +286,7 @@ let p: Point = Point(x: 1);  // error: missing field `y`
 
 ## E0214
 
-**invalid conversion**: Conversions are written as a call to a primitive type, e.g. i32(x), f64(n), u8(c). Numeric types convert to each other; bool converts to integers; a str converts to integers and to f64 (i64("42"), f64("2.5")). Nothing converts to bool: compare instead (x != 0). str[N](s) and list[T; N](xs) change only the capacity of a str or of a list of T; str[N](x) of a number or bool is its text, as print writes it.
+**invalid conversion**: Conversions are written as a call to a primitive type, e.g. i32(x), f64(n), u8(c). Numeric types convert to each other; bool converts to integers; a str converts to integers and to f64 (i64("42"), f64("2.5")). Nothing converts to bool: compare instead (x != 0). str[N\](s) and list[T; N\](xs) change only the capacity of a str or of a list of T; str[N\](x) of a number or bool is its text, as print writes it.
 
 ```
 let b: bool = bool(1);  // error: write 1 != 0
@@ -314,7 +314,7 @@ let m: Option<i64> = Option.None;  // ok
 
 ## E0217
 
-**`_` capacity not allowed here**: A `_` in place of a capacity or length, as in str[_], list[T; _] or [T; _], is allowed only in the type of a function parameter: the function then takes a str, list or array of any capacity there, and each call runs a copy of it made for the capacities of its arguments. Variables, fields, return values and conversions need a constant, and so do the parameters of a tool fn (its JSON schema states them) and of main.
+**`_` capacity not allowed here**: A `_` in place of a capacity or length, as in str[\_], list[T; \_] or [T; \_], is allowed only in the type of a function parameter: the function then takes a str, list or array of any capacity there, and each call runs a copy of it made for the capacities of its arguments. Variables, fields, return values and conversions need a constant, and so do the parameters of a tool fn (its JSON schema states them) and of main.
 
 ```
 fn total(xs: list[i64; _]) -> i64 { ... }  // ok: takes any list of i64
@@ -546,7 +546,7 @@ import "@txt/fmt.al";    // error: no package `txt`
 
 ## E0705
 
-**invalid package manifest**: An alang.json is a JSON object with an optional "name" and "version" and a "dependencies" object: each package name (lowercase letters, digits and _) maps to {"path": DIR, "sha256": HASH}, where DIR is relative to alang.json, with /, and must exist. The toolchain never downloads: vendor each package there, by copying it or as a git submodule.
+**invalid package manifest**: An alang.json is a JSON object with an optional "name" and "version" and a "dependencies" object: each package name (lowercase letters, digits and \_) maps to {"path": DIR, "sha256": HASH}, where DIR is relative to alang.json, with /, and must exist. The toolchain never downloads: vendor each package there, by copying it or as a git submodule.
 
 ```
 {
@@ -569,7 +569,7 @@ alang deps report.al --lock   # pin every package to its files as they are now
 
 ## E0801
 
-**secret could be revealed**: A Secret<T>, made by seal(x) or received from a host fn or a tool's caller, can be stored, copied, kept in lists, maps, structs and enums and passed to functions and host fns, but nothing may reveal it, or anything of it: no print, append, assert_eq or to_json; no ==, !=, <, compare, sort, contains, index_of, hash or sha256; no map key or set element of it; no tool result that holds it. The same goes for every value that holds a secret, a struct with a Secret field included. secret_eq(a, b) compares two texts in constant time, and hmac_sha256(key, data) signs with a secret key; declassify(s) takes the value out where that is intended.
+**secret could be revealed**: A Secret\<T>, made by seal(x) or received from a host fn or a tool's caller, can be stored, copied, kept in lists, maps, structs and enums and passed to functions and host fns, but nothing may reveal it, or anything of it: no print, append, assert_eq or to_json; no ==, !=, <, compare, sort, contains, index_of, hash or sha256; no map key or set element of it; no tool result that holds it. The same goes for every value that holds a secret, a struct with a Secret field included. secret_eq(a, b) compares two texts in constant time, and hmac_sha256(key, data) signs with a secret key; declassify(s) takes the value out where that is intended.
 
 ```
 host fn api_key() -> Secret<str[64]>;
@@ -582,7 +582,7 @@ fn main() {
 
 ## E0802
 
-**secret opened directly**: The value inside a Secret<T> is read only with declassify(s), and a Secret<T> is made only with seal(x): not with s.value, Secret(value: x), Secret(..s) or a pattern Secret(value: v), so that every place that reads a secret names declassify and can be found by searching for it.
+**secret opened directly**: The value inside a Secret\<T> is read only with declassify(s), and a Secret\<T> is made only with seal(x): not with s.value, Secret(value: x), Secret(..s) or a pattern Secret(value: v), so that every place that reads a secret names declassify and can be found by searching for it.
 
 ```
 let k: Secret<str[8]> = seal("hunter2");      // ok
@@ -592,7 +592,7 @@ let u: str[8] = declassify(k);           // ok, and easy to find
 
 ## E0803
 
-**untrusted data reaches a host fn**: The reply of a host fn declared `-> untrusted T` was written by someone other than the tool's caller: a web page, an email, a document. It may hold instructions meant for the model or the program (a prompt injection), so nothing computed from it may reach a host fn's parameter that is not declared `untrusted`: it must not choose where an email goes, which URL is fetched next or which row is deleted. The checker follows the data through variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if or match runs: check the value and turn it into one of the program's own (match trim(reply) { "yes" => Answer.Yes, _ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or write trust(x) where vouching for the value is intended, so that a search finds every such place.
+**untrusted data reaches a host fn**: The reply of a host fn declared `-> untrusted T` was written by someone other than the tool's caller: a web page, an email, a document. It may hold instructions meant for the model or the program (a prompt injection), so nothing computed from it may reach a host fn's parameter that is not declared `untrusted`: it must not choose where an email goes, which URL is fetched next or which row is deleted. The checker follows the data through variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if or match runs: check the value and turn it into one of the program's own (match trim(reply) { "yes" => Answer.Yes, \_ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or write trust(x) where vouching for the value is intended, so that a search finds every such place.
 
 ```
 host fn fetch(url: str[256]) -> untrusted str[1024];
@@ -632,7 +632,7 @@ push(mut s, 'a');    // appends "a"
 
 ## W0304
 
-**unused variable**: A local variable or match binding is never used. Remove it; in a match pattern, write _ in its place. Unused-code warnings (W0304-W0306) come once the program has no errors, and leave alone names that start with _.
+**unused variable**: A local variable or match binding is never used. Remove it; in a match pattern, write \_ in its place. Unused-code warnings (W0304-W0306) come once the program has no errors, and leave alone names that start with \_.
 
 ```
 let total: i64 = 0;  // warning: never used
@@ -693,7 +693,7 @@ let x: i32 = a[3];  // trap
 
 ## R0004
 
-**capacity exceeded**: A push/append does not fit in the list or string capacity, a union of sets does not fit in the capacity of the first, a str[N](s) or list[T; N](xs) conversion gets more than N bytes or elements, the text of str[N](x) for a number or bool is longer than N bytes, or the standard input is longer than the `str[N]` parameter of fn main. Capacities are part of the type: list[T; N], str[N].
+**capacity exceeded**: A push/append does not fit in the list or string capacity, a union of sets does not fit in the capacity of the first, a str[N\](s) or list[T; N\](xs) conversion gets more than N bytes or elements, the text of str[N\](x) for a number or bool is longer than N bytes, or the standard input is longer than the `str[N]` parameter of fn main. Capacities are part of the type: list[T; N], str[N].
 
 ```
 var s: str[4] = "abc";
@@ -818,7 +818,7 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `append(mut s, values...)` | Appends the text form of each value to a str (same format as print). Traps if full. |
 | `panic(message)` | Stops the program with an error message. Never returns. |
 | `assert_eq(a, b)` | A statement: the same as assert a == b; for two values of a type that == compares. When they differ it traps (R0005) and shows both: assertion failed: assert_eq(total, 10) (left: 9, right: 10). |
-| `unwrap_or(o, default) -> T` | The value in an Option<T> (Option.Some(v)) or a Result<T, E> (Result.Ok(v)), or default, a T, when it is Option.None or Result.Err: unwrap_or(parse_i64(s), 0). |
+| `unwrap_or(o, default) -> T` | The value in an Option\<T> (Option.Some(v)) or a Result\<T, E> (Result.Ok(v)), or default, a T, when it is Option.None or Result.Err: unwrap_or(parse_i64(s), 0). |
 | `is_some(o) -> bool` | Whether an Option is Option.Some. |
 | `is_none(o) -> bool` | Whether an Option is Option.None. |
 | `is_ok(r) -> bool` | Whether a Result is Result.Ok. |
@@ -832,23 +832,23 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `min(a, b) -> T` | Smaller of two numbers of the same type. min(xs), with one array or list of numbers, is its smallest element; traps (R0013) if it is empty. |
 | `max(a, b) -> T` | Larger of two numbers of the same type. max(xs), with one array or list of numbers, is its largest element; traps (R0013) if it is empty. |
 | `sum(xs) -> T` | The total of an array or list of numbers, added left to right; 0 if it is empty. Traps (R0001) if an integer total does not fit its type, as + does. |
-| `product(xs) -> T` | The elements of an array or list of numbers multiplied left to right; 1 if it is empty. Traps (R0001) if an integer product does not fit its type, as * does. |
+| `product(xs) -> T` | The elements of an array or list of numbers multiplied left to right; 1 if it is empty. Traps (R0001) if an integer product does not fit its type, as \* does. |
 | `clamp(x, lo, hi) -> T` | x limited to lo..hi (numbers of the same type). Traps (R0013) unless lo <= hi. |
 | `pow(x, n) -> T` | x to the power n. For integers: n >= 0, pow(0, 0) is 1, traps on overflow, and (R0013) if n < 0. For an f32/f64 x, n is a float of the same type: pow(2.0, 0.5); never traps (pow(-8.0, 0.5) is NaN), with the special cases of C99. |
 | `gcd(a, b) -> T` | Greatest common divisor of two integers of the same type, never negative; gcd(0, 0) is 0. Traps if it does not fit. |
 | `lcm(a, b) -> T` | Least common multiple of two integers of the same type, never negative; 0 if either is 0. Traps on overflow. |
 | `wrapping_add(a, b) -> T` | a + b for two integers of the same type, wrapped around to fit (modulo 2^bits): wrapping_add(u8(250), 10) is 4. Never traps; for hashes and checksums. |
 | `wrapping_sub(a, b) -> T` | a - b for two integers of the same type, wrapped around to fit: wrapping_sub(u8(0), 1) is 255. Never traps. |
-| `wrapping_mul(a, b) -> T` | a * b for two integers of the same type, wrapped around to fit: the low bits of the product, as FNV and other hashes need. Never traps. |
+| `wrapping_mul(a, b) -> T` | a \* b for two integers of the same type, wrapped around to fit: the low bits of the product, as FNV and other hashes need. Never traps. |
 | `saturating_add(a, b) -> T` | a + b for two integers of the same type, or the type's largest or smallest value if it does not fit: saturating_add(u8(250), 10) is 255. Never traps. |
 | `saturating_sub(a, b) -> T` | a - b for two integers of the same type, held to the type's range: saturating_sub(u8(3), 5) is 0. Never traps. |
-| `saturating_mul(a, b) -> T` | a * b for two integers of the same type, held to the type's range. Never traps. |
+| `saturating_mul(a, b) -> T` | a \* b for two integers of the same type, held to the type's range. Never traps. |
 | `checked_add(a, b) -> Option<T>` | a + b for two integers of the same type as Option.Some, or Option.None if it does not fit. Never traps. |
 | `checked_sub(a, b) -> Option<T>` | a - b for two integers of the same type as Option.Some, or Option.None if it does not fit: checked_sub(u8(3), 5) is Option.None. Never traps. |
-| `checked_mul(a, b) -> Option<T>` | a * b for two integers of the same type as Option.Some, or Option.None if it does not fit. Never traps. |
+| `checked_mul(a, b) -> Option<T>` | a \* b for two integers of the same type as Option.Some, or Option.None if it does not fit. Never traps. |
 | `rem_euclid(a, m) -> T` | The remainder of a / m that is never negative, for two integers of the same type: 0 <= r < abs(m). rem_euclid(-1, 5) is 4, where -1 % 5 is -1; use it to wrap an index around: xs[rem_euclid(i + k, n)]. Traps (R0002) if m is 0. |
-| `div_euclid(a, m) -> T` | The quotient that goes with rem_euclid: a == div_euclid(a, m) * m + rem_euclid(a, m). div_euclid(-7, 2) is -4, where -7 / 2 is -3. Traps (R0002) if m is 0, and (R0001) where / overflows. |
-| `mul_mod(a, b, m) -> T` | (a * b) mod m, computed exactly however large a * b is, for three integers of the same type: rem_euclid(a, m) * rem_euclid(b, m) reduced mod m, so 0 <= result < m. Traps (R0013) unless m > 0. |
+| `div_euclid(a, m) -> T` | The quotient that goes with rem_euclid: a == div_euclid(a, m) \* m + rem_euclid(a, m). div_euclid(-7, 2) is -4, where -7 / 2 is -3. Traps (R0002) if m is 0, and (R0001) where / overflows. |
+| `mul_mod(a, b, m) -> T` | (a \* b) mod m, computed exactly however large a \* b is, for three integers of the same type: rem_euclid(a, m) \* rem_euclid(b, m) reduced mod m, so 0 <= result < m. Traps (R0013) unless m > 0. |
 | `count_ones(x) -> i64` | The number of 1 bits in the integer x, over the bits of its type (two's complement for a signed one): count_ones(u8(7)) is 3, count_ones(i8(-1)) is 8. |
 | `leading_zeros(x) -> i64` | The number of 0 bits above the highest 1 bit of the integer x, over the bits of its type: leading_zeros(u8(1)) is 7; the number of bits if x is 0. |
 | `trailing_zeros(x) -> i64` | The number of 0 bits below the lowest 1 bit of the integer x: trailing_zeros(u8(8)) is 3; the number of bits of its type if x is 0. |
@@ -864,7 +864,7 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `random_u64(mut rng) -> u64` | The next pseudo-random u64 of the generator whose state is the u64 or i64 variable rng, which it advances: SplitMix64, the same numbers for the same seed on every run and backend. var rng: u64 = 42; let x: u64 = random_u64(mut rng); |
 | `random_int(mut rng, lo, hi) -> i64` | A pseudo-random i64 from lo to hi, both included, every value equally likely (numbers that would favour some are drawn again), from the generator of random_u64: random_int(mut rng, 1, 6) rolls a die. Traps (R0013) unless lo <= hi. |
 | `random_f64(mut rng) -> f64` | A pseudo-random f64 from 0.0 (included) to 1.0 (excluded), a multiple of 2^-53, from the generator of random_u64. |
-| `isqrt(n) -> T` | The integer square root of an integer n >= 0: the largest r with r * r <= n, exact for every value of every type, isqrt(17) is 4. Traps (R0013) if n is negative. |
+| `isqrt(n) -> T` | The integer square root of an integer n >= 0: the largest r with r \* r <= n, exact for every value of every type, isqrt(17) is 4. Traps (R0013) if n is negative. |
 | `sqrt(x) -> f` | Square root of an f32/f64. |
 | `floor(x) -> f` | Largest integral value not greater than x (f32/f64). |
 | `ceil(x) -> f` | Smallest integral value not less than x (f32/f64). |
@@ -895,7 +895,7 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `is_upper(c) -> bool` | Whether the u8 byte c is an ASCII uppercase letter A-Z. |
 | `is_lower(c) -> bool` | Whether the u8 byte c is an ASCII lowercase letter a-z. |
 | `is_hex_digit(c) -> bool` | Whether the u8 byte c is a hexadecimal digit: 0-9, a-f or A-F. |
-| `is_punct(c) -> bool` | Whether the u8 byte c is ASCII punctuation, a printable character that is no letter, digit or space: !"#$%&'()*+,-./:;<=>?@[\]^_`{\|}~ |
+| `is_punct(c) -> bool` | Whether the u8 byte c is ASCII punctuation, a printable character that is no letter, digit or space: !"#$%&'()\*+,-./:;<=>?@[\\]^\_\`{\|}~ |
 | `is_ascii(c) -> bool` | Whether the u8 byte c is ASCII, below 128; is_ascii(s) of a str, whether every byte is. |
 | `to_upper(x) -> T` | A u8 byte or a str[N] with ASCII a-z changed to A-Z; other bytes are kept. |
 | `to_lower(x) -> T` | A u8 byte or a str[N] with ASCII A-Z changed to a-z; other bytes are kept. |
@@ -915,23 +915,23 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `trim_end(s) -> str[N]` | s without the ASCII whitespace at its end: trim_end("  a ") is "  a". |
 | `strip_prefix(s, prefix) -> str[N]` | s without prefix (a str or u8 byte) at its start, or s unchanged if it does not start with it, as a str of the capacity of s: strip_prefix("v1.2", 'v') is "1.2". starts_with(s, prefix) tells which. |
 | `strip_suffix(s, suffix) -> str[N]` | s without suffix (a str or u8 byte) at its end, or s unchanged if it does not end with it: strip_suffix("a.txt", ".txt") is "a". |
-| `re_match(s, pattern) -> bool` | Whether the regular expression pattern matches all of the str s: re_match(s, r"\d{3}-\d{4}"). The syntax: a byte matches itself; . any byte but a newline; [abc], [a-z], [^...] a class; \d \w \s (and \D \W \S) digits, word characters and spaces; ^ and $ the start and end; ( ) a group; \| alternatives; * + ? and {m}, {m,}, {m,n} (up to 100) repetition, greedy; \ before a symbol the symbol. It runs in time linear in the length of s. Traps (R0013) if the pattern is not valid, or longer than 256 bytes. |
-| `re_find(s, pattern) -> Option<(i64, i64)>` | Where the regular expression pattern (see re_match) first matches in the str s: Option.Some((start, end)), the byte positions of the match, s[start..end], or Option.None. Of the matches that start there it takes the one Perl does: the left alternative first, each repetition as long as it can be, and a repetition ends at an iteration that matches the empty text (in "a", (\|a)* finds (0, 0); in "ab", (a*\|b)* finds (0, 1)). Two cases differ: a later copy of {m,n} is tried after an earlier one matched the empty text, and an iteration that would match the empty text through an alternative that the iteration before it went through at that byte is not tried first; so where an empty match is passed over, in "ba" re_replace with (a*\|b){0,2} finds four matches where Perl finds three, and in "aab" with ((\|a)(\|c))+ four where Perl finds six. |
-| `re_replace(s, pattern, to) -> str[N]` | s with every match of the regular expression pattern (see re_match) replaced by to, a str or u8 byte put in as it is: re_replace("a1b22", r"\d+", "#") is "a#b#". Matches are found left to right, each where the last ended, as re_find finds them; an empty match is replaced too, but not where the last match ended empty, as in Python: re_replace("ab", "x*", "-") is "-a-b-". Its type is that of the variable it is stored in. Traps (R0013) if the pattern is not valid, and (R0004) if the result does not fit. |
-| `re_split(s, pattern) -> list[str[K]; M]` | The pieces of s between the matches of the regular expression pattern, found as re_replace finds them, empty pieces included: re_split("a, b;c", r"[,;] *") is ["a", "b", "c"]. Its type is that of the variable it is stored in. Traps (R0013) if the pattern is not valid, and (R0004) if a piece or the count does not fit. |
+| `re_match(s, pattern) -> bool` | Whether the regular expression pattern matches all of the str s: re_match(s, r"\d{3}-\d{4}"). The syntax: a byte matches itself; . any byte but a newline; [abc], [a-z], [^...] a class; \d \w \s (and \D \W \S) digits, word characters and spaces; ^ and $ the start and end; ( ) a group; \| alternatives; \* + ? and {m}, {m,}, {m,n} (up to 100) repetition, greedy; \ before a symbol the symbol. It runs in time linear in the length of s. Traps (R0013) if the pattern is not valid, or longer than 256 bytes. |
+| `re_find(s, pattern) -> Option<(i64, i64)>` | Where the regular expression pattern (see re_match) first matches in the str s: Option.Some((start, end)), the byte positions of the match, s[start..end], or Option.None. Of the matches that start there it takes the one Perl does: the left alternative first, each repetition as long as it can be, and a repetition ends at an iteration that matches the empty text (in "a", (\|a)\* finds (0, 0); in "ab", (a\*\|b)\* finds (0, 1)). Two cases differ: a later copy of {m,n} is tried after an earlier one matched the empty text, and an iteration that would match the empty text through an alternative that the iteration before it went through at that byte is not tried first; so where an empty match is passed over, in "ba" re_replace with (a\*\|b){0,2} finds four matches where Perl finds three, and in "aab" with ((\|a)(\|c))+ four where Perl finds six. |
+| `re_replace(s, pattern, to) -> str[N]` | s with every match of the regular expression pattern (see re_match) replaced by to, a str or u8 byte put in as it is: re_replace("a1b22", r"\d+", "#") is "a#b#". Matches are found left to right, each where the last ended, as re_find finds them; an empty match is replaced too, but not where the last match ended empty, as in Python: re_replace("ab", "x\*", "-") is "-a-b-". Its type is that of the variable it is stored in. Traps (R0013) if the pattern is not valid, and (R0004) if the result does not fit. |
+| `re_split(s, pattern) -> list[str[K]; M]` | The pieces of s between the matches of the regular expression pattern, found as re_replace finds them, empty pieces included: re_split("a, b;c", r"[,;] \*") is ["a", "b", "c"]. Its type is that of the variable it is stored in. Traps (R0013) if the pattern is not valid, and (R0004) if a piece or the count does not fit. |
 | `to_json(v) -> str[N]` | The JSON text of the value v, on one line, in the forms tool results and from_json use: numbers, bools, strs as strings (" \ and control bytes escaped), arrays, lists, sets and tuples as arrays, structs as objects, maps with str keys as objects (others as [[key, value], ...]), enum variants as "Name" or {"Name": [values]}: to_json(Point(x: 1, y: 2)) is {"x": 1, "y": 2}. A float is written with the fewest digits that read back as the same value (0.1, 100.0, 1e+21). from_json reads it back. Traps (R0013) on NaN, infinity or a str that is not UTF-8, which JSON cannot hold. Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
-| `from_json(s) -> Option<T>` | The value of type T that the JSON text s stands for, T being the type of the Option<T> that the result is stored in: let cfg: Option<Config> = from_json(text);. JSON maps to values as a tool's arguments do: numbers to numbers (an integer type takes only whole numbers that fit), strings to strs of at most their capacity in UTF-8 bytes, arrays to arrays, lists, sets and tuples, objects to structs (every field without a default present, no other) and maps with str keys, "Variant" or {"Variant": [values]} to enums. Option.None for any other text. |
+| `from_json(s) -> Option<T>` | The value of type T that the JSON text s stands for, T being the type of the Option\<T> that the result is stored in: let cfg: Option\<Config> = from_json(text);. JSON maps to values as a tool's arguments do: numbers to numbers (an integer type takes only whole numbers that fit), strings to strs of at most their capacity in UTF-8 bytes, arrays to arrays, lists, sets and tuples, objects to structs (every field without a default present, no other) and maps with str keys, "Variant" or {"Variant": [values]} to enums. Option.None for any other text. |
 | `group_digits(n, sep) -> str[N]` | The decimal text of the integer n with sep (a str or a u8 byte) between each group of three digits, counted from the right: group_digits(1234567, ',') is "1,234,567", group_digits(-1000, ' ') is "-1 000". Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
 | `base64_encode(data) -> str[N]` | The Base64 text (RFC 4648, with + and /, padded with =) of the bytes of a str, or of an array or list of u8: base64_encode("hi") is "aGk=". Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
 | `base64_decode(s) -> Option<str[N]>` | The bytes that the Base64 text s (RFC 4648, with + and /, padded with = to a multiple of 4) encodes, as Option.Some of a str of the capacity of s, or Option.None if s is not such text (no spaces or newlines). |
 | `hex_encode(data) -> str[N]` | Two lowercase hexadecimal digits for each byte of a str, or of an array or list of u8: hex_encode("Hi") is "4869". Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
 | `hex_decode(s) -> Option<str[N]>` | The bytes that the hexadecimal digits of s (two for each byte, either case) stand for, as Option.Some of a str of the capacity of s, or Option.None if s has an odd length or another character. |
-| `url_encode(s) -> str[N]` | s with every byte other than A-Z, a-z, 0-9 and - . _ ~ written as %XX (two uppercase hexadecimal digits), as a URL query or path part needs it (RFC 3986): url_encode("a b&c") is "a%20b%26c". Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
+| `url_encode(s) -> str[N]` | s with every byte other than A-Z, a-z, 0-9 and - . \_ ~ written as %XX (two uppercase hexadecimal digits), as a URL query or path part needs it (RFC 3986): url_encode("a b&c") is "a%20b%26c". Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
 | `url_decode(s) -> Option<str[N]>` | s with each %XX (either case) replaced by the byte it stands for, as Option.Some of a str of the capacity of s, or Option.None if a % is not followed by two hexadecimal digits. A + stays a +. |
 | `sha256(data) -> str[64]` | The SHA-256 digest (FIPS 180-4) of the bytes of a str, or of an array or list of u8, as 64 lowercase hexadecimal digits. |
 | `crc32(data) -> u32` | The CRC-32 checksum of the bytes of a str, or of an array or list of u8, as zlib, gzip and PNG compute it: crc32("123456789") is 3421780262 (0xcbf43926). |
 | `variant_name(e) -> str[N]` | The name of the variant of the enum value e, without the enum's name or the values it carries: variant_name(Color.Red) is "Red", variant_name(Shape.Circle(2.0)) is "Circle". parse_variant reads it back. Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
-| `parse_variant(s) -> Option<E>` | The variant of the enum E named by the str s, E being the type of the Option<E> that the result is stored in: let c: Option<Color> = parse_variant("Red"); is Option.Some(Color.Red). The name must match exactly, case included; Option.None for any other text. E's variants must carry no values. |
+| `parse_variant(s) -> Option<E>` | The variant of the enum E named by the str s, E being the type of the Option\<E> that the result is stored in: let c: Option\<Color> = parse_variant("Red"); is Option.Some(Color.Red). The name must match exactly, case included; Option.None for any other text. E's variants must carry no values. |
 | `split_once(s, sep) -> Option<(str[N], str[N])>` | The text before and after the first occurrence of sep (a non-empty str or a u8 byte) in s, each a str of the capacity of s (or of the wider strs of the Option it is stored as), or Option.None if s has no sep: split_once("k=v=w", '=') is Option.Some(("k", "v=w")). Traps (R0013) if sep is empty. |
 | `repeat(s, n) -> str[N]` | The str or u8 byte s, n times over: repeat("ab", 3) is "ababab", repeat('-', 10) a rule of dashes. Its type is that of the variable it is stored in. Traps (R0013) if n < 0, and (R0004) if the result does not fit. |
 | `split(s, sep) -> list[str[K]; M]` | The pieces of s between occurrences of sep (a non-empty str or a u8 byte), empty pieces included. Its type is that of the variable it is stored in. Traps if a piece or the count does not fit; for p in split(s, sep) goes through the pieces one at a time instead, each a str of the capacity of s, and never traps on their size or number. |
@@ -945,7 +945,7 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `fixed(x, decimals) -> str[N]` | The text of the f32/f64 x with exactly `decimals` digits after the point, 0 to 20 (traps (R0013) otherwise), rounded half to even on its exact value as print rounds: fixed(3.14159, 2) is "3.14", fixed(2.5, 0) is "2", fixed(0.125, 2) is "0.12". Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
 | `pad_left(value, width, fill) -> str[N]` | The text of a number, bool, str or fixed(...) as print writes it, with the u8 byte fill added in front until it is width bytes long: pad_left(7, 3, '0') is "007", pad_left("ab", 4, ' ') is "  ab". Zeros padding a negative number, fixed(...) or to_base(...) go after its sign: pad_left(-42, 6, '0') is "-00042". Longer text is kept whole; a width above 1048576 traps (R0013). Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
 | `pad_right(value, width, fill) -> str[N]` | As pad_left, with the fill added after the text: pad_right("ab", 4, '.') is "ab..". Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
-| `pad_center(value, width, fill) -> str[N]` | As pad_left, with the fill split around the text, the odd one after it: pad_center("ab", 5, '*') is "*ab**". Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
+| `pad_center(value, width, fill) -> str[N]` | As pad_left, with the fill split around the text, the odd one after it: pad_center("ab", 5, '\*') is "\*ab\*\*". Pass it to print or append, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit). |
 | `eq_ignore_case(a, b) -> bool` | Whether two strs are the same but for the case of ASCII letters: eq_ignore_case("Yes", "YES") is true. |
 | `capitalize(s) -> str[N]` | s with its first byte made uppercase and the rest lowercase (ASCII letters only), of the type of s: capitalize("hELLO") is "Hello". |
 | `count(xs, x) -> i64` | How often x occurs: in a str, the non-overlapping occurrences of a str or u8 byte, left to right (traps (R0013) if the str is empty); in an array or list, the elements equal to x. |
@@ -992,7 +992,7 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `next_combination(mut idx, n) -> bool` | Advances idx, a list or array of k increasing i64 positions from 0 to n - 1, to the next k of n in lexicographic order, and returns true; from the last one it goes back to the first, [0, 1, ..., k - 1], and returns false. Traps (R0013) unless 0 <= k <= n. |
 | `windows(xs, k)` | In a for loop, each run of k elements of an array, list or str that follow one another, first to last: for w in windows([1, 2, 3], 2) { } gives [1, 2] and [2, 3]; none if k > len(xs). Each is a list (a str for a str) of the capacity of xs, and no list of them is built. Traps (R0013) unless k >= 1. |
 | `chunks(xs, k)` | In a for loop, the elements of an array, list or str in pieces of k, first to last, the last one shorter if they do not divide evenly: for c in chunks([1, 2, 3], 2) { } gives [1, 2] and [3]. Each is a list (a str for a str) of the capacity of xs, and no list of them is built. Traps (R0013) unless k >= 1. |
-| `unique(mut xs)` | Removes from a list (a str) every element (byte) that is == to one before it, wherever it is, keeping the first of each and their order: [3, 1, 3, 2, 1] becomes [3, 1, 2]. Unlike dedup, it needs no sort. About n * k comparisons, for k values kept. |
+| `unique(mut xs)` | Removes from a list (a str) every element (byte) that is == to one before it, wherever it is, keeping the first of each and their order: [3, 1, 3, 2, 1] becomes [3, 1, 2]. Unlike dedup, it needs no sort. About n \* k comparisons, for k values kept. |
 | `frequencies(xs) -> map[T, i64; N]` | How many times each element of an array or list (byte of a str) occurs, as a map from the element to its count, in key order: let c: map[str[16], i64; 32] = frequencies(words);. Its type is that of the variable it is stored in; traps (R0004) if there are more distinct elements than the map holds. |
 | `prefix_sums(xs) -> T` | The running totals of an array or list of numbers, of its type: element i is xs[0] + ... + xs[i], added as + adds them: prefix_sums([1, 2, 3]) is [1, 3, 6]. An integer total that does not fit traps (R0001). |
 | `first(xs) -> Option<T>` | Option.Some of the first element of an array or list (byte of a str), or Option.None if it is empty. |
@@ -1040,8 +1040,8 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 
 | Signature | Description |
 |-----------|-------------|
-| `seal(x) -> Secret<T>` | x as a Secret<T>: a value the program can store, copy, put in lists, maps and structs and pass to functions and host fns, but never print, append, compare, order, hash, convert, return from a tool or look into (E0801). print and trap messages show it as <secret>, and recorded host calls as {"secret": "redacted"}. |
-| `declassify(s) -> T` | The value inside the Secret<T> s: the one way to read a secret, so that every place that does can be found by searching for it. Prefer secret_eq and hmac_sha256, which use a secret without revealing it. |
-| `secret_eq(a, b) -> bool` | Whether two texts, each a str or a Secret<str[N]>, have the same bytes, compared in constant time: every byte up to the longer length is visited whatever the first difference is, so that how long the comparison takes does not tell where the texts differ. Use it to check a password, token or signature. |
-| `hmac_sha256(key, data) -> str[64]` | The HMAC-SHA256 (RFC 2104) of the bytes of data, a str or an array or list of u8, under key, a str or a Secret<str[N]>, as 64 lowercase hexadecimal digits: hmac_sha256(seal("key"), "The quick brown fox jumps over the lazy dog") is "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8". The key stays secret: the digest does not reveal it. Check a signature with secret_eq(hmac_sha256(key, body), sig). |
+| `seal(x) -> Secret<T>` | x as a Secret\<T>: a value the program can store, copy, put in lists, maps and structs and pass to functions and host fns, but never print, append, compare, order, hash, convert, return from a tool or look into (E0801). print and trap messages show it as \<secret>, and recorded host calls as {"secret": "redacted"}. |
+| `declassify(s) -> T` | The value inside the Secret\<T> s: the one way to read a secret, so that every place that does can be found by searching for it. Prefer secret_eq and hmac_sha256, which use a secret without revealing it. |
+| `secret_eq(a, b) -> bool` | Whether two texts, each a str or a Secret\<str[N]>, have the same bytes, compared in constant time: every byte up to the longer length is visited whatever the first difference is, so that how long the comparison takes does not tell where the texts differ. Use it to check a password, token or signature. |
+| `hmac_sha256(key, data) -> str[64]` | The HMAC-SHA256 (RFC 2104) of the bytes of data, a str or an array or list of u8, under key, a str or a Secret\<str[N]>, as 64 lowercase hexadecimal digits: hmac_sha256(seal("key"), "The quick brown fox jumps over the lazy dog") is "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8". The key stays secret: the digest does not reveal it. Check a signature with secret_eq(hmac_sha256(key, body), sig). |
 | `trust(x) -> T` | x itself, no longer counted as untrusted: what comes from the untrusted reply of a host fn (host fn f() -> untrusted T) may then reach a host fn parameter not marked untrusted (E0803). The one way to vouch for outside data, so that every place that does can be found by searching for it; prefer checking the data and mapping it to a value of the program's own, with a match or an if. |

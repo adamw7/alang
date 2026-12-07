@@ -72,14 +72,15 @@ public final class Main {
           version                      print the version
 
         options (an option a command does not take is a usage error):
-          --json             machine-readable output (check, run, test, tools, fuzz, fix, deps; call always prints JSON)
+          --json             machine-readable output (check, run, test, tools, fuzz, fix, deps, debug; call
+                             always prints JSON)
           --max-steps N      interpreter step budget: statements, and the data they go through (run, test,
-                             call, tools, fuzz, serve; default %d, 0 = unlimited)
+                             call, tools, fuzz, serve, debug; default %d, 0 = unlimited)
           --timeout SECONDS  stop a tool call that runs longer, a backstop to the step budget (call, serve;
                              default %d, 0 = unlimited)
           --max-stack BYTES  memory budget: the worst-case stack of each entry point, and the
-                             constants (check, run, test, tools, call, fuzz, serve, build, fix; default %d = 8 MiB,
-                             0 = unlimited)
+                             constants (check, run, test, tools, call, fuzz, serve, build, fix, debug;
+                             default %d = 8 MiB, 0 = unlimited)
           --filter TEXT      only run tests whose name contains TEXT (test)
           --memory           print the per-function memory table (check)
           -o FILE            output file (build)
@@ -131,7 +132,7 @@ public final class Main {
      * The options each command takes. Any other option is a usage error: ignoring it would hide the
      * mistake, e.g. `check -o out.c` writing no file.
      */
-    private static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
+    static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
         Map.entry("check", Set.of("--json", "--memory", "--max-stack")),
         Map.entry("run", Set.of("--json", "--max-steps", "--max-stack", "--hosts", "--replay")),
         Map.entry("test", Set.of("--json", "--filter", "--max-steps", "--max-stack")),
@@ -1539,20 +1540,72 @@ public final class Main {
         sb.append("- `R....` runtime traps (the program stops; the same trap happens on every run)\n\n");
         sb.append("| Code | Title |\n|------|-------|\n");
         for (Code c : Code.values()) sb.append("| [").append(c.name()).append("](#").append(c.name().toLowerCase(Locale.ROOT))
-            .append(") | ").append(c.title).append(" |\n");
+            .append(") | ").append(markdownText(c.title, true)).append(" |\n");
         for (Code c : Code.values()) {
-            sb.append("\n## ").append(c.name()).append("\n\n**").append(c.title).append("**: ");
-            sb.append(c.explanation).append("\n\n```\n").append(c.example).append("\n```\n");
+            sb.append("\n## ").append(c.name()).append("\n\n**").append(markdownText(c.title, false)).append("**: ");
+            sb.append(markdownText(c.explanation, false)).append("\n\n```\n").append(c.example).append("\n```\n");
         }
         sb.append("\n## Builtin functions and the standard library\n\n");
         sb.append("Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.\n");
         for (Builtin.Group g : Builtin.Group.values()) {
             sb.append("\n### ").append(g.title).append("\n\n| Signature | Description |\n|-----------|-------------|\n");
             for (Builtin b : Builtin.values()) {
-                if (b.group == g) sb.append("| `").append(b.signature).append("` | ").append(b.doc.replace("|", "\\|")).append(" |\n");
+                if (b.group == g) sb.append("| `").append(b.signature).append("` | ").append(markdownText(b.doc, true)).append(" |\n");
             }
         }
         return sb.toString();
+    }
+
+    /** A backticked span in a catalog text, kept as code. (Ast.Pattern is a match pattern, hence the full name.) */
+    private static final java.util.regex.Pattern CODE_SPAN = java.util.regex.Pattern.compile("`[^`\n]+`");
+
+    /**
+     * Plain text from the catalog as Markdown that renders as written: the texts quote code without
+     * backticks (Option<T>, str[N](s), pad_center("ab", 5, '*')), which Markdown would otherwise read as an
+     * HTML tag, a link or emphasis. Backticked spans are kept as code; in a table cell every | is escaped,
+     * code or not, since GitHub ends the cell at one.
+     */
+    public static String markdownText(String text, boolean tableCell) {
+        StringBuilder sb = new StringBuilder();
+        java.util.regex.Matcher m = CODE_SPAN.matcher(text);
+        int at = 0;
+        while (m.find()) {
+            escapeMarkdown(sb, text, at, m.start(), tableCell);
+            sb.append(tableCell ? m.group().replace("|", "\\|") : m.group());
+            at = m.end();
+        }
+        escapeMarkdown(sb, text, at, text.length(), tableCell);
+        return sb.toString();
+    }
+
+    private static void escapeMarkdown(StringBuilder sb, String text, int from, int to, boolean tableCell) {
+        for (int i = from; i < to; i++) {
+            char c = text.charAt(i);
+            boolean escape = switch (c) {
+                case '`', '*' -> true;
+                case '|' -> tableCell;
+                // Option<T> would be an HTML tag; 0 <= x is plain text.
+                case '<' -> i + 1 < text.length() && isTagStart(text.charAt(i + 1));
+                // \d stays as it is; \] would lose its backslash.
+                case '\\' -> i + 1 < text.length() && isAsciiPunctuation(text.charAt(i + 1));
+                // Inside a word (snake_case) an underscore is never emphasis; elsewhere it may be.
+                case '_' -> !(i > 0 && Character.isLetterOrDigit(text.charAt(i - 1))
+                    && i + 1 < text.length() && Character.isLetterOrDigit(text.charAt(i + 1)));
+                // [text](...) is a link: str[N](s) is a conversion.
+                case ']' -> i + 1 < text.length() && text.charAt(i + 1) == '(';
+                default -> false;
+            };
+            if (escape) sb.append('\\');
+            sb.append(c);
+        }
+    }
+
+    private static boolean isTagStart(char c) {
+        return c < 128 && Character.isLetter(c) || c == '/' || c == '!' || c == '?';
+    }
+
+    private static boolean isAsciiPunctuation(char c) {
+        return c > ' ' && c < 127 && !Character.isLetterOrDigit(c);
     }
 
     static String explainText(Code c) {
