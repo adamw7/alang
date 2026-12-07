@@ -12,7 +12,8 @@ import java.util.*;
  * the statement it is at and the variables in scope there. A debugger reads it; only the interpreter changes it.
  */
 public final class Frame {
-    private final String name;
+    /** The frame's name, or null for a call of a function, whose name is made only when asked for. */
+    private String name;
     private final Span site;
     private final Routine routine;
     private final Object[] slots;
@@ -33,6 +34,11 @@ public final class Frame {
         this.at = site;
     }
 
+    /** A call of the function f: named "fn f" when a trace asks, not at each call. */
+    Frame(FnDecl f, Span site, Object[] slots) {
+        this(null, site, f, slots);
+    }
+
     void bind(LocalVar v) {
         if (!live.contains(v)) live.add(v);
     }
@@ -43,6 +49,7 @@ public final class Frame {
 
     /** "fn name" or "test \"name\"", as a trap's trace names it. */
     public String name() {
+        if (name == null) name = "fn " + routine.name;
         return name;
     }
 
