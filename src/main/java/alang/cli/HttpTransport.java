@@ -367,7 +367,8 @@ final class HttpTransport implements McpServer.Observer {
     // =================================================================== requests
 
     /**
-     * The headers of every response. What the server answers is data for a client, never a page: a browser must not
+     * The headers of every response the server makes (Java's HTTP server answers a request too malformed to reach it with
+     * none of them). What the server answers is data for a client, never a page: a browser must not
      * sniff a reflected Origin or session id as HTML, run or frame anything in it, and no cache, a browser's or a
      * proxy's, may keep a tool's result, which can hold what only its caller should see.
      */
@@ -428,6 +429,10 @@ final class HttpTransport implements McpServer.Observer {
             if (!method.equals("GET")) return notAllowed(ex, "GET");
             // Anyone may ask whether the server is up; only a request that every other path would admit learns what it
             // serves, so that a stranger, or a page rebound to 127.0.0.1, cannot read the version to look up its flaws.
+            // A wrong token is refused as everywhere else, so that guessing it here is counted and logged as a 401.
+            if (ex.getRequestHeaders().containsKey("Authorization") && !authorized(ex.getRequestHeaders())) {
+                return unauthorized(ex);
+            }
             Map<String, Object> health = Json.obj("status", "ok");
             if (admitted(ex.getRequestHeaders())) {
                 health.putAll(Json.obj("version", Main.VERSION, "tools", mcp.toolCount(), "skills", mcp.skillCount()));
@@ -446,10 +451,7 @@ final class HttpTransport implements McpServer.Observer {
             entry.put("origin", origin);
             return respond(ex, 403, Json.obj("error", "origin not allowed: " + origin));
         }
-        if (!authorized(ex.getRequestHeaders())) {
-            ex.getResponseHeaders().set("WWW-Authenticate", "Bearer");
-            return respond(ex, 401, Json.obj("error", "a valid Authorization: Bearer token is required"));
-        }
+        if (!authorized(ex.getRequestHeaders())) return unauthorized(ex);
         if (path.equals("/metrics")) {
             if (!method.equals("GET")) return notAllowed(ex, "GET");
             byte[] body = metrics().getBytes(StandardCharsets.UTF_8);
@@ -889,6 +891,12 @@ final class HttpTransport implements McpServer.Observer {
     }
 
     // =================================================================== checks
+
+    /** Answers 401, asking for the bearer token. */
+    private int unauthorized(HttpExchange ex) throws IOException {
+        ex.getResponseHeaders().set("WWW-Authenticate", "Bearer");
+        return respond(ex, 401, Json.obj("error", "a valid Authorization: Bearer token is required"));
+    }
 
     /** Whether a request with these headers passes every check {@link #route} makes before serving it. */
     private boolean admitted(Headers h) {

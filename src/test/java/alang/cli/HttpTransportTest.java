@@ -178,7 +178,10 @@ class HttpTransportTest {
         HttpResponse<String> health = send("GET", "/health", null);
         assertEquals(200, health.statusCode());
         assertEquals(Map.of("status", "ok"), Json.parse(health.body()));
-        assertEquals(Map.of("status", "ok"), Json.parse(send("GET", "/health", null, "Authorization", "Bearer wrong").body()));
+        // A wrong token is refused, as on every other path, so that guessing it here is counted as a 401.
+        HttpResponse<String> guessed = send("GET", "/health", null, "Authorization", "Bearer wrong");
+        assertEquals(401, guessed.statusCode());
+        assertEquals("Bearer", guessed.headers().firstValue("WWW-Authenticate").orElseThrow());
         Map<?, ?> known = (Map<?, ?>) Json.parse(send("GET", "/health", null, "Authorization", "Bearer " + TOKEN).body());
         assertEquals(Main.VERSION, known.get("version"));
         assertEquals(Map.of("status", "ok"), Json.parse(send("GET", "/health", null, "Authorization", "Bearer " + TOKEN,
@@ -198,12 +201,14 @@ class HttpTransportTest {
             post(session, "{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}"),
             send("DELETE", "/mcp", null, "Authorization", "Bearer " + TOKEN, "Mcp-Session-Id", session));
         for (HttpResponse<String> r : responses) {
-            String what = r.request().method() + " " + r.request().uri().getPath() + " " + r.statusCode();
-            assertEquals("nosniff", r.headers().firstValue("X-Content-Type-Options").orElse(null), what);
-            assertEquals("no-store", r.headers().firstValue("Cache-Control").orElse(null), what);
-            assertEquals("default-src 'none'; frame-ancestors 'none'",
-                r.headers().firstValue("Content-Security-Policy").orElse(null), what);
+            assertHardened(r.headers(), r.request().method() + " " + r.request().uri().getPath() + " " + r.statusCode());
         }
+    }
+
+    private static void assertHardened(java.net.http.HttpHeaders headers, String what) {
+        assertEquals("nosniff", headers.firstValue("X-Content-Type-Options").orElse(null), what);
+        assertEquals("no-store", headers.firstValue("Cache-Control").orElse(null), what);
+        assertEquals("default-src 'none'; frame-ancestors 'none'", headers.firstValue("Content-Security-Policy").orElse(null), what);
     }
 
     @Test
@@ -640,6 +645,8 @@ class HttpTransportTest {
             .header("MCP-Protocol-Version", "2026-07-28").header("Mcp-Method", "subscriptions/listen").build();
         HttpResponse<java.util.stream.Stream<String>> r = client.send(request, HttpResponse.BodyHandlers.ofLines());
         assertEquals("text/event-stream", r.headers().firstValue("Content-Type").orElseThrow());
+        // An event stream sends its own headers, and must keep the ones every response has.
+        assertHardened(r.headers(), "event stream");
         Iterator<String> lines = r.body().filter(l -> l.startsWith("data: ")).map(l -> l.substring(6)).iterator();
         // Without --watch, the tools never change: nothing to agree to.
         assertEquals(Json.parse("""

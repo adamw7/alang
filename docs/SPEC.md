@@ -1206,11 +1206,15 @@ on loopback, and any process or user on the machine can call the tools, so the `
 `"warning"` saying so. A request with an `Origin` is refused (403) unless `--allow-origin` names it, or it is local
 and the server listens only locally. `GET /health` returns `{"status": "ok"}` to anyone, and
 `{"status": "ok", "version": ..., "tools": n, "skills": n}` to a request that passes those checks (its token, `Host`
-and `Origin`), so that a stranger cannot read the version to look up its flaws. Every response says
-`X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Content-Security-Policy: default-src 'none';
-frame-ancestors 'none'`: no browser renders it and no cache keeps a tool's result. A `--token-file` or `--tls-key`
-that its group or other users can read or change (POSIX) gets a `"warning"` log line at start, with the `chmod 600`
-that fixes it. `GET /metrics` gives Prometheus counters `alang_tool_calls_total{tool, outcome}`,
+and `Origin`), so that a stranger cannot read the version to look up its flaws; a request to it with a wrong token
+gets 401, as on every other path, so that guessing the token there is counted and logged. Every response the server
+makes says `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Content-Security-Policy: default-src
+'none'; frame-ancestors 'none'`, event streams included: no browser renders it and no cache keeps a tool's result
+(Java's HTTP server answers a request too malformed to reach it, such as a bad request line or oversized headers,
+with a bare error of its own). A `--token-file` or `--tls-key` whose permission bits (POSIX) let its group or
+other users read or change it gets a `"warning"` log line at start, saying who may do which, with the `chmod 600`
+that fixes it, or, on a file system with fixed permissions (FAT, SMB), that chmod cannot. Only the permission bits are
+read: an access control list (`setfacl`) that lets someone else in is not seen. `GET /metrics` gives Prometheus counters `alang_tool_calls_total{tool, outcome}`,
 `alang_tool_call_steps_total`, `alang_tool_call_seconds_sum`/`_count`, `alang_tool_calls_in_flight`,
 `alang_sessions`, `alang_http_requests_total{status}`. Each request and call is logged on stderr as a JSON
 line (`"event": "request"` or `"call"`), as is all else the server logs (§10). SIGINT or SIGTERM answers new requests 503 and gives the
