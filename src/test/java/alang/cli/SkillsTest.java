@@ -232,6 +232,64 @@ class SkillsTest {
         assertNotNull(s.read("skill://summarizing-expenses/examples/request.md"));
     }
 
+    // ---------------------------------------------------------------- the built-in skill
+
+    /**
+     * The built-in skill is AGENTS.md under its frontmatter, with the files AGENTS.md links to, byte for byte as
+     * in the repository, so that each relative link in it resolves to a file of the skill.
+     */
+    @Test
+    void theBuiltInSkill() throws Exception {
+        Skills s = Skills.load(List.of(), true);
+        assertEquals(Set.of("skill://alang/SKILL.md"), s.uris());
+        Map<?, ?> fm = (Map<?, ?>) s.get("skill://alang/SKILL.md").get("frontmatter");
+        assertEquals("alang", fm.get("name"));
+        assertTrue(((String) fm.get("description")).startsWith("Write, check, test, debug and serve programs in ALang"), fm.toString());
+        String agents = Files.readString(alang.Harness.ROOT.resolve("AGENTS.md"));
+        assertEquals(Skills.BUILTIN_FRONTMATTER + agents, s.read("skill://alang/SKILL.md").get("text"));
+        Set<String> files = new TreeSet<>();
+        for (Map.Entry<String, String> f : Skills.BUILTIN_FILES) {
+            files.add("skill://alang/" + f.getKey());
+            if (f.getKey().equals("SKILL.md")) continue;
+            assertEquals(Files.readString(alang.Harness.ROOT.resolve(f.getKey())), s.read("skill://alang/" + f.getKey()).get("text"), f.getKey());
+        }
+        assertEquals(files, new TreeSet<>(((List<?>) s.get("skill://alang/SKILL.md").get("resources")).stream()
+            .map(r -> (String) ((Map<?, ?>) r).get("uri")).toList()));
+        java.util.regex.Matcher link = java.util.regex.Pattern.compile("\\]\\(([a-z][A-Za-z0-9/._-]*\\.(?:md|al))(?:#[a-z0-9-]*)?\\)").matcher(agents);
+        int links = 0;
+        while (link.find()) {
+            assertNotNull(s.read("skill://alang/" + link.group(1)), "AGENTS.md links to " + link.group(1) + ", which the skill does not hold");
+            links++;
+        }
+        assertTrue(links >= 3, "links: " + links);
+        String spec = Files.readString(alang.Harness.ROOT.resolve("docs/SPEC.md"));
+        assertTrue(spec.contains("```yaml\n" + Skills.BUILTIN_FRONTMATTER + "```\n"), "SPEC.md §10 shows the built-in skill's frontmatter as it is");
+    }
+
+    /** Beside the built-in skill, the skills of a directory are served too, but none may take its place. */
+    @Test
+    void theBuiltInSkillBesideOthers(@TempDir Path dir) throws Exception {
+        write(dir.resolve("refunds/SKILL.md"), skillMd("refunds", "Refunds."));
+        Skills s = Skills.load(List.of(dir.toString()), true);
+        assertEquals(Set.of("skill://alang/SKILL.md", "skill://refunds/SKILL.md"), s.uris());
+
+        write(dir.resolve("alang/SKILL.md"), skillMd("alang", "Mine."));
+        String why = assertThrows(Skills.InvalidException.class, () -> Skills.load(List.of(dir.toString()), true)).getMessage();
+        assertTrue(why.contains("would be served at skill://alang/SKILL.md, under skill://alang, the built-in skill's place")
+            && why.contains("--no-alang-skill"), why);
+        assertEquals(Set.of("skill://alang/SKILL.md", "skill://refunds/SKILL.md"), load(dir).uris());
+
+        // A watcher of directories keeps the built-in skill in each catalogue.
+        Skills.Watcher w = new Skills.Watcher(List.of(dir.resolve("refunds").toString()), true);
+        McpServer.Log log = ServeLog.text(new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8));
+        Skills first = Skills.load(List.of(dir.resolve("refunds").toString()), true);
+        write(dir.resolve("refunds/notes.md"), "notes\n");
+        assertNull(w.poll(first, log));
+        Skills second = w.poll(first, log);
+        assertNotNull(second);
+        assertEquals(Set.of("skill://alang/SKILL.md", "skill://refunds/SKILL.md"), second.uris());
+    }
+
     // ---------------------------------------------------------------- over MCP
 
     private static final String PROGRAM = """

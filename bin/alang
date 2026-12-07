@@ -32,9 +32,10 @@ check_java() {
 }
 if [ ! -f "$JAR" ]; then
   reason="first run"
-elif [ -n "$(find "$ROOT/pom.xml" "$ROOT/grammar" "$ROOT/src/main" -newer "$JAR" -print | head -n 1)" ]; then
-  # Any change to the toolchain's sources (Java, the grammar, the C prelude, the build) since the jar
-  # was built; without this check an edit or a `git pull` would keep running the old toolchain.
+elif [ -n "$(find "$ROOT/pom.xml" "$ROOT/grammar" "$ROOT/src/main" "$ROOT/AGENTS.md" "$ROOT/docs/SPEC.md" "$ROOT/docs/ERRORS.md" "$ROOT/examples/helpers.al" -newer "$JAR" -print | head -n 1)" ]; then
+  # Any change to the toolchain's sources (Java, the grammar, the C prelude, the build, the files the
+  # jar serves as the built-in skill) since the jar was built; without this check an edit or a
+  # `git pull` would keep running the old toolchain.
   reason="sources changed"
 fi
 if [ -n "${reason:-}" ]; then

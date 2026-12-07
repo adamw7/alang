@@ -53,7 +53,8 @@ public final class Main {
           serve <file.al>              serve the `tool fn` functions to an agent host over MCP: JSON-RPC
                                        messages, one per line, on stdin and stdout, or over HTTP with
                                        --http; --watch serves each new version of the program's files
-                                       once it compiles; --skills serves Agent Skills alongside the tools
+                                       once it compiles; it serves the skill skill://alang/SKILL.md, how
+                                       to write ALang, and --skills serves Agent Skills of your own too
           build <file.al> [-o out.c]   compile to heap-free C99 (no malloc; stack and static data only)
           fmt <file.al>                print the file laid out the one way (indentation, spaces, blank
                                        lines; its line breaks and comments are kept); --write rewrites it,
@@ -118,6 +119,9 @@ public final class Main {
           --skills DIR       serve the Agent Skills in DIR (a skill, or directories of them, each with a
                              SKILL.md) by the MCP Skills extension: skills/list, skills/get, and their
                              files as skill:// resources (serve; may be given more than once)
+          --no-alang-skill   leave out the built-in skill skill://alang/SKILL.md, the guide to writing,
+                             checking, testing and serving ALang (AGENTS.md) with the spec and the error
+                             catalog it links to, which serve serves unless told not to (serve)
           --hosts FILE       the commands that answer the program's `host fn` calls, as JSON: {"price":
                              {"command": ["python3", "price.py"], "timeout": 5}} ("*" for any other); each
                              call runs one with {"fn": ..., "args": {...}} on stdin and reads its JSON result
@@ -140,7 +144,7 @@ public final class Main {
         Map.entry("call", Set.of("--json", "--max-steps", "--max-stack", "--timeout", "--hosts", "--replay")),
         Map.entry("fuzz", Set.of("--json", "--max-steps", "--max-stack")),
         Map.entry("serve", Set.of("--max-steps", "--max-stack", "--timeout", "--watch", "--workers", "--max-queued",
-            "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--tls-pq-only", "--hosts", "--skills")),
+            "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--tls-pq-only", "--hosts", "--skills", "--no-alang-skill")),
         Map.entry("build", Set.of("-o", "--max-stack")),
         Map.entry("fmt", Set.of("--write", "--check")),
         Map.entry("fix", Set.of("--write", "--json", "--max-stack")),
@@ -187,6 +191,7 @@ public final class Main {
     private String tlsCert;
     private String tlsKey;
     private boolean tlsPqOnly;
+    private boolean noAlangSkill;
     private String hostsFile;
     private String replayFile;
     private final List<String> allowOrigins = new ArrayList<>();
@@ -262,6 +267,7 @@ public final class Main {
                         case "--tls-cert" -> tlsCert = next(args, ++i, a);
                         case "--tls-key" -> tlsKey = next(args, ++i, a);
                         case "--tls-pq-only" -> tlsPqOnly = true;
+                        case "--no-alang-skill" -> noAlangSkill = true;
                         case "--hosts" -> hostsFile = next(args, ++i, a);
                         case "--replay" -> replayFile = next(args, ++i, a);
                         case "--skills" -> skillDirs.add(next(args, ++i, a));
@@ -1084,7 +1090,7 @@ public final class Main {
             throw new UsageException("--tls-pq-only goes with --tls-cert and --tls-key: plain HTTP has no key exchange");
         }
         HttpTransport.Config config = http == null ? null : httpConfig();
-        Skills skills = skillDirs.isEmpty() ? null : loadSkills();
+        Skills skills = skillDirs.isEmpty() && noAlangSkill ? null : loadSkills();
         ServeLog log = config == null ? ServeLog.text(err) : HttpTransport.jsonLog(err);
         for (String[] secret : new String[][] {{"--token-file", tokenFile}, {"--tls-key", tlsKey}}) {
             Exposure shared = secret[1] == null ? null : exposure(Path.of(secret[1]));
@@ -1120,7 +1126,8 @@ public final class Main {
                 Json.obj("event", "host_failure", "fn", fn, "detail", detail), "host fn `" + fn + "` failed: " + detail)));
             if (skills != null) server.skills(skills);
             if (watch) server.watch(new Reloader(r.program(), maxStack), WATCH_MILLIS);
-            if (watch && skills != null) server.watchSkills(new Skills.Watcher(skillDirs));
+            // The built-in skill is in the jar and does not change: only directories of skills are watched.
+            if (watch && !skillDirs.isEmpty()) server.watchSkills(new Skills.Watcher(skillDirs, !noAlangSkill));
             if (config == null) {
                 server.observe(log.calls());
                 log.log(Json.obj("event", "serving", "version", VERSION, "file", src.path, "transport", "stdio",
@@ -1158,12 +1165,15 @@ public final class Main {
         return 0;
     }
 
-    /** The skills of --skills, read once, at start; skills a host would refuse are a usage error. */
+    /**
+     * The skills of --skills, read once, at start, and the built-in one unless --no-alang-skill; skills a host
+     * would refuse are a usage error.
+     */
     private Skills loadSkills() {
         for (String d : skillDirs) requireDecodable(d);
         try {
-            Skills s = Skills.load(skillDirs);
-            if (s.count() == 0) {
+            Skills s = Skills.load(skillDirs, !noAlangSkill);
+            if (!skillDirs.isEmpty() && s.count() == (noAlangSkill ? 0 : 1)) {
                 throw new UsageException("--skills: no skill in " + String.join(", ", skillDirs) + ": a skill is a directory "
                     + "with a SKILL.md, which begins with YAML frontmatter that gives its name and description");
             }
