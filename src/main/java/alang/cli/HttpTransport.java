@@ -32,7 +32,8 @@ import javax.net.ssl.*;
  *       {@code Mcp-Session-Id} header; every later message carries it, so that the request ids and cancellations
  *       of two clients never meet. {@code DELETE /mcp} ends the session, stopping its calls. {@code GET /mcp} is
  *       405: such a session hears nothing of the server's own, so its tools' listChanged capability is false.</li>
- *   <li>{@code GET /health} says the server is up, without authentication, for a load balancer.</li>
+ *   <li>{@code GET /health} says the server is up, without authentication, for a load balancer; its version and
+ *       what it serves only to a request that the server would admit to {@code /mcp}.</li>
  *   <li>{@code GET /metrics} gives counters in the Prometheus text format.</li>
  * </ul>
  *
@@ -365,8 +366,19 @@ final class HttpTransport implements McpServer.Observer {
 
     // =================================================================== requests
 
+    /**
+     * The headers of every response. What the server answers is data for a client, never a page: a browser must not
+     * sniff a reflected Origin or session id as HTML, run or frame anything in it, and no cache, a browser's or a
+     * proxy's, may keep a tool's result, which can hold what only its caller should see.
+     */
+    static final Map<String, String> SECURITY_HEADERS = Map.of(
+        "X-Content-Type-Options", "nosniff",
+        "Cache-Control", "no-store",
+        "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
+
     /** Serves {@code ex}, counted in {@link #handling}; once the server is stopping, answers 503 instead. */
     private void exchange(HttpExchange ex) throws IOException {
+        SECURITY_HEADERS.forEach(ex.getResponseHeaders()::set);
         boolean refused;
         synchronized (drain) {
             refused = draining;
@@ -414,10 +426,16 @@ final class HttpTransport implements McpServer.Observer {
         String method = ex.getRequestMethod();
         if (path.equals("/health")) {
             if (!method.equals("GET")) return notAllowed(ex, "GET");
-            return respond(ex, 200, Json.obj("status", "ok", "version", Main.VERSION, "tools", mcp.toolCount(), "skills", mcp.skillCount()));
+            // Anyone may ask whether the server is up; only a request that every other path would admit learns what it
+            // serves, so that a stranger, or a page rebound to 127.0.0.1, cannot read the version to look up its flaws.
+            Map<String, Object> health = Json.obj("status", "ok");
+            if (admitted(ex.getRequestHeaders())) {
+                health.putAll(Json.obj("version", Main.VERSION, "tools", mcp.toolCount(), "skills", mcp.skillCount()));
+            }
+            return respond(ex, 200, health);
         }
         String host = ex.getRequestHeaders().getFirst("Host");
-        if (token == null && host != null && !isLoopbackName(hostName(host))) {
+        if (!hostAllowed(host)) {
             entry.put("host", host);
             return respond(ex, 403, Json.obj("error", "the request is addressed to " + host + ", not to this machine: "
                 + "without a token the server answers only requests to localhost or a loopback address, against DNS "
@@ -682,8 +700,8 @@ final class HttpTransport implements McpServer.Observer {
             if (out != null) return !broken;
             try {
                 Headers h = ex.getResponseHeaders();
+                // Cache-Control is no-store, as for every response (SECURITY_HEADERS).
                 h.set("Content-Type", "text/event-stream");
-                h.set("Cache-Control", "no-cache");
                 h.set("X-Accel-Buffering", "no");
                 ex.sendResponseHeaders(200, 0);
                 out = ex.getResponseBody();
@@ -871,6 +889,17 @@ final class HttpTransport implements McpServer.Observer {
     }
 
     // =================================================================== checks
+
+    /** Whether a request with these headers passes every check {@link #route} makes before serving it. */
+    private boolean admitted(Headers h) {
+        String origin = h.getFirst("Origin");
+        return hostAllowed(h.getFirst("Host")) && (origin == null || originAllowed(origin)) && authorized(h);
+    }
+
+    /** Whether a request addressed to {@code host} (the Host header, or null) may be served: any, with a token. */
+    private boolean hostAllowed(String host) {
+        return token != null || host == null || isLoopbackName(hostName(host));
+    }
 
     /** Whether the request carries the token; always, when there is none. Compared in constant time. */
     private boolean authorized(Headers h) {
