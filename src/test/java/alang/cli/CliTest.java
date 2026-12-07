@@ -956,6 +956,33 @@ class CliTest {
         assertTrue(r.err().contains("--skills does not apply to `alang check`"), r.err());
     }
 
+    /** A token or key that other users can read is a warning in serve's log, first, with the chmod that fixes it. */
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void serveWarnsOfSecretFilesOthersCanRead() throws Exception {
+        write("bad.al", "fn main() {\n    let x: i64 = ;\n}\n");
+        Path token = write("token.txt", "s3cret-token-0123456789\n");
+        Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+        Result r = run("serve", dir.resolve("bad.al").toString(), "--http", "0", "--token-file", token.toString());
+        assertEquals(1, r.code(), r.err());
+        List<Map<?, ?>> events = r.err().lines().<Map<?, ?>>map(l -> (Map<?, ?>) Json.parse(l)).toList();
+        assertEquals("warning", events.get(0).get("event"), r.err());
+        assertEquals("--token-file", events.get(0).get("option"));
+        String detail = (String) events.get(0).get("detail");
+        assertTrue(detail.contains("can be read by its group and other users: anyone who reads it can call the tools"), detail);
+        assertTrue(detail.endsWith("chmod 600 " + token), detail);
+        assertEquals("check_failed", events.get(1).get("event"));
+
+        Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
+        r = run("serve", dir.resolve("bad.al").toString(), "--http", "0", "--token-file", token.toString());
+        assertEquals(List.of("check_failed"), r.err().lines().map(l -> ((Map<?, ?>) Json.parse(l)).get("event")).toList(), r.err());
+
+        Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw----rw-"));
+        assertEquals("read and changed by other users", Main.sharedWith(token));
+        Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw--w----"));
+        assertEquals("changed by its group", Main.sharedWith(token));
+    }
+
     @Test
     void dashReadsTheArgumentsFromStdinAsStrictUtf8() throws Exception {
         write("size.al", "tool fn size(text: str[16]) -> i64 {\n    return len(text);\n}\n");

@@ -174,10 +174,36 @@ class HttpTransportTest {
         assertEquals("Bearer", r.headers().firstValue("WWW-Authenticate").orElseThrow());
         assertEquals(401, send("POST", "/mcp", "{}", "Authorization", "Bearer wrong").statusCode());
         assertEquals(401, send("GET", "/metrics", null).statusCode());
-        // The health check needs none.
+        // The health check needs none, but tells a stranger nothing else: not the version, whose flaws could be looked up.
         HttpResponse<String> health = send("GET", "/health", null);
         assertEquals(200, health.statusCode());
-        assertEquals("ok", ((Map<?, ?>) Json.parse(health.body())).get("status"));
+        assertEquals(Map.of("status", "ok"), Json.parse(health.body()));
+        assertEquals(Map.of("status", "ok"), Json.parse(send("GET", "/health", null, "Authorization", "Bearer wrong").body()));
+        Map<?, ?> known = (Map<?, ?>) Json.parse(send("GET", "/health", null, "Authorization", "Bearer " + TOKEN).body());
+        assertEquals(Main.VERSION, known.get("version"));
+        assertEquals(Map.of("status", "ok"), Json.parse(send("GET", "/health", null, "Authorization", "Bearer " + TOKEN,
+            "Origin", "https://evil.example").body()));
+    }
+
+    /** No response is sniffed as a page, run, framed or cached: an error that quotes the Origin sent included. */
+    @Test
+    void hardensEveryResponse() throws Exception {
+        String session = initialize();
+        List<HttpResponse<String>> responses = List.of(
+            send("GET", "/health", null),
+            send("POST", "/mcp", "{}"),
+            send("POST", "/mcp", "{}", "Authorization", "Bearer " + TOKEN, "Origin", "https://<script>alert(1)</script>"),
+            send("GET", "/metrics", null, "Authorization", "Bearer " + TOKEN),
+            post(session, call(2, "split_bill", "{\"total_cents\": 100, \"people\": 3}")),
+            post(session, "{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}"),
+            send("DELETE", "/mcp", null, "Authorization", "Bearer " + TOKEN, "Mcp-Session-Id", session));
+        for (HttpResponse<String> r : responses) {
+            String what = r.request().method() + " " + r.request().uri().getPath() + " " + r.statusCode();
+            assertEquals("nosniff", r.headers().firstValue("X-Content-Type-Options").orElse(null), what);
+            assertEquals("no-store", r.headers().firstValue("Cache-Control").orElse(null), what);
+            assertEquals("default-src 'none'; frame-ancestors 'none'",
+                r.headers().firstValue("Content-Security-Policy").orElse(null), what);
+        }
     }
 
     @Test

@@ -12,6 +12,7 @@ import java.io.*;
 import java.math.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.*;
 
 /** The `alang` command line tool. */
@@ -1086,6 +1087,15 @@ public final class Main {
         HttpTransport.Config config = http == null ? null : httpConfig();
         Skills skills = skillDirs.isEmpty() ? null : loadSkills();
         ServeLog log = config == null ? ServeLog.text(err) : HttpTransport.jsonLog(err);
+        for (String[] secret : new String[][] {{"--token-file", tokenFile}, {"--tls-key", tlsKey}}) {
+            String who = secret[1] == null ? null : sharedWith(Path.of(secret[1]));
+            if (who != null) {
+                String why = secret[0] + " " + secret[1] + " can be " + who + ": anyone who reads it can "
+                    + (secret[0].equals("--tls-key") ? "pass for this server" : "call the tools")
+                    + "; make it the server's own with: chmod 600 " + secret[1];
+                log.log(Json.obj("event", "warning", "option", secret[0], "file", secret[1], "detail", why), "alang: " + why + "\n");
+            }
+        }
         Frontend.Result r = compile(src);
         if (!r.ok()) {
             log.log(Json.obj("event", "check_failed", "file", src.path, "errors", r.diags().errorCount(),
@@ -1188,6 +1198,26 @@ public final class Main {
         }
         return new HttpTransport.Config(host, p, token, List.copyOf(allowOrigins), readOption("--tls-cert", tlsCert),
             readOption("--tls-key", tlsKey), tlsPqOnly);
+    }
+
+    /**
+     * Who other than its owner can read or change {@code file}, as "read by its group and other users", or null when
+     * no one can, or when its file system has no POSIX permissions (Windows) to say.
+     */
+    static String sharedWith(Path file) {
+        Set<PosixFilePermission> p;
+        try {
+            p = Files.getPosixFilePermissions(file);
+        } catch (IOException | UnsupportedOperationException | SecurityException e) {
+            return null;
+        }
+        boolean read = p.contains(PosixFilePermission.GROUP_READ) || p.contains(PosixFilePermission.OTHERS_READ);
+        boolean write = p.contains(PosixFilePermission.GROUP_WRITE) || p.contains(PosixFilePermission.OTHERS_WRITE);
+        boolean group = p.contains(PosixFilePermission.GROUP_READ) || p.contains(PosixFilePermission.GROUP_WRITE);
+        boolean others = p.contains(PosixFilePermission.OTHERS_READ) || p.contains(PosixFilePermission.OTHERS_WRITE);
+        if (!read && !write) return null;
+        return (read && write ? "read and changed" : read ? "read" : "changed") + " by "
+            + (group && others ? "its group and other users" : group ? "its group" : "other users");
     }
 
     /** The text of the file an option names, or null without the option. */
