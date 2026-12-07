@@ -13,7 +13,7 @@ final class Contextual {
 
     private static final Set<Integer> TOKENS = Set.of(ALangLexer.LIMIT, ALangLexer.TEST, ALangLexer.TOOL, ALangLexer.HOST,
         ALangLexer.WITH, ALangLexer.IMPORT, ALangLexer.STEP, ALangLexer.REV, ALangLexer.THEN, ALangLexer.MAP, ALangLexer.SET,
-        ALangLexer.AS, ALangLexer.TRAPS, ALangLexer.PRINTS, ALangLexer.PRIV, ALangLexer.UNTRUSTED, ALangLexer.TYPE);
+        ALangLexer.AS, ALangLexer.TRAPS, ALangLexer.PRINTS, ALangLexer.PRIV, ALangLexer.DISTINCT, ALangLexer.UNTRUSTED, ALangLexer.TYPE);
 
     /** Whether token type {@code t} is a contextual keyword. */
     static boolean is(int t) {

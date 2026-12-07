@@ -168,6 +168,8 @@ test "counts repeated words" {
 2. **No implicit conversions**: `i64(x)`, `f64(n)`, `u8(c)`. Integer literals adapt to context and default
    to `i64`; `len()` returns `i64`. Constants: `i64.MAX`, `u8.MIN` (on every integer type), `f64.PI`,
    `f64.E`, `f64.TAU`, `f64.INFINITY`, `f64.NAN`, `f64.EPSILON`, `f64.MAX`, `f64.MIN_POSITIVE`.
+   `type Grid = [[i64; 3]; 3];` names a type; `type UserId = distinct i64;` makes one of its own, which mixes
+   with no other (an `OrderId`, an `i64`) until converted: `UserId(n)`, `i64(id)`.
 3. **No heap, no null, no pointers.** Fixed capacities: `str[64]`, `list[T; 16]`, `[T; 4]`, `map[K, V; 16]`,
    `set[T; 16]`; overflow traps. A smaller capacity widens on its own; narrow with `str[16](s)`,
    `list[T; 8](xs)` (traps if it does not fit, so check `len` first). A parameter takes any capacity with

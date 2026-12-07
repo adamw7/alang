@@ -188,7 +188,7 @@ final class Uses {
                     read(i.target);
                     read(i.index);
                 }
-                case Call c when c.asStruct != null -> read(c.asStruct);
+                case Call c when c.asExpr != null -> read(c.asExpr);
                 case Call c -> {
                     // A user function may read what it is given as `mut`, and so do pop, pop_front and remove, which
                     // return part of it, swap, which moves it, and the random number generators, which read their state; the other builtins that take `mut` only change it.

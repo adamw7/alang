@@ -9,10 +9,18 @@ import java.util.*;
  */
 public sealed interface Type {
 
-    record Prim(PrimKind kind) implements Type {
+    /**
+     * A primitive type; or, with {@code distinct}, a distinct type declared as one (`type UserId = distinct i64;`), which
+     * has the values and representation of {@code kind} but is equal to no other type.
+     */
+    record Prim(PrimKind kind, Ast.TypeAlias distinct) implements Type {
+        public Prim(PrimKind kind) {
+            this(kind, null);
+        }
+
         @Override
         public String toString() {
-            return kind.name;
+            return distinct != null ? distinct.name : kind.name;
         }
     }
 

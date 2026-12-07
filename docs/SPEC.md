@@ -23,7 +23,7 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
 - Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`. `_` alone is the wildcard, not a name.
 - Reserved words: `fn let var const struct enum if else while for in match break continue return assert
   requires ensures mut and or not true false bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 str list`.
-  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `priv`, `untrusted` and `result`
+  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `priv`, `distinct`, `type`, `untrusted` and `result`
   are contextual and may be used as names.
 - The names of the builtin functions, the standard library included (§9), cannot be redefined (E0108),
   but may be variable names.
@@ -169,6 +169,10 @@ struct Name { field: Type, ... }
 struct Name<T, U> { field: T, ... }
 enum Name { Variant, Variant(Type, ...), ... }
 enum Name<T> { Variant, Variant(T), ... }
+type Name = Type;
+type Name<T> = Type;
+type Name = distinct PrimitiveType;
+priv fn name() { ... }
 fn name(param: Type, param: mut Type, param: Type = constant) -> ReturnType requires cond ensures cond { ... }
 tool fn name(param: Type) -> ReturnType { ... }
 host fn name(param: Type) -> ReturnType requires cond ensures cond;
@@ -183,6 +187,18 @@ test "description" with host_fn = fn_name, ... { ... }
   struct, enum and array literals, and the builtins that only compute: all but `print`, `push`, `pop`,
   `clear`, `append`, `panic`, `sort`, `reverse`, `insert` and `remove` (`const MASK: u32 = pow(2, 12) - 1;`).
   User function calls are not allowed (E0209). There are no global variables.
+- **`type Name = T;`** gives the type T another name: `type Grid = [[i64; 3]; 3];`, `type Counts = map[str[16],
+  i64; 8];`, `type Pred = fn(i64) -> bool;`. The alias and T are the same type, interchangeable everywhere. An
+  alias may have type parameters, `type Pair<T> = (T, T);`, used as `Pair<str[4]>`; it may not be defined in
+  terms of itself (E0403). An alias that no code uses is still checked.
+- **`type Name = distinct P;`** makes a **distinct type**: a type of its own from the primitive type P (an
+  integer, a float or bool; anything else, and type parameters, are E0220). It has P's values,
+  representation, literals and operations (`a + b`, `a < b`, `sort`, map keys, `print`, JSON), but is equal to
+  no other type, P included: a `UserId` cannot be passed, assigned, returned or combined where an `OrderId` or
+  an `i64` is expected (E0201). `UserId(x)` converts to it, as `i64(x)` would to its base, and `i64(id)`
+  converts back. A literal takes the distinct type its context expects (`let id: UserId = 7;`); a variable
+  never does. A tool's JSON and `print` show the base value.
+- **`priv`** before a declaration keeps it to its file (§3.1).
 - **`fn main()`** returns nothing; `alang run` calls it. It takes no parameters, or one read-only
   `str[N]` (`fn main(input: str[4096])`), which receives all of the program's standard input as bytes:
   `alang run prog.al < data.txt`. Input longer than N bytes traps (R0004) before main runs; no input is

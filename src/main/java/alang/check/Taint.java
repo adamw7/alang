@@ -442,7 +442,7 @@ final class Taint {
                 if (c.fnParam.type instanceof Type.FnT ft) dynamicCall(ft, args, c.span);
                 return of(c.fnParam).join(all);
             }
-            if (c.asStruct != null) return expr(c.asStruct);
+            if (c.asExpr != null) return expr(c.asExpr);
             return all;
         }
     }

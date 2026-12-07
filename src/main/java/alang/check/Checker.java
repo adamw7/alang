@@ -149,6 +149,11 @@ public final class Checker {
         for (EnumDecl e : enums.values()) ensureEnum(e);
         // An alias that no code uses is still checked: what it names must be a type.
         for (TypeAlias a : aliases.values()) {
+            if (a.distinct && !a.generics.params.isEmpty()) {
+                diags.error(Code.E0220, a.span, "distinct type `" + a.name + "` cannot have type parameters",
+                    "declare one distinct type for each base: type " + a.name + " = distinct i64;");
+                continue;
+            }
             if (!a.generics.params.isEmpty()) continue;
             enterScope(a);
             aliased(a, new NamedRef(a.span, a.name, null));
@@ -739,6 +744,19 @@ public final class Checker {
      * The type that a use of the alias {@code a} names, `Grid` or `Pair<i64>`: its type, resolved where the alias is
      * declared, with the type arguments given standing for its type parameters.
      */
+    /** The distinct type `type a = distinct t;` declares, of a primitive type t; an error for any other. */
+    private Type distinct(TypeAlias a, Type t) {
+        if (Type.isError(t) || !a.generics.params.isEmpty()) return Type.ERROR;
+        if (!(t instanceof Type.Prim p) || p.distinct() != null) {
+            return error(Code.E0220, a.typeRef.span(), "a distinct type is made from a primitive type, not " + t,
+                t instanceof Type.Prim ? "a distinct type of a distinct type is a distinct type of its base: type " + a.name + " = distinct "
+                    + ((Type.Prim) t).kind().name + ";"
+                    : "use a primitive type, such as distinct i64, distinct u32 or distinct f64; for more, declare a struct: struct "
+                        + a.name + " { value: " + t + ", }");
+        }
+        return new Type.Prim(p.kind(), a);
+    }
+
     private Type aliased(TypeAlias a, NamedRef n) {
         visible(a, n.span());
         List<String> params = a.generics.params;
@@ -764,7 +782,8 @@ public final class Checker {
         try {
             enterScope(a);
             ctx.typeParams = args;
-            return resolveType(a.typeRef);
+            Type t = resolveType(a.typeRef);
+            return a.distinct ? distinct(a, t) : t;
         } finally {
             resolvingAliases.remove(a);
             ctx.scope = scope;
@@ -2993,10 +3012,13 @@ public final class Checker {
                 FnDecl bound = boundFunction(fv);
                 return bound != null ? callFunction(c, bound) : callFnParam(c, fv, ft);
             }
+            if (fv == null && aliases.get(c.name) != null && aliases.get(c.name).distinct) {
+                return distinctCall(c, aliases.get(c.name), new NamedRef(c.nameSpan, c.name, null, List.of()));
+            }
             if (structs.containsKey(c.name) && c.args.isEmpty() && fv == null) {
                 // P() of a struct whose fields all have default values.
-                StructLit lit = c.asStruct != null ? c.asStruct : new StructLit(c.span, c.name, new ArrayList<>());
-                c.asStruct = lit;
+                StructLit lit = c.asExpr instanceof StructLit sl ? sl : new StructLit(c.span, c.name, new ArrayList<>());
+                c.asExpr = lit;
                 Type t = expr(lit, null);
                 return t;
             }
@@ -3019,6 +3041,24 @@ public final class Checker {
         }
         visible(f, c.nameSpan);
         return callFunction(c, f);
+    }
+
+    /**
+     * `UserId(x)` of a distinct type: the conversion of x to its base, as `i64(x)` would make it, whose type is the
+     * distinct type.
+     */
+    private Type distinctCall(Call c, TypeAlias a, NamedRef ref) {
+        Type t = aliased(a, ref);
+        if (c.args.size() != 1 || c.args.get(0).mut()) {
+            for (Arg arg : c.args) expr(arg.expr(), null);
+            return Type.isError(t) ? t : error(Code.E0204, c.span, "`" + a.name + "(x)` converts one value to " + a.name,
+                "write " + a.name + "(x), with x a number or the text of one");
+        }
+        if (!(t instanceof Type.Prim p)) return Type.ERROR;
+        Convert conv = new Convert(c.span, p.kind(), c.args.get(0).expr());
+        c.asExpr = conv;
+        Type base = expr(conv, null);
+        return Type.isError(base) ? base : t;
     }
 
     /** The function that the parameter {@code fv} of a function type stands for in the instance being checked, or null. */
@@ -4120,8 +4160,15 @@ public final class Checker {
             }
         } else if (lookupLocal(v.enumName) == null && !consts.containsKey(v.enumName) && !enums.containsKey(v.enumName)
             && aliasScope(v.enumName) != null) {
-            // ns.f(args): a function of the file imported as ns.
+            // ns.f(args): a function of the file imported as ns; or ns.UserId(x), of a distinct type of that file.
             FnDecl f = fns.in(aliasScope(v.enumName), v.variantName);
+            TypeAlias da = aliases.in(aliasScope(v.enumName), v.variantName);
+            if (f == null && da != null && da.distinct) {
+                v.asCall = new Call(v.span, v.variantName, v.span, v.args);
+                Type t = distinctCall(v.asCall, da, new NamedRef(v.span, v.variantName, v.enumName, List.of()));
+                v.asCall.type = t;
+                return t;
+            }
             if (f == null) {
                 for (Arg a : v.args) expr(a.expr(), null);
                 return error(Code.E0102, v.span, "`" + v.enumName + "` has no function `" + v.variantName + "`");
@@ -5250,7 +5297,7 @@ public final class Checker {
             case Name n -> n.capacity != null || n.function != null || n.constant != null && n.constant.value != null;
             case FieldAccess f -> f.function != null || (f.constant != null ? f.constant.value != null : f.variant != null || isConst(f.target));
             case Index i -> isConst(i.target) && isConst(i.index);
-            case Call c when c.asStruct != null -> isConst(c.asStruct);
+            case Call c when c.asExpr != null -> isConst(c.asExpr);
             case Call c -> c.builtin != null && c.builtin.pure && c.args.stream().allMatch(a -> isConst(a.expr()));
             case VariantCall v -> v.asCall == null && v.args.stream().allMatch(a -> isConst(a.expr()));
             case StructLit s -> s.fields.stream().allMatch(f -> isConst(f.value()));

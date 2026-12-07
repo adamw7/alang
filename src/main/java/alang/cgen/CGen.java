@@ -1694,7 +1694,7 @@ public final class CGen {
             case FieldAccess f when f.function != null -> fnId(f.function) + "u";
             case VariantCall v when v.asValueCall != null -> lower(v.asValueCall);
             case CallValue c -> callValue(lower(c.callee), (Type.FnT) c.callee.type, c.args, c.span);
-            case Call c when c.builtin == null && c.fn == null && c.asStruct == null -> callValue(varRef(c.fnParam), (Type.FnT) c.fnParam.type, c.args, c.span);
+            case Call c when c.builtin == null && c.fn == null && c.asExpr == null -> callValue(varRef(c.fnParam), (Type.FnT) c.fnParam.type, c.args, c.span);
             case VariantCall v when v.asCall != null -> lower(v.asCall);
             case FieldAccess f -> {
                 if (f.variant == null && f.target.type instanceof Type.TupleT) yield "(" + lower(f.target) + ").e" + f.fieldIndex;
@@ -1707,7 +1707,7 @@ public final class CGen {
                 yield t;
             }
             case Index ix -> index(ix);
-            case Call c when c.asStruct != null -> lower(c.asStruct);
+            case Call c when c.asExpr != null -> lower(c.asExpr);
             case Call c -> c.builtin != null ? builtin(c) : call(c);
             case VariantCall v -> {
                 List<String> vals = new ArrayList<>();

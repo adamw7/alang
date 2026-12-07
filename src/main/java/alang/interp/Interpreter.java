@@ -1168,13 +1168,13 @@ public final class Interpreter {
                 yield elementRef(container, i, ix).get();
             }
             case Call c -> {
-                if (c.asStruct != null) yield eval(c.asStruct, slots);
+                if (c.asExpr != null) yield eval(c.asExpr, slots);
                 if (c.builtin != null) yield builtin(c, slots);
                 yield c.fn != null ? callUser(c, slots) : callValue((FnDecl) local(c.fnParam, slots), c.args, c.span, slots);
             }
             case CallValue c -> callValue((FnDecl) eval(c.callee, slots), c.args, c.span, slots);
             case VariantCall v -> {
-                if (v.asCall != null) yield callUser(v.asCall, slots);
+                if (v.asCall != null) yield v.asCall.asExpr != null ? eval(v.asCall.asExpr, slots) : callUser(v.asCall, slots);
                 if (v.asValueCall != null) yield eval(v.asValueCall, slots);
                 Object[] payload = new Object[v.args.size()];
                 for (int i = 0; i < payload.length; i++) {

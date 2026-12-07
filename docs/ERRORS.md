@@ -40,6 +40,7 @@ Codes are never reused for a different meaning.
 | [E0217](#e0217) | `_` capacity not allowed here |
 | [E0218](#e0218) | misplaced default value |
 | [E0219](#e0219) | missing type |
+| [E0220](#e0220) | invalid distinct type |
 | [E0301](#e0301) | missing return |
 | [E0302](#e0302) | break/continue outside loop |
 | [E0303](#e0303) | bad return |
@@ -350,6 +351,16 @@ fn bad(times: i64 = 1, name: str[16]) { ... }  // error: name needs a default to
 ```
 let n = len(xs);              // error: fix writes `let n: i64 = len(xs);`
 var name: str[32] = "ann";   // ok: room for names of up to 32 bytes
+```
+
+## E0220
+
+**invalid distinct type**: `type UserId = distinct i64;` declares a type of its own with the values and operations of a primitive type (an integer, a float, bool), which mixes with no other type until converted: UserId(x) makes one, i64(id) takes the number back. Only a primitive type can be the base, and a distinct type has no type parameters; for anything else, declare a struct.
+
+```
+type Email = distinct str[64];      // error: the base is not a primitive type
+struct Email { address: str[64], } // ok
+type UserId = distinct i64;         // ok
 ```
 
 ## E0301

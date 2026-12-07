@@ -123,7 +123,9 @@ final class AstBuilder {
         if (ctx.functionDecl() != null) return function(ctx.functionDecl());
         if (ctx.typeAliasDecl() != null) {
             TypeAliasDeclContext a = ctx.typeAliasDecl();
-            return new TypeAlias(span(a.identifier()), a.identifier().getText(), generics(a.typeParams()), type(a.type()));
+            TypeAlias alias = new TypeAlias(span(a.identifier()), a.identifier().getText(), generics(a.typeParams()), type(a.type()));
+            alias.distinct = a.DISTINCT() != null;
+            return alias;
         }
         TestDeclContext t = ctx.testDecl();
         String name = new String(unescape(t.STRING_LIT(0).getSymbol()), StandardCharsets.UTF_8);

@@ -58,7 +58,7 @@ item
 // type Grid = [[i64; 8]; 8];  another name for a type, which means exactly that type wherever it is written.
 // type Pair<T> = (T, T);  with type parameters, which each use fixes: Pair<i64>.
 typeAliasDecl
-    : TYPE identifier typeParams? ASSIGN type SEMI
+    : TYPE identifier typeParams? ASSIGN DISTINCT? type SEMI
     ;
 
 // const MAX_USERS: i32 = 64;
@@ -429,7 +429,7 @@ literal
     | FALSE
     ;
 
-// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `priv`, `type` and
+// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `priv`, `distinct`, `type` and
 // `untrusted` are contextual keywords and remain usable as names.
 identifier
     : IDENT
@@ -449,6 +449,7 @@ identifier
     | TRAPS
     | PRINTS
     | PRIV
+    | DISTINCT
     | UNTRUSTED
     ;
 
@@ -492,6 +493,7 @@ TEST      : 'test' ;
 TRAPS     : 'traps' ;
 PRINTS    : 'prints' ;
 PRIV      : 'priv' ;
+DISTINCT  : 'distinct' ;
 MUT       : 'mut' ;
 AND       : 'and' ;
 OR        : 'or' ;

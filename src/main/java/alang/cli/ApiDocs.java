@@ -28,7 +28,7 @@ final class ApiDocs {
 
     private static final List<String> SECTIONS = List.of("tool", "fn", "host fn", "interface", "struct", "enum", "type", "const");
     private static final Map<String, String> TITLES = Map.of("tool", "Tools", "fn", "Functions", "host fn", "Host functions",
-        "interface", "Interfaces", "struct", "Structs", "enum", "Enums", "type", "Type aliases", "const", "Constants");
+        "interface", "Interfaces", "struct", "Structs", "enum", "Enums", "type", "Types", "const", "Constants");
 
     /** The documented declarations of {@code source}, in the order of {@link #SECTIONS}, then of the file. */
     static List<Entry> entries(Program program, Source source) {
@@ -70,7 +70,7 @@ final class ApiDocs {
                 yield new Entry("enum", e.name, e.span.line(), "enum " + e.name + params(e.generics.params), e.doc, parts, List.of());
             }
             case TypeAlias a -> new Entry("type", a.name, a.span.line(), "type " + a.name + params(a.generics.params) + " = "
-                + text(src, a.typeRef.span()), a.doc, List.of(), List.of());
+                + (a.distinct ? "distinct " : "") + text(src, a.typeRef.span()), a.doc, List.of(), List.of());
             case ConstDecl c -> new Entry("const", c.name, c.span.line(), "const " + c.name + ": " + text(src, c.typeRef.span())
                 + " = " + text(src, c.init.span), c.doc, List.of(), List.of());
             default -> null;

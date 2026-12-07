@@ -164,6 +164,11 @@ public final class Ast {
     public static final class TypeAlias extends Item {
         public final Generics generics;
         public final TypeRef typeRef;
+        /**
+         * `type UserId = distinct i64;`: a type of its own with the values and operations of a primitive type, which mixes
+         * with no other type, its base included, but through a conversion: UserId(x), i64(id).
+         */
+        public boolean distinct;
 
         public TypeAlias(Span span, String name, Generics generics, TypeRef typeRef) {
             super(span, name);
@@ -1212,8 +1217,11 @@ public final class Ast {
          * out to {@link #args}; -1 before.
          */
         public int given = -1;
-        /** `P()` of a struct whose fields all have default values: the struct value it builds. */
-        public StructLit asStruct;
+        /**
+         * What the call stands for: for `P()` of a struct whose fields all have default values, the struct value it builds;
+         * for `UserId(x)` of a distinct type (`type UserId = distinct i64;`), the conversion of x.
+         */
+        public Expr asExpr;
         /** variants(E): the enum E, once the checker has replaced the argument with its variants, E.A, E.B, ... */
         public EnumDecl variantsOf;
 

@@ -123,6 +123,14 @@ public enum Code {
             + "in. A str or list literal says nothing about the capacity it needs, so choose that yourself.",
         "let n = len(xs);              // error: fix writes `let n: i64 = len(xs);`\n"
             + "var name: str[32] = \"ann\";   // ok: room for names of up to 32 bytes"),
+    E0220("invalid distinct type",
+        "`type UserId = distinct i64;` declares a type of its own with the values and operations of a primitive type "
+            + "(an integer, a float, bool), which mixes with no other type until converted: UserId(x) makes one, i64(id) "
+            + "takes the number back. Only a primitive type can be the base, and a distinct type has no type parameters; "
+            + "for anything else, declare a struct.",
+        "type Email = distinct str[64];      // error: the base is not a primitive type\n"
+            + "struct Email { address: str[64], } // ok\n"
+            + "type UserId = distinct i64;         // ok"),
 
     // ---- control flow ----
     E0301("missing return",
