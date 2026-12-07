@@ -1595,6 +1595,70 @@ class CliTest {
     }
 
     @Test
+    void docListsToolsFirstWithTheirCommentsAndContracts() throws IOException {
+        Path p = write("lib.al", """
+            /// A point on the grid.
+            struct Point {
+                /// Across, from the left.
+                x: i64,
+                y: i64 = 0,
+            }
+
+            const LIMIT: i64 = 10;
+
+            /// Moves a point right by `by` | wraps nothing.
+            fn shift(p: Point, by: i64 = 1) -> Point {
+                return Point(..p, x: p.x + by);
+            }
+
+            /// The price of an item.
+            host fn price(sku: str[16]) -> i64;
+
+            /// The total of a few items.
+            tool fn total(
+                /// Item codes.
+                skus: list[str[16]; 4],
+            ) -> i64
+                requires len(skus) > 0
+            {
+                var t: i64 = 0;
+                for s in skus {
+                    t += price(s);
+                }
+                return t;
+            }
+
+            test "unlisted" {
+                assert shift(Point(x: 1)).x == 2;
+            }
+            """);
+        Result r = run("doc", p.toString());
+        assertEquals(0, r.code(), r.err());
+        String md = r.out();
+        assertTrue(md.startsWith("# lib.al\n\n## Tools\n\n### total\n\n```alang\ntool fn total(skus: list[str[16]; 4]) -> i64\n```\n"), md);
+        assertTrue(md.contains("| `skus` | `list[str[16]; 4]` | Item codes. |"), md);
+        assertTrue(md.contains("- requires `len(skus) > 0`\n- asks the host: price\n"), md);
+        assertTrue(md.contains("fn shift(p: Point, by: i64 = 1) -> Point"), md);
+        assertTrue(md.contains("Moves a point right by `by` | wraps nothing."), md);
+        assertTrue(md.contains("| `x` | `i64` | Across, from the left. |\n| `y` | `i64 = 0` |  |"), md);
+        assertTrue(md.contains("## Host functions\n\n### price"), md);
+        assertTrue(md.contains("const LIMIT: i64 = 10"), md);
+        assertFalse(md.contains("unlisted"), md);
+        assertTrue(md.indexOf("## Tools") < md.indexOf("## Functions") && md.indexOf("## Structs") < md.indexOf("## Constants"), md);
+
+        Result j = run("doc", p.toString(), "--json");
+        Map<?, ?> report = (Map<?, ?>) Json.parse(j.out());
+        assertEquals(true, report.get("ok"));
+        Map<?, ?> first = (Map<?, ?>) ((List<?>) report.get("items")).get(0);
+        assertEquals("tool", first.get("kind"));
+        assertEquals("total", first.get("name"));
+
+        Path md2 = dir.resolve("API.md");
+        assertEquals(0, run("doc", p.toString(), "-o", md2.toString()).code());
+        assertEquals(md, Files.readString(md2));
+    }
+
+    @Test
     void truncatedOutputNeverEndsInHalfACharacter() {
         // "a", "é" and "€" are 1, 2 and 3 bytes long; a cap that cuts a character drops all of it.
         byte[] text = "a\u00e9\u20ac".getBytes(StandardCharsets.UTF_8);

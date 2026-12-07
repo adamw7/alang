@@ -207,6 +207,7 @@ bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -
 | `fix FILE [--write]` | Apply every diagnostic's mechanical `= fix:` |
 | `fmt FILE [--write \| --check]` | Lay the file out the one way |
 | `debug FILE [--break LOC]... [--test NAME \| --call TOOL] [--json]` | Debugger driven by commands on stdin ([SPEC.md §13](docs/SPEC.md#13-the-debugger)) |
+| `doc FILE [-o FILE]` | The reference of the file's tools, functions, host fns, types and constants, as Markdown (`--json`: as data), from their `///` comments and signatures |
 | `deps FILE [--lock]` | List the packages `alang.json` declares; `--lock` pins each to the SHA-256 of its files |
 | `explain CODE \| --all \| --markdown` | Explain a diagnostic or trap code |
 | `version`, `grammar` | Print the version, or the path of the ANTLR grammar |

@@ -65,6 +65,8 @@ public final class Main {
           debug <file.al> [json]       run fn main under a debugger that reads commands from stdin (`help`
                                        lists them): breakpoints, stepping, the stack and the variables,
                                        also where a trap happens; --test or --call debugs a test or a tool
+          doc <file.al>                print the reference of the file's tools, functions, host fns, types and
+                                       constants as Markdown, from their `///` comments and signatures
           deps <file.al>               list the packages the program's alang.json declares, with each one's
                                        version and whether its files match their pinned sha256; --lock
                                        pins each package to its files as they are now
@@ -73,18 +75,18 @@ public final class Main {
           version                      print the version
 
         options (an option a command does not take is a usage error):
-          --json             machine-readable output (check, run, test, tools, fuzz, fix, deps, debug; call
+          --json             machine-readable output (check, run, test, tools, fuzz, fix, deps, debug, doc; call
                              always prints JSON)
           --max-steps N      interpreter step budget: statements, and the data they go through (run, test,
                              call, tools, fuzz, serve, debug; default %d, 0 = unlimited)
           --timeout SECONDS  stop a tool call that runs longer, a backstop to the step budget (call, serve;
                              default %d, 0 = unlimited)
           --max-stack BYTES  memory budget: the worst-case stack of each entry point, and the
-                             constants (check, run, test, tools, call, fuzz, serve, build, fix, debug;
+                             constants (check, run, test, tools, call, fuzz, serve, build, fix, debug, doc;
                              default %d = 8 MiB, 0 = unlimited)
           --filter TEXT      only run tests whose name contains TEXT (test)
           --memory           print the per-function memory table (check)
-          -o FILE            output file (build)
+          -o FILE            output file (build, doc)
           --write            rewrite the file in place (fmt, fix)
           --check            report a file that is not formatted, and change nothing (fmt)
           --lock             write the sha256 of each package that is unpinned or changed into
@@ -151,6 +153,7 @@ public final class Main {
         Map.entry("debug", Set.of("--json", "--max-steps", "--max-stack", "--break", "--input", "--test", "--call",
             "--max-stops", "--hosts", "--replay")),
         Map.entry("deps", Set.of("--json", "--lock")),
+        Map.entry("doc", Set.of("--json", "-o", "--max-stack")),
         Map.entry("explain", Set.of()),
         Map.entry("grammar", Set.of()),
         Map.entry("version", Set.of()),
@@ -302,6 +305,7 @@ public final class Main {
                 case "fix" -> fix(file());
                 case "debug" -> debug(file());
                 case "deps" -> deps();
+                case "doc" -> doc(file());
                 case "explain" -> explain();
                 case "grammar" -> {
                     line(out, "grammar/ALang.g4 (ANTLR 4) in the ALang repository");
@@ -575,6 +579,36 @@ public final class Main {
         sb.append("  = hint: ").append(t.hint()).append('\n');
         bytes.writeBytes(sb.toString().getBytes(StandardCharsets.UTF_8));
         return bytes.toByteArray();
+    }
+
+    // =================================================================== doc
+
+    private int doc(Source src) {
+        Frontend.Result r = compile(src);
+        Map<String, Object> j = Json.obj("ok", false, "file", src.path);
+        if (!report(r, j)) return failCompile(r, j);
+        List<ApiDocs.Entry> entries = ApiDocs.entries(r.program(), src);
+        String text;
+        if (json) {
+            List<Object> items = new ArrayList<>();
+            for (ApiDocs.Entry e : entries) items.add(e.json());
+            j.put("ok", true);
+            j.put("items", items);
+            text = Json.write(j) + "\n";
+        } else {
+            text = ApiDocs.markdown(Path.of(src.path).getFileName().toString(), entries);
+        }
+        if (output == null) {
+            out.print(text);
+            return 0;
+        }
+        try {
+            Files.writeString(Path.of(output), text, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            line(err, "alang: cannot write " + output + ": " + e.getMessage());
+            return 1;
+        }
+        return 0;
     }
 
     // =================================================================== test
