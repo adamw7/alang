@@ -48,12 +48,14 @@
     <!-- Limit in seconds for the whole test run. It takes about 2 minutes, most of it CBackendTest
          compiling every program with three C compilers at once; when it compiled them one after another, a
          slow runner (macOS) took over 3 minutes for CBackendTest alone, so the limit leaves room for that.
-         It stays under the 8 minutes of the CI step, so that Surefire, not the step, stops a run that
-         hangs. Surefire then kills the test JVM and fails the build with "There was a timeout in the fork", leaving a thread dump in
-         target/surefire-reports. Each test also fails after 10 s on its own
+         Together with failsafe.timeout below, it stays under the 10 minutes of the CI step, so that Surefire
+         (or Failsafe), not the step, stops a run that hangs. Surefire then kills the test JVM and fails the
+         build with "There was a timeout in the fork", leaving a thread dump in target/surefire-reports. Each test also fails after 10 s on its own
          (src/test/resources/junit-platform.properties). Override with -Dsurefire.timeout=N; 0 turns
          the limit off. -->
     <surefire.timeout>360</surefire.timeout>
+    <!-- The same for the integration tests, which failsafe runs after `package`: about a minute. -->
+    <failsafe.timeout>180</failsafe.timeout>
   </properties>
 
   <!-- One JUnit Platform version for Jupiter and the ArchUnit engine. -->
@@ -170,11 +172,45 @@
         <version>3.6.1</version>
         <configuration>
           <forkedProcessTimeoutInSeconds>${surefire.timeout}</forkedProcessTimeoutInSeconds>
+          <!-- They need the packaged jar; failsafe runs them after `package` (below). -->
+          <excludes>
+            <exclude>**/*IntegrationTest.java</exclude>
+          </excludes>
           <systemPropertyVariables>
             <!-- How long the HTTP transport of `serve` gives a client to send its request (30 s by default), short here so that
                  HttpTransportTest sees a slow client cut off in seconds, and every test of a long call or an
                  event stream shows that the limit does not cut those off. -->
             <sun.net.httpserver.maxReqTime>3</sun.net.httpserver.maxReqTime>
+          </systemPropertyVariables>
+        </configuration>
+      </plugin>
+
+      <!-- Integration tests (src/test/java/alang/it): the *IntegrationTest classes run target/alang.jar, as
+           shaded by `package`, in JVMs of their own, as a user or an agent harness does: every example, the agent
+           loop of AGENTS.md from a first draft to C, tools over `call` and MCP (stdio and HTTP), host commands and
+           replays, the debugger and packages. `mvn verify` runs them after the unit tests; on their own
+           (add -Dit.test=WorkflowIntegrationTest for one class):
+             mvn verify -Dtest=None -Dsurefire.failIfNoSpecifiedTests=false -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+        <version>3.6.1</version>
+        <executions>
+          <execution>
+            <goals>
+              <goal>integration-test</goal>
+              <goal>verify</goal>
+            </goals>
+          </execution>
+        </executions>
+        <configuration>
+          <includes>
+            <include>**/*IntegrationTest.java</include>
+          </includes>
+          <!-- Most of their time is starting JVMs; the limit leaves room for a slow runner, as for surefire. -->
+          <forkedProcessTimeoutInSeconds>${failsafe.timeout}</forkedProcessTimeoutInSeconds>
+          <systemPropertyVariables>
+            <alang.jar>${project.build.directory}/${project.build.finalName}.jar</alang.jar>
           </systemPropertyVariables>
         </configuration>
       </plugin>
@@ -220,6 +256,8 @@
                  CI job. -->
             <param>alang.DeterminismTest</param>
             <param>alang.FuzzTest</param>
+            <!-- They run the packaged jar in JVMs of their own, which never hold a mutant. -->
+            <param>alang.it.*</param>
           </excludedTestClasses>
           <!-- The four HttpTransportTest tests that wait on a real clock (HttpTransportTest.WAITS), 1.5 to 4 s
                each. They reach most of the interpreter through the tool they call, so every interpreter

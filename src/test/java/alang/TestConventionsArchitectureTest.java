@@ -29,7 +29,8 @@ class TestConventionsArchitectureTest {
     static final ArchRule test_methods_live_in_test_classes = methods()
             .that().areMetaAnnotatedWith(TESTABLE)
             .should().beDeclaredInClassesThat().haveSimpleNameEndingWith("Test")
-            .because("surefire runs only *Test classes, so a test method anywhere else silently never runs");
+            .because("surefire (and failsafe, for *IntegrationTest) runs only *Test classes, so a test method "
+                    + "anywhere else silently never runs");
 
     @ArchTest
     static final ArchRule test_methods_are_runnable = methods()
