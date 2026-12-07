@@ -43,6 +43,8 @@ public final class Main {
           check <file.al>              type-check; report diagnostics and the static memory bound
           run <file.al>                check, then run fn main(); a main(input: str[N]) gets all of stdin
           test <file.al>               check, then run every `test "..." { }` block
+          cover <file.al>              run the tests and report which statements of the program's functions
+                                       they run, and which blocks (branches, arms, loop bodies) they enter
           tools <file.al>              print JSON tool definitions of all `tool fn` functions, with
                                        example arguments from the tests' calls
           call <file.al> <tool> [json] call a tool with a JSON object of arguments (`-`: read it from
@@ -75,16 +77,17 @@ public final class Main {
           version                      print the version
 
         options (an option a command does not take is a usage error):
-          --json             machine-readable output (check, run, test, tools, fuzz, fix, deps, debug, doc; call
+          --json             machine-readable output (check, run, test, cover, tools, fuzz, fix, deps, debug, doc; call
                              always prints JSON)
           --max-steps N      interpreter step budget: statements, and the data they go through (run, test,
-                             call, tools, fuzz, serve, debug; default %d, 0 = unlimited)
+                             cover, call, tools, fuzz, serve, debug; default %d, 0 = unlimited)
           --timeout SECONDS  stop a tool call that runs longer, a backstop to the step budget (call, serve;
                              default %d, 0 = unlimited)
           --max-stack BYTES  memory budget: the worst-case stack of each entry point, and the
-                             constants (check, run, test, tools, call, fuzz, serve, build, fix, debug, doc;
+                             constants (check, run, test, cover, tools, call, fuzz, serve, build, fix, debug, doc;
                              default %d = 8 MiB, 0 = unlimited)
-          --filter TEXT      only run tests whose name contains TEXT (test)
+          --filter TEXT      only run tests whose name contains TEXT (test, cover)
+          --min PERCENT      fail when the tests run less than PERCENT of the statements (cover)
           --memory           print the per-function memory table (check)
           -o FILE            output file (build, doc)
           --write            rewrite the file in place (fmt, fix)
@@ -142,6 +145,7 @@ public final class Main {
         Map.entry("check", Set.of("--json", "--memory", "--max-stack")),
         Map.entry("run", Set.of("--json", "--max-steps", "--max-stack", "--hosts", "--replay")),
         Map.entry("test", Set.of("--json", "--filter", "--max-steps", "--max-stack")),
+        Map.entry("cover", Set.of("--json", "--filter", "--max-steps", "--max-stack", "--min")),
         Map.entry("tools", Set.of("--json", "--max-steps", "--max-stack")),
         Map.entry("call", Set.of("--json", "--max-steps", "--max-stack", "--timeout", "--hosts", "--replay")),
         Map.entry("fuzz", Set.of("--json", "--max-steps", "--max-stack")),
@@ -162,7 +166,7 @@ public final class Main {
     /** The options that take a value, the next argument. */
     private static final Set<String> VALUE_OPTIONS = Set.of("--max-steps", "--max-stack", "--timeout", "--filter", "-o",
         "--break", "--input", "--test", "--call", "--max-stops", "--workers", "--max-queued", "--http", "--token-file",
-        "--allow-origin", "--tls-cert", "--tls-key", "--hosts", "--replay", "--skills");
+        "--allow-origin", "--tls-cert", "--tls-key", "--hosts", "--replay", "--skills", "--min");
 
     private static final Set<String> KNOWN_OPTIONS = OPTIONS.values().stream().flatMap(Set::stream)
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -181,6 +185,7 @@ public final class Main {
     private long maxStack = Checker.DEFAULT_MAX_STACK;
     private long timeoutMillis = Watchdog.DEFAULT_MILLIS;
     private String filter;
+    private Double minPercent;
     private String output;
     private final List<String> breaks = new ArrayList<>();
     private String inputFile;
@@ -256,6 +261,7 @@ public final class Main {
                         case "--max-stack" -> maxStack = nonNegative(next(args, ++i, a), a);
                         case "--timeout" -> timeoutMillis = millis(next(args, ++i, a), a);
                         case "--filter" -> filter = next(args, ++i, a);
+                        case "--min" -> minPercent = percentage(next(args, ++i, a), a);
                         case "-o" -> output = next(args, ++i, a);
                         case "--break" -> breaks.add(next(args, ++i, a));
                         case "--input" -> inputFile = next(args, ++i, a);
@@ -296,6 +302,7 @@ public final class Main {
                 case "check" -> check(file());
                 case "run" -> runMain(file());
                 case "test" -> test(file());
+                case "cover" -> cover(file());
                 case "tools" -> tools(file());
                 case "call" -> call(file());
                 case "fuzz" -> fuzz(file());
@@ -391,6 +398,12 @@ public final class Main {
         long n = Long.parseLong(value);
         if (n < 0) throw new UsageException(opt + " must be 0 (no limit) or more, found " + value);
         return n;
+    }
+
+    private static double percentage(String value, String opt) {
+        double p = Double.parseDouble(value);
+        if (!(p >= 0 && p <= 100)) throw new UsageException(opt + " must be a percentage from 0 to 100, found " + value);
+        return p;
     }
 
     private static int positiveInt(String value, String opt) {
@@ -609,6 +622,67 @@ public final class Main {
             return 1;
         }
         return 0;
+    }
+
+    // =================================================================== cover
+
+    private int cover(Source src) {
+        Frontend.Result r = compile(src);
+        Map<String, Object> j = Json.obj("ok", false, "file", src.path);
+        if (!report(r, j)) return failCompile(r, j);
+        CoverReport cover = new CoverReport();
+        int passed = 0;
+        List<String> failed = new ArrayList<>();
+        for (TestDecl t : r.program().itemsOf(TestDecl.class)) {
+            if (filter != null && !t.name.contains(filter)) continue;
+            Interpreter interp = new Interpreter(src, OutputStream.nullOutputStream(), maxSteps);
+            interp.attach(cover);
+            try {
+                interp.runTest(t);
+                passed++;
+            } catch (Trap e) {
+                failed.add(t.name);
+            }
+        }
+        List<CoverReport.FileCover> files = cover.files(r.program(), src);
+        int statements = 0;
+        int run = 0;
+        for (CoverReport.FileCover fc : files) {
+            statements += fc.statements.size();
+            run += fc.statementsRun;
+        }
+        double total = statements == 0 ? 100.0 : 100.0 * run / statements;
+        boolean belowMin = minPercent != null && total < minPercent;
+        boolean ok = failed.isEmpty() && !belowMin;
+        if (json) {
+            List<Object> fs = new ArrayList<>();
+            for (CoverReport.FileCover fc : files) {
+                fs.add(Json.obj("file", fc.file.path, "statements", fc.statements.size(), "statements_run", fc.statementsRun,
+                    "percent", Double.valueOf(CoverReport.percent(fc.percent())), "blocks", fc.blocks.size(), "blocks_run",
+                    fc.blocksRun, "lines_not_run", new ArrayList<Object>(fc.missedLines.stream().map(l -> (Object) (long) l).toList())));
+            }
+            j.put("ok", ok);
+            j.put("tests_passed", passed);
+            j.put("tests_failed", failed);
+            j.put("statements", statements);
+            j.put("statements_run", run);
+            j.put("percent", Double.valueOf(CoverReport.percent(total)));
+            if (minPercent != null) j.put("min", minPercent);
+            j.put("files", fs);
+            line(out, Json.write(j));
+        } else {
+            for (CoverReport.FileCover fc : files) {
+                line(out, fc.file.path + ": " + fc.statementsRun + " of " + fc.statements.size() + " statements ("
+                    + CoverReport.percent(fc.percent()) + "%), " + fc.blocksRun + " of " + fc.blocks.size() + " blocks");
+                if (!fc.missedLines.isEmpty()) line(out, "  not run: " + (fc.missedLines.size() == 1 ? "line " : "lines ") + CoverReport.ranges(fc.missedLines));
+            }
+            line(out, "");
+            line(out, "total: " + run + " of " + statements + " statements (" + CoverReport.percent(total) + "%), from "
+                + (passed + failed.size()) + " test(s)");
+            for (String name : failed) line(err, "test \"" + name + "\" failed; `alang test` shows why");
+            if (belowMin) line(err, "coverage " + CoverReport.percent(total) + "% is below --min " + minPercent);
+        }
+        return ok ? 0 : 1;
     }
 
     // =================================================================== test

@@ -1659,6 +1659,55 @@ class CliTest {
     }
 
     @Test
+    void coverReportsTheStatementsAndBlocksTheTestsRun() throws IOException {
+        Path p = write("cov.al", """
+            fn sign_of(x: i64) -> i64 {
+                if x > 0 {
+                    return 1;
+                } else if x < 0 {
+                    return -1;
+                }
+                return 0;
+            }
+
+            fn first_even(xs: list[i64; _]) -> i64 {
+                let i: i64 = for x in xs {
+                    if x % 2 == 0 {
+                        break x;
+                    }
+                } else -1;
+                return i;
+            }
+
+            test "positive" {
+                assert sign_of(5) == 1;
+            }
+
+            test "zero" {
+                assert sign_of(0) == 0;
+            }
+            """);
+        Result r = run("cover", p.toString());
+        assertEquals(0, r.code(), r.err());
+        // sign_of: 3 of its 4 statements run; first_even: none of its 4. Blocks: the if's two branches, and the loop's
+        // body and its if's: one of four.
+        assertTrue(r.out().startsWith(p + ": 3 of 8 statements (37.5%), 1 of 4 blocks\n  not run: lines 5, 11-13, 16\n"),
+            r.out());
+        assertTrue(r.out().contains("total: 3 of 8 statements (37.5%), from 2 test(s)"), r.out());
+
+        r = run("cover", p.toString(), "--filter", "zero", "--min", "50", "--json");
+        assertEquals(1, r.code(), r.out());
+        Map<?, ?> j = (Map<?, ?>) Json.parse(r.out());
+        assertEquals(false, j.get("ok"));
+        assertEquals(2, ((Number) j.get("statements_run")).intValue());
+        assertEquals(25.0, ((Number) j.get("percent")).doubleValue());
+        List<Integer> missed = new ArrayList<>();
+        for (Object l : (List<?>) ((Map<?, ?>) ((List<?>) j.get("files")).get(0)).get("lines_not_run")) missed.add(((Number) l).intValue());
+        assertEquals(List.of(3, 5, 11, 12, 13, 16), missed);
+        assertEquals(2, run("cover", p.toString(), "--min", "101").code());
+    }
+
+    @Test
     void truncatedOutputNeverEndsInHalfACharacter() {
         // "a", "é" and "€" are 1, 2 and 3 bytes long; a cap that cuts a character drops all of it.
         byte[] text = "a\u00e9\u20ac".getBytes(StandardCharsets.UTF_8);
