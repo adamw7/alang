@@ -72,19 +72,24 @@ public final class Main {
           deps <file.al>               list the packages the program's alang.json declares, with each one's
                                        version and whether its files match their pinned sha256; --lock
                                        pins each package to its files as they are now
+          profile <file.al> [json]     run fn main (with stdin), or a test (--test) or tool call (--call), and
+                                       show where its steps go: per function, its calls, its own steps and
+                                       its steps with those of the functions it calls
           explain <CODE>               explain a diagnostic or trap code, e.g. E0201 (or --all, markdown)
           grammar                      print the path of the ANTLR grammar, grammar/ALang.g4
           version                      print the version
 
         options (an option a command does not take is a usage error):
-          --json             machine-readable output (check, run, test, cover, tools, fuzz, fix, deps, debug, doc; call
+          --json             machine-readable output (check, run, test, cover, tools, fuzz, fix, deps, debug, doc,
+                             profile; call
                              always prints JSON)
           --max-steps N      interpreter step budget: statements, and the data they go through (run, test,
-                             cover, call, tools, fuzz, serve, debug; default %d, 0 = unlimited)
+                             cover, call, tools, fuzz, serve, debug, profile; default %d, 0 = unlimited)
           --timeout SECONDS  stop a tool call that runs longer, a backstop to the step budget (call, serve;
                              default %d, 0 = unlimited)
           --max-stack BYTES  memory budget: the worst-case stack of each entry point, and the
-                             constants (check, run, test, cover, tools, call, fuzz, serve, build, fix, debug, doc;
+                             constants (check, run, test, cover, tools, call, fuzz, serve, build, fix, debug, doc,
+                             profile;
                              default %d = 8 MiB, 0 = unlimited)
           --filter TEXT      only run tests whose name contains TEXT (test, cover)
           --min PERCENT      fail when the tests run less than PERCENT of the statements (cover)
@@ -97,8 +102,9 @@ public final class Main {
           --break LOC        a breakpoint before the first command: a line, file:line or a function (debug;
                              may be given more than once)
           --input FILE       the standard input of a fn main that takes it (debug, whose stdin is commands)
-          --test NAME        debug the test whose name is, or contains, NAME (debug)
-          --call TOOL        debug a call of tool fn TOOL, with the JSON arguments after the file (debug)
+          --test NAME        debug or profile the test whose name is, or contains, NAME (debug, profile)
+          --call TOOL        debug or profile a call of tool fn TOOL, with the JSON arguments after the file
+                             (debug, profile)
           --max-stops N      once the commands run out, show at most N more stops (debug; default %d)
           --watch            poll the program's files and serve each version that compiles, telling the
                              host when the tools change (serve)
@@ -130,9 +136,9 @@ public final class Main {
           --hosts FILE       the commands that answer the program's `host fn` calls, as JSON: {"price":
                              {"command": ["python3", "price.py"], "timeout": 5}} ("*" for any other); each
                              call runs one with {"fn": ..., "args": {...}} on stdin and reads its JSON result
-                             from stdout (run, call, serve, debug)
+                             from stdout (run, call, serve, debug, profile)
           --replay FILE      answer `host fn` calls from a recording: the "host_calls" that `call` and
-                             `run --json` report, in the same order (run, call, debug)
+                             `run --json` report, in the same order (run, call, debug, profile)
 
         exit codes: 0 success, 1 errors / traps / failed tests, 2 usage error
         """;
@@ -157,6 +163,7 @@ public final class Main {
         Map.entry("debug", Set.of("--json", "--max-steps", "--max-stack", "--break", "--input", "--test", "--call",
             "--max-stops", "--hosts", "--replay")),
         Map.entry("deps", Set.of("--json", "--lock")),
+        Map.entry("profile", Set.of("--json", "--max-steps", "--max-stack", "--test", "--call", "--hosts", "--replay")),
         Map.entry("doc", Set.of("--json", "-o", "--max-stack")),
         Map.entry("explain", Set.of()),
         Map.entry("grammar", Set.of()),
@@ -294,7 +301,9 @@ public final class Main {
             // A changed file name or filter would quietly open another file or match no test. The JSON
             // argument of `call` is checked by call() itself, which reports it as a JSON error.
             for (int i = 0; i < positional.size(); i++) {
-                if (!(cmd.equals("call") && i == 2) && !(cmd.equals("debug") && i == 1)) requireDecodable(positional.get(i));
+                if (!(cmd.equals("call") && i == 2) && !((cmd.equals("debug") || cmd.equals("profile")) && i == 1)) {
+                    requireDecodable(positional.get(i));
+                }
             }
             if (filter != null) requireDecodable(filter);
             if (output != null) requireDecodable(output);
@@ -312,6 +321,7 @@ public final class Main {
                 case "fix" -> fix(file());
                 case "debug" -> debug(file());
                 case "deps" -> deps();
+                case "profile" -> profile(file());
                 case "doc" -> doc(file());
                 case "explain" -> explain();
                 case "grammar" -> {
@@ -335,7 +345,7 @@ public final class Main {
     private static int maxPositional(String cmd) {
         return switch (cmd) {
             case "call" -> 3;
-            case "debug" -> 2;
+            case "debug", "profile" -> 2;
             case "grammar", "version", "--version" -> 0;
             default -> 1;
         };
@@ -683,6 +693,104 @@ public final class Main {
             if (belowMin) line(err, "coverage " + CoverReport.percent(total) + "% is below --min " + minPercent);
         }
         return ok ? 0 : 1;
+    }
+
+    // =================================================================== profile
+
+    private int profile(Source src) {
+        Frontend.Result r = compile(src);
+        Map<String, Object> j = Json.obj("ok", false, "file", src.path);
+        if (!report(r, j)) return failCompile(r, j);
+        Program p = r.program();
+        // The program's output goes to stderr in text, so that stdout is the table; --json keeps it in the report.
+        CappedOutput captured = new CappedOutput(MAX_CAPTURED_OUTPUT);
+        Interpreter interp = new Interpreter(src, json ? captured : err, maxSteps);
+        interp.host(Hosts.load(hostsFile, replayFile).get());
+        Profiler profiler = new Profiler(interp);
+        interp.attach(profiler);
+        String what;
+        Runnable target;
+        if (debugTest != null && debugTool != null) throw new UsageException("give --test or --call, not both");
+        if (debugTest != null) {
+            List<TestDecl> found = new ArrayList<>();
+            for (TestDecl t : p.itemsOf(TestDecl.class)) {
+                if (t.name.equals(debugTest)) {
+                    found.clear();
+                    found.add(t);
+                    break;
+                }
+                if (t.name.contains(debugTest)) found.add(t);
+            }
+            if (found.size() != 1) {
+                return fail(j, found.isEmpty() ? "no test name contains \"" + debugTest + "\""
+                    : "--test \"" + debugTest + "\" matches " + found.size() + " tests; give one's whole name");
+            }
+            TestDecl t = found.get(0);
+            what = "test \"" + t.name + "\"";
+            target = () -> interp.runTest(t);
+        } else if (debugTool != null) {
+            FnDecl f = p.function(debugTool);
+            if (f == null || !f.tool) return fail(j, "no tool fn `" + debugTool + "` in " + src.path);
+            Object[] args;
+            try {
+                args = toolArguments(f, Json.parse(positional.size() > 1 ? positional.get(1) : "{}"));
+            } catch (Json.ParseException e) {
+                return fail(j, "arguments are not valid JSON: " + e.getMessage());
+            } catch (JsonValues.DecodeException e) {
+                return fail(j, "bad arguments: " + e.getMessage());
+            }
+            what = "tool fn " + f.name;
+            target = () -> interp.call(f, args, f.nameSpan);
+        } else {
+            FnDecl main = p.function("main");
+            if (main == null) return fail(j, "no `fn main()` in " + src.path + "; profile a test with --test, or a tool with --call");
+            if (positional.size() > 1) throw new UsageException("JSON arguments go with --call");
+            byte[] input = new byte[0];
+            if (!main.paramVars.isEmpty()) {
+                try {
+                    input = in.readNBytes(Interpreter.inputCapacity(main.paramVars.get(0)) + 1);
+                } catch (IOException e) {
+                    throw new UsageException("cannot read stdin: " + e.getMessage());
+                }
+            }
+            byte[] stdin = input;
+            what = "fn main";
+            target = () -> interp.runMain(main, stdin);
+        }
+        Trap trap = null;
+        try {
+            target.run();
+        } catch (Trap t) {
+            trap = t;
+        }
+        profiler.finish();
+        long steps = interp.steps();
+        List<Profiler.Cost> costs = profiler.costs();
+        if (json) {
+            List<Object> rows = new ArrayList<>();
+            for (Profiler.Cost c : costs) rows.add(Json.obj("function", c.name, "calls", c.calls, "self", c.self, "total", c.total));
+            j.put("ok", trap == null);
+            j.put("run", what);
+            j.put("steps", steps);
+            j.put("functions", rows);
+            putStdout(j, captured);
+            j.put("trap", trap == null ? null : trapJson(src, trap));
+            line(out, Json.write(j));
+        } else {
+            err.flush();
+            line(out, what + ": " + steps + " steps" + (trap == null ? "" : ", stopped by trap " + trap.code.name()));
+            line(out, String.format(Locale.ROOT, "%12s %7s %12s %7s %8s  %s", "self", "%", "total", "%", "calls", "function"));
+            for (Profiler.Cost c : costs) {
+                line(out, String.format(Locale.ROOT, "%12d %6.1f%% %12d %6.1f%% %8d  %s", c.self, share(c.self, steps), c.total,
+                    share(c.total, steps), c.calls, c.name));
+            }
+            if (trap != null) err.writeBytes(renderTrapBytes(src, trap));
+        }
+        return trap == null ? 0 : 1;
+    }
+
+    private static double share(long part, long whole) {
+        return whole == 0 ? 0 : 100.0 * part / whole;
     }
 
     // =================================================================== test

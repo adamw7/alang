@@ -15,6 +15,7 @@ bin/alang fix   prog.al --write   #    apply every `= fix:`: &&, x++, xs.len(), 
 bin/alang fmt   prog.al --write   #    lay the file out the one way
 bin/alang explain E0215           #    explain any code
 bin/alang check prog.al --memory  #    per-function worst-case stack table
+bin/alang profile prog.al --call TOOL '{...}'  # where a run's steps go, per function (also --test NAME, or main)
 bin/alang deps  prog.al --lock    #    pin the packages alang.json declares (import "@name/file.al")
 bin/alang doc   prog.al -o API.md #    the reference of its tools, functions and types, from their `///` comments
 bin/alang build prog.al -o prog.c #    compile to heap-free C99

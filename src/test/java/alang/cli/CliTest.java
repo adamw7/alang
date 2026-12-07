@@ -1708,6 +1708,72 @@ class CliTest {
     }
 
     @Test
+    void profileChargesEachStepToOneFunction() throws IOException {
+        Path p = write("prof.al", """
+            host fn price(sku: str[8]) -> i64;
+
+            fn three(sku: str[8]) -> i64 {
+                return 3;
+            }
+
+            fn square(x: i64) -> i64 {
+                return x * x;
+            }
+
+            fn sum_squares(n: i64) -> i64 {
+                var t: i64 = 0;
+                for i in 0..n {
+                    t += square(i);
+                }
+                return t;
+            }
+
+            tool fn cost(n: i64) -> i64
+                requires n >= 0 and n <= 100
+            {
+                return sum_squares(n) + price("tea");
+            }
+
+            fn main() {
+                print(sum_squares(5));
+            }
+
+            test "cost" with price = three {
+                assert cost(3) == 8;
+            }
+            """);
+        Result r = run("profile", p.toString(), "--test", "cost", "--json");
+        assertEquals(0, r.code(), r.out());
+        Map<?, ?> j = (Map<?, ?>) Json.parse(r.out());
+        long steps = ((Number) j.get("steps")).longValue();
+        long self = 0;
+        Map<String, Map<?, ?>> byName = new HashMap<>();
+        for (Object o : (List<?>) j.get("functions")) {
+            Map<?, ?> row = (Map<?, ?>) o;
+            byName.put((String) row.get("function"), row);
+            self += ((Number) row.get("self")).longValue();
+        }
+        // Every step is some function's own; the test's steps in all are the run's.
+        assertEquals(steps, self);
+        assertEquals(steps, ((Number) byName.get("test \"cost\"").get("total")).longValue());
+        assertEquals(3, ((Number) byName.get("fn square").get("calls")).intValue());
+        // The host fn's frame runs no statement, and the function the test binds it to runs inside it.
+        assertEquals(1, ((Number) byName.get("fn price").get("calls")).intValue());
+        assertEquals(1, ((Number) byName.get("fn three").get("calls")).intValue());
+
+        r = run("profile", p.toString());
+        assertEquals(0, r.code(), r.err());
+        assertTrue(r.out().startsWith("fn main: "), r.out());
+        assertTrue(r.out().contains("      5  fn square\n"), r.out());
+        assertEquals("30\n", r.err());
+
+        r = run("profile", p.toString(), "--call", "cost", "{\"n\": 2}");
+        assertEquals(1, r.code());
+        assertTrue(r.out().contains(", stopped by trap R0015"), r.out());
+        assertEquals(2, run("profile", p.toString(), "--test", "cost", "--call", "cost").code());
+    }
+
+    @Test
     void truncatedOutputNeverEndsInHalfACharacter() {
         // "a", "é" and "€" are 1, 2 and 3 bytes long; a cap that cuts a character drops all of it.
         byte[] text = "a\u00e9\u20ac".getBytes(StandardCharsets.UTF_8);
