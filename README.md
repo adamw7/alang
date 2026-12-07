@@ -309,13 +309,15 @@ Every `alang serve` serves one skill of its own, `skill://alang/SKILL.md`, so th
 server can not only call the tools but also write, check, test, debug and serve ALang, without being handed
 AGENTS.md some other way. Its `SKILL.md` is [AGENTS.md](AGENTS.md) under frontmatter that names it `alang` and
 says when to use it (writing, fixing or reviewing a `.al` program or a tool fn, explaining a code such as E0215);
-the files AGENTS.md links to come with it, at the same paths, so its links resolve:
+the files AGENTS.md and the specification link to come with it, at the same paths, so their links resolve:
 
 ```text
 skill://alang/SKILL.md                 AGENTS.md, under its frontmatter
 skill://alang/docs/SPEC.md             the language specification
 skill://alang/docs/ERRORS.md           every diagnostic and trap code
 skill://alang/examples/helpers.al      tested helpers AGENTS.md points to
+skill://alang/examples/tally.al        an example the specification points to
+skill://alang/grammar/ALang.g4         the grammar
 ```
 
 ```sh

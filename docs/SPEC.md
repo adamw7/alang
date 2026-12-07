@@ -1279,10 +1279,12 @@ description: "Write, check, test, debug and serve programs in ALang, the agent-f
 ---
 ```
 
-and the files AGENTS.md links to are its other files, at the same paths, so that its links resolve:
-`skill://alang/docs/SPEC.md` (this specification), `skill://alang/docs/ERRORS.md` (every code, as
-`alang explain` gives it) and `skill://alang/examples/helpers.al`. The jar (and a native binary) carries
-them, so they are those of the toolchain serving them, and they do not change while it runs.
+and the files AGENTS.md and this specification link to are its other files, at the same paths, so that their
+links resolve: `skill://alang/docs/SPEC.md` (this specification, whose links to AGENTS.md point at `SKILL.md`),
+`skill://alang/docs/ERRORS.md` (every code, as `alang explain` gives it), `skill://alang/examples/helpers.al`,
+`skill://alang/examples/tally.al` and `skill://alang/grammar/ALang.g4`. The jar (and a native binary) carries
+them, so they are those of the toolchain serving them, and they do not change while it runs. A build that
+lacks them serves the tools without the built-in skill, and logs a warning saying why.
 
 `--skills DIR` (more than once for several) serves skills of your own beside it: how to use the tools for a
 task, say. A skill of DIR at `skill://alang/...` is refused, as it would be served in the built-in one's place;

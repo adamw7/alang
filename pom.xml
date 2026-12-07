@@ -121,7 +121,7 @@
         </includes>
       </resource>
       <!-- `alang serve` serves the built-in skill skill://alang/SKILL.md, which is AGENTS.md, and with it the
-           files AGENTS.md links to, at the same paths (Skills.BUILTIN_FILES). -->
+           files AGENTS.md and SPEC.md link to, at the same paths (Skills.BUILTIN_FILES). -->
       <resource>
         <directory>${project.basedir}/docs</directory>
         <targetPath>alang/docs</targetPath>
@@ -135,6 +135,14 @@
         <targetPath>alang/examples</targetPath>
         <includes>
           <include>helpers.al</include>
+          <include>tally.al</include>
+        </includes>
+      </resource>
+      <resource>
+        <directory>${project.basedir}/grammar</directory>
+        <targetPath>alang/grammar</targetPath>
+        <includes>
+          <include>ALang.g4</include>
         </includes>
       </resource>
       <!-- The jar contains the ANTLR runtime, whose license asks binaries to carry its notice. -->

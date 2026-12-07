@@ -48,6 +48,13 @@ fn main() {
     }
     print(json_get(deep, ""), " ", json_get(str[256](deep[1..129]), "/0/0"));
     print(json_get("{\"a\": -1.5e+3, \"b\": false}", "/a"), " ", json_get("{\"a\": {}, \"b\": false}", "/a"), " ", json_get("{\"a\": 1}", "/b"));
+    // A pointer longer than the text names nothing in it: in C its tokens are never written past the text's capacity.
+    let small: str[4] = "{}";
+    var far: str[256] = "/";
+    for i in 0..200 {
+        push(mut far, 'a');
+    }
+    print(json_get(small, far), " ", json_get(str[8]("{\"ab\":1}"), "/ab"), " ", json_get(str[4]("[7]"), "/0"), " ", json_get(str[4]("[7]"), "/00000"));
 
     print(html_escape("<a href=\"x\">Tom & 'Jerry'</a>"), " ", html_escape(""));
     print(csv_field("plain"), " ", csv_field("a,b"), " ", csv_field("say \"hi\""), " ", csv_field("two\nlines"), " ", csv_field("a;b", ';'), " ", csv_field("a,b", ';'));
