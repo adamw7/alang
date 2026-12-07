@@ -205,6 +205,44 @@ class HostsTest {
     }
 
     @Test
+    void aReplayFileThatIsNotOneIsAUsageError() throws IOException {
+        Path p = write("shop.al", SHOP);
+        Path notJson = write("broken.json", "{\"host_calls\": [");
+        Path number = write("number.json", "3");
+        Path missing = dir.resolve("missing.json");
+        for (Path f : List.of(notJson, number, missing)) {
+            Result r = run("run", p.toString(), "--replay", f.toString());
+            assertEquals(2, r.code(), f + ": " + r.out() + r.err());
+            assertTrue(r.err().contains("--replay"), r.err());
+        }
+        assertTrue(run("run", p.toString(), "--replay", notJson.toString()).err().contains("--replay " + notJson + ": not JSON"));
+        assertTrue(run("run", p.toString(), "--replay", number.toString()).err()
+            .contains("expected a list of host calls, or a report with \"host_calls\""));
+        assertTrue(run("run", p.toString(), "--replay", missing.toString()).err().contains("--replay: cannot read " + missing));
+    }
+
+    @Test
+    void aReplayTakesABareListOfCallsAndAReportWithoutCallsRecordsNone() throws IOException {
+        Path p = write("shop.al", SHOP);
+        String calls = "[{\"fn\": \"price\", \"args\": {\"sku\": \"tea\"}, \"result\": 350}]";
+        Path report = write("report.json", "{\"ok\": true, \"result\": 350, \"host_calls\": " + calls + "}");
+        Result r = run("call", p.toString(), "total", "{\"skus\": [\"tea\"]}", "--replay", report.toString());
+        assertEquals(0, r.code(), r.out() + r.err());
+        assertEquals(350, ((Number) report(r).get("result")).intValue());
+        assertEquals(calls, Json.write(report(r).get("host_calls")));
+
+        // The list of calls alone answers them as the whole report does.
+        Path list = write("calls.json", calls);
+        assertEquals(r.out(), run("call", p.toString(), "total", "{\"skus\": [\"tea\"]}", "--replay", list.toString()).out());
+
+        // A report without "host_calls", such as one of a call that made none, answers nothing.
+        Path none = write("none.json", "{\"ok\": true, \"result\": 0}");
+        Map<?, ?> error = (Map<?, ?>) report(run("call", p.toString(), "total", "{\"skus\": [\"tea\"]}", "--replay",
+            none.toString())).get("error");
+        assertEquals("R0015", error.get("code"));
+    }
+
+    @Test
     void fuzzRepliesWithEveryValueOfTheResultType() throws IOException {
         Path p = write("shop.al", SHOP);
         Result r = run("fuzz", p.toString(), "--json");

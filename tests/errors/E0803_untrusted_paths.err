@@ -1,0 +1,84 @@
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 20)
+  --> tests/errors/E0803_untrusted_paths.al:41:17
+   |
+41 |     return send(to, "x");
+   |                 ^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 20)
+  --> tests/errors/E0803_untrusted_paths.al:52:17
+   |
+52 |     return send(to, "x");
+   |                 ^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 20)
+  --> tests/errors/E0803_untrusted_paths.al:60:21
+   |
+60 |         sent = send(to, "x");
+   |                     ^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 20)
+  --> tests/errors/E0803_untrusted_paths.al:72:17
+   |
+72 |     return send(to, "x");
+   |                 ^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 20)
+  --> tests/errors/E0803_untrusted_paths.al:82:17
+   |
+82 |     return send(to, "x");
+   |                 ^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 20)
+  --> tests/errors/E0803_untrusted_paths.al:87:17
+   |
+87 |     return send(pair.0, "x");
+   |                 ^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `n` of host fn log_n takes no untrusted data, but this may come from the untrusted reply of fetch_n (line 91)
+  --> tests/errors/E0803_untrusted_paths.al:93:18
+   |
+93 |     return log_n(ns[0]);
+   |                  ^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `n: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `n` of host fn log_n takes no untrusted data, but this may come from the untrusted reply of fetch_n (line 98)
+  --> tests/errors/E0803_untrusted_paths.al:99:18
+   |
+99 |     return log_n(counts[0]);
+   |                  ^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `n: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through notify(), and may come from the untrusted reply of fetch (line 20)
+   --> tests/errors/E0803_untrusted_paths.al:104:12
+    |
+104 |     return h.run(extract(page(url)));
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through notify(), and may come from the untrusted reply of fetch (line 20)
+   --> tests/errors/E0803_untrusted_paths.al:109:12
+    |
+109 |     return hs[0](extract(page(url)));
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through notify(), and may come from the untrusted reply of fetch (line 20)
+   --> tests/errors/E0803_untrusted_paths.al:115:12
+    |
+115 |     return any(parts, g);
+    |            ^^^^^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through apply() and notify(), and may come from the untrusted reply of fetch (line 20)
+   --> tests/errors/E0803_untrusted_paths.al:120:21
+    |
+120 |     return apply(g, extract(page(url)));
+    |                     ^^^^^^^^^^^^^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+

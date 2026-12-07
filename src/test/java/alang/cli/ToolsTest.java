@@ -327,6 +327,26 @@ class ToolsTest {
                 }
                 x = S(a: t(21)).a + [t(22)][0] + [t(23); 2][0] - t(24) + i64(i32(t(25))) + [1, 2][t(26)];
                 x = abs(t(27));
+                let Option.Some(y): Option<i64> = Option.Some(t(28)) else {
+                    x = t(29);
+                    return;
+                };
+                x = if t(30) > y then t(31) else t(32);
+                x = match t(33) {
+                    0 => t(34),
+                    n if n > t(35) => t(36),
+                    _ => t(37),
+                };
+                let fs: [fn(i64) -> i64; 1] = [t];
+                x = fs[t(38)](t(39));
+                x = for i in 0..t(40) {
+                    if i > t(41) {
+                        break t(42);
+                    }
+                } else t(43);
+                let text: str[8] = "abcdef";
+                let part: str[8] = text[t(44)..t(45)];
+                x = len(part);
                 if false {
                     return;
                 }
@@ -339,7 +359,7 @@ class ToolsTest {
             if (c.fn != null && c.fn.tool) order.add(((IntLit) c.args.get(0).expr()).value);
         }
         List<BigInteger> expected = new ArrayList<>();
-        for (int i = 1; i <= 27; i++) expected.add(BigInteger.valueOf(i));
+        for (int i = 1; i <= 45; i++) expected.add(BigInteger.valueOf(i));
         assertEquals(expected, order);
     }
 
