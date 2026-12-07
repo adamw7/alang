@@ -99,9 +99,7 @@ final class Skills {
         SortedMap<String, String> skillDirs = new TreeMap<>();
         for (String dir : dirs) {
             Path root = Path.of(dir);
-            if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-                throw new InvalidException(dir + " is not a directory");
-            }
+            if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) throw new InvalidException(dir + " is not a directory");
             Path absolute = root.toAbsolutePath().normalize();
             List<String> prefix = new ArrayList<>();
             if (Files.isRegularFile(root.resolve(SKILL_MD), LinkOption.NOFOLLOW_LINKS)) {

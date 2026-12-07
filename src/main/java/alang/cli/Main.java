@@ -156,10 +156,8 @@ public final class Main {
         "--break", "--input", "--test", "--call", "--max-stops", "--workers", "--max-queued", "--http", "--token-file",
         "--allow-origin", "--tls-cert", "--tls-key", "--hosts", "--replay", "--skills");
 
-    private static final Set<String> KNOWN_OPTIONS = Set.of("--json", "--memory", "--max-steps", "--max-stack", "--timeout",
-        "--filter", "-o", "--write", "--check", "--lock", "--watch", "--break", "--input", "--test", "--call", "--max-stops",
-        "--workers", "--max-queued", "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--tls-pq-only",
-        "--hosts", "--replay", "--skills");
+    private static final Set<String> KNOWN_OPTIONS = OPTIONS.values().stream().flatMap(Set::stream)
+        .collect(java.util.stream.Collectors.toUnmodifiableSet());
 
     private final PrintStream out;
     private final PrintStream err;

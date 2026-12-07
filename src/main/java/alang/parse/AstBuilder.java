@@ -234,9 +234,7 @@ final class AstBuilder {
 
     private TypeRef type(TypeContext ctx) {
         Span sp = span(ctx);
-        if (ctx instanceof PrimitiveTypeRefContext p) {
-            return new PrimRef(sp, PrimKind.byName(p.primitiveType().getText()));
-        }
+        if (ctx instanceof PrimitiveTypeRefContext p) return new PrimRef(sp, PrimKind.byName(p.primitiveType().getText()));
         if (ctx instanceof StrTypeRefContext s) return new StrRef(sp, capacity(s.capacity()));
         if (ctx instanceof ListTypeRefContext l) return new ListRef(sp, type(l.type()), capacity(l.capacity()));
         if (ctx instanceof ArrayTypeRefContext a) return new ArrayRef(sp, type(a.type()), capacity(a.capacity()));
@@ -248,9 +246,7 @@ final class AstBuilder {
             for (int i = 0; i < ts.size() - (ret ? 1 : 0); i++) ps.add(type(ts.get(i)));
             return new FnRef(sp, ps, ret ? type(ts.get(ts.size() - 1)) : null);
         }
-        if (ctx instanceof MapTypeRefContext m) {
-            return new MapRef(sp, type(m.type(0)), type(m.type(1)), capacity(m.capacity()));
-        }
+        if (ctx instanceof MapTypeRefContext m) return new MapRef(sp, type(m.type(0)), type(m.type(1)), capacity(m.capacity()));
         if (ctx instanceof SetTypeRefContext s) return new SetRef(sp, type(s.type()), capacity(s.capacity()));
         if (ctx instanceof TupleTypeRefContext t) {
             List<TypeRef> elems = new ArrayList<>();

@@ -620,9 +620,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
             }
             return "the character '" + s + "' is not part of ALang syntax";
         }
-        if (t == ALangLexer.STAR && p == ALangLexer.SLASH) {
-            return "a block comment that is never closed; end it with */";
-        }
+        if (t == ALangLexer.STAR && p == ALangLexer.SLASH) return "a block comment that is never closed; end it with */";
         if (p == ALangLexer.RBRACE && expected != null && expected.size() == 1 && expected.contains(ALangParser.ELSE)) {
             return "a loop that gives a value ends with `else` and the value it has when no break leaves it: "
                 + "let i: i64 = for i, x in xs { if x == 0 { break i; } } else -1;";
@@ -758,9 +756,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
                 return "there are no classes or methods; declare the data with `struct Name { field: T, }` and the "
                     + "behavior with functions that take it as a parameter: fn area(s: Shape) -> f64";
             }
-            if (t == ALangLexer.IMPORT) {
-                return "imports come first: move this import above every other declaration of the file";
-            }
+            if (t == ALangLexer.IMPORT) return "imports come first: move this import above every other declaration of the file";
             if (t == ALangLexer.IDENT && switch (word) {
                 case "use", "include", "require", "from", "package", "module", "mod" -> true;
                 default -> false;
@@ -793,9 +789,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
             return "an if expression is never an operand; put it in parentheses: 1 + (if c then 2 else 3)";
         }
         if (t == ALangLexer.FN) {
-            if (expected.contains(ALangLexer.LET)) {
-                return "functions cannot be nested; declare every fn at the top level";
-            }
+            if (expected.contains(ALangLexer.LET)) return "functions cannot be nested; declare every fn at the top level";
             if (expected.contains(ALangLexer.I64)) {
                 return "a function type is only the type of a parameter: fn apply(f: fn(i64) -> i64, x: i64); there are "
                     + "no closures, so pass a function declared at the top level by its name";
