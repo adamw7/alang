@@ -56,6 +56,14 @@ class TrapHintsTest {
     }
 
     @Test
+    void aCallOrIndexIsNotParenthesized() {
+        hint("let xs: list[i64; 4] = [];\nprint(10 / len(xs));", Code.R0002, "check `len(xs) != 0` first",
+            "`requires len(xs) != 0`");
+        hint("let xs: list[i64; 4] = [0];\nprint(10 / xs[0]);", Code.R0002, "check `xs[0] != 0` first");
+        hint("let xs: list[i64; 4] = [0];\nprint(10 / (xs[0] + 0));", Code.R0002, "check `(xs[0] + 0) != 0` first");
+    }
+
+    @Test
     void overflowNamesTheCheckedBuiltin() {
         hint("let a: i64 = i64.MAX;\nprint(a + 1);", Code.R0001, "checked_add");
         hint("let a: i64 = i64.MIN;\nprint(a - 1);", Code.R0001, "checked_sub");

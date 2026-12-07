@@ -1,0 +1,8 @@
+error[E0001]: unexpected '{', expected a statement or expression
+ --> tests/errors/E0001_struct_braces_in_list.al:7:35
+  |
+7 |     let xs: list[Item; 4] = [Item { n: 1 }];
+  |                                   ^
+  = hint: struct values are built with named arguments: Item(field: value, ...)
+  = fix: replace ` { ` with `(`, then replace ` }` with `)`
+

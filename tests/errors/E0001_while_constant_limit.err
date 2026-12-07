@@ -1,0 +1,7 @@
+error[E0001]: unexpected '{', expected 'limit' or an operator
+ --> tests/errors/E0001_while_constant_limit.al:6:19
+  |
+6 |     while i < MAX {
+  |                   ^
+  = hint: while loops must state an iteration limit: while cond limit 1000 { ... }
+
