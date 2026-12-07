@@ -958,7 +958,7 @@ class CliTest {
 
     /** A token or key that other users can read is a warning in serve's log, first, with the chmod that fixes it. */
     @Test
-    @DisabledOnOs(OS.WINDOWS)
+    @DisabledOnOs(value = OS.WINDOWS, disabledReason = POSIX_ONLY)
     void serveWarnsOfSecretFilesOthersCanRead() throws Exception {
         write("bad.al", "fn main() {\n    let x: i64 = ;\n}\n");
         Path token = write("token.txt", "s3cret-token-0123456789\n");
@@ -978,9 +978,31 @@ class CliTest {
         assertEquals(List.of("check_failed"), r.err().lines().map(l -> ((Map<?, ?>) Json.parse(l)).get("event")).toList(), r.err());
 
         Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw----rw-"));
-        assertEquals("read and changed by other users", Main.sharedWith(token));
-        Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw--w----"));
-        assertEquals("changed by its group", Main.sharedWith(token));
+        assertEquals("read and changed by other users", Main.exposure(token).who());
+        Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r---w-"));
+        assertEquals("read by its group and changed by other users", Main.exposure(token).who());
+        Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-r--"));
+        assertEquals("read and changed by its group and read by other users", Main.exposure(token).who());
+
+        // A file no one else can read can still be replaced: the warning says so, not that it can be read.
+        Path spaced = write("my token.txt", "s3cret-token-0123456789\n");
+        Files.setPosixFilePermissions(spaced, java.nio.file.attribute.PosixFilePermissions.fromString("rw--w----"));
+        assertEquals("changed by its group", Main.exposure(spaced).who());
+        assertFalse(Main.exposure(spaced).readable());
+        r = run("serve", dir.resolve("bad.al").toString(), "--http", "0", "--token-file", spaced.toString());
+        detail = (String) ((Map<?, ?>) Json.parse(r.err().lines().findFirst().orElseThrow())).get("detail");
+        assertTrue(detail.contains("can be changed by its group: anyone who changes it can set a token of their own"), detail);
+        assertTrue(detail.endsWith("chmod 600 '" + spaced + "'"), detail);
+    }
+
+    /** A path in a suggested command is one argument, and never an option, whatever it holds. */
+    @Test
+    void shellQuotesPaths() {
+        assertEquals("/srv/token.txt", Main.shellQuote("/srv/token.txt"));
+        assertEquals("'/srv/my secrets/token.txt'", Main.shellQuote("/srv/my secrets/token.txt"));
+        assertEquals("'/srv/it'\\''s; rm -rf x'", Main.shellQuote("/srv/it's; rm -rf x"));
+        assertEquals("./-token", Main.shellQuote("-token"));
+        assertEquals("'./-my token'", Main.shellQuote("-my token"));
     }
 
     @Test

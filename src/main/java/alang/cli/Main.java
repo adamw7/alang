@@ -1088,11 +1088,17 @@ public final class Main {
         Skills skills = skillDirs.isEmpty() ? null : loadSkills();
         ServeLog log = config == null ? ServeLog.text(err) : HttpTransport.jsonLog(err);
         for (String[] secret : new String[][] {{"--token-file", tokenFile}, {"--tls-key", tlsKey}}) {
-            String who = secret[1] == null ? null : sharedWith(Path.of(secret[1]));
-            if (who != null) {
-                String why = secret[0] + " " + secret[1] + " can be " + who + ": anyone who reads it can "
-                    + (secret[0].equals("--tls-key") ? "pass for this server" : "call the tools")
-                    + "; make it the server's own with: chmod 600 " + secret[1];
+            Exposure shared = secret[1] == null ? null : exposure(Path.of(secret[1]));
+            if (shared != null) {
+                boolean key = secret[0].equals("--tls-key");
+                String why = secret[0] + " " + secret[1] + " can be " + shared.who() + ": "
+                    + (shared.readable()
+                        ? "anyone who reads it can " + (key ? "pass for this server" : "call the tools")
+                        : "anyone who changes it can " + (key ? "replace the server's key" : "set a token of their own and call the tools"))
+                    + "; " + (shared.fileSystem() == null
+                        ? "make it the server's own with: chmod 600 " + shellQuote(secret[1])
+                        : "its file system (" + shared.fileSystem() + ") has fixed permissions that chmod cannot change: "
+                            + "keep it on one that has its own");
                 log.log(Json.obj("event", "warning", "option", secret[0], "file", secret[1], "detail", why), "alang: " + why + "\n");
             }
         }
@@ -1201,23 +1207,56 @@ public final class Main {
     }
 
     /**
-     * Who other than its owner can read or change {@code file}, as "read by its group and other users", or null when
-     * no one can, or when its file system has no POSIX permissions (Windows) to say.
+     * Who other than its owner may read or change a file by its permission bits, as "read by its group and changed by
+     * other users"; whether anyone may read it; and the type of its file system when that has fixed permissions, which
+     * chmod cannot change (FAT, SMB), or null.
      */
-    static String sharedWith(Path file) {
+    record Exposure(String who, boolean readable, String fileSystem) {}
+
+    /** File systems whose permissions come from how they are mounted, not from each file's mode. */
+    private static final Set<String> FIXED_PERMISSIONS = Set.of("vfat", "msdos", "exfat", "fuseblk", "cifs", "smb3", "smbfs");
+
+    /**
+     * Who other than its owner may read or change {@code file}, or null when no one may, or when its file system has
+     * no POSIX permissions (Windows) to say. Only the permission bits are read: an access control list that lets
+     * someone else in is not seen.
+     */
+    static Exposure exposure(Path file) {
         Set<PosixFilePermission> p;
         try {
             p = Files.getPosixFilePermissions(file);
         } catch (IOException | UnsupportedOperationException | SecurityException e) {
             return null;
         }
-        boolean read = p.contains(PosixFilePermission.GROUP_READ) || p.contains(PosixFilePermission.OTHERS_READ);
-        boolean write = p.contains(PosixFilePermission.GROUP_WRITE) || p.contains(PosixFilePermission.OTHERS_WRITE);
-        boolean group = p.contains(PosixFilePermission.GROUP_READ) || p.contains(PosixFilePermission.GROUP_WRITE);
-        boolean others = p.contains(PosixFilePermission.OTHERS_READ) || p.contains(PosixFilePermission.OTHERS_WRITE);
-        if (!read && !write) return null;
-        return (read && write ? "read and changed" : read ? "read" : "changed") + " by "
-            + (group && others ? "its group and other users" : group ? "its group" : "other users");
+        String group = access(p.contains(PosixFilePermission.GROUP_READ), p.contains(PosixFilePermission.GROUP_WRITE));
+        String others = access(p.contains(PosixFilePermission.OTHERS_READ), p.contains(PosixFilePermission.OTHERS_WRITE));
+        if (group == null && others == null) return null;
+        String who = group == null ? others + " by other users"
+            : others == null ? group + " by its group"
+            : group.equals(others) ? group + " by its group and other users"
+            : group + " by its group and " + others + " by other users";
+        boolean readable = p.contains(PosixFilePermission.GROUP_READ) || p.contains(PosixFilePermission.OTHERS_READ);
+        String type;
+        try {
+            type = Files.getFileStore(file).type();
+        } catch (IOException | RuntimeException e) {
+            type = null;
+        }
+        return new Exposure(who, readable, type != null && FIXED_PERMISSIONS.contains(type) ? type : null);
+    }
+
+    private static String access(boolean read, boolean write) {
+        return read && write ? "read and changed" : read ? "read" : write ? "changed" : null;
+    }
+
+    /**
+     * The path {@code file} as one argument of a POSIX shell command: as it is when nothing in it is special, else
+     * quoted; never taken for an option.
+     */
+    static String shellQuote(String file) {
+        String path = file.startsWith("-") ? "./" + file : file;
+        if (!path.isEmpty() && path.matches("[A-Za-z0-9_@%+=:,./-]+")) return path;
+        return "'" + path.replace("'", "'\\''") + "'";
     }
 
     /** The text of the file an option names, or null without the option. */
