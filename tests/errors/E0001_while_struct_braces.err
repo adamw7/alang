@@ -1,0 +1,8 @@
+error[E0001]: unexpected '{', expected 'limit' or an operator
+ --> tests/errors/E0001_while_struct_braces.al:8:22
+  |
+8 |     while p != Point { x: 0 } limit 10 {
+  |                      ^
+  = hint: struct values are built with named arguments: Point(field: value, ...)
+  = fix: replace ` { ` with `(`, then replace ` }` with `)`
+

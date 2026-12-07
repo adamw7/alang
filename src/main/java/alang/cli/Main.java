@@ -1090,8 +1090,16 @@ public final class Main {
             throw new UsageException("--tls-pq-only goes with --tls-cert and --tls-key: plain HTTP has no key exchange");
         }
         HttpTransport.Config config = http == null ? null : httpConfig();
-        Skills skills = skillDirs.isEmpty() && noAlangSkill ? null : loadSkills();
         ServeLog log = config == null ? ServeLog.text(err) : HttpTransport.jsonLog(err);
+        boolean builtin = !noAlangSkill;
+        String missing = builtin ? Skills.builtinError() : null;
+        if (missing != null) {
+            // The tools do not need the guide: serve them without it rather than not at all.
+            builtin = false;
+            String why = "the built-in skill skill://alang/SKILL.md is not served: " + missing + " (--no-alang-skill leaves it out)";
+            log.log(Json.obj("event", "warning", "skill", Skills.BUILTIN, "detail", why), "alang: " + why + "\n");
+        }
+        Skills skills = skillDirs.isEmpty() && !builtin ? null : loadSkills(builtin);
         for (String[] secret : new String[][] {{"--token-file", tokenFile}, {"--tls-key", tlsKey}}) {
             Exposure shared = secret[1] == null ? null : exposure(Path.of(secret[1]));
             if (shared != null) {
@@ -1127,7 +1135,7 @@ public final class Main {
             if (skills != null) server.skills(skills);
             if (watch) server.watch(new Reloader(r.program(), maxStack), WATCH_MILLIS);
             // The built-in skill is in the jar and does not change: only directories of skills are watched.
-            if (watch && !skillDirs.isEmpty()) server.watchSkills(new Skills.Watcher(skillDirs, !noAlangSkill));
+            if (watch && !skillDirs.isEmpty()) server.watchSkills(new Skills.Watcher(skillDirs, builtin));
             if (config == null) {
                 server.observe(log.calls());
                 log.log(Json.obj("event", "serving", "version", VERSION, "file", src.path, "transport", "stdio",
@@ -1166,14 +1174,14 @@ public final class Main {
     }
 
     /**
-     * The skills of --skills, read once, at start, and the built-in one unless --no-alang-skill; skills a host
-     * would refuse are a usage error.
+     * The skills of --skills, read once, at start, and with {@code builtin} the built-in one; skills a host would
+     * refuse are a usage error.
      */
-    private Skills loadSkills() {
+    private Skills loadSkills(boolean builtin) {
         for (String d : skillDirs) requireDecodable(d);
         try {
-            Skills s = Skills.load(skillDirs, !noAlangSkill);
-            if (!skillDirs.isEmpty() && s.count() == (noAlangSkill ? 0 : 1)) {
+            Skills s = Skills.load(skillDirs, builtin);
+            if (!skillDirs.isEmpty() && s.count() == (builtin ? 1 : 0)) {
                 throw new UsageException("--skills: no skill in " + String.join(", ", skillDirs) + ": a skill is a directory "
                     + "with a SKILL.md, which begins with YAML frontmatter that gives its name and description");
             }

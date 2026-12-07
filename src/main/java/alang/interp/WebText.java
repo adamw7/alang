@@ -406,6 +406,8 @@ final class WebText {
                     i = ws(b, n, skipValue(b, n, i));
                     if (b[i] == ',') i = ws(b, n, i + 1);
                 }
+                // Each token scans the members of its object again, the matched one's subtree included.
+                cost.bytes(3L * (i - at));
                 if (found < 0) return null;
                 at = found;
             } else if (b[at] == '[') {
@@ -418,7 +420,10 @@ final class WebText {
                 int i = ws(b, n, at + 1);
                 if (b[i] == ']') return null;
                 for (long k = 0; k < index; k++) {
+                    int from = i;
                     i = ws(b, n, skipValue(b, n, i));
+                    // Each token scans the elements before the one it names again.
+                    cost.bytes(3L * (i - from));
                     if (b[i] == ']') return null;
                     i = ws(b, n, i + 1);
                 }

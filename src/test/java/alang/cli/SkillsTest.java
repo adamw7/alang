@@ -235,8 +235,9 @@ class SkillsTest {
     // ---------------------------------------------------------------- the built-in skill
 
     /**
-     * The built-in skill is AGENTS.md under its frontmatter, with the files AGENTS.md links to, byte for byte as
-     * in the repository, so that each relative link in it resolves to a file of the skill.
+     * The built-in skill is AGENTS.md under its frontmatter, with the files AGENTS.md and SPEC.md link to, byte for
+     * byte as in the repository but for links to AGENTS.md, which point at SKILL.md, so that each relative link in
+     * a file of the skill resolves to a file of the skill.
      */
     @Test
     void theBuiltInSkill() throws Exception {
@@ -251,7 +252,9 @@ class SkillsTest {
         for (Map.Entry<String, String> f : Skills.BUILTIN_FILES) {
             files.add("skill://alang/" + f.getKey());
             if (f.getKey().equals("SKILL.md")) continue;
-            assertEquals(Files.readString(alang.Harness.ROOT.resolve(f.getKey())), s.read("skill://alang/" + f.getKey()).get("text"), f.getKey());
+            String text = Files.readString(alang.Harness.ROOT.resolve(f.getKey()));
+            if (f.getKey().endsWith(".md")) text = text.replace(Skills.AGENTS_LINK, Skills.SKILL_LINK);
+            assertEquals(text, s.read("skill://alang/" + f.getKey()).get("text"), f.getKey());
         }
         assertEquals(files, new TreeSet<>(((List<?>) s.get("skill://alang/SKILL.md").get("resources")).stream()
             .map(r -> (String) ((Map<?, ?>) r).get("uri")).toList()));
@@ -262,6 +265,20 @@ class SkillsTest {
             links++;
         }
         assertTrue(links >= 3, "links: " + links);
+        // Every relative link in a served file, from where that file is served, names a file of the skill.
+        java.util.regex.Matcher relative = java.util.regex.Pattern.compile("\\]\\(((?:\\.\\./)*[A-Za-z][A-Za-z0-9/_-]*\\.(?:md|al|g4|json))(?:#[^)]*)?\\)").matcher("");
+        int relativeLinks = 0;
+        for (Map.Entry<String, String> f : Skills.BUILTIN_FILES) {
+            if (!f.getKey().endsWith(".md")) continue;
+            relative.reset((String) s.read("skill://alang/" + f.getKey()).get("text"));
+            while (relative.find()) {
+                if (relative.group(1).matches("[a-z]+:.*")) continue;
+                String target = java.nio.file.Path.of(f.getKey()).resolveSibling(relative.group(1)).normalize().toString().replace('\\', '/');
+                assertNotNull(s.read("skill://alang/" + target), f.getKey() + " links to " + relative.group(1) + ", which the skill does not hold");
+                relativeLinks++;
+            }
+        }
+        assertTrue(relativeLinks >= 10, "relative links: " + relativeLinks);
         String spec = Files.readString(alang.Harness.ROOT.resolve("docs/SPEC.md"));
         assertTrue(spec.contains("```yaml\n" + Skills.BUILTIN_FRONTMATTER + "```\n"), "SPEC.md §10 shows the built-in skill's frontmatter as it is");
     }

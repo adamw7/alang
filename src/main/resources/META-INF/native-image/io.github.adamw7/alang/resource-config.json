@@ -6,7 +6,9 @@
       {"pattern": "\\Qalang/AGENTS.md\\E"},
       {"pattern": "\\Qalang/docs/SPEC.md\\E"},
       {"pattern": "\\Qalang/docs/ERRORS.md\\E"},
-      {"pattern": "\\Qalang/examples/helpers.al\\E"}
+      {"pattern": "\\Qalang/examples/helpers.al\\E"},
+      {"pattern": "\\Qalang/examples/tally.al\\E"},
+      {"pattern": "\\Qalang/grammar/ALang.g4\\E"}
     ]
   }
 }

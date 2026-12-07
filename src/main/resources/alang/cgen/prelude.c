@@ -4206,14 +4206,6 @@ static int al_parse_decimal(const uint8_t *s, uint32_t n, int64_t places, int64_
     return 1;
 }
 
-static void al_places_trap(const char *fn, int neg, int64_t s, uint64_t u, int line, int col) {
-    al_out e = al_trap_begin("R0013");
-    al_puts_c(&e, fn);
-    AL_PUTS(&e, "() needs 0 to 18 decimals, found ");
-    if (neg) al_fmt_i64(&e, s); else al_fmt_u64(&e, u);
-    al_trap_end(&e, line, col);
-}
-
 /* format_decimal(): the magnitude mag, after a - if neg, with places decimals. */
 static void al_fmt_decimal(al_out *o, uint64_t mag, int neg, int64_t places) {
     uint8_t d[20];
@@ -4773,10 +4765,12 @@ static int al_json_get(uint8_t *out, uint32_t *olen, const uint8_t *b, uint32_t 
     r = al_jskip(b, n, at);
     if (r < 0 || al_jws(b, n, (uint32_t)r) != n) return 0;
     while (p < pn) {
-        /* The next token, unescaped into out. */
+        /* The next token, unescaped into out. A token longer than the text matches no key and no index, and would
+           not fit in out, which holds n bytes. */
         p++;
         tlen = 0;
         while (p < pn && ptr[p] != '/') {
+            if (tlen == n) return 0;
             if (ptr[p] == '~') {
                 if (p + 1 >= pn || (ptr[p + 1] != '0' && ptr[p + 1] != '1')) return 0;
                 out[tlen++] = ptr[p + 1] == '0' ? (uint8_t)'~' : (uint8_t)'/';

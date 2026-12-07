@@ -25,7 +25,7 @@ import java.util.regex.Pattern;
  *
  * <p>Beside the skills of its directories, a catalogue may hold the built-in one, {@link #BUILTIN}, which the jar
  * carries: how to write, check, test, debug and serve ALang. Its SKILL.md is AGENTS.md under {@link #BUILTIN_FRONTMATTER},
- * and the files AGENTS.md links to are its other files, at the same paths, so that its links resolve.
+ * and the files AGENTS.md and SPEC.md link to are its other files, at the same paths, so that their links resolve.
  */
 final class Skills {
     /** The extension's identifier, under which initialize declares it. */
@@ -55,13 +55,21 @@ final class Skills {
 
     /**
      * The files of the built-in skill: each path in the skill, with the classpath resource it is read from. The
-     * first is its SKILL.md; the others are what AGENTS.md links to.
+     * first is its SKILL.md; the others are what AGENTS.md and SPEC.md link to.
      */
     static final List<Map.Entry<String, String>> BUILTIN_FILES = List.of(
         Map.entry(SKILL_MD, "/alang/AGENTS.md"),
         Map.entry("docs/SPEC.md", "/alang/docs/SPEC.md"),
         Map.entry("docs/ERRORS.md", "/alang/docs/ERRORS.md"),
-        Map.entry("examples/helpers.al", "/alang/examples/helpers.al"));
+        Map.entry("examples/helpers.al", "/alang/examples/helpers.al"),
+        Map.entry("examples/tally.al", "/alang/examples/tally.al"),
+        Map.entry("grammar/ALang.g4", "/alang/grammar/ALang.g4"));
+
+    /** A link to AGENTS.md, which the built-in skill serves as its SKILL.md: served as a link to that. */
+    static final String AGENTS_LINK = "](../AGENTS.md)";
+
+    /** What {@link #AGENTS_LINK} becomes in the files of the built-in skill. */
+    static final String SKILL_LINK = "](../SKILL.md)";
 
     /** No skills: what a server without --skills serves. */
     static final Skills NONE = new Skills(new TreeMap<>(), new TreeMap<>());
@@ -198,6 +206,11 @@ final class Skills {
         return new Skills(served, skills);
     }
 
+    /** Why the built-in skill cannot be served, as its files are not in the jar or cannot be read; null if it can. */
+    static String builtinError() {
+        return BuiltinFiles.ERROR;
+    }
+
     /** The files of the built-in skill, read from the jar once: they do not change while it runs. */
     private static List<Resource> builtinFiles() throws InvalidException {
         if (BuiltinFiles.ERROR != null) throw new InvalidException(BuiltinFiles.ERROR);
@@ -234,7 +247,9 @@ final class Skills {
             } catch (IOException e) {
                 throw new InvalidException("cannot read " + resource + ", a file of the built-in skill: " + e.getMessage());
             }
-            if (path.equals(SKILL_MD)) {
+            if (!path.equals(SKILL_MD) && path.endsWith(".md")) {
+                bytes = new String(bytes, StandardCharsets.UTF_8).replace(AGENTS_LINK, SKILL_LINK).getBytes(StandardCharsets.UTF_8);
+            } else if (path.equals(SKILL_MD)) {
                 byte[] head = BUILTIN_FRONTMATTER.getBytes(StandardCharsets.UTF_8);
                 byte[] md = Arrays.copyOf(head, head.length + bytes.length);
                 System.arraycopy(bytes, 0, md, head.length, bytes.length);

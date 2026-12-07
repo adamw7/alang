@@ -382,11 +382,14 @@ final class SyntaxErrorListener extends BaseErrorListener {
         return false;
     }
 
-    /** Whether {@code tok}, a `{` after a capitalized name, opens a struct value: `Name { field: ...` or `Name {}`. */
-    private static boolean structBraces(TokenStream ts, Token tok) {
+    /**
+     * Whether {@code tok}, a `{` after a capitalized name, opens a struct value: `Name { field: ...`, or with
+     * {@code empty} `Name {}` too.
+     */
+    private static boolean structBraces(TokenStream ts, Token tok, boolean empty) {
         Token first = next(ts, tok);
         if (first == null) return false;
-        if (first.getType() == ALangLexer.RBRACE) return true;
+        if (first.getType() == ALangLexer.RBRACE) return empty;
         Token second = next(ts, first);
         return first.getType() == ALangLexer.IDENT && second != null && second.getType() == ALangLexer.COLON;
     }
@@ -628,11 +631,12 @@ final class SyntaxErrorListener extends BaseErrorListener {
         if (t == ALangLexer.LBRACE && whileLetWithoutLimit(ts, tok)) {
             return "while loops must state an iteration limit: while let Option.Some(x) = next(xs) limit 1000 { ... }";
         }
+        boolean named = t == ALangLexer.LBRACE && p == ALangLexer.IDENT && Character.isUpperCase(prev.getText().charAt(0));
+        // `Name { field:` before the limit: `while p != Point { x: 0 } limit 9 {` opens no body at its first `{`.
+        // `Name {}` after it: `while s == State.Done {}` is a loop with an empty body.
+        if (named && structBraces(ts, tok, false)) return structValues(prev.getText());
         if (t == ALangLexer.LBRACE && whileWithoutLimit(ts, tok)) return WHILE_LIMIT;
-        if (t == ALangLexer.LBRACE && p == ALangLexer.IDENT && Character.isUpperCase(prev.getText().charAt(0))
-            && structBraces(ts, tok)) {
-            return structValues(prev.getText());
-        }
+        if (named && structBraces(ts, tok, true)) return structValues(prev.getText());
         // `|a, b| a < b` where an argument or value starts.
         if (t == ALangLexer.PIPE && expected != null && expected.contains(ALangLexer.INT_LIT) && switch (p) {
             case ALangLexer.LPAREN, ALangLexer.COMMA, ALangLexer.ASSIGN, ALangLexer.RETURN -> true;
