@@ -222,14 +222,84 @@ class SkillsTest {
         assertEquals(1, text.split("still serving the skills loaded before", -1).length - 1, text);
     }
 
+    /** Each example skill: the program and the tool it is for, and the host calls its examples need answered. */
+    private record ExampleSkill(String program, String tool, java.util.function.Function<Map<?, ?>, List<Object>> hostCalls) {}
+
+    private static final Map<String, ExampleSkill> EXAMPLE_SKILLS = Map.of(
+        "summarizing-expenses", new ExampleSkill("expenses.al", "summarize", args -> List.of()),
+        "ordering-tasks", new ExampleSkill("task_scheduler.al", "schedule", args -> List.of()),
+        // The key webhook.al's tests use.
+        "verifying-webhooks", new ExampleSkill("webhook.al", "verify",
+            args -> List.of(Map.of("fn", "signing_key", "args", Map.of(), "result", "whsec_test"))),
+        // The price list of examples/orders_host.py: one call per line, in order.
+        "quoting-orders", new ExampleSkill("orders.al", "quote", args -> {
+            Map<String, Long> prices = Map.of("tea", 350L, "cake", 420L, "teapot", 9900L);
+            List<Object> calls = new ArrayList<>();
+            for (Object line : (List<?>) args.get("lines")) {
+                Object sku = ((Map<?, ?>) line).get("sku");
+                Map<String, Object> call = new LinkedHashMap<>();
+                call.put("fn", "price");
+                call.put("args", Map.of("sku", sku));
+                call.put("result", prices.get(sku));
+                calls.add(call);
+            }
+            return calls;
+        }));
+
     /** The example skills load, and name the tool they are for. */
     @Test
     void theExampleSkills() throws Exception {
         Skills s = load(alang.Harness.ROOT.resolve("examples/skills"));
-        assertEquals(Set.of("skill://summarizing-expenses/SKILL.md"), s.uris());
-        Map<?, ?> fm = (Map<?, ?>) s.get("skill://summarizing-expenses/SKILL.md").get("frontmatter");
-        assertTrue(((String) fm.get("description")).contains("summarize tool of examples/expenses.al"));
-        assertNotNull(s.read("skill://summarizing-expenses/examples/request.md"));
+        Set<String> uris = new TreeSet<>();
+        for (String name : EXAMPLE_SKILLS.keySet()) uris.add("skill://" + name + "/SKILL.md");
+        assertEquals(uris, new TreeSet<>(s.uris()));
+        for (var e : EXAMPLE_SKILLS.entrySet()) {
+            Map<?, ?> fm = (Map<?, ?>) s.get("skill://" + e.getKey() + "/SKILL.md").get("frontmatter");
+            String program = "examples/" + e.getValue().program();
+            assertTrue(((String) fm.get("description")).contains(e.getValue().tool() + " tool of " + program), e.getKey());
+            assertTrue(Files.exists(alang.Harness.ROOT.resolve(program)), program);
+            assertNotNull(s.read("skill://" + e.getKey() + "/examples/request.md"), e.getKey());
+        }
+    }
+
+    /** A request in a skill's examples: a JSON block, then what the tool gives or the error it fails with. */
+    private static final java.util.regex.Pattern EXAMPLE = java.util.regex.Pattern.compile(
+        "```json\\n(.*?)\\n```\\s*\\n(gives|fails with) `([^`]*)`", java.util.regex.Pattern.DOTALL);
+
+    /**
+     * What each example skill says a request gives is what calling its tool gives: the examples an agent learns
+     * from cannot drift from the tool. Host fns are answered as the examples say they were.
+     */
+    @Test
+    void theExampleSkillsShowWhatTheirToolsGive(@TempDir Path dir) throws Exception {
+        for (var e : EXAMPLE_SKILLS.entrySet()) {
+            Path examples = alang.Harness.ROOT.resolve("examples/skills/" + e.getKey() + "/examples/request.md");
+            Path program = alang.Harness.ROOT.resolve("examples/" + e.getValue().program());
+            java.util.regex.Matcher m = EXAMPLE.matcher(Files.readString(examples, StandardCharsets.UTF_8));
+            int seen = 0;
+            while (m.find()) {
+                seen++;
+                String args = m.group(1);
+                Path replay = write(dir.resolve(e.getKey() + "-" + seen + ".json"), Json.write(
+                    Map.of("host_calls", e.getValue().hostCalls().apply((Map<?, ?>) Json.parse(args)))));
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(OutputStream.nullOutputStream()))
+                    .run(new String[] {"call", program.toString(), e.getValue().tool(), args, "--replay", replay.toString()});
+                String report = out.toString(StandardCharsets.UTF_8);
+                Map<?, ?> r = (Map<?, ?>) Json.parse(report);
+                String where = e.getKey() + ", example " + seen + ": " + report;
+                Object expected = Json.parse(m.group(3));
+                if (m.group(2).equals("gives")) {
+                    assertEquals(true, r.get("ok"), where);
+                    assertEquals(expected, r.get("result"), where);
+                } else {
+                    assertEquals(false, r.get("ok"), where);
+                    Map<?, ?> error = (Map<?, ?>) r.get("error");
+                    for (var field : ((Map<?, ?>) expected).entrySet()) assertEquals(field.getValue(), error.get(field.getKey()), where);
+                }
+            }
+            assertTrue(seen > 0, e.getKey() + " shows no requests");
+        }
     }
 
     // ---------------------------------------------------------------- the built-in skill
