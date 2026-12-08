@@ -269,6 +269,11 @@ final class LanguageServer {
                     kind = 6;
                     detail = "test";
                 }
+                case InterfaceDecl i -> {
+                    kind = 11;
+                    detail = "interface";
+                    for (FnDecl op : i.ops) children.add(child(a, op, op.name, 12, ApiDocs.signature(op, a.main)));
+                }
                 default -> {
                     continue;
                 }
@@ -339,6 +344,13 @@ final class LanguageServer {
             case Field f -> {
                 code = f.name + ": " + f.type;
                 doc = f.doc;
+            }
+            case InterfaceDecl i -> {
+                Source src = i.span.file() != null ? i.span.file() : a.main;
+                StringBuilder sb = new StringBuilder("interface " + i.name + " {");
+                for (FnDecl op : i.ops) sb.append("\n    ").append(ApiDocs.signature(op, src)).append(';');
+                code = sb.append("\n}").toString();
+                doc = i.doc;
             }
             default -> {
                 return null;

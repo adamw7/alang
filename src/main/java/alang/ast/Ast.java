@@ -315,6 +315,15 @@ public final class Ast {
         /** The names of `fn f<T, U>`'s type parameters, and where each is declared. */
         public final List<String> typeParams;
         public final List<Span> typeParamSpans;
+        /**
+         * `fn f<T: Priced + Named>`: for each type parameter, the interfaces its bound names and where (empty lists for
+         * one without a bound), and those interfaces once the checker has found them.
+         */
+        public final List<List<String>> bounds = new ArrayList<>();
+        public final List<List<Span>> boundSpans = new ArrayList<>();
+        public final List<List<InterfaceDecl>> boundIfaces = new ArrayList<>();
+        /** For a function of an interface, `fn cost(x: Self) -> i64;`: the interface; it has no body. */
+        public InterfaceDecl iface;
         public final List<Param> params;
         public final TypeRef retRef;
         public final List<Expr> requires;
@@ -399,6 +408,47 @@ public final class Ast {
             this.ensures = ensures;
             this.requiresText = requiresText;
             this.ensuresText = ensuresText;
+        }
+    }
+
+    /**
+     * `interface Priced { fn cost(x: Self) -> i64; }`: functions a type needs for a function with the bound `<T: Priced>`
+     * to take it. Each is an {@link FnDecl} without a body whose first parameter is the type, `Self`; a call of one runs
+     * the function that the type's {@link ImplDecl} names for it.
+     */
+    public static final class InterfaceDecl extends Item {
+        public final List<FnDecl> ops;
+
+        public InterfaceDecl(Span span, String name, List<FnDecl> ops) {
+            super(span, name);
+            this.ops = ops;
+            for (FnDecl op : ops) op.iface = this;
+        }
+
+        public FnDecl op(String name) {
+            for (FnDecl op : ops) {
+                if (op.name.equals(name)) return op;
+            }
+            return null;
+        }
+    }
+
+    /** `cost = item_cost` in an impl: a function of the interface, and the function of the program that is the type's. */
+    public record ImplBinding(String op, Span opSpan, String fn, Span fnSpan) {}
+
+    /** `impl Priced for Item { cost = item_cost; }`: its name is the interface's. */
+    public static final class ImplDecl extends Item {
+        public final TypeRef forRef;
+        public final List<ImplBinding> bindings;
+        /** Set by the checker: the interface, the type, and for each function of the interface the one bound to it. */
+        public InterfaceDecl iface;
+        public Type forType;
+        public final Map<FnDecl, FnDecl> fns = new LinkedHashMap<>();
+
+        public ImplDecl(Span span, String iface, TypeRef forRef, List<ImplBinding> bindings) {
+            super(span, iface);
+            this.forRef = forRef;
+            this.bindings = bindings;
         }
     }
 
@@ -1243,6 +1293,11 @@ public final class Ast {
          * written or in an instance given a function value rather than a name): which one.
          */
         public LocalVar fnParam;
+        /**
+         * A call of a function of an interface, `cost(x)`: which one. In a function checked as written, with `x` of a
+         * type parameter, {@link #fn} is null; elsewhere it is the function the impl for x's type names.
+         */
+        public FnDecl op;
         /**
          * For a builtin such as any or sort_by given a variable that holds a function value rather than a function's
          * name: that variable, whose function it calls.

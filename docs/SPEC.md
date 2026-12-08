@@ -188,6 +188,9 @@ type Name = Type;
 type Name<T> = Type;
 type Name = distinct PrimitiveType;
 priv fn name() { ... }
+interface Name { fn name(x: Self, param: Type) -> ReturnType; ... }
+impl Interface for Type { name = fn_name; ... }
+fn name<T: Interface + Interface>(param: T) { ... }
 fn name(param: Type, param: mut Type, param: Type = constant) -> ReturnType requires cond ensures cond { ... }
 tool fn name(param: Type) -> ReturnType { ... }
 host fn name(param: Type) -> ReturnType requires cond ensures cond;
@@ -478,8 +481,8 @@ fn total(xs: list[i64; _]) -> i64 {
 
 **Type parameters.** `fn largest<T>(xs: list[T; _]) -> T` takes a list of any element type. Inside, `T` is a type
 of its own, which values can be copied, stored, compared with `==` and `!=`, ordered with `compare(a, b)` (the order
-of `sort`; `<` is only for numbers and strs) and printed; anything else, such as `a + b`, is an error until a call
-says what `T` is. Each type parameter must appear in a parameter's type, and a call fixes it from the arguments:
+of `sort`; `<` is only for numbers and strs), printed and passed to the functions of the interfaces of its bound
+(below); anything else, such as `a + b`, is an error until a call says what `T` is. Each type parameter must appear in a parameter's type, and a call fixes it from the arguments:
 the first argument whose type gives it (arguments with types of their own before literals, so that
 `largest_of(x, 1)` with `x: u8` makes the `1` a `u8`, and literals before `[]` and `Option.None`, which give none,
 so that `first_or([], 5)` makes `T` an `i64`), which the others must then match exactly. Like a `_`, each
@@ -504,6 +507,51 @@ fn first_where<T>(xs: list[T; _], keep: fn(T) -> bool, otherwise: T) -> T {
     return otherwise;
 }
 ```
+
+**Interfaces.** A function can take only the types that have some functions of their own: an `interface` lists them,
+an `impl` names the program's functions that are a type's, and a bound, `<T: Priced>`, limits a type parameter to the
+types with an impl. There are no methods: each function of an interface is called as any other, `cost(x)`, and runs the
+function that the impl for x's type names, chosen while checking (an instance of a generic function calls it directly).
+
+```
+interface Priced {
+    fn cost(x: Self) -> i64;
+    fn label(x: Self) -> str[32];
+}
+
+fn item_cost(x: Item) -> i64 {
+    return x.cents;
+}
+
+fn item_label(x: Item) -> str[32] {
+    return x.name;
+}
+
+impl Priced for Item {
+    cost = item_cost;
+    label = item_label;
+}
+
+fn total<T: Priced>(xs: list[T; _]) -> i64 {
+    var sum: i64 = 0;
+    for x in xs {
+        sum += cost(x);
+    }
+    return sum;
+}
+```
+
+- The first parameter of each function of an interface has the type `Self`, which stands for the type an impl is for
+  and may appear in its other parameters and its result too, `fn merge(a: Self, b: Self) -> Self;`. Its parameters
+  are read-only, of fixed capacities, without defaults or functions (E0222). The functions' names are names of the
+  program, as a function's are.
+- `impl I for T { f = g; }` binds each function of `I` to a function `g` of the program, without type parameters, whose
+  parameters and result have exactly the types of `f`'s with `T` for `Self` (E0222). A type has at most one impl of an
+  interface; any type of fixed capacities can have one: a struct, an enum, `i64`, `str[16]`, `Option<Item>`.
+- `<T: I + J>` bounds a function's type parameter by one or more interfaces; a struct's or enum's has none (E0222). In
+  the function, a value of type `T` has the functions of the interfaces of its bound, and no others; a call fixes `T` to
+  a type that has an impl of each, or to a type parameter of the caller bounded by each (E0221).
+- `cost(item)` outside a generic function works the same way, with an impl for Item's type (E0221 without one).
 
 **Default values.** `fn area(w: f64, h: f64 = 1.0)` gives `h` a default: a constant expression of the parameter's
 type, evaluated once while checking, like a `const`, which a call that leaves the argument out passes in its place:

@@ -118,6 +118,10 @@ final class SymbolIndex {
                     if (c.defaultOf == null && c.fieldOf == null) declare(c, word(c.span, c.name, 0));
                 }
                 case TypeAlias a -> declare(a, word(a.span, a.name, 0));
+                case InterfaceDecl i -> {
+                    declare(i, i.span);
+                    for (FnDecl op : i.ops) declare(op, op.nameSpan);
+                }
                 default -> { }
             }
         }
@@ -132,6 +136,13 @@ final class SymbolIndex {
             if (item.builtin || item.span == null || item.span.file() == null) continue;
             switch (item) {
                 case FnDecl f -> {
+                    for (int i = 0; i < f.boundSpans.size() && i < f.boundIfaces.size(); i++) {
+                        for (int j = 0; j < f.bounds.get(i).size(); j++) {
+                            for (InterfaceDecl d : f.boundIfaces.get(i)) {
+                                if (d.name.equals(f.bounds.get(i).get(j))) use(d, f.boundSpans.get(i).get(j));
+                            }
+                        }
+                    }
                     for (int i = 0; i < f.params.size(); i++) {
                         Param p = f.params.get(i);
                         if (i < f.paramVars.size()) declare(f.paramVars.get(i), p.span());
@@ -178,6 +189,28 @@ final class SymbolIndex {
                     }
                 }
                 case TypeAlias a -> w.type(a.typeRef);
+                case InterfaceDecl i -> {
+                    for (FnDecl op : i.ops) {
+                        for (int k = 0; k < op.params.size() && k < op.paramVars.size(); k++) {
+                            declare(op.paramVars.get(k), op.params.get(k).span());
+                            w.type(op.params.get(k).typeRef());
+                        }
+                        w.type(op.retRef);
+                    }
+                }
+                case ImplDecl d -> {
+                    if (d.iface != null) {
+                        use(d.iface, d.span);
+                        for (ImplBinding b : d.bindings) {
+                            FnDecl op = d.iface.op(b.op());
+                            if (op == null) continue;
+                            use(op, b.opSpan());
+                            FnDecl fn = d.fns.get(op);
+                            if (fn != null) use(canonical(fn), b.fnSpan());
+                        }
+                    }
+                    w.type(d.forRef);
+                }
                 default -> { }
             }
         }
@@ -397,7 +430,8 @@ final class SymbolIndex {
                     expr(s.to);
                 }
                 case Call c -> {
-                    if (c.fn != null) use(canonical(c.fn), c.nameSpan);
+                    if (c.op != null) use(c.op, c.nameSpan);
+                    else if (c.fn != null) use(canonical(c.fn), c.nameSpan);
                     else if (c.fnParam != null) use(c.fnParam, c.nameSpan);
                     else if (c.builtin == null && types.get(c.name) != null && !(c.asExpr instanceof StructLit)) {
                         // UserId(5), the conversion to a distinct type: the alias it names.

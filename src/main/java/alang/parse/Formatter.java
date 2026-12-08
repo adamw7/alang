@@ -173,7 +173,7 @@ public final class Formatter {
                     depth -= 2;
                     if (depth <= 0) return depth >= -1 ? j : -1;
                 }
-                case ALangLexer.COMMA, ALangLexer.DOT, ALangLexer.LPAREN, ALangLexer.RPAREN, ALangLexer.ARROW, ALangLexer.FN,
+                case ALangLexer.COMMA, ALangLexer.COLON, ALangLexer.PLUS, ALangLexer.DOT, ALangLexer.LPAREN, ALangLexer.RPAREN, ALangLexer.ARROW, ALangLexer.FN,
                      ALangLexer.STR, ALangLexer.LIST, ALangLexer.UNDERSCORE -> { }
                 default -> {
                     if (!nameLike(k) && !primitiveType(k)) return -1;

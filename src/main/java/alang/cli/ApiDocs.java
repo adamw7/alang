@@ -36,6 +36,7 @@ final class ApiDocs {
         for (Item item : program.items) {
             if (item.builtin || item.span.file() != null && item.span.file() != source || !documented(item)) continue;
             Entry e = entry(item, source);
+            if (e != null && item instanceof InterfaceDecl i) e.notes().addAll(impls(program, i, source));
             if (e != null) out.add(e);
         }
         out.sort(Comparator.comparingInt(e -> SECTIONS.indexOf(e.kind)));
@@ -73,8 +74,25 @@ final class ApiDocs {
                 + (a.distinct ? "distinct " : "") + text(src, a.typeRef.span()), a.doc, List.of(), List.of());
             case ConstDecl c -> new Entry("const", c.name, c.span.line(), "const " + c.name + ": " + text(src, c.typeRef.span())
                 + " = " + text(src, c.init.span), c.doc, List.of(), List.of());
+            case InterfaceDecl i -> {
+                List<Part> parts = new ArrayList<>();
+                for (FnDecl op : i.ops) parts.add(new Part(op.name, signature(op, src), op.doc));
+                yield new Entry("interface", i.name, i.span.line(), "interface " + i.name, i.doc, parts, new ArrayList<>());
+            }
             default -> null;
         };
+    }
+
+    /** "impl for Item: cost = item_cost, label = item_label", for each impl of {@code i} in the program. */
+    private static List<String> impls(Program program, InterfaceDecl i, Source src) {
+        List<String> out = new ArrayList<>();
+        for (Item item : program.items) {
+            if (!(item instanceof ImplDecl d) || d.iface != i) continue;
+            List<String> bound = new ArrayList<>();
+            for (ImplBinding b : d.bindings) bound.add(b.op() + " = " + b.fn());
+            out.add("impl for " + text(src, d.forRef.span()) + ": " + String.join(", ", bound));
+        }
+        return out;
     }
 
     private static Entry function(FnDecl f, Source src) {
@@ -107,7 +125,10 @@ final class ApiDocs {
         StringBuilder sb = new StringBuilder(f.tool ? "tool fn " : f.host ? "host fn " : "fn ");
         sb.append(f.name);
         List<String> tps = new ArrayList<>(f.capacityParams);
-        tps.addAll(f.typeParams);
+        for (int i = 0; i < f.typeParams.size(); i++) {
+            List<String> bound = i < f.bounds.size() ? f.bounds.get(i) : List.of();
+            tps.add(f.typeParams.get(i) + (bound.isEmpty() ? "" : ": " + String.join(" + ", bound)));
+        }
         if (!tps.isEmpty()) {
             List<String> shown = new ArrayList<>();
             shown.addAll(tps);
@@ -152,7 +173,7 @@ final class ApiDocs {
             if (!e.doc.isEmpty()) sb.append('\n').append(e.doc).append('\n');
             // A table only where it adds to the signature: a struct's fields, an enum's variants, or parts with comments.
             boolean described = e.parts.stream().anyMatch(p -> !p.doc.isEmpty());
-            if (!e.parts.isEmpty() && (described || e.kind.equals("struct") || e.kind.equals("enum"))) {
+            if (!e.parts.isEmpty() && (described || e.kind.equals("struct") || e.kind.equals("enum") || e.kind.equals("interface"))) {
                 String head = switch (e.kind) {
                     case "struct" -> "| Field | Type | Description |";
                     case "enum" -> "| Variant | Payload | Description |";

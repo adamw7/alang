@@ -139,6 +139,23 @@ public enum Code {
         "type Email = distinct str[64];      // error: the base is not a primitive type\n"
             + "struct Email { address: str[64], } // ok\n"
             + "type UserId = distinct i64;         // ok"),
+    E0221("missing impl",
+        "A function of an interface runs the function that the impl for its argument's type names, and a function with a "
+            + "bound, fn total<T: Priced>, takes only types with an impl of each interface its bound names. Write the impl, "
+            + "naming a function of the program for each function of the interface; inside a generic function, a value of a "
+            + "type parameter has the functions of the interfaces in its bound only.",
+        "interface Priced { fn cost(x: Self) -> i64; }\n"
+            + "fn item_cost(x: Item) -> i64 { return x.cents; }\n"
+            + "impl Priced for Item { cost = item_cost; }  // now cost(item) and total(items) work\n"
+            + "fn total<T: Priced>(xs: list[T; _]) -> i64 { ... cost(x) ... }  // ok: T is bounded by Priced"),
+    E0222("invalid interface or impl",
+        "An interface lists functions whose first parameter is the type, `Self`, read-only, with types of fixed capacities and "
+            + "no type parameters, defaults or functions. An impl names, for each of them, a function of the program whose "
+            + "parameters and result have exactly those types, with the impl's type for `Self`; one type has at most one impl "
+            + "of an interface. Only a function's type parameters have bounds.",
+        "interface Shown { fn show(x: Self) -> str[32]; }\n"
+            + "impl Shown for Point { show = point_text; }  // point_text(p: Point) -> str[32]\n"
+            + "impl Shown for Point { show = other; }       // error: Point has an impl of Shown already"),
 
     // ---- control flow ----
     E0301("missing return",

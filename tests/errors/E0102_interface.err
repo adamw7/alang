@@ -1,0 +1,14 @@
+error[E0102]: unknown interface `Shwn`
+  --> tests/errors/E0102_interface.al:11:6
+   |
+11 | impl Shwn for bool {
+   |      ^^^^
+  = hint: did you mean `Shown`?
+
+error[E0102]: unknown interface `Shwon`
+  --> tests/errors/E0102_interface.al:15:13
+   |
+15 | fn twice<T: Shwon>(x: T) -> (T, T) {
+   |             ^^^^^
+  = hint: did you mean `Shown`?
+

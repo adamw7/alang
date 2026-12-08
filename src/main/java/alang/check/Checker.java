@@ -79,6 +79,10 @@ public final class Checker {
     final Table<ConstDecl> consts = new Table<>();
     final Table<FnDecl> fns = new Table<>();
     private final Table<TypeAlias> aliases = new Table<>();
+    /** The interfaces, the functions they declare (by name, as a function's), and the impls of them. */
+    final Table<InterfaceDecl> interfaces = new Table<>();
+    final Table<FnDecl> ops = new Table<>();
+    private final List<ImplDecl> impls = new ArrayList<>();
     /** The aliases whose types are being resolved, to report one that names itself. */
     private final Set<TypeAlias> resolvingAliases = new HashSet<>();
 
@@ -161,6 +165,8 @@ public final class Checker {
         boolean recursiveTypes = checkRecursiveTypes();
         for (ConstDecl c : consts.values()) ensureConst(c);
         for (FnDecl f : fns.values()) signature(f);
+        for (FnDecl op : ops.values()) opSignature(op);
+        for (ImplDecl i : impls) impl(i);
         untrustedSources();
         Set<FnDecl> failed = new HashSet<>();
         for (Item item : program.items) {
@@ -280,7 +286,38 @@ public final class Checker {
                 case TestDecl t -> {
                     if (!testNames.add(t.name)) duplicate(t.span, "test", "\"" + t.name + "\"");
                 }
+                case InterfaceDecl i -> {
+                    if (typeExists(i.name) || interfaces.containsKey(i.name)) {
+                        duplicate(i.span, "interface", i.name);
+                        break;
+                    }
+                    interfaces.put(i);
+                    for (FnDecl op : i.ops) {
+                        op.scope = i.scope;
+                        if (Builtin.byName(op.name) != null) {
+                            diags.error(Code.E0108, op.nameSpan, "`" + op.name + "` is a builtin function and cannot be redefined",
+                                "choose a different name, e.g. my_" + op.name);
+                        } else if (ops.containsKey(op.name)) {
+                            duplicate(op.nameSpan, "function", op.name, ops.get(op.name).nameSpan);
+                        } else {
+                            ops.put(op);
+                        }
+                    }
+                }
+                case ImplDecl i -> impls.add(i);
             }
+        }
+        for (FnDecl op : ops.values()) {
+            enterScope(op);
+            if (fns.containsKey(op.name)) duplicate(op.nameSpan, "function", op.name, fns.get(op.name).nameSpan);
+            else if (typeExists(op.name) || consts.containsKey(op.name)) {
+                diags.error(Code.E0104, op.nameSpan, "function `" + op.name + "` has the same name as a type or constant",
+                    "names are unique across functions, types and constants; rename one of them");
+            }
+        }
+        for (InterfaceDecl i : interfaces.values()) {
+            enterScope(i);
+            if (consts.containsKey(i.name)) diags.error(Code.E0104, i.span, "interface `" + i.name + "` has the same name as a constant");
         }
         for (ConstDecl c : consts.values()) {
             enterScope(c);
@@ -928,6 +965,7 @@ public final class Checker {
     /** The type parameters of {@code f}: type variables as written, and the types an instance was made for. */
     private Map<String, Type> typeParamsOf(FnDecl f) {
         Map<String, Type> m = new HashMap<>();
+        if (f.iface != null) m.put("Self", new Type.TypeVar("Self", 0, f.iface));
         FnDecl owner = f.origin != null ? f.origin : f;
         for (int i = 0; i < f.typeParams.size(); i++) {
             m.put(f.typeParams.get(i), f.origin != null ? f.typeArgs.get(i) : new Type.TypeVar(f.typeParams.get(i), i, owner));
@@ -1067,6 +1105,7 @@ public final class Checker {
         splitCapacityParams(f);
         enterFn(f);
         if (f.origin == null) checkTypeParams(f);
+        bounds(f);
         Set<String> names = new HashSet<>();
         int[] savedCapacities = paramCapacities;
         paramCapacities = new int[1];
@@ -1187,6 +1226,227 @@ public final class Checker {
             f.locals.add(f.resultVar);
         }
         ctx = saved;
+    }
+
+    // =================================================================== interfaces
+
+    /** Finds the interfaces each type parameter's bound names, `fn f<T: Priced + Named>` (E0102 for an unknown one). */
+    private void bounds(FnDecl f) {
+        f.boundIfaces.clear();
+        for (int i = 0; i < f.typeParams.size(); i++) {
+            List<InterfaceDecl> found = new ArrayList<>();
+            List<String> names = i < f.bounds.size() ? f.bounds.get(i) : List.of();
+            for (int j = 0; j < names.size(); j++) {
+                InterfaceDecl d = interfaces.get(names.get(j));
+                if (d == null) {
+                    if (f.origin == null) {
+                        String near = didYouMean(names.get(j), interfaces.keySet());
+                        diags.error(Code.E0102, f.boundSpans.get(i).get(j), "unknown interface `" + names.get(j) + "`",
+                            near != null ? near : "declare it: interface " + names.get(j) + " { fn f(x: Self) -> i64; }");
+                    }
+                } else if (!found.contains(d)) {
+                    found.add(d);
+                }
+            }
+            f.boundIfaces.add(found);
+        }
+    }
+
+    /** The interfaces the type parameter {@code v} is bounded by: none for one of a struct or enum. */
+    private static List<InterfaceDecl> boundOf(Type.TypeVar v) {
+        if (v.owner() instanceof FnDecl f) {
+            FnDecl g = f.origin != null ? f.origin : f;
+            if (v.index() < g.boundIfaces.size()) return g.boundIfaces.get(v.index());
+        }
+        return List.of();
+    }
+
+    /** The impl of {@code iface} for the type {@code t}, or null. */
+    private ImplDecl implFor(Type t, InterfaceDecl iface) {
+        for (ImplDecl i : impls) {
+            if (i.iface == iface && t.equals(i.forType)) return i;
+        }
+        return null;
+    }
+
+    /** Whether values of type {@code t} have the functions of {@code iface}: by an impl, or a bound of a type parameter. */
+    private boolean hasImpl(Type t, InterfaceDecl iface) {
+        if (t instanceof Type.TypeVar v) return boundOf(v).contains(iface);
+        return implFor(t, iface) != null;
+    }
+
+    private void missingImpl(Span at, Type t, InterfaceDecl iface, String what) {
+        if (t instanceof Type.TypeVar v) {
+            diags.error(Code.E0221, at, what + ", and `" + v.name() + "` is not bounded by " + iface.name,
+                "add the bound where `" + v.name() + "` is declared: <" + v.name() + ": " + iface.name + ">");
+        } else {
+            FnDecl op = iface.ops.isEmpty() ? null : iface.ops.get(0);
+            diags.error(Code.E0221, at, what + ", and " + t + " has no impl of " + iface.name,
+                "write one: impl " + iface.name + " for " + t + " { "
+                    + (op == null ? "" : op.name + " = my_" + op.name + "; ") + "}");
+        }
+    }
+
+    /** The type of a function of an interface: its parameters and result with {@code self} for `Self`. */
+    private static Type opType(Type t, FnDecl op, Type self) {
+        return Type.substituteTypes(t, op.iface, Map.of(0, self));
+    }
+
+    /** Resolves the types of a function of an interface, and checks what an interface allows (E0222). */
+    private void opSignature(FnDecl op) {
+        signature(op);
+        Type self = new Type.TypeVar("Self", 0, op.iface);
+        if (op.paramVars.isEmpty() || !self.equals(op.paramVars.get(0).type)) {
+            diags.error(Code.E0222, op.nameSpan, "the first parameter of `" + op.name + "` must be of type Self, the type "
+                + "an impl is for", "write fn " + op.name + "(x: Self" + (op.params.isEmpty() ? "" : ", ...") + ")");
+        }
+        for (int i = 0; i < op.params.size(); i++) {
+            Param p = op.params.get(i);
+            Type t = op.paramVars.get(i).type;
+            String why = p.mut() ? "cannot be `mut`" : p.def() != null ? "cannot have a default" : hasFunction(t)
+                ? "cannot be a function" : Type.hasAnyCapacity(t) ? "needs fixed capacities, not `_`" : p.untrusted()
+                ? "cannot be `untrusted`" : null;
+            if (why != null) {
+                diags.error(Code.E0222, p.span(), "a parameter of an interface's function " + why,
+                    "an interface's functions take read-only values of fixed types, such as " + p.name() + ": Self or "
+                        + p.name() + ": str[64]; one that changes a value returns the new one: fn " + op.name + "(x: Self) -> Self;");
+            }
+        }
+        if (hasFunction(op.ret) || Type.hasAnyCapacity(op.ret)) {
+            diags.error(Code.E0222, op.retRef.span(), "an interface's function returns a value of a fixed type",
+                "write the most it holds, e.g. str[64]");
+        }
+    }
+
+    /** Checks an impl and binds each function of its interface to the function of the program it names. */
+    private void impl(ImplDecl d) {
+        ctx = new Ctx();
+        enterScope(d);
+        ctx.typeParams = new HashMap<>();
+        InterfaceDecl iface = interfaces.get(d.name);
+        if (iface == null) {
+            String near = didYouMean(d.name, interfaces.keySet());
+            diags.error(Code.E0102, d.span, "unknown interface `" + d.name + "`",
+                near != null ? near : "declare it: interface " + d.name + " { fn f(x: Self) -> i64; }");
+            return;
+        }
+        d.iface = iface;
+        visible(iface, d.span);
+        Type t = resolveType(d.forRef);
+        if (Type.isError(t)) return;
+        if (Type.hasAnyCapacity(t) || hasFunction(t)) {
+            diags.error(Code.E0222, d.forRef.span(), "an impl is for a type of fixed capacities", "write the capacity, e.g. str[64]");
+            return;
+        }
+        ImplDecl other = implFor(t, iface);
+        if (other != null) {
+            diags.error(Code.E0222, d.span, t + " has an impl of " + iface.name + " already",
+                "one type has one impl of an interface; remove one of them");
+            return;
+        }
+        d.forType = t;
+        for (ImplBinding b : d.bindings) {
+            FnDecl op = iface.op(b.op());
+            if (op == null) {
+                List<String> names = iface.ops.stream().map(o -> o.name).toList();
+                String near = didYouMean(b.op(), names);
+                diags.error(Code.E0222, b.opSpan(), iface.name + " has no function `" + b.op() + "`",
+                    near != null ? near : "its functions: " + String.join(", ", names));
+                continue;
+            }
+            if (d.fns.containsKey(op)) {
+                diags.error(Code.E0222, b.opSpan(), "`" + b.op() + "` is bound twice", "bind each function once");
+                continue;
+            }
+            FnDecl fn = fns.get(b.fn());
+            if (fn == null) {
+                String near = didYouMean(b.fn(), fns.keySet());
+                diags.error(Code.E0102, b.fnSpan(), "unknown function `" + b.fn() + "`",
+                    near != null ? near : "declare it: " + opText(op, t, b.fn()) + " { ... }");
+                continue;
+            }
+            visible(fn, b.fnSpan());
+            signature(fn);
+            boolean ok = fn.typeParams.isEmpty() && !fn.generic() && fn.params.size() == op.params.size()
+                && opType(op.ret, op, t).equals(fn.ret);
+            for (int i = 0; ok && i < fn.params.size(); i++) {
+                ok = !fn.params.get(i).mut() && opType(op.paramVars.get(i).type, op, t).equals(fn.paramVars.get(i).type);
+            }
+            if (!ok) {
+                diags.error(Code.E0222, b.fnSpan(), "`" + fn.name + "` is not " + iface.name + "'s `" + op.name + "` for " + t,
+                    "it needs exactly this signature: " + opText(op, t, fn.name) + "; found " + signatureText(fn));
+                continue;
+            }
+            d.fns.put(op, fn);
+        }
+        List<String> missing = new ArrayList<>();
+        for (FnDecl op : iface.ops) {
+            if (!d.fns.containsKey(op) && d.bindings.stream().noneMatch(b -> b.op().equals(op.name))) missing.add(op.name);
+        }
+        if (!missing.isEmpty()) {
+            diags.error(Code.E0222, d.span, "impl " + iface.name + " for " + t + " binds no function to " + String.join(", ", missing),
+                "bind each: " + missing.get(0) + " = my_" + missing.get(0) + ";");
+        }
+    }
+
+    /** `fn name(x: Item) -> i64`: the signature a function bound to {@code op} for {@code t} has. */
+    private static String opText(FnDecl op, Type t, String name) {
+        List<String> ps = new ArrayList<>();
+        for (int i = 0; i < op.params.size(); i++) ps.add(op.params.get(i).name() + ": " + opType(op.paramVars.get(i).type, op, t));
+        Type r = opType(op.ret, op, t);
+        return "fn " + name + "(" + String.join(", ", ps) + ")" + (r instanceof Type.Void ? "" : " -> " + r);
+    }
+
+    /**
+     * `cost(x)`, a function of an interface: the function the impl for x's type names; or, with x of a type parameter
+     * bounded by the interface in a function checked as written, a call whose arguments are checked against the
+     * interface (its instances call the impl's function).
+     */
+    private Type opCall(Call c, FnDecl op) {
+        c.op = op;
+        visible(op.iface, c.nameSpan);
+        if (c.args.size() != op.params.size()) {
+            for (Arg a : c.args) expr(a.expr(), null);
+            return error(Code.E0204, c.span, "`" + op.name + "` takes " + op.params.size() + " argument(s) but " + c.args.size()
+                + " were given", "signature: " + opText(op, new Type.TypeVar("Self", 0, op.iface), op.name));
+        }
+        // What the first argument is decides which function runs: found once, quietly, then checked as the call's.
+        Diagnostics saved = diags;
+        diags = new Diagnostics(saved.source());
+        Type self = expr(c.args.get(0).expr(), null);
+        diags = saved;
+        if (Type.isError(self)) {
+            for (Arg a : c.args) expr(a.expr(), null);
+            return Type.ERROR;
+        }
+        if (!(self instanceof Type.TypeVar)) {
+            ImplDecl impl = implFor(self, op.iface);
+            FnDecl target = impl == null ? null : impl.fns.get(op);
+            if (target == null) {
+                for (Arg a : c.args) expr(a.expr(), null);
+                if (impl == null) missingImpl(c.args.get(0).span(), self, op.iface, "`" + op.name + "` is " + op.iface.name + "'s");
+                return Type.ERROR;
+            }
+            Type t = callFunction(c, target);
+            c.op = op;
+            return t;
+        }
+        if (!hasImpl(self, op.iface)) {
+            for (Arg a : c.args) expr(a.expr(), null);
+            missingImpl(c.args.get(0).span(), self, op.iface, "`" + op.name + "` is " + op.iface.name + "'s");
+            return Type.ERROR;
+        }
+        for (int i = 0; i < c.args.size(); i++) {
+            Arg a = c.args.get(i);
+            Type want = opType(op.paramVars.get(i).type, op, self);
+            if (a.mut()) extraMut(a, "parameter `" + op.params.get(i).name() + "` of `" + op.name + "` is not `mut`",
+                "remove `mut`; the value is passed read-only");
+            Type at = expr(a.expr(), argExpected(want, a.expr()));
+            if (!Type.bind(want, at, false, new HashMap<>())) mismatch(a.expr(), at, want);
+        }
+        c.given = c.args.size();
+        checkMutCallPosition(c, op.ret);
+        return opType(op.ret, op, self);
     }
 
     /** The constants that hold the default values of parameters, in the order they were made (see {@link #defaults}). */
@@ -1483,6 +1743,14 @@ public final class Checker {
         if (f.retRef != null) capacityNames(f.retRef, caps);
         for (int i = f.typeParams.size() - 1; i >= 0; i--) {
             if (caps.contains(f.typeParams.get(i))) {
+                if (i < f.bounds.size()) {
+                    if (!f.bounds.get(i).isEmpty() && f.origin == null) {
+                        diags.error(Code.E0222, f.boundSpans.get(i).get(0), "`" + f.typeParams.get(i) + "` stands for a "
+                            + "capacity, which has no bound", "a bound is for a type parameter: fn f<T: Priced>(xs: list[T; _])");
+                    }
+                    f.bounds.remove(i);
+                    f.boundSpans.remove(i);
+                }
                 f.capacityParams.add(0, f.typeParams.remove(i));
                 f.capacityParamSpans.add(0, f.typeParamSpans.remove(i));
             }
@@ -3277,6 +3545,7 @@ public final class Checker {
             return t;
         }
         FnDecl f = fns.get(c.name);
+        if (f == null && ops.get(c.name) != null && lookupLocal(c.name) == null) return opCall(c, ops.get(c.name));
         if (f == null) {
             LocalVar fv = lookupLocal(c.name);
             if (fv != null && fv.type instanceof Type.FnT ft) {
@@ -3468,6 +3737,15 @@ public final class Checker {
             if (!types.containsKey(i) && inParams && diags.errorCount() == before) {
                 diags.error(Code.E0216, c.span, "cannot tell from the arguments what type `" + f.typeParams.get(i) + "` of `"
                     + f.name + "` stands for", "signature: " + signatureText(f));
+            }
+        }
+        if (diags.errorCount() == before) {
+            for (int i = 0; i < f.typeParams.size() && i < f.boundIfaces.size(); i++) {
+                Type t = types.get(i);
+                if (t == null || Type.isError(t)) continue;
+                for (InterfaceDecl need : f.boundIfaces.get(i)) {
+                    if (!hasImpl(t, need)) missingImpl(c.span, t, need, "`" + f.name + "` takes a " + f.typeParams.get(i) + " that is " + need.name);
+                }
             }
         }
         if (ctx.routine != null) {

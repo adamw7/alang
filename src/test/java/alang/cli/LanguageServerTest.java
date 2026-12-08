@@ -217,6 +217,47 @@ class LanguageServerTest {
     }
 
     @Test
+    void findsTheFunctionsOfAnInterface() throws IOException {
+        String u = uri("priced.al");
+        Session s = serve(List.of(
+            open(u, """
+                interface Priced {
+                    fn cost(x: Self) -> i64;
+                }
+
+                fn item_cost(x: i64) -> i64 {
+                    return x;
+                }
+
+                impl Priced for i64 {
+                    cost = item_cost;
+                }
+
+                fn total<T: Priced>(xs: list[T; _]) -> i64 {
+                    var s: i64 = 0;
+                    for x in xs {
+                        s += cost(x);
+                    }
+                    return s;
+                }
+
+                fn main() {
+                    print(total([1, 2]), cost(3));
+                }
+                """),
+            request(1, "textDocument/references", u, 15, 14, "context", Json.obj("includeDeclaration", true)),
+            request(2, "textDocument/references", u, 12, 13, "context", Json.obj("includeDeclaration", true)),
+            request(3, "textDocument/definition", u, 9, 13),
+            request(4, "textDocument/hover", u, 8, 6)));
+        assertEquals(List.of(), ((Map<?, ?>) s.notifications("textDocument/publishDiagnostics").get(0).get("params")).get("diagnostics"));
+        assertEquals(List.of("15:13", "1:7", "21:25", "9:4"), starts(s.reply(1).get("result")));
+        assertEquals(List.of("0:10", "12:12", "8:5"), starts(s.reply(2).get("result")));
+        assertEquals(List.of("4:3"), starts(List.of(s.reply(3).get("result"))));
+        String hover = (String) ((Map<?, ?>) ((Map<?, ?>) s.reply(4).get("result")).get("contents")).get("value");
+        assertTrue(hover.contains("fn cost(x: Self) -> i64;"), hover);
+    }
+
+    @Test
     void exitsWithOneWithoutShutdown() throws IOException {
         byte[] body = "{\"jsonrpc\": \"2.0\", \"method\": \"exit\"}".getBytes(StandardCharsets.UTF_8);
         ByteArrayOutputStream input = new ByteArrayOutputStream();

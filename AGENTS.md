@@ -211,7 +211,9 @@ test "counts repeated words" {
 15. **Functions with a return type return on every path.** Add a final `return` after loops.
 16. **No methods, classes or closures.** `len(xs)`, `push(mut xs, v)`, `trim(s)`, not `xs.len()`. A `struct` and
     functions that take it replace a class. Generics: `fn biggest<T>(xs: list[T; _]) -> T`, ordering with
-    `compare(a, b) < 0`, not `<`; `struct Pair<A, B> { first: A, second: B }`. A function value is a
+    `compare(a, b) < 0`, not `<`; `struct Pair<A, B> { first: A, second: B }`. To need more of `T`, declare an
+    `interface Priced { fn cost(x: Self) -> i64; }`, bind a function to it per type, `impl Priced for Item { cost =
+    item_cost; }`, and bound the parameter: `fn total<T: Priced>(xs: list[T; _])` may call `cost(x)`. A function value is a
     parameter `f: fn(T) -> U`, passed by name, and must have exactly that type. Parameters may have a
     constant default after the others: `fn f(x: i64, y: i64 = 2)`. Tuples: `-> (i64, i64)`,
     `return (a, b);`, `let (q, r): (i64, i64) = divmod(a, b);`, `p.0`.
@@ -268,6 +270,7 @@ Most library names are the familiar ones, called as functions (table below). The
 | `textwrap.shorten(s, n)`, `" ".join(s.split())` | `truncate(s, n, "...")`, `collapse_space(s)` |
 | `date.fromisoformat(s)`, `(d2 - d1).days` | `parse_date(s)`: days since 1970-01-01, so subtract them |
 | `os.environ["API_KEY"]`, `requests.get(url)` | `host fn api_key() -> Secret<str[64]>;`, `host fn fetch(url: str[256]) -> untrusted str[4096];` |
+| `trait Priced`, `impl Priced for Item { fn cost(&self) }`, `x.cost()` | `interface Priced { fn cost(x: Self) -> i64; }`, `impl Priced for Item { cost = item_cost; }`, `cost(x)` with `fn f<T: Priced>` |
 | `x?` in Rust, `if err != nil { return err }` | `let v: i64 = f(x)?;` |
 | `assert_eq!(a, b)` | `assert_eq(a, b);` or `assert a == b;` (both show the values) |
 

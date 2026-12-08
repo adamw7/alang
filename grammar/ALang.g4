@@ -51,8 +51,29 @@ item
     | structDecl
     | enumDecl
     | typeAliasDecl
-    | functionDecl)
+    | functionDecl
+    | interfaceDecl)
+    | implDecl
     | testDecl
+    ;
+
+// interface Priced { fn cost(x: Self) -> i64; }  what a type needs for a function with a bound, fn total<T: Priced>,
+// to take it: functions, each called on a value of the type (`Self`), which `impl` names for each type.
+interfaceDecl
+    : INTERFACE identifier LBRACE interfaceFn* RBRACE
+    ;
+
+interfaceFn
+    : FN identifier LPAREN paramList? RPAREN (ARROW type)? SEMI
+    ;
+
+// impl Priced for Item { cost = item_cost; }  the functions of the program that are Item's.
+implDecl
+    : IMPL identifier FOR type LBRACE implBinding* RBRACE
+    ;
+
+implBinding
+    : identifier ASSIGN identifier SEMI
     ;
 
 // type Grid = [[i64; 8]; 8];  another name for a type, which means exactly that type wherever it is written.
@@ -96,8 +117,13 @@ functionDecl
     | HOST FN identifier LPAREN paramList? RPAREN (ARROW untrustedMark? type)? contract* SEMI
     ;
 
+// fn total<T: Priced + Named>: a bound names the interfaces T's type must have an impl of.
 typeParams
-    : LT identifier (COMMA identifier)* GT
+    : LT typeParam (COMMA typeParam)* GT
+    ;
+
+typeParam
+    : identifier (COLON identifier (PLUS identifier)*)?
     ;
 
 paramList
@@ -470,6 +496,8 @@ identifier
     | USES
     | CONFIRM
     | UNTRUSTED
+    | INTERFACE
+    | IMPL
     ;
 
 // =====================================================================
@@ -516,6 +544,8 @@ DISTINCT  : 'distinct' ;
 DEQUE     : 'deque' ;
 USES      : 'uses' ;
 CONFIRM   : 'confirm' ;
+INTERFACE : 'interface' ;
+IMPL      : 'impl' ;
 MUT       : 'mut' ;
 AND       : 'and' ;
 OR        : 'or' ;

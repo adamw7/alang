@@ -1,0 +1,21 @@
+error[E0221]: `show` is Shown's, and `T` is not bounded by Shown
+  --> tests/errors/E0221_interface.al:24:17
+   |
+24 |     return show(x);
+   |                 ^
+  = hint: add the bound where `T` is declared: <T: Shown>
+
+error[E0221]: `count_shown` takes a T that is Shown, and i64 has no impl of Shown
+  --> tests/errors/E0221_interface.al:29:11
+   |
+29 |     print(count_shown([1, 2]));
+   |           ^^^^^^^^^^^^^^^^^^^
+  = hint: write one: impl Shown for i64 { show = my_show; }
+
+error[E0221]: `show` is Shown's, and bool has no impl of Shown
+  --> tests/errors/E0221_interface.al:30:16
+   |
+30 |     print(show(true));
+   |                ^^^^
+  = hint: write one: impl Shown for bool { show = my_show; }
+
