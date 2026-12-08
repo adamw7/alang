@@ -177,7 +177,15 @@ and AGENTS.md at <https://github.com/adamw7/alang/releases/latest/download/AGENT
 in GitHub Packages as `io.github.adamw7:alang`.
 
 For VS Code, [editors/vscode](editors/vscode) adds highlighting, `alang check` diagnostics with quick fixes,
-formatting, builtin hovers, and Run / Run test / Debug lenses.
+formatting, builtin hovers, and Run / Run test / Debug lenses. Any other editor that speaks the Language
+Server Protocol (Neovim, Helix, Emacs, Zed, ...) runs `alang lsp`: diagnostics as you type, go to definition,
+find references, rename across the files a program imports, an outline and hovers. In Neovim, for example:
+
+```lua
+vim.filetype.add({extension = {al = 'alang'}})
+vim.lsp.config('alang', {cmd = {'alang', 'lsp'}, filetypes = {'alang'}, root_markers = {'alang.json', '.git'}})
+vim.lsp.enable('alang')
+```
 
 ## Quick start
 
@@ -210,6 +218,7 @@ bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -
 | `debug FILE [--break LOC]... [--test NAME \| --call TOOL] [--json]` | Debugger driven by commands on stdin ([SPEC.md §13](docs/SPEC.md#13-the-debugger)) |
 | `doc FILE [-o FILE]` | The reference of the file's tools, functions, host fns, types and constants, as Markdown (`--json`: as data), from their `///` comments and signatures |
 | `profile FILE [--test NAME \| --call TOOL JSON]` | Run `fn main` (or a test, or a tool call) and show, per function, its calls, its own steps and its steps with its callees' |
+| `lsp` | A Language Server Protocol server on stdin and stdout: diagnostics, definition, references, rename, symbols, hover |
 | `deps FILE [--lock]` | List the packages `alang.json` declares; `--lock` pins each to the SHA-256 of its files |
 | `explain CODE \| --all \| --markdown` | Explain a diagnostic or trap code |
 | `version`, `grammar` | Print the version, or the path of the ANTLR grammar |

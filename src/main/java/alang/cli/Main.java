@@ -78,6 +78,9 @@ public final class Main {
                                        show where its steps go: per function, its calls, its own steps and
                                        its steps with those of the functions it calls
           explain <CODE>               explain a diagnostic or trap code, e.g. E0201 (or --all, markdown)
+          lsp                          serve the Language Server Protocol on stdin and stdout, for editors:
+                                       diagnostics as you type, go to definition, find references, rename,
+                                       hover and the outline
           grammar                      print the path of the ANTLR grammar, grammar/ALang.g4
           version                      print the version
 
@@ -171,6 +174,7 @@ public final class Main {
         Map.entry("profile", Set.of("--json", "--max-steps", "--max-stack", "--test", "--call", "--hosts", "--replay", "--approve")),
         Map.entry("doc", Set.of("--json", "-o", "--max-stack")),
         Map.entry("explain", Set.of()),
+        Map.entry("lsp", Set.of()),
         Map.entry("grammar", Set.of()),
         Map.entry("version", Set.of()),
         Map.entry("--version", Set.of()));
@@ -332,6 +336,7 @@ public final class Main {
                 case "profile" -> profile(file());
                 case "doc" -> doc(file());
                 case "explain" -> explain();
+                case "lsp" -> lsp();
                 case "grammar" -> {
                     line(out, "grammar/ALang.g4 (ANTLR 4) in the ALang repository");
                     yield 0;
@@ -354,7 +359,7 @@ public final class Main {
         return switch (cmd) {
             case "call" -> 3;
             case "debug", "profile" -> 2;
-            case "grammar", "version", "--version" -> 0;
+            case "grammar", "version", "--version", "lsp" -> 0;
             default -> 1;
         };
     }
@@ -1190,6 +1195,15 @@ public final class Main {
         // it was stopped by the clock), as `run --json` reports.
         j.put("steps", in.steps());
         return j;
+    }
+
+    /** `alang lsp`: the language server, on the process's own stdin and stdout. */
+    private int lsp() {
+        try {
+            return new LanguageServer(in, out).run();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     /**
