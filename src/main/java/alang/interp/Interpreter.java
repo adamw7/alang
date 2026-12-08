@@ -716,14 +716,18 @@ public final class Interpreter {
             return;
         }
         Object rhs = eval(a.value, slots);
+        int f = a.runtimePlan(PLANS[a.op.ordinal()]);
         if (a.target instanceof Name n && !n.local.byRef) {
             // A variable of the function's own, the commonest target: no Ref to make.
             int slot = n.local.slot;
-            slots[slot] = arith(a.op, Type.kind(t), Type.kind(a.value.type), slots[slot], rhs, a.span, a.value);
+            Object v = fast(f, slots[slot], rhs);
+            slots[slot] = v != null ? v : arith(a.op, Type.kind(t), Type.kind(a.value.type), slots[slot], rhs, a.span, a.value);
             return;
         }
         Ref r = ref(a.target, slots);
-        r.set(arith(a.op, Type.kind(t), Type.kind(a.value.type), r.get(), rhs, a.span, a.value));
+        Object old = r.get();
+        Object v = fast(f, old, rhs);
+        r.set(v != null ? v : arith(a.op, Type.kind(t), Type.kind(a.value.type), old, rhs, a.span, a.value));
     }
 
     /** What {@link #body} returns when the loop goes on with its next iteration. */
@@ -1367,12 +1371,152 @@ public final class Interpreter {
     }
 
     private Object binary(Binary b, Object[] slots) {
-        if (b.op == BinOp.AND) return (Boolean) eval(b.left, slots) && (Boolean) eval(b.right, slots);
-        if (b.op == BinOp.OR) return (Boolean) eval(b.left, slots) || (Boolean) eval(b.right, slots);
+        int f = b.runtimePlan(PLANS[b.op.ordinal()]);
+        if (f == OP_AND) return (Boolean) eval(b.left, slots) && (Boolean) eval(b.right, slots);
+        if (f == OP_OR) return (Boolean) eval(b.left, slots) || (Boolean) eval(b.right, slots);
         Object l = eval(b.left, slots);
         Object r = eval(b.right, slots);
+        Object v = fast(f, l, r);
+        if (v != null) return v;
         if (b.op.isEquality() || b.op.isOrdering()) return compare(b, l, r);
         return arith(b.op, Type.kind(b.left.type), Type.kind(b.right.type), l, r, b.span, b.right);
+    }
+
+    /*
+     * The fast path of the commonest operators. A binary operation and a compound assignment keep, as their node's
+     * runtimePlan, how their operator runs: worked out on its first run from the operator and the kinds of its
+     * operands, as (kind << 8) | (class << 4) | operator. For two integers of the same kind (i64, or one narrower
+     * than 64 bits) or two floats of the same kind, fast() works out the result in a few instructions; it returns
+     * null whenever it cannot be sure of it (an overflow, a division by zero, ...), and arith or compare then runs
+     * the operation as before, trapping as they do. A shift, a u64, an i128 or u128, a bool and anything else run
+     * there too. The results, and the steps a run counts, are the same either way.
+     */
+    private static final int OP_SLOW = 1;
+    private static final int OP_AND = 2;
+    private static final int OP_OR = 3;
+    private static final int C_I64 = 1 << 4;
+    private static final int C_NARROW = 2 << 4;
+    private static final int C_FLOAT = 3 << 4;
+    private static final int ADD = 1, SUB = 2, MUL = 3, DIV = 4, MOD = 5, BAND = 6, BOR = 7, BXOR = 8, EQ = 9,
+        NE = 10, LT = 11, LE = 12, GT = 13, GE = 14;
+    private static final PrimKind[] KINDS = PrimKind.values();
+
+    /** For each operator, what works out its plan from the types of its operands: one function each, made once. */
+    private static final java.util.function.ToIntBiFunction<Type, Type>[] PLANS = plans();
+
+    @SuppressWarnings("unchecked")
+    private static java.util.function.ToIntBiFunction<Type, Type>[] plans() {
+        BinOp[] ops = BinOp.values();
+        java.util.function.ToIntBiFunction<Type, Type>[] out = new java.util.function.ToIntBiFunction[ops.length];
+        for (BinOp op : ops) out[op.ordinal()] = (l, r) -> classify(op, Type.kind(l), Type.kind(r));
+        return out;
+    }
+
+    /** The plan of op on a left operand of kind k and a right one of kind rk (either null when not a number). */
+    private static int classify(BinOp op, PrimKind k, PrimKind rk) {
+        if (op == BinOp.AND) return OP_AND;
+        if (op == BinOp.OR) return OP_OR;
+        if (k == null || k != rk || k == PrimKind.BOOL || k.wide() || k == PrimKind.U64) return OP_SLOW;
+        int o = switch (op) {
+            case ADD -> ADD;
+            case SUB -> SUB;
+            case MUL -> MUL;
+            case DIV -> DIV;
+            case MOD -> k.isFloat ? 0 : MOD;
+            case BAND -> k.isFloat ? 0 : BAND;
+            case BOR -> k.isFloat ? 0 : BOR;
+            case BXOR -> k.isFloat ? 0 : BXOR;
+            case EQ -> EQ;
+            case NE -> NE;
+            case LT -> LT;
+            case LE -> LE;
+            case GT -> GT;
+            case GE -> GE;
+            default -> 0;
+        };
+        if (o == 0) return OP_SLOW;
+        return k.ordinal() << 8 | (k.isFloat ? C_FLOAT : k == PrimKind.I64 ? C_I64 : C_NARROW) | o;
+    }
+
+    /** l op r by the fast path of plan f, or null to leave it to arith or compare. */
+    private static Object fast(int f, Object l, Object r) {
+        return switch (f & 0xF0) {
+            case C_I64 -> fastI64(f & 15, (Long) l, (Long) r);
+            case C_NARROW -> fastNarrow(f, (Long) l, (Long) r);
+            case C_FLOAT -> fastFloat(f, (Double) l, (Double) r);
+            default -> null;
+        };
+    }
+
+    private static Object fastI64(int op, long x, long y) {
+        switch (op) {
+            case ADD: {
+                long r = x + y;
+                return ((x ^ r) & (y ^ r)) < 0 ? null : (Object) r;
+            }
+            case SUB: {
+                long r = x - y;
+                return ((x ^ y) & (x ^ r)) < 0 ? null : (Object) r;
+            }
+            case MUL: {
+                long r = x * y;
+                long hi = Math.multiplyHigh(x, y);
+                return (hi != 0 || r < 0) && (hi != -1 || r >= 0) ? null : (Object) r;
+            }
+            case DIV: return y == 0 || (x == Long.MIN_VALUE && y == -1) ? null : (Object) (x / y);
+            case MOD: return y == 0 ? null : (Object) (x % y);
+            default: return bitsOrOrder(op, x, y);
+        }
+    }
+
+    /** Values of the kinds narrower than 64 bits are exact in a long, so the result is the long's, if it is in range. */
+    private static Object fastNarrow(int f, long x, long y) {
+        int op = f & 15;
+        long r;
+        switch (op) {
+            case ADD: r = x + y; break;
+            case SUB: r = x - y; break;
+            case MUL: r = x * y; break;
+            case DIV: if (y == 0) return null; r = x / y; break;
+            case MOD: return y == 0 ? null : (Object) (x % y);
+            default: return bitsOrOrder(op, x, y);
+        }
+        PrimKind k = KINDS[f >>> 8];
+        return r < IntOps.minValue(k) || r > IntOps.maxValue(k) ? null : (Object) r;
+    }
+
+    /** x op y for &, |, ^ and the comparisons, of integers other than u64, which compare as signed longs. */
+    private static Object bitsOrOrder(int op, long x, long y) {
+        return switch (op) {
+            case BAND -> (Object) (x & y);
+            case BOR -> (Object) (x | y);
+            case BXOR -> (Object) (x ^ y);
+            case EQ -> x == y;
+            case NE -> x != y;
+            case LT -> x < y;
+            case LE -> x <= y;
+            case GT -> x > y;
+            case GE -> x >= y;
+            default -> null;
+        };
+    }
+
+    private static Object fastFloat(int f, double x, double y) {
+        double v;
+        switch (f & 15) {
+            case ADD: v = x + y; break;
+            case SUB: v = x - y; break;
+            case MUL: v = x * y; break;
+            case DIV: v = x / y; break;
+            case EQ: return x == y;
+            case NE: return !(x == y);
+            case LT: return x < y;
+            case LE: return x <= y;
+            case GT: return x > y;
+            case GE: return x >= y;
+            default: return null;
+        }
+        return KINDS[f >>> 8] == PrimKind.F32 ? (double) (float) v : v;
     }
 
     /**

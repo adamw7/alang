@@ -5,6 +5,7 @@ import alang.types.*;
 import java.math.BigInteger;
 import java.util.*;
 import java.util.function.Supplier;
+import java.util.function.ToIntBiFunction;
 
 /**
  * The ALang abstract syntax tree. Nodes are created by {@code alang.parse.AstBuilder}
@@ -641,6 +642,7 @@ public final class Ast {
         /** Null for plain `=`, otherwise the operator of a compound assignment (`+=` is ADD). */
         public final BinOp op;
         public final Expr value;
+        private OperatorPlan plan;
 
         public Assign(Span span, Expr target, BinOp op, Expr value) {
             super(span);
@@ -648,7 +650,23 @@ public final class Ast {
             this.op = op;
             this.value = value;
         }
+
+        /** For a compound assignment, how the interpreter runs its operator on the target and value (see OperatorPlan). */
+        public int runtimePlan(ToIntBiFunction<Type, Type> work) {
+            OperatorPlan p = plan;
+            if (p != null && p.left == target.type && p.right == value.type) return p.value;
+            p = new OperatorPlan(target.type, value.type, work.applyAsInt(target.type, value.type));
+            plan = p;
+            return p.value;
+        }
     }
+
+    /**
+     * What the interpreter works out once about an operator from the types of its operands, and keeps: the way it runs
+     * it. Made again if the operands are given other types; immutable and published in one write of a record, so
+     * threads that run the same program may share it, as IntLit#runtimeValue's value.
+     */
+    private record OperatorPlan(Type left, Type right, int value) {}
 
     public static final class If extends Stmt {
         public final List<Expr> conds;
@@ -1433,12 +1451,22 @@ public final class Ast {
         public final BinOp op;
         public final Expr left;
         public final Expr right;
+        private OperatorPlan plan;
 
         public Binary(Span span, BinOp op, Expr left, Expr right) {
             super(span);
             this.op = op;
             this.left = left;
             this.right = right;
+        }
+
+        /** How the interpreter runs the operator on the types of the operands (see OperatorPlan). */
+        public int runtimePlan(ToIntBiFunction<Type, Type> work) {
+            OperatorPlan p = plan;
+            if (p != null && p.left == left.type && p.right == right.type) return p.value;
+            p = new OperatorPlan(left.type, right.type, work.applyAsInt(left.type, right.type));
+            plan = p;
+            return p.value;
         }
     }
 
