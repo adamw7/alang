@@ -37,14 +37,20 @@ public final class Parser {
         // The parser recurses on nesting, so the limit is checked before it runs (E0404).
         Nesting nesting = Nesting.scan(code, file, diags);
         if (nesting == null) return null;
-        ALangParser parser = new ALangParser(tokens);
-        parser.removeErrorListeners();
-        SyntaxErrorListener listener = new SyntaxErrorListener(diags, file);
-        parser.addErrorListener(listener);
-        parser.getInterpreter().setPredictionMode(PredictionMode.LL);
-        parser.setErrorHandler(new LetElseStrategy());
-        ALangParser.ProgramContext tree = parser.program();
-        if (listener.hasError()) return null;
+        // A quick pass parses a file without syntax errors (see QuickParse); a file it fails on is parsed again here,
+        // as it always was, so that its first error is reported as it always was.
+        ALangParser.ProgramContext tree = QuickParse.parse(tokens);
+        if (tree == null) {
+            tokens.seek(0);
+            ALangParser parser = new ALangParser(tokens);
+            parser.removeErrorListeners();
+            SyntaxErrorListener listener = new SyntaxErrorListener(diags, file);
+            parser.addErrorListener(listener);
+            parser.getInterpreter().setPredictionMode(PredictionMode.LL);
+            parser.setErrorHandler(new LetElseStrategy());
+            tree = parser.program();
+            if (listener.hasError()) return null;
+        }
         return new Parsed(AstBuilder.build(diags, file, tokens, tree, imported), nesting);
     }
 
