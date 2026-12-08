@@ -555,8 +555,8 @@ final class SyntaxErrorListener extends BaseErrorListener {
     /** Whether a token type is a primitive type's name, as in `i64::MAX`. */
     private static boolean primitive(int t) {
         return switch (t) {
-            case ALangLexer.I8, ALangLexer.I16, ALangLexer.I32, ALangLexer.I64, ALangLexer.U8, ALangLexer.U16, ALangLexer.U32,
-                 ALangLexer.U64, ALangLexer.F32, ALangLexer.F64 -> true;
+            case ALangLexer.I8, ALangLexer.I16, ALangLexer.I32, ALangLexer.I64, ALangLexer.I128, ALangLexer.U8, ALangLexer.U16,
+                 ALangLexer.U32, ALangLexer.U64, ALangLexer.U128, ALangLexer.F32, ALangLexer.F64 -> true;
             default -> false;
         };
     }

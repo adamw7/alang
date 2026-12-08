@@ -33,7 +33,7 @@ public final class JsonText {
                     }
                     ascii(out, floatText(d, k == PrimKind.F32, meter));
                 } else {
-                    ascii(out, IntOps.toString(k, (Long) v));
+                    ascii(out, IntOps.toStringAny(k, v));
                 }
             }
             case Type.Str s -> quote(out, (StrV) v, at, meter);

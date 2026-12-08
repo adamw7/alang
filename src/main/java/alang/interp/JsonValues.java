@@ -100,7 +100,8 @@ public final class JsonValues {
      */
     static Object zero(Type t) {
         return switch (t) {
-            case Type.Prim p -> p.kind() == PrimKind.BOOL ? (Object) false : p.kind().isFloat ? (Object) 0.0 : (Object) 0L;
+            case Type.Prim p -> p.kind() == PrimKind.BOOL ? (Object) false : p.kind().isFloat ? (Object) 0.0
+                : p.kind().wide() ? (Object) BigInteger.ZERO : (Object) 0L;
             case Type.Str st -> new StrV(new byte[st.cap()], 0);
             case Type.ListT l -> new ListV(new Object[l.cap()], 0);
             case Type.SetT st -> new ListV(new Object[st.cap()], 0);
@@ -329,7 +330,7 @@ public final class JsonValues {
                     // which JSON readers such as Python's turn into an int, while 1234567.0 stayed a float.
                     yield shortest.scale() == 0 ? shortest.setScale(1) : shortest;
                 }
-                yield IntOps.toBig(k, (Long) v);
+                yield IntOps.big(k, v);
             }
             case Type.Str s -> {
                 StrV sv = (StrV) v;
@@ -536,7 +537,7 @@ public final class JsonValues {
                     throw fail(path, "expected an integer");
                 }
                 if (!k.fits(v)) throw fail(path, v + " is out of range for " + k.name + " (" + k.min() + ".." + k.max() + ")");
-                return v.longValue();
+                return IntOps.of(k, v);
             }
             case Type.Str s -> {
                 if (!(j instanceof String str)) throw fail(path, "expected a string");

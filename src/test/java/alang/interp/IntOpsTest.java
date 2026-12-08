@@ -2,6 +2,7 @@ package alang.interp;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import alang.ast.Ast;
 import alang.diag.Code;
 import alang.types.PrimKind;
 import java.math.BigInteger;
@@ -9,13 +10,13 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 
 /**
- * IntOps carries every integer width in a long and must give, for each operation, exactly the mathematical
+ * IntOps carries every integer width up to 64 bits in a long, and i128 and u128 in a BigInteger, and must give, for each operation, exactly the mathematical
  * result when it fits the type and an R0001 trap when it does not. BigInteger is the reference: these tests
  * run each operation on the boundary values of every kind and on seeded random ones, and compare.
  */
 class IntOpsTest {
 
-    private static final List<PrimKind> INTS = Arrays.stream(PrimKind.values()).filter(PrimKind::isInt).toList();
+    private static final List<PrimKind> INTS = Arrays.stream(PrimKind.values()).filter(k -> k.isInt() && !k.wide()).toList();
 
     /** xorshift64*: the tests' generators must be seeded explicitly (TestConventionsArchitectureTest). */
     private long state = 0x2545F4914F6CDD1DL;
@@ -229,5 +230,57 @@ class IntOpsTest {
             assertEquals(Code.R0009, t.code);
         }
         assertTrue(assertThrows(Trap.class, () -> IntOps.fromDouble(Double.NaN, PrimKind.I8, null)).getMessage().contains("NaN"));
+    }
+
+    /** i128 and u128 against exact arithmetic: equal when the result fits, R0001 when it does not; shifts wrap. */
+    @Test
+    void wide_kinds_agree_with_exact_arithmetic() {
+        for (PrimKind k : List.of(PrimKind.I128, PrimKind.U128)) {
+            List<BigInteger> samples = new ArrayList<>(List.of(k.min(), k.max(), BigInteger.ZERO, BigInteger.ONE,
+                k.max().subtract(BigInteger.ONE), k.min().add(BigInteger.ONE), BigInteger.ONE.shiftLeft(64)));
+            if (k.signed) samples.add(BigInteger.ONE.negate());
+            for (int i = 0; i < 40; i++) {
+                BigInteger r = new BigInteger(Long.toUnsignedString(next())).shiftLeft(64)
+                    .add(new BigInteger(Long.toUnsignedString(next())));
+                BigInteger span = k.max().subtract(k.min()).add(BigInteger.ONE);
+                samples.add(r.mod(span).add(k.min()));
+            }
+            for (BigInteger a : samples) {
+                for (BigInteger b : samples) {
+                    wideAgrees(k, Ast.BinOp.ADD, a, b, a.add(b));
+                    wideAgrees(k, Ast.BinOp.SUB, a, b, a.subtract(b));
+                    wideAgrees(k, Ast.BinOp.MUL, a, b, a.multiply(b));
+                    if (b.signum() != 0) {
+                        wideAgrees(k, Ast.BinOp.DIV, a, b, a.divide(b));
+                        assertEquals(a.remainder(b), IntOps.wide(Ast.BinOp.MOD, k, k, a, b, null));
+                    }
+                    assertEquals(a.xor(b), IntOps.wide(Ast.BinOp.BXOR, k, k, a, b, null));
+                }
+                assertEquals(a, IntOps.bnotWide(k, IntOps.bnotWide(k, a)), k.name + " ~~" + a);
+                assertTrue(k.fits(IntOps.bnotWide(k, a)), k.name + " ~" + a);
+                for (long n : new long[] {0, 1, 63, 64, 127}) {
+                    BigInteger low = a.shiftLeft((int) n).and(BigInteger.ONE.shiftLeft(128).subtract(BigInteger.ONE));
+                    BigInteger shl = k.signed && low.testBit(127) ? low.subtract(BigInteger.ONE.shiftLeft(128)) : low;
+                    assertEquals(shl, IntOps.wide(Ast.BinOp.SHL, k, PrimKind.I64, a, n, null), k.name + " " + a + " << " + n);
+                    assertEquals(a.shiftRight((int) n), IntOps.wide(Ast.BinOp.SHR, k, PrimKind.I64, a, n, null));
+                }
+            }
+            for (long n : new long[] {-1, 128}) {
+                Trap t = assertThrows(Trap.class, () -> IntOps.wide(Ast.BinOp.SHL, k, PrimKind.I64, BigInteger.ONE, n, null));
+                assertEquals(Code.R0012, t.code);
+            }
+            if (k.signed) {
+                assertEquals(Code.R0001, assertThrows(Trap.class, () -> IntOps.negWide(k, k.min(), null)).code);
+            }
+        }
+    }
+
+    private static void wideAgrees(PrimKind k, Ast.BinOp op, BigInteger a, BigInteger b, BigInteger exact) {
+        String where = k.name + " " + a + " " + op + " " + b;
+        if (k.fits(exact)) {
+            assertEquals(exact, IntOps.wide(op, k, k, a, b, null), where);
+        } else {
+            assertEquals(Code.R0001, assertThrows(Trap.class, () -> IntOps.wide(op, k, k, a, b, null), where).code, where);
+        }
     }
 }

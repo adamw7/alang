@@ -1,5 +1,6 @@
 package alang.interp;
 
+import alang.ast.Ast.BinOp;
 import alang.diag.*;
 import alang.types.PrimKind;
 import java.math.BigInteger;
@@ -209,5 +210,95 @@ final class IntOps {
         if (!ok) throw new Trap(Code.R0009, at, "value " + Format.formatFloat(d) + " does not fit in " + to.name);
         if (to == PrimKind.U64 && t >= TWO_63) return (long) (t - TWO_63) + Long.MIN_VALUE;
         return (long) t;
+    }
+
+    // ------------------------------------------------------------------ i128 and u128, carried as BigIntegers
+
+    private static final BigInteger TWO_128 = BigInteger.ONE.shiftLeft(128);
+    private static final BigInteger MASK_128 = TWO_128.subtract(BigInteger.ONE);
+
+    /** The value of an integer of kind {@code k} as a BigInteger: a long of a narrower kind, or itself. */
+    static BigInteger big(PrimKind k, Object v) {
+        return v instanceof BigInteger b ? b : toBig(k, (Long) v);
+    }
+
+    /** {@code v}, which fits in {@code k}, as the interpreter carries a value of k. */
+    static Object of(PrimKind k, BigInteger v) {
+        return k.wide() ? v : (Object) v.longValue();
+    }
+
+    private static BigInteger fit(PrimKind k, BigInteger r, Span at, String op) {
+        if (!k.fits(r)) throw overflow(at, k, op);
+        return r;
+    }
+
+    /** The low 128 bits of r, as a value of k. */
+    private static BigInteger wrap(PrimKind k, BigInteger r) {
+        BigInteger low = r.and(MASK_128);
+        return k.signed && low.testBit(127) ? low.subtract(TWO_128) : low;
+    }
+
+    /** a op b for an i128 or u128; a division by zero is checked by the caller. */
+    static BigInteger wide(BinOp op, PrimKind k, PrimKind amountKind, BigInteger a, Object right, Span at) {
+        if (op == BinOp.SHL || op == BinOp.SHR) {
+            BigInteger n = big(amountKind, right);
+            if (n.signum() < 0 || n.compareTo(BigInteger.valueOf(k.bits)) >= 0) {
+                throw new Trap(Code.R0012, at, "shift amount " + n + " is out of range for " + k.name + " (must be 0.."
+                    + (k.bits - 1) + ")");
+            }
+            int s = n.intValue();
+            return op == BinOp.SHL ? wrap(k, a.shiftLeft(s)) : a.shiftRight(s);
+        }
+        BigInteger b = (BigInteger) right;
+        return switch (op) {
+            case ADD -> fit(k, a.add(b), at, "+");
+            case SUB -> fit(k, a.subtract(b), at, "-");
+            case MUL -> fit(k, a.multiply(b), at, "*");
+            // Toward zero, the remainder with the sign of a: as C's / and %.
+            case DIV -> fit(k, a.divide(b), at, "/");
+            case MOD -> a.remainder(b);
+            case BAND -> a.and(b);
+            case BOR -> a.or(b);
+            case BXOR -> a.xor(b);
+            default -> throw new IllegalStateException(op.name());
+        };
+    }
+
+    static BigInteger negWide(PrimKind k, BigInteger a, Span at) {
+        if (k.signed && a.equals(k.min())) throw overflow(at, k, "-", TrapHints.negation(k));
+        return fit(k, a.negate(), at, "-");
+    }
+
+    static BigInteger bnotWide(PrimKind k, BigInteger a) {
+        return k.signed ? a.not() : MASK_128.xor(a);
+    }
+
+    /** Compares two integers of kind k, whichever way they are carried. */
+    static int compareAny(PrimKind k, Object a, Object b) {
+        if (a instanceof Long x && b instanceof Long y) return compare(k, x, y);
+        return big(k, a).compareTo(big(k, b));
+    }
+
+    static String toStringAny(PrimKind k, Object v) {
+        return v instanceof BigInteger b ? b.toString() : toString(k, (Long) v);
+    }
+
+    /** Integer to integer conversion with a range check, either side an i128 or u128. */
+    static Object convertAny(PrimKind from, PrimKind to, Object v, Span at) {
+        if (!from.wide() && !to.wide()) return convertInt(from, to, (Long) v, at);
+        BigInteger b = big(from, v);
+        if (!to.fits(b)) throw new Trap(Code.R0009, at, "value " + b + " does not fit in " + to.name);
+        return of(to, b);
+    }
+
+    /** Float to i128 or u128: truncates toward zero; traps on NaN or out of range. */
+    static BigInteger fromDoubleWide(double d, PrimKind to, Span at) {
+        if (Double.isNaN(d) || Double.isInfinite(d)) {
+            throw new Trap(Code.R0009, at, Double.isNaN(d) ? "cannot convert NaN to " + to.name
+                : "value " + Format.formatFloat(d) + " does not fit in " + to.name);
+        }
+        BigInteger t = new java.math.BigDecimal(d).toBigInteger();
+        if (!to.fits(t)) throw new Trap(Code.R0009, at, "value " + Format.formatFloat(d) + " does not fit in " + to.name);
+        return t;
     }
 }

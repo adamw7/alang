@@ -22,7 +22,7 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
   block comments.
 - Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`. `_` alone is the wildcard, not a name.
 - Reserved words: `fn let var const struct enum if else while for in match break continue return assert
-  requires ensures mut and or not true false bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 str list`.
+  requires ensures mut and or not true false bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 str list`.
   `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `priv`, `distinct`, `deque`, `type`, `untrusted` and `result`
   are contextual and may be used as names.
 - The names of the builtin functions, the standard library included (§9), cannot be redefined (E0108),
@@ -41,7 +41,7 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
 | bool | `true`, `false` | |
 
 An integer literal takes the integer or float type the context expects and is range-checked at compile
-time (`let b: u8 = 300;` is E0202); with no expected type it is `i64` (or `u64` if it only fits there).
+time (`let b: u8 = 300;` is E0202); with no expected type it is `i64` (or the first of `u64`, `i128`, `u128` it fits in).
 In a binary operation a literal takes the other operand's type (`x + 1` with `x: u8` adds two `u8`); when
 both are literals, a float literal makes both floats (`2 + 1.5` is `3.5`). An array literal takes its
 element type from its first element that is not a literal, and `str`/`list` elements widen to the
@@ -53,8 +53,8 @@ nearest-even, directly to `f32` or `f64`; one that would round to `inf` is E0202
 | Type | Meaning | Size |
 |------|---------|------|
 | `bool` | `true` / `false` | 1 |
-| `i8 i16 i32 i64` | signed two's complement integers | 1, 2, 4, 8 |
-| `u8 u16 u32 u64` | unsigned integers | 1, 2, 4, 8 |
+| `i8 i16 i32 i64 i128` | signed two's complement integers | 1, 2, 4, 8, 16 |
+| `u8 u16 u32 u64 u128` | unsigned integers | 1, 2, 4, 8, 16 |
 | `f32 f64` | IEEE 754 binary32 / binary64 | 4, 8 |
 | `str[N]` | text of 0..N bytes (UTF-8), stored inline | 4 + N (aligned) |
 | `[T; N]` | array of exactly N elements | N × size(T) |
@@ -64,6 +64,17 @@ nearest-even, directly to `f32` or `f64`; one that would round to `inf` is E0202
 | `set[T; N]` | up to N distinct values, in order; `set[E]` of an enum whose variants carry no values holds every variant | as `list[T; N]` |
 | `deque[T; N]` | up to N values in order, added and taken at either end, stored inline as a ring | 8 + N × size(T) (aligned) |
 | `Name` | a declared `struct` or `enum` | sum of fields / tag + largest payload |
+
+**`i128` and `u128`** are for values beyond 64 bits: products of two `u64`, money in tiny units, wide
+hashes and IDs. They have `+ - * / %`, the bit operators and shifts, comparisons, `==`, conversions to and
+from every number type and `str`, `print`, `append`, `str[N](x)`, `to_json` (a JSON number, exact), sorting,
+`min`, `max`, `abs`, and the builtins that only move or compare values (`push`, `contains`, `index_of`, `get`,
+`transform`, `fold`, ...), and they may be map keys, struct fields and tool parameters and results.
+Elsewhere they are E0203: as a range bound, an index, a slice bound or a loop `limit` (convert with `i64(x)`,
+which traps if the value does not fit), with the arithmetic builtins (`sum`, `pow`, `gcd`, `checked_add`, ...),
+in `from_json` and the JSON input of `fn main`, and in a host fn's `limit sum(...)` (E0805). Overflow traps
+(R0001) as for the other integer types. The C backend uses the `__int128` of GCC and Clang; another C compiler
+stops at an `#error` (§12).
 
 A **deque** is a queue that costs the same at either end however full it is, where a list moves its elements
 to take the first: `var q: deque[i64; 64] = [];` then `push(mut q, x)` and `push_front(mut q, x)` add,
@@ -611,7 +622,7 @@ while `a & b == 0`, `a < b < c`, `a and b or c` and `x << 2 + 1` are syntax erro
 `str[16](s)`, `list[i64; 8](xs)`.
 
 **Constants of the number types** are written after the type with a dot, and have that type: `i8.MIN` to
-`u64.MAX` for every integer type (`MIN` and `MAX`), and for `f32` and `f64` `PI`, `TAU` (2π), `E`,
+`u128.MAX` for every integer type (`MIN` and `MAX`), and for `f32` and `f64` `PI`, `TAU` (2π), `E`,
 `INFINITY`, `NAN`, `EPSILON` (the gap between 1.0 and the next value), `MAX` (the largest finite value),
 `MIN` (`-MAX`) and `MIN_POSITIVE` (the smallest normal value). `var best: i64 = i64.MAX;` starts a search
 for a smallest value; `i64::MAX` is E0001 with a fix, `Math.PI` an unknown name with a hint.
@@ -1739,6 +1750,8 @@ code's explanation. The exit code is 1. There are no exceptions: model recoverab
   and `AL_READ(fd, ptr, len)` (bytes read, 0 at the end) for the input of a `fn main(input: str[N])`,
   which is otherwise empty. That input is read into static storage before main runs.
 - A program with imports is still one C file; a trap in an imported file names that file.
+- `i128` and `u128` become the `__int128` of GCC and Clang (`__extension__` keeps `-pedantic` quiet); a
+  program that uses neither compiles with any C99 compiler, and one that does stops at an `#error` elsewhere.
 - Expressions are lowered to statements so the ALang evaluation order is kept exactly, with every check
   (overflow, bounds, contracts, loop limits) and identical trap messages.
 - The runtime prelude formats numbers itself (floats exactly, with big-number arithmetic), so output is

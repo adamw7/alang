@@ -1170,7 +1170,8 @@ public final class Ast {
             Boxed b = boxed;
             if (b != null && b.type == type) return b.value;
             Type t = type;
-            Object v = t instanceof Type.Prim p && p.kind().isFloat ? (Object) floatValue(p.kind()) : (Object) value.longValue();
+            Object v = t instanceof Type.Prim p && p.kind().isFloat ? (Object) floatValue(p.kind())
+                : t instanceof Type.Prim p && p.kind().wide() ? (Object) value : (Object) value.longValue();
             boxed = new Boxed(t, v);
             return v;
         }

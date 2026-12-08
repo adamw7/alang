@@ -1,0 +1,2 @@
+R0012 6:11
+shift amount 3689348814741910323000 is out of range for i128 (must be 0..127)

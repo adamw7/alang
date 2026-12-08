@@ -15,7 +15,7 @@ const ERRORS_DOC = 'https://github.com/adamw7/alang/blob/main/docs/ERRORS.md';
 const KEYWORDS = ['fn', 'tool', 'struct', 'enum', 'const', 'let', 'var', 'mut', 'if', 'then', 'else', 'for', 'in',
   'while', 'limit', 'step', 'rev', 'match', 'return', 'break', 'continue', 'requires', 'ensures', 'uses', 'confirm', 'assert', 'test',
   'traps', 'prints', 'priv', 'distinct', 'interface', 'impl', 'import', 'as', 'and', 'or', 'not', 'true', 'false', 'result'];
-const TYPES = ['bool', 'i8', 'i16', 'i32', 'i64', 'u8', 'u16', 'u32', 'u64', 'f32', 'f64', 'str', 'list', 'map', 'set', 'deque',
+const TYPES = ['bool', 'i8', 'i16', 'i32', 'i64', 'i128', 'u8', 'u16', 'u32', 'u64', 'u128', 'f32', 'f64', 'str', 'list', 'map', 'set', 'deque',
   'Option', 'Result', 'Self'];
 
 /** @type {vscode.DiagnosticCollection} */

@@ -839,12 +839,12 @@ final class Stdlib {
             if (!isDigit(s.b[j])) return null;
         }
         while (i < s.len - 1 && s.b[i] == '0') i++;
-        BigInteger v = s.len - i > 20 ? BEYOND_64_BITS : new BigInteger(new String(s.b, i, s.len - i, StandardCharsets.US_ASCII));
+        BigInteger v = s.len - i > 40 ? BEYOND_128_BITS : new BigInteger(new String(s.b, i, s.len - i, StandardCharsets.US_ASCII));
         return s.b[0] == '-' ? v.negate() : v;
     }
 
-    /** 2^64: neither it nor its negation fits a 64-bit integer type. */
-    private static final BigInteger BEYOND_64_BITS = BigInteger.ONE.shiftLeft(64);
+    /** 2^128: neither it nor its negation fits an integer type. */
+    private static final BigInteger BEYOND_128_BITS = BigInteger.ONE.shiftLeft(128);
 
     static boolean isInt(StrV s, Meter cost) {
         BigInteger v = decimal(s, cost);
@@ -852,12 +852,12 @@ final class Stdlib {
     }
 
     /** The conversion of text to an integer type: R0009 unless it is decimal text that fits. */
-    static long parseInt(StrV s, PrimKind to, Span at, Meter cost) {
+    static Object parseInt(StrV s, PrimKind to, Span at, Meter cost) {
         BigInteger v = decimal(s, cost);
         if (v == null || !to.fits(v)) {
             throw cannotConvert(s, " to " + to.name + (v == null ? ": not a decimal integer" : ": out of range"), at);
         }
-        return v.longValue();
+        return IntOps.of(to, v);
     }
 
     /** R0009: cannot convert s (quoted) and then {@code why}. */
@@ -991,7 +991,7 @@ final class Stdlib {
             int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'z' ? c - 'a' + 10 : c >= 'A' && c <= 'Z' ? c - 'A' + 10 : 99;
             if (d >= base) return null;
             v = v.multiply(r).add(BigInteger.valueOf(d));
-            if (v.bitLength() > 64) v = BEYOND_64_BITS;
+            if (v.bitLength() > 64) v = BEYOND_128_BITS;
         }
         if (s.b[0] == '-') v = v.negate();
         return PrimKind.I64.fits(v) ? v.longValue() : null;
@@ -1242,7 +1242,7 @@ final class Stdlib {
                 PrimKind k = p.kind();
                 if (k == PrimKind.BOOL) yield Boolean.compare((Boolean) a, (Boolean) b);
                 if (k.isFloat) yield Double.compare((Double) a, (Double) b);
-                yield Integer.signum(IntOps.compare(k, (Long) a, (Long) b));
+                yield Integer.signum(IntOps.compareAny(k, a, b));
             }
             case Type.Str s -> {
                 StrV x = (StrV) a;
@@ -1585,6 +1585,6 @@ final class Stdlib {
     private static String text(Object v, Type t) {
         PrimKind k = Type.kind(t);
         if (k.isFloat) return Format.formatFloat((Double) v);
-        return IntOps.toString(k, (Long) v);
+        return IntOps.toStringAny(k, v);
     }
 }

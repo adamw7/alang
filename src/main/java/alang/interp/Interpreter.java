@@ -1027,6 +1027,7 @@ public final class Interpreter {
                 }
                 yield false;
             }
+            case RangePat r when v instanceof java.math.BigInteger x -> x.compareTo(r.lo) >= 0 && x.compareTo(r.hi) <= 0;
             case RangePat r -> {
                 long x = (Long) v;
                 // A u64 above 2^63 is a negative long: its order is the unsigned one.
@@ -1034,7 +1035,7 @@ public final class Interpreter {
                     ? Long.compareUnsigned(x, r.lo.longValue()) >= 0 && Long.compareUnsigned(x, r.hi.longValue()) <= 0
                     : x >= r.lo.longValue() && x <= r.hi.longValue();
             }
-            case IntPat ip -> ((Long) v) == ip.value.longValue();
+            case IntPat ip -> v instanceof java.math.BigInteger x ? x.equals(ip.value) : ((Long) v) == ip.value.longValue();
             case StrPat sp -> {
                 StrV s = (StrV) v;
                 if (s.len != sp.value.length) yield false;
@@ -1270,8 +1271,10 @@ public final class Interpreter {
                     case NOT -> !(Boolean) v;
                     // Explicit boxing: a plain ?: would promote the long branch to double.
                     case NEG -> Type.isFloat(u.type) ? (Object) round(-(Double) v, u.type)
+                        : v instanceof java.math.BigInteger x ? (Object) IntOps.negWide(Type.kind(u.type), x, u.span)
                         : (Object) IntOps.neg(Type.kind(u.type), (Long) v, u.span);
-                    case BNOT -> IntOps.bnot(Type.kind(u.type), (Long) v);
+                    case BNOT -> v instanceof java.math.BigInteger x ? (Object) IntOps.bnotWide(Type.kind(u.type), x)
+                        : (Object) IntOps.bnot(Type.kind(u.type), (Long) v);
                 };
             }
             case Binary b -> binary(b, slots);
@@ -1464,7 +1467,7 @@ public final class Interpreter {
             };
         }
         // A number by value; a value of any other type in the order of sort.
-        int c = t instanceof Type.Prim p && p.kind() != PrimKind.BOOL ? IntOps.compare(Type.kind(t), (Long) l, (Long) r)
+        int c = t instanceof Type.Prim p && p.kind() != PrimKind.BOOL ? IntOps.compareAny(Type.kind(t), l, r)
             : Stdlib.compare(l, r, t, meter);
         return switch (b.op) {
             case LT -> c < 0;
@@ -1487,6 +1490,23 @@ public final class Interpreter {
                 default -> throw new IllegalStateException(op.name());
             };
             return k == PrimKind.F32 ? (double) (float) v : v;
+        }
+        if (k.wide()) {
+            java.math.BigInteger x = (java.math.BigInteger) l;
+            if ((op == BinOp.DIV || op == BinOp.MOD) && ((java.math.BigInteger) r).signum() == 0) {
+                throw new Trap(Code.R0002, at, op == BinOp.DIV ? "division by zero" : "remainder by zero",
+                    TrapHints.divisionByZero(right == null ? null : text(right.span)));
+            }
+            return IntOps.wide(op, k, rk, x, r, at);
+        }
+        if (r instanceof java.math.BigInteger n) {
+            // A shift of a narrower integer by an i128 or u128 amount: in range, the amount fits a long.
+            if (n.signum() < 0 || n.compareTo(java.math.BigInteger.valueOf(k.bits)) >= 0) {
+                throw new Trap(Code.R0012, at, "shift amount " + n + " is out of range for " + k.name + " (must be 0.."
+                    + (k.bits - 1) + ")");
+            }
+            r = n.longValue();
+            rk = PrimKind.I64;
         }
         long x = (Long) l;
         long y = (Long) r;
@@ -1556,12 +1576,18 @@ public final class Interpreter {
         PrimKind from = Type.kind(c.arg.type);
         PrimKind to = c.target;
         if (from == to) return v;
-        if (from == PrimKind.BOOL) return (Boolean) v ? 1L : 0L;
+        if (from == PrimKind.BOOL) return to.wide() ? (Object) java.math.BigInteger.valueOf((Boolean) v ? 1 : 0) : (Boolean) v ? 1L : 0L;
         if (from.isFloat) {
             double d = (Double) v;
             if (to == PrimKind.F64) return d;
             if (to == PrimKind.F32) return (double) (float) d;
+            if (to.wide()) return IntOps.fromDoubleWide(d, to, c.span);
             return IntOps.fromDouble(d, to, c.span);
+        }
+        if (from.wide() || to.wide()) {
+            if (to == PrimKind.F64) return IntOps.big(from, v).doubleValue();
+            if (to == PrimKind.F32) return (double) IntOps.big(from, v).floatValue();
+            return IntOps.convertAny(from, to, v, c.span);
         }
         long n = (Long) v;
         if (to == PrimKind.F64) return IntOps.toDouble(from, n);
@@ -1723,6 +1749,11 @@ public final class Interpreter {
                 Object v = eval(args.get(0).expr(), slots);
                 Type t = c.type;
                 if (Type.isFloat(t)) return Math.abs((Double) v);
+                if (v instanceof java.math.BigInteger x) {
+                    PrimKind k = Type.kind(t);
+                    if (x.equals(k.min()) && k.signed) throw IntOps.overflow(c.span, k, "abs");
+                    return x.abs();
+                }
                 return IntOps.abs(Type.kind(t), (Long) v, c.span);
             }
             case MIN, MAX, MIN_INDEX, MAX_INDEX -> {
@@ -3130,6 +3161,6 @@ public final class Interpreter {
     private static boolean takesSecond(Builtin which, Type t, Object a, Object b) {
         boolean min = which == Builtin.MIN;
         return Type.isFloat(t) ? (min ? (Double) b < (Double) a : (Double) b > (Double) a)
-            : Integer.signum(IntOps.compare(Type.kind(t), (Long) b, (Long) a)) == (min ? -1 : 1);
+            : Integer.signum(IntOps.compareAny(Type.kind(t), b, a)) == (min ? -1 : 1);
     }
 }

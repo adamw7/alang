@@ -1215,6 +1215,10 @@ public final class Checker {
                 "declare it as fn main() { ... }, or as fn main(input: str[4096]) { ... } to receive the standard input");
         } else if (f.name.equals("main") && f.params.size() == 1) {
             Param p = f.params.get(0);
+            if (!f.paramVars.isEmpty() && holdsWide(f.paramVars.get(0).type)) {
+                diags.error(Code.E0602, p.typeRef().span(), "the JSON input of `main` cannot hold an i128 or u128",
+                    "take the number as a str field and convert it: i128(s)");
+            }
             if (p.mut()) {
                 diags.error(Code.E0602, p.span(), "the parameter of `main` must be read-only: it receives the standard input",
                     "declare it as " + p.name() + ": str[4096] (the most bytes of input the program accepts), or as a type "
@@ -1671,7 +1675,7 @@ public final class Checker {
                     continue;
                 }
                 Type pt = f.paramVars.get(param).type;
-                if (!Type.isInt(pt) || Type.holdsSecret(pt)) {
+                if (!Type.isInt(pt) || Type.holdsSecret(pt) || wide(pt)) {
                     if (!Type.isError(pt)) {
                         diags.error(Code.E0805, n.span, "sum(" + n.name + ") adds up an integer parameter, and `" + n.name + "` is "
                             + pt, "limit the number of calls instead: limit calls <= N");
@@ -1697,8 +1701,8 @@ public final class Checker {
         int before = diags.errorCount();
         Type t = expr(e, Type.I64);
         if (diags.errorCount() != before || Type.isError(t)) return -1;
-        if (!Type.isInt(t) || !isConst(e)) {
-            diags.error(Code.E0805, e.span, "a limit is an integer constant, found " + (Type.isInt(t) ? "a value computed when the program runs" : t),
+        if (!Type.isInt(t) || !isConst(e) || wide(t)) {
+            diags.error(Code.E0805, e.span, "a limit is an i64 constant, found " + (Type.isInt(t) ? "a value computed when the program runs" : t),
                 "use an integer literal or a `const`, e.g. const MAX_CALLS: i64 = 3;");
             return -1;
         }
@@ -2294,6 +2298,8 @@ public final class Checker {
                 Type lt = expr(w.limit, Type.I64);
                 if (!Type.isInt(lt) && !Type.isError(lt)) {
                     diags.error(Code.E0201, w.limit.span, "loop limit must be an integer, found " + lt);
+                } else if (wide(lt)) {
+                    notWide(w.limit.span, "a loop limit", lt);
                 }
                 if (w.pattern == null) {
                     condition(w.cond, "while");
@@ -2649,6 +2655,9 @@ public final class Checker {
                 } else if (!ts[0].equals(ts[1])) {
                     diags.error(Code.E0201, f.to.span, "range bounds have different types: " + ts[0] + " and " + ts[1],
                         "convert one bound, e.g. 0..i64(n)");
+                    varType = Type.ERROR;
+                } else if (wide(ts[0])) {
+                    notWide(f.from.span, "a range", ts[0]);
                     varType = Type.ERROR;
                 }
             }
@@ -3323,6 +3332,8 @@ public final class Checker {
         }
         if (PrimKind.I64.fits(i.value)) return Type.I64;
         if (PrimKind.U64.fits(i.value)) return Type.U64;
+        if (PrimKind.I128.fits(i.value)) return new Type.Prim(PrimKind.I128);
+        if (PrimKind.U128.fits(i.value)) return new Type.Prim(PrimKind.U128);
         return error(Code.E0202, i.span, "literal " + i.value + " does not fit in any integer type");
     }
 
@@ -3343,6 +3354,7 @@ public final class Checker {
         }
         Type it = expr(ix.index, Type.I64);
         if (!Type.isInt(it) && !Type.isError(it)) diags.error(Code.E0212, ix.index.span, "index must be an integer, found " + it);
+        else if (wide(it)) notWide(ix.index.span, "an index", it);
         if (Type.isError(tt)) return Type.ERROR;
         Type elem = Type.elementOf(tt);
         if (elem == null) diags.error(Code.E0212, ix.target.span, "cannot index a value of type " + tt);
@@ -3536,6 +3548,7 @@ public final class Checker {
             int errors = diags.errorCount();
             Type t = builtins.builtin(c, b, expected);
             if (diags.errorCount() == errors) dequeArgs(c, b);
+            if (diags.errorCount() == errors) wideArgs(c, b, t);
             secretArgs(c, b, mark);
             unordered(c, b);
             checkMutCallPosition(c, t);
@@ -3620,6 +3633,63 @@ public final class Checker {
                     "a deque has push, push_front, pop, pop_front, clear, len, cap, first, last, contains and q[i]; for the "
                         + "rest, copy it to a list: var xs: list[" + dq.elem() + "; " + dq.cap() + "] = []; for x in "
                         + exprText(a.expr()) + " { push(mut xs, x); }");
+                return;
+            }
+        }
+    }
+
+    /** Whether {@code t} is i128 or u128. */
+    static boolean wide(Type t) {
+        return t instanceof Type.Prim p && p.kind().wide();
+    }
+
+    /** Whether a value of type {@code t} holds an i128 or u128 anywhere. */
+    private static boolean holdsWide(Type t) {
+        return switch (t) {
+            case Type.Prim p -> p.kind().wide();
+            case Type.ListT l -> holdsWide(l.elem());
+            case Type.ArrayT a -> holdsWide(a.elem());
+            case Type.SetT st -> holdsWide(st.elem());
+            case Type.DequeT d -> holdsWide(d.elem());
+            case Type.MapT m -> holdsWide(m.key()) || holdsWide(m.value());
+            case Type.TupleT tt -> tt.elems().stream().anyMatch(Checker::holdsWide);
+            case Type.StructT st -> st.decl().fields.stream().anyMatch(f -> f.type != null && holdsWide(f.type));
+            case Type.EnumT et -> et.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(Checker::holdsWide));
+            default -> false;
+        };
+    }
+
+    private void notWide(Span at, String what, Type t) {
+        diags.error(Code.E0203, at, what + " takes an i64 or a narrower integer, found " + t,
+            "convert it: i64(x) (it traps if the value does not fit)");
+    }
+
+    /**
+     * The builtins that take i128 and u128 values: those that print, compare, order or move them, and min, max and abs.
+     * The rest of the math is for 64 bits and narrower (E0203).
+     */
+    private static final Set<Builtin> WIDE_BUILTINS = EnumSet.of(Builtin.PRINT, Builtin.APPEND, Builtin.ASSERT_EQ,
+        Builtin.COMPARE, Builtin.SORT, Builtin.SORT_BY, Builtin.SORT_BY_KEY, Builtin.REVERSE, Builtin.LEN, Builtin.CAP,
+        Builtin.PUSH, Builtin.POP, Builtin.POP_FRONT, Builtin.PUSH_FRONT, Builtin.INSERT, Builtin.REMOVE, Builtin.CLEAR,
+        Builtin.EXTEND, Builtin.CONTAINS, Builtin.INDEX_OF, Builtin.FIRST, Builtin.LAST, Builtin.SWAP, Builtin.MIN,
+        Builtin.MAX, Builtin.ABS, Builtin.TO_JSON, Builtin.FROM_JSON, Builtin.GET, Builtin.GET_OR, Builtin.KEYS, Builtin.VALUES,
+        Builtin.IS_SORTED, Builtin.BINARY_SEARCH, Builtin.UNIQUE, Builtin.DEDUP, Builtin.ANY, Builtin.ALL, Builtin.COUNT_IF,
+        Builtin.FIND_INDEX, Builtin.TRANSFORM, Builtin.FOLD, Builtin.RETAIN, Builtin.UNWRAP_OR, Builtin.IS_SOME,
+        Builtin.IS_NONE, Builtin.IS_OK, Builtin.IS_ERR);
+
+    /** E0203 for an i128 or u128 given to a builtin that does not take one. */
+    private void wideArgs(Call c, Builtin b, Type result) {
+        if (b == Builtin.FROM_JSON && holdsWide(result)) {
+            diags.error(Code.E0203, c.span, "from_json() does not read an i128 or u128, found " + result,
+                "read the number as a str field and convert it: i128(s)");
+            return;
+        }
+        if (WIDE_BUILTINS.contains(b)) return;
+        for (Arg a : c.args) {
+            if (a.expr().type != null && holdsWide(a.expr().type)) {
+                diags.error(Code.E0203, a.span(), b.name + "() does not take an i128 or u128, found " + a.expr().type,
+                    "i128 and u128 have + - * / %, the bit operators, comparisons, conversions, print, min, max, abs and "
+                        + "sorting; for the rest, convert to i64 where the value fits: i64(x)");
                 return;
             }
         }
@@ -5552,6 +5622,7 @@ public final class Checker {
             if (e == null) continue;
             Type it = expr(e, Type.I64);
             if (!Type.isInt(it) && !Type.isError(it)) diags.error(Code.E0212, e.span, "a slice's bounds are integers, found " + it);
+            else if (wide(it)) notWide(e.span, "a slice's bound", it);
         }
         if (Type.isError(t)) return t;
         if (t instanceof Type.ArrayT a) return a.len() < 0 ? new Type.ListT(a.elem(), a.len()) : new Type.ListT(a.elem(), a.len());

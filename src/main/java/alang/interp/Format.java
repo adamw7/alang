@@ -62,7 +62,7 @@ public final class Format {
                 String s;
                 if (k == PrimKind.BOOL) s = ((Boolean) v) ? "true" : "false";
                 else if (k.isFloat) s = formatFloat((Double) v);
-                else s = IntOps.toString(k, (Long) v);
+                else s = IntOps.toStringAny(k, v);
                 cost.units(k.isFloat ? Meter.floatText((Double) v) : Meter.INT_TEXT);
                 out.writeBytes(s.getBytes(StandardCharsets.US_ASCII));
             }
