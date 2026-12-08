@@ -1,0 +1,7 @@
+error[E0603]: only a host fn can be `confirm`: the person approves what is asked of the host
+ --> tests/errors/E0603_confirm.al:5:51
+  |
+5 | tool fn pay_bill(to: str[32], cents: i64) -> bool confirm {
+  |                                                   ^^^^^^^
+  = hint: put `confirm` on the host fn that acts, as in host fn pay(to: str[32], cents: i64) -> bool confirm;
+

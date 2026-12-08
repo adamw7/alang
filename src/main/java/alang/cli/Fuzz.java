@@ -288,7 +288,7 @@ final class Fuzz {
 
     private static Run runMain(FnDecl main, String input, Source src, long maxSteps, Host host, Set<Span> reached) {
         Interpreter in = new Interpreter(src, new CappedOutput(0), maxSteps);
-        in.host(host);
+        in.host(host.approving((name, shown) -> true));
         Reach reach = reached == null ? null : new Reach(reached);
         if (reach != null) in.attach(reach);
         Trap t = null;
@@ -347,7 +347,7 @@ final class Fuzz {
             return null;
         }
         Interpreter in = new Interpreter(src, new CappedOutput(0), maxSteps);
-        in.host(host);
+        in.host(host.approving((name, shown) -> true));
         Reach reach = reached == null ? null : new Reach(reached);
         if (reach != null) in.attach(reach);
         boolean novel = false;

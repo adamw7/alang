@@ -97,6 +97,7 @@ Codes are never reused for a different meaning.
 | [R0015](#r0015) | host call failed |
 | [R0016](#r0016) | host reply does not fit |
 | [R0017](#r0017) | host fn limit reached |
+| [R0018](#r0018) | call not approved |
 
 ## E0001
 
@@ -520,7 +521,7 @@ fn main(input: str[4096]) { print(len(input)); }
 
 ## E0603
 
-**invalid host fn**: A `host fn` has no body: the program's host answers each call, receiving the arguments as a JSON object and replying with the JSON of the result. So its parameters cannot be `mut`, and its parameters and result have fixed capacities and no functions. `main` cannot be one.
+**invalid host fn**: A `host fn` has no body: the program's host answers each call, receiving the arguments as a JSON object and replying with the JSON of the result. So its parameters cannot be `mut`, and its parameters and result have fixed capacities and no functions. `main` cannot be one. Only a host fn can be `confirm`.
 
 ```
 host fn price(sku: str[16]) -> Option<i64>;  // ok
@@ -868,6 +869,15 @@ host fn price(sku: str[16]) -> u8;  // a reply of 300, or of "cheap": trap
 ```
 host fn pay(cents: i64) -> bool limit sum(cents) <= 1000;
 // pay(600) then pay(600) in one run: trap on the second
+```
+
+## R0018
+
+**call not approved**: A host fn declared `confirm` waits, at each call, for the person to approve it, shown its arguments (secrets hidden); this call was declined, or nobody could be asked. The host is not asked. `alang run` and `call` ask on the terminal, or take --approve NAMES (or --approve all) to approve those calls beforehand; `serve` asks the person through the MCP client (elicitation) when the client offers it, and otherwise takes --approve; a test approves the call of a host fn it binds; the C backend asks al_confirm.
+
+```
+host fn pay(to: str[32], cents: i64) -> bool confirm;
+// alang call shop.al checkout '{...}' with no terminal: trap
 ```
 
 ## Builtin functions and the standard library

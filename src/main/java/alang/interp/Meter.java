@@ -158,6 +158,12 @@ public final class Meter {
         units(n * ELEMENT);
     }
 
+    /** Throws the {@link Stopped} that {@link #stop} set, if any: for a run that waits, as for a person's approval. */
+    public void stopIfAsked() {
+        Stopped s = stopped;
+        if (s != null) throw s;
+    }
+
     private void check() {
         if (steps > maxSteps && maxSteps > 0) throw new Trap(Code.R0011, at, "step budget of " + maxSteps + " steps exhausted");
         Stopped s = stopped;

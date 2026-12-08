@@ -233,7 +233,7 @@ test "description" with host_fn = fn_name, ... { ... }
 - **`test "..."`** blocks are run by `alang test`, each from a fresh state. A test passes when its body runs
   to its end; one written `test "..." traps R0006 { ... }` passes only when its body stops with that trap,
   and fails with R0005 when it runs to its end or stops with another trap (whose code and message the
-  failure gives). The code is one of R0001 to R0017 (§11); anything else is E0001.
+  failure gives). The code is one of R0001 to R0018 (§11); anything else is E0001.
   `test "..." prints "hi\n" { ... }` passes only when what its body prints is exactly that text, byte for byte,
   every print's newline included (a `"""` literal holds several lines); otherwise it fails with R0005, which names the
   first line that differs. With `traps` as well (`traps R0006 prints "..."`), the output is compared once the body has
@@ -1602,12 +1602,13 @@ test "the page picks the verdict" with fetch = page_says, send = accept {
 ### 10.4 Capabilities and limits
 
 What a tool may ask of the host is part of its contract. A function with a body may say which host fns a call
-of it may reach, with `uses` among its `requires` and `ensures` clauses, and a host fn may bound what one run
-asks of it, with `limit`:
+of it may reach, with `uses` among its `requires` and `ensures` clauses; a host fn may bound what one run
+asks of it, with `limit`, and have the person approve each call, with `confirm`:
 
 ```alang
 /// Pays an amount to an account.
 host fn pay(to: str[32], cents: i64) -> bool
+    confirm
     limit calls <= 3
     limit sum(cents) <= 50000;
 
@@ -1650,12 +1651,23 @@ test "three bills of 200.00 pass the limit" traps R0017 with pay = approve {
   (E0805). A call that would pass a limit traps R0017 before the host is asked, and counts toward none; a test
   that binds the host fn counts the same. Bound the input that drives the calls with `requires`, so that the
   caller learns the bound from the tool's schema before it calls.
-- A tool's description lists the host fns it may reach and their limits (`In one call, pay is limited to calls
+- **`confirm`** on a host fn makes each call wait for the person to approve it, shown the host fn and its
+  arguments (secrets redacted), after its `requires` and limits and before the host is asked. A call they
+  decline, or that nobody could be asked about, traps R0018 and is not made; the record of the run says
+  `"approved": true` or `false` for each such call, and `--replay` answers as recorded. `run`, `call`,
+  `debug` and `profile` ask on the terminal, if there is one, unless `--approve NAMES` (comma-separated host
+  fns, or `all`) approves those calls beforehand. `serve` asks through the client, with MCP elicitation
+  (`elicitation/create`, approved when the person accepts), when the client says in `initialize` that it can,
+  and otherwise approves only what `--approve` names; the wait counts toward the call's `--timeout`. A test
+  approves the calls of a host fn it binds, `fuzz` approves every call, and the C backend asks `int
+  al_confirm(const char *name, const uint8_t *args, uint32_t args_len)` (§12), which declines every call
+  without `-DAL_HOST`. Only a host fn can be `confirm` (E0603).
+- A tool's description lists the host fns it may reach, whether the person approves their calls, and their limits (`In one call, pay is limited to calls
   <= 3 and sum(cents) <= 50000.`); `alang doc` shows `uses` and `limit` with each function.
 
 ## 11. Runtime errors (traps)
 
-A trap stops the program (or the current test or tool call) and reports a code `R0001`–`R0017`, a
+A trap stops the program (or the current test or tool call) and reports a code `R0001`–`R0018`, a
 message and the source location; the interpreter also prints the call stack and a hint. Where one fix
 answers the trap, the hint names it with the program's own names (``check `len(seen) < cap(seen)` before
 the push``, `checked_add(a, b) is Option.None on overflow`, `use try_split(...)`); otherwise it is the
@@ -1682,7 +1694,9 @@ code's explanation. The exit code is 1. There are no exceptions: model recoverab
   *reply, uint32_t reply_cap, uint32_t *reply_len)` with its arguments as JSON (at most 1 MiB, in static
   storage); it writes the JSON of the result to `reply` and its length to `*reply_len` and returns 1, or
   returns 0 when it has no answer (R0015). The program the C file is linked with defines it, with
-  `-DAL_HOST`: `cc -std=c99 -DAL_HOST file.c host.c -lm`. Without `-DAL_HOST` no call gets an answer.
+  `-DAL_HOST`: `cc -std=c99 -DAL_HOST file.c host.c -lm`. Without `-DAL_HOST` no call gets an answer. A
+  program with a host fn declared `confirm` also calls `int al_confirm(const char *name, const uint8_t *args,
+  uint32_t args_len)` before each of its calls, which returns 1 to make the call and 0 to decline it (R0018).
 
 Recommended: `cc -std=c99 -O2 file.c -lm`. The test suite checks gcc and clang at `-O0` to `-O3`.
 

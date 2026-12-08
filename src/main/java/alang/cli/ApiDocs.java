@@ -92,6 +92,7 @@ final class ApiDocs {
             notes.add("uses " + String.join(", ", listed));
         }
         for (Expr l : f.limits) notes.add("limit " + text(src, l.span));
+        if (f.confirm != null) notes.add("confirm: the person approves each call");
         if (f.tool) {
             List<String> hosts = ToolDefinitions.hostFns(f).stream().map(h -> h.name).toList();
             if (!hosts.isEmpty()) notes.add("asks the host: " + String.join(", ", hosts));

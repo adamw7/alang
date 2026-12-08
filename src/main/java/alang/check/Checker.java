@@ -1153,6 +1153,10 @@ public final class Checker {
         if (f.origin == null) {
             usesClause(f);
             limitClauses(f);
+            if (f.confirm != null && !f.host) {
+                diags.error(Code.E0603, f.confirm, "only a host fn can be `confirm`: the person approves what is asked of the host",
+                    "put `confirm` on the host fn that acts, as in host fn pay(to: str[32], cents: i64) -> bool confirm;");
+            }
         }
         if (f.origin == null && f.paramVars.stream().noneMatch(v -> Type.isError(v.type))) {
             // A call fixes each type parameter from the arguments, so each must appear in a parameter's type.

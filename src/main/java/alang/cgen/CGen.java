@@ -1039,6 +1039,29 @@ public final class CGen {
     }
 
     private boolean hostGlue;
+    private boolean confirmGlue;
+
+    /**
+     * The C declaration of al_confirm, which asks the person to approve a call of a host fn declared `confirm`: with
+     * -DAL_HOST the program linked in defines it; without, every such call is declined.
+     */
+    private static final String CONFIRM_GLUE = """
+        /*
+         * Whether the person approves a call of a host fn declared confirm, given its name and its arguments, a JSON
+         * object of args_len bytes: 1 to make the call, 0 to decline it (R0018). Without -DAL_HOST, none is approved.
+         */
+        #ifdef AL_HOST
+        int al_confirm(const char *name, const uint8_t *args, uint32_t args_len);
+        #else
+        static int al_confirm(const char *name, const uint8_t *args, uint32_t args_len) {
+            (void)name;
+            (void)args;
+            (void)args_len;
+            return 0;
+        }
+        #endif
+
+        """;
 
     /** The C declarations of the host: al_host, which -DAL_HOST links in, or a stub that answers nothing; the buffers. */
     private static final String HOST_GLUE = """
@@ -1124,6 +1147,14 @@ public final class CGen {
         emit(f.paramVars.isEmpty() ? "AL_PUTS(&al_a, \"{}\");" : "AL_PUTS(&al_a, \"}\");");
         emit("if (al_a.len > al_a.cap) AL_TRAP(\"R0015\", " + cString(utf8("host fn `" + f.name + "` failed: its arguments exceed "
             + Interpreter.MAX_JSON_INPUT + " bytes of JSON")) + ", " + site + ");");
+        if (f.confirm != null) {
+            if (!confirmGlue) {
+                confirmGlue = true;
+                statics.append(CONFIRM_GLUE);
+            }
+            emit("if (!al_confirm(" + cString(utf8(f.name)) + ", al_host_args, al_a.len)) AL_TRAP(\"R0018\", "
+                + cString(utf8("the call of host fn `" + f.name + "` was not approved")) + ", " + site + ");");
+        }
         open("if (!al_host(" + cString(utf8(f.name)) + ", al_host_args, al_a.len, al_host_reply, (uint32_t)sizeof al_host_reply, &al_n)"
             + " || al_n > (uint32_t)sizeof al_host_reply) {");
         emit("AL_TRAP(\"R0015\", " + cString(utf8("host fn `" + f.name + "` failed: no host answered"

@@ -498,6 +498,18 @@ public final class Interpreter {
         // A failure of a call that holds a secret quotes nothing the host was sent or answered: either may be the secret.
         boolean secret = Type.holdsSecret(f.ret);
         for (LocalVar p : f.paramVars) secret |= Type.holdsSecret(p.type);
+        if (f.confirm != null) {
+            boolean ok;
+            try {
+                ok = host.approve(f.name, shown);
+            } catch (Host.Failure e) {
+                ok = false;
+            }
+            rec.put("approved", ok);
+            if (!ok) {
+                throw new Trap(Code.R0018, site, "the call of host fn `" + f.name + "` was not approved");
+            }
+        }
         Object reply;
         try {
             reply = host.call(f.name, json, shown, secret);

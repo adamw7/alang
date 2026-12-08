@@ -141,6 +141,9 @@ public final class Main {
                              from stdout (run, call, serve, debug, profile)
           --replay FILE      answer `host fn` calls from a recording: the "host_calls" that `call` and
                              `run --json` report, in the same order (run, call, debug, profile)
+          --approve NAMES    approve the calls of these host fns declared `confirm` (comma-separated, or
+                             all) without asking; others are asked on the terminal, or declined (R0018)
+                             where there is none (run, call, serve, debug, profile)
 
         exit codes: 0 success, 1 errors / traps / failed tests, 2 usage error
         """;
@@ -151,21 +154,21 @@ public final class Main {
      */
     static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
         Map.entry("check", Set.of("--json", "--memory", "--max-stack")),
-        Map.entry("run", Set.of("--json", "--max-steps", "--max-stack", "--hosts", "--replay")),
+        Map.entry("run", Set.of("--json", "--max-steps", "--max-stack", "--hosts", "--replay", "--approve")),
         Map.entry("test", Set.of("--json", "--filter", "--max-steps", "--max-stack")),
         Map.entry("cover", Set.of("--json", "--filter", "--max-steps", "--max-stack", "--min")),
         Map.entry("tools", Set.of("--json", "--max-steps", "--max-stack")),
-        Map.entry("call", Set.of("--json", "--max-steps", "--max-stack", "--timeout", "--hosts", "--replay")),
+        Map.entry("call", Set.of("--json", "--max-steps", "--max-stack", "--timeout", "--hosts", "--replay", "--approve")),
         Map.entry("fuzz", Set.of("--json", "--max-steps", "--max-stack")),
         Map.entry("serve", Set.of("--max-steps", "--max-stack", "--timeout", "--watch", "--workers", "--max-queued",
-            "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--tls-pq-only", "--hosts", "--skills", "--no-alang-skill")),
+            "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--tls-pq-only", "--hosts", "--approve", "--skills", "--no-alang-skill")),
         Map.entry("build", Set.of("-o", "--max-stack")),
         Map.entry("fmt", Set.of("--write", "--check")),
         Map.entry("fix", Set.of("--write", "--json", "--max-stack")),
         Map.entry("debug", Set.of("--json", "--max-steps", "--max-stack", "--break", "--input", "--test", "--call",
-            "--max-stops", "--hosts", "--replay")),
+            "--max-stops", "--hosts", "--replay", "--approve")),
         Map.entry("deps", Set.of("--json", "--lock")),
-        Map.entry("profile", Set.of("--json", "--max-steps", "--max-stack", "--test", "--call", "--hosts", "--replay")),
+        Map.entry("profile", Set.of("--json", "--max-steps", "--max-stack", "--test", "--call", "--hosts", "--replay", "--approve")),
         Map.entry("doc", Set.of("--json", "-o", "--max-stack")),
         Map.entry("explain", Set.of()),
         Map.entry("grammar", Set.of()),
@@ -175,7 +178,7 @@ public final class Main {
     /** The options that take a value, the next argument. */
     private static final Set<String> VALUE_OPTIONS = Set.of("--max-steps", "--max-stack", "--timeout", "--filter", "-o",
         "--break", "--input", "--test", "--call", "--max-stops", "--workers", "--max-queued", "--http", "--token-file",
-        "--allow-origin", "--tls-cert", "--tls-key", "--hosts", "--replay", "--skills", "--min");
+        "--allow-origin", "--tls-cert", "--tls-key", "--hosts", "--replay", "--approve", "--skills", "--min");
 
     private static final Set<String> KNOWN_OPTIONS = OPTIONS.values().stream().flatMap(Set::stream)
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -211,6 +214,8 @@ public final class Main {
     private boolean noAlangSkill;
     private String hostsFile;
     private String replayFile;
+    /** The host fns declared `confirm` whose calls --approve approves beforehand; "all" for every one. */
+    private final Set<String> approve = new HashSet<>();
     private final List<String> allowOrigins = new ArrayList<>();
     private final List<String> skillDirs = new ArrayList<>();
 
@@ -288,6 +293,7 @@ public final class Main {
                         case "--no-alang-skill" -> noAlangSkill = true;
                         case "--hosts" -> hostsFile = next(args, ++i, a);
                         case "--replay" -> replayFile = next(args, ++i, a);
+                        case "--approve" -> approve.addAll(List.of(next(args, ++i, a).split(",")));
                         case "--skills" -> skillDirs.add(next(args, ++i, a));
                         default -> throw new IllegalStateException(a);
                     }
@@ -536,7 +542,7 @@ public final class Main {
         CappedOutput captured = json ? new CappedOutput(MAX_CAPTURED_OUTPUT) : null;
         OutputStream sink = json ? captured : out;
         Interpreter interp = new Interpreter(src, sink, maxSteps);
-        interp.host(Hosts.load(hostsFile, replayFile).get());
+        interp.host(approving(Hosts.load(hostsFile, replayFile).get(), true));
         Trap trap = null;
         try {
             interp.runMain(main, input);
@@ -707,7 +713,7 @@ public final class Main {
         // The program's output goes to stderr in text, so that stdout is the table; --json keeps it in the report.
         CappedOutput captured = new CappedOutput(MAX_CAPTURED_OUTPUT);
         Interpreter interp = new Interpreter(src, json ? captured : err, maxSteps);
-        interp.host(Hosts.load(hostsFile, replayFile).get());
+        interp.host(approving(Hosts.load(hostsFile, replayFile).get(), true));
         Profiler profiler = new Profiler(interp);
         interp.attach(profiler);
         String what;
@@ -964,7 +970,7 @@ public final class Main {
         } catch (Json.ParseException e) {
             return callError(j, "bad_json", "arguments are not valid JSON: " + e.getMessage());
         }
-        Host host = Hosts.load(hostsFile, replayFile).get();
+        Host host = approving(Hosts.load(hostsFile, replayFile).get(), true);
         Meter meter = new Meter(maxSteps);
         Map<String, Object> report;
         try (Watchdog watchdog = new Watchdog(timeoutMillis)) {
@@ -1079,7 +1085,7 @@ public final class Main {
         }
         java.io.ByteArrayOutputStream held = json ? new java.io.ByteArrayOutputStream() : null;
         Interpreter interp = new Interpreter(src, json ? held : out, maxSteps);
-        interp.host(Hosts.load(hostsFile, replayFile).get());
+        interp.host(approving(Hosts.load(hostsFile, replayFile).get(), true));
         java.io.BufferedReader commands = new java.io.BufferedReader(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
         boolean interactive = in == System.in && System.console() != null;
         Debug d = new Debug(src, p, commands, out, json, interactive, maxStops, held, r.check().expressions());
@@ -1184,6 +1190,23 @@ public final class Main {
         // it was stopped by the clock), as `run --json` reports.
         j.put("steps", in.steps());
         return j;
+    }
+
+    /**
+     * {@code host}, with the calls of host fns declared `confirm` approved as the options say: a replay as recorded; one
+     * named by --approve (or every one, for --approve all) at once; another, when {@code ask} and there is a terminal,
+     * by the person at it; otherwise declined (R0018).
+     */
+    private Host approving(Host host, boolean ask) {
+        if (replayFile != null) return host;
+        Set<String> names = Set.copyOf(approve);
+        java.io.Console console = ask && System.console() != null && System.console().isTerminal() ? System.console() : null;
+        return host.approving((name, shown) -> {
+            if (names.contains("all") || names.contains(name)) return true;
+            if (console == null) return false;
+            String answer = console.readLine("alang: allow %s(%s)? [y/N] ", name, Json.write(shown));
+            return answer != null && (answer.strip().equalsIgnoreCase("y") || answer.strip().equalsIgnoreCase("yes"));
+        });
     }
 
     /**
@@ -1350,6 +1373,7 @@ public final class Main {
             // A caller of the tools is not the operator: why a host command failed goes to the log, not to it.
             server.hosts(Hosts.load(hostsFile, null, (fn, detail) -> server.withhold(
                 Json.obj("event", "host_failure", "fn", fn, "detail", detail), "host fn `" + fn + "` failed: " + detail)));
+            server.approve(approve);
             if (skills != null) server.skills(skills);
             if (watch) server.watch(new Reloader(r.program(), maxStack), WATCH_MILLIS);
             // The built-in skill is in the jar and does not change: only directories of skills are watched.

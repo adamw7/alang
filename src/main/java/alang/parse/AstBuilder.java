@@ -194,6 +194,7 @@ final class AstBuilder {
         List<UsedFn> uses = null;
         List<Expr> limits = new ArrayList<>();
         List<String> limitsText = new ArrayList<>();
+        Span confirm = null;
         for (ContractContext c : f.contract()) {
             if (c.USES() != null) {
                 if (uses == null) uses = new ArrayList<>();
@@ -201,6 +202,10 @@ final class AstBuilder {
                     IdentifierContext id = u.identifier(u.identifier().size() - 1);
                     uses.add(new UsedFn(span(u), u.qual == null ? null : u.qual.getText(), id.getText()));
                 }
+                continue;
+            }
+            if (c.CONFIRM() != null) {
+                confirm = span(c.CONFIRM().getSymbol());
                 continue;
             }
             if (c.LIMIT() != null) {
@@ -229,6 +234,7 @@ final class AstBuilder {
         fn.uses = uses;
         fn.limits.addAll(limits);
         fn.limitsText.addAll(limitsText);
+        fn.confirm = confirm;
         if (f.UNTRUSTED() != null) fn.untrustedReply = span(f.UNTRUSTED().getSymbol());
         if (!typeParams.isEmpty() || params.stream().anyMatch(p -> anyCapacity(p.typeRef()) || p.typeRef() instanceof FnRef)) {
             // A function that takes any capacity is checked once as written, then once more for each set of

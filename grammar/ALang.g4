@@ -113,10 +113,12 @@ param
 
 // uses fetch, send: the host fns a call may reach, and no others (SPEC §10.4)
 // limit calls <= 3, limit sum(cents) <= 10000: on a host fn, what one run may ask of it
+// confirm: on a host fn, each call waits for the person to approve it
 contract
     : kind=(REQUIRES | ENSURES) expression
     | USES usedFn (COMMA usedFn)*
     | LIMIT expression
+    | CONFIRM
     ;
 
 usedFn
@@ -438,7 +440,7 @@ literal
     | FALSE
     ;
 
-// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `priv`, `distinct`, `deque`, `uses`, `type` and
+// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `priv`, `distinct`, `deque`, `uses`, `confirm`, `type` and
 // `untrusted` are contextual keywords and remain usable as names.
 identifier
     : IDENT
@@ -461,6 +463,7 @@ identifier
     | DISTINCT
     | DEQUE
     | USES
+    | CONFIRM
     | UNTRUSTED
     ;
 
@@ -507,6 +510,7 @@ PRIV      : 'priv' ;
 DISTINCT  : 'distinct' ;
 DEQUE     : 'deque' ;
 USES      : 'uses' ;
+CONFIRM   : 'confirm' ;
 MUT       : 'mut' ;
 AND       : 'and' ;
 OR        : 'or' ;

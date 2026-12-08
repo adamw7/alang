@@ -170,6 +170,11 @@ final class McpServer {
         private final boolean ownsTasks;
         final Map<Object, Subscription> subscriptions = new ConcurrentHashMap<>();
         volatile boolean initialized;
+        /** Whether initialize said the client takes elicitation/create: it can ask the person to approve a call. */
+        volatile boolean elicits;
+        /** The elicitation/create requests sent and not yet answered, by id. */
+        final Map<String, java.util.concurrent.CompletableFuture<Map<?, ?>>> asked = new ConcurrentHashMap<>();
+        final java.util.concurrent.atomic.AtomicLong nextAsk = new java.util.concurrent.atomic.AtomicLong();
         /** Whether initialize said the client takes tasks; a request can also say so in its _meta. */
         volatile boolean offersTasks;
         final Consumer<Map<String, Object>> notify;
@@ -292,6 +297,55 @@ final class McpServer {
         this.watchdog = watchdog;
         this.workers = workers;
         this.maxQueued = maxQueued;
+    }
+
+    /** The host fns declared `confirm` whose calls serve --approve approves without asking; "all" for every one. */
+    private volatile Set<String> approved = Set.of();
+
+    void approve(Set<String> names) {
+        approved = Set.copyOf(names);
+    }
+
+    /**
+     * {@code host}, with each call of a host fn declared `confirm` approved by --approve, or else by the person, whom
+     * the client asks (elicitation/create) if it said it can; otherwise declined (R0018).
+     */
+    private Host approvals(Session session, FnDecl tool, Meter meter, Host host) {
+        Set<String> names = approved;
+        return host.approving((name, shown) -> {
+            if (names.contains("all") || names.contains(name)) return true;
+            return session.elicits && session.notify != null && elicit(session, tool, meter, name, shown);
+        });
+    }
+
+    /**
+     * Asks the person, through the client, to approve a call of host fn {@code name} with arguments {@code shown} (no
+     * secret), and waits for the answer: approved only when they accept. A call stopped meanwhile stops waiting.
+     */
+    private static boolean elicit(Session session, FnDecl tool, Meter meter, String name, Map<String, Object> shown) {
+        String id = "alang-approve-" + session.nextAsk.incrementAndGet();
+        java.util.concurrent.CompletableFuture<Map<?, ?>> answer = new java.util.concurrent.CompletableFuture<>();
+        session.asked.put(id, answer);
+        try {
+            String message = "The tool " + tool.name + " asks to call " + name + " with " + Json.write(shown) + ". Allow it?";
+            session.notify.accept(Json.obj("jsonrpc", "2.0", "id", id, "method", "elicitation/create", "params",
+                Json.obj("message", message, "requestedSchema", Json.obj("type", "object", "properties", Json.obj()))));
+            while (true) {
+                try {
+                    Map<?, ?> m = answer.get(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    return m.get("result") instanceof Map<?, ?> r && "accept".equals(r.get("action"));
+                } catch (java.util.concurrent.TimeoutException e) {
+                    meter.stopIfAsked();
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (java.util.concurrent.ExecutionException e) {
+            return false;
+        } finally {
+            session.asked.remove(id);
+        }
     }
 
     /** Sets what answers the calls of host fns: a fresh host for each tool call. */
@@ -645,7 +699,13 @@ final class McpServer {
         boolean validId = id instanceof String || id instanceof BigInteger || id instanceof BigDecimal;
         if (m.containsKey("id") && !validId) return error(null, INVALID_REQUEST, "an id must be a string or a number");
         if (!(m.get("method") instanceof String method)) {
-            if (m.containsKey("result") || m.containsKey("error")) return null;  // a response; nothing to answer
+            if (m.containsKey("result") || m.containsKey("error")) {
+                // A response: to an elicitation/create this server sent, which a call is waiting for; nothing to answer.
+                if (id instanceof String s && session.asked.remove(s) instanceof java.util.concurrent.CompletableFuture<Map<?, ?>> f) {
+                    f.complete(m);
+                }
+                return null;
+            }
             return error(id, INVALID_REQUEST, "a request needs a \"method\" string");
         }
         if (!"2.0".equals(m.get("jsonrpc"))) return error(id, INVALID_REQUEST, "\"jsonrpc\" must be \"2.0\"");
@@ -840,6 +900,9 @@ final class McpServer {
         Object asked = params instanceof Map<?, ?> p ? p.get("protocolVersion") : null;
         String version = asked instanceof String s && LEGACY_VERSIONS.contains(s) ? s : LEGACY_VERSIONS.get(0);
         if (params instanceof Map<?, ?> p && offersTasks(p.get("capabilities"))) session.offersTasks = true;
+        if (params instanceof Map<?, ?> p && p.get("capabilities") instanceof Map<?, ?> c && c.get("elicitation") instanceof Map<?, ?>) {
+            session.elicits = true;
+        }
         return Json.obj("protocolVersion", version, "capabilities", capabilities(reloader != null && session.notify != null),
             "serverInfo", serverInfo(), "instructions", instructions());
     }
@@ -951,7 +1014,7 @@ final class McpServer {
                 try {
                     Watchdog.Alarm alarm = watchdog.watch(meter);
                     try {
-                        report = Main.runTool(src, f, args, meter, hosts.get());
+                        report = Main.runTool(src, f, args, meter, approvals(session, f, meter, hosts.get()));
                     } finally {
                         alarm.off();
                     }

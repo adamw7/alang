@@ -30,6 +30,10 @@ public final class ToolDefinitions {
                 .append("), so it may reach outside data, and a repeated call may differ.");
             // The limits tell the calling model what one call can do at most, before it tries more.
             for (FnDecl h : reached) {
+                if (h.confirm != null) {
+                    sb.append("\nThe person is asked to approve each call of ").append(h.name)
+                        .append(" first; a call they decline stops the tool (R0018), with nothing done.");
+                }
                 if (h.limitsText.isEmpty()) continue;
                 sb.append("\nIn one call, ").append(h.name).append(" is limited to ").append(String.join(" and ", h.limitsText)).append('.');
             }

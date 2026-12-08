@@ -213,7 +213,7 @@ public enum Code {
     E0603("invalid host fn",
         "A `host fn` has no body: the program's host answers each call, receiving the arguments as a JSON object and "
             + "replying with the JSON of the result. So its parameters cannot be `mut`, and its parameters and result have "
-            + "fixed capacities and no functions. `main` cannot be one.",
+            + "fixed capacities and no functions. `main` cannot be one. Only a host fn can be `confirm`.",
         "host fn price(sku: str[16]) -> Option<i64>;  // ok\nhost fn grow(xs: mut list[i64; 8]);  // error: `mut`"),
     E0604("invalid host binding",
         "`test \"...\" with price = fixed_price { }` runs fixed_price for each call of host fn price in that test. The name "
@@ -423,7 +423,14 @@ public enum Code {
             + "parameter's values adding up past `limit sum(p) <= N`. The host is not asked. A run is a tool call, a run of "
             + "main or a test, and each starts from nothing. Bound the input that drives the calls with requires, such as "
             + "requires len(items) <= 3, so that the caller learns the bound before calling.",
-        "host fn pay(cents: i64) -> bool limit sum(cents) <= 1000;\n// pay(600) then pay(600) in one run: trap on the second");
+        "host fn pay(cents: i64) -> bool limit sum(cents) <= 1000;\n// pay(600) then pay(600) in one run: trap on the second"),
+    R0018("call not approved",
+        "A host fn declared `confirm` waits, at each call, for the person to approve it, shown its arguments (secrets "
+            + "hidden); this call was declined, or nobody could be asked. The host is not asked. `alang run` and `call` ask "
+            + "on the terminal, or take --approve NAMES (or --approve all) to approve those calls beforehand; `serve` asks "
+            + "the person through the MCP client (elicitation) when the client offers it, and otherwise takes --approve; a "
+            + "test approves the call of a host fn it binds; the C backend asks al_confirm.",
+        "host fn pay(to: str[32], cents: i64) -> bool confirm;\n// alang call shop.al checkout '{...}' with no terminal: trap");
 
     public final String title;
     public final String explanation;

@@ -56,7 +56,8 @@ fetched page may turn it against its caller:
    target of a send, delete or payment taken from the caller, never from what was read. State each tool's host
    fns, `tool fn read(url: str[256]) -> str[2048] uses fetch { }` (reaching another is E0804), and bound what a
    run may ask of a host fn that acts: `host fn pay(to: str[32], cents: i64) -> bool limit calls <= 3 limit
-   sum(cents) <= 50000;` (past it, R0017 before the host is asked).
+   sum(cents) <= 50000;` (past it, R0017 before the host is asked). Add `confirm` to one that cannot be undone,
+   so that the person approves each call first (declined: R0018); `--approve pay` approves beforehand.
 5. **Handle every input**: `try_split`, a `len`/`cap` check before `push`, `parse_i64` rather than `i64(s)`;
    then run `bin/alang fuzz`.
 
@@ -557,7 +558,9 @@ test "keeps what is in stock" with stock = some_stock {
   `{"fn": "stock", "args": {"sku": "tea"}}` on stdin; it prints the JSON result (`{"Ok": [4]}`) and exits 0.
   A non-zero exit, a timeout or text that is not JSON traps R0015; JSON of another type traps R0016.
 - **Every call is recorded**: `call` and `run --json` add `"host_calls": [{"fn", "args", "result"}]`, and
-  `--replay report.json` answers the same calls again.
+  `--replay report.json` answers the same calls again. A host fn declared `confirm` waits for the person to
+  approve each call: on the terminal, through the MCP client (elicitation) under `serve`, or beforehand with
+  `--approve NAME`; a test approves the calls of a host fn it binds.
 - **`fuzz`** answers host fns with values at their limits, leaving out replies that break the host fn's
   `ensures`, so state there what the host promises.
 - Secrets go to the host as their real value but show as `{"secret": "redacted"}` or `<secret>` in records,

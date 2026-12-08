@@ -40,6 +40,41 @@ public interface Host {
         return call(name, args, shown);
     }
 
+    /**
+     * Whether the person allows a call of host fn {@code name}, declared `confirm`, asked before the call with its
+     * arguments as the run's record shows them ({@code shown}: no secret). False declines it, and the run traps (R0018)
+     * without asking the host. No one is asked by default: every such call is declined.
+     */
+    default boolean approve(String name, Map<String, Object> shown) {
+        return false;
+    }
+
+    /** This host, whose calls of host fns declared `confirm` {@code approver} approves or declines. */
+    default Host approving(java.util.function.BiPredicate<String, Map<String, Object>> approver) {
+        Host self = this;
+        return new Host() {
+            @Override
+            public Object call(String name, Map<String, Object> args) {
+                return self.call(name, args);
+            }
+
+            @Override
+            public Object call(String name, Map<String, Object> args, Map<String, Object> shown) {
+                return self.call(name, args, shown);
+            }
+
+            @Override
+            public Object call(String name, Map<String, Object> args, Map<String, Object> shown, boolean secret) {
+                return self.call(name, args, shown, secret);
+            }
+
+            @Override
+            public boolean approve(String name, Map<String, Object> shown) {
+                return approver.test(name, shown);
+            }
+        };
+    }
+
     /** A call that got no reply. */
     final class Failure extends RuntimeException {
         private static final long serialVersionUID = 1L;
@@ -61,7 +96,19 @@ public interface Host {
      */
     static Host replay(List<?> calls) {
         int[] next = {0};
+        int[] asked = {0};
         return new Host() {
+            @Override
+            public boolean approve(String name, Map<String, Object> shown) {
+                // Answered as recorded: the next record that says whether a call was approved.
+                while (asked[0] < calls.size()) {
+                    if (calls.get(asked[0]++) instanceof Map<?, ?> rec && rec.get("approved") instanceof Boolean ok) {
+                        return ok && name.equals(rec.get("fn"));
+                    }
+                }
+                return false;
+            }
+
             @Override
             public Object call(String name, Map<String, Object> args) {
                 return call(name, args, args);
@@ -76,6 +123,10 @@ public interface Host {
 
     /** The reply the next call of a recording, {@code calls} from {@code next[0]}, gives a call of {@code name}. */
     private static Object replayed(List<?> calls, int[] next, String name, Map<String, Object> args) {
+        // A call that was declined never reached the host: its record answers nothing.
+        while (next[0] < calls.size() && calls.get(next[0]) instanceof Map<?, ?> rec && Boolean.FALSE.equals(rec.get("approved"))) {
+            next[0]++;
+        }
         int i = next[0]++;
         String call = name + "(" + Json.write(args) + ")";
         if (i >= calls.size()) {

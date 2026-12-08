@@ -371,6 +371,11 @@ public final class Ast {
         public final List<FnDecl> usesFns = new ArrayList<>();
         /** `limit calls <= 3`, `limit sum(cents) <= 10000` on a host fn, as written: what one run may ask of it. */
         public final List<Expr> limits = new ArrayList<>();
+        /**
+         * `confirm` on a host fn: where it is written, or null. Each call of it waits for the person to approve it, and one
+         * they decline traps (R0018) without asking the host (SPEC §10.4).
+         */
+        public Span confirm;
         /** The source text of each limit on one line, for a tool's description. */
         public final List<String> limitsText = new ArrayList<>();
         /** The limits, as the checker reads them: each the parameter it sums (-1 for the number of calls) and its most. */
