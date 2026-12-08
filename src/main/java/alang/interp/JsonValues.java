@@ -522,7 +522,7 @@ public final class JsonValues {
                     long intDigits = (long) bd.precision() - bd.scale();
                     if (bd.signum() == 0) {
                         v = BigInteger.ZERO;
-                    } else if (intDigits > 20) {
+                    } else if (intDigits > (k.wide() ? 40 : 20)) {
                         throw fail(path, bd + " is out of range for " + k.name + " (" + k.min() + ".." + k.max() + ")");
                     } else if (intDigits <= 0) {
                         throw fail(path, "expected an integer, found " + bd);

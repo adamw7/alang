@@ -429,10 +429,12 @@ class CBackendTest {
             host fn info(sku: str[8], qty: i64) -> Option<Item>;
             host fn record(line: str[32]);
             host fn missing() -> u8;
+            host fn wide(x: u128) -> i128;
 
             fn main() {
                 print(info("tea", 2));
                 print(info("gold", 1));
+                print(wide(u128.MAX), " ", wide(u128(1)));
                 record("done");
                 print(missing());
             }
@@ -457,6 +459,10 @@ class CBackendTest {
                 if (strcmp(name, "info") == 0 && is(args, n, "{\\"sku\\": \\"tea\\", \\"qty\\": 2}")) {
                     return answer("{\\"name\\": \\"green tea\\", \\"tags\\": [\\"hot\\"], \\"price\\": 3.5}", out, cap, len);
                 }
+                if (strcmp(name, "wide") == 0 && is(args, n, "{\\"x\\": 340282366920938463463374607431768211455}")) {
+                    return answer("-170141183460469231731687303715884105728", out, cap, len);
+                }
+                if (strcmp(name, "wide") == 0 && is(args, n, "{\\"x\\": 1}")) return answer("1.5e30", out, cap, len);
                 if (strcmp(name, "info") == 0 || (strcmp(name, "record") == 0 && is(args, n, "{\\"line\\": \\"done\\"}"))) {
                     return answer("null", out, cap, len);
                 }
@@ -468,6 +474,10 @@ class CBackendTest {
             if (name.equals("info") && a.equals("{\"sku\": \"tea\", \"qty\": 2}")) {
                 return alang.util.Json.parse("{\"name\": \"green tea\", \"tags\": [\"hot\"], \"price\": 3.5}");
             }
+            if (name.equals("wide") && a.equals("{\"x\": 340282366920938463463374607431768211455}")) {
+                return alang.util.Json.parse("-170141183460469231731687303715884105728");
+            }
+            if (name.equals("wide") && a.equals("{\"x\": 1}")) return alang.util.Json.parse("1.5e30");
             if (name.equals("info") || name.equals("record") && a.equals("{\"line\": \"done\"}")) return null;
             throw new alang.interp.Host.Failure("no answer");
         };
@@ -481,7 +491,8 @@ class CBackendTest {
             in.host(same);
             alang.interp.Trap trap = assertThrows(alang.interp.Trap.class, () -> in.runMain(r.program().function("main"), new byte[0]));
             assertEquals(Code.R0015, trap.code);
-            assertEquals("Option.Some(Item(name: \"green tea\", tags: [\"hot\"], price: 3.5, note: Option.None))\nOption.None\n",
+            assertEquals("Option.Some(Item(name: \"green tea\", tags: [\"hot\"], price: 3.5, note: Option.None))\nOption.None\n"
+                + "-170141183460469231731687303715884105728 1500000000000000000000000000000\n",
                 printed.toString(StandardCharsets.UTF_8));
             Path dir = Files.createTempDirectory("alang-c");
             Files.writeString(dir.resolve("prog.c"), CGen.generate(r.program()), StandardCharsets.UTF_8);

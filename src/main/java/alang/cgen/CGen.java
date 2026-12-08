@@ -311,12 +311,90 @@ public final class CGen {
         #define AL_I128_MIN (-AL_I128_MAX - 1)
         #define AL_U128(hi, lo) (((al_u128)(hi) << 64) | (al_u128)(lo))
 
+        /*
+         * Nothing here divides, multiplies with an overflow check or converts to or from a float on a 128-bit value
+         * with the C operators: those call the compiler's runtime (__udivti3, __muloti4, __floattidf, ...), which a
+         * Clang that targets MSVC does not link with. They are written out instead, from 64-bit operations.
+         */
+
+        /* *v / d, leaving the quotient in *v; returns the remainder. Long division by 32-bit digits. */
+        static uint32_t al_udiv128_small(al_u128 *v, uint32_t d) {
+            uint64_t hi = (uint64_t)(*v >> 64);
+            uint64_t lo = (uint64_t)*v;
+            uint64_t digit[4];
+            uint64_t r = 0;
+            int i;
+            digit[0] = hi >> 32;
+            digit[1] = hi & 0xFFFFFFFFu;
+            digit[2] = lo >> 32;
+            digit[3] = lo & 0xFFFFFFFFu;
+            for (i = 0; i < 4; i++) {
+                uint64_t cur = (r << 32) | digit[i];
+                digit[i] = cur / d;
+                r = cur % d;
+            }
+            *v = AL_U128((digit[0] << 32) | digit[1], (digit[2] << 32) | digit[3]);
+            return (uint32_t)r;
+        }
+        /* a / b, and a % b in *rem; b is not 0. */
+        static al_u128 al_udivmod128(al_u128 a, al_u128 b, al_u128 *rem) {
+            al_u128 q = 0;
+            al_u128 r = 0;
+            int i;
+            if ((a >> 64) == 0 && (b >> 64) == 0) {
+                *rem = (al_u128)((uint64_t)a % (uint64_t)b);
+                return (al_u128)((uint64_t)a / (uint64_t)b);
+            }
+            if ((b >> 32) == 0) {
+                q = a;
+                *rem = (al_u128)al_udiv128_small(&q, (uint32_t)b);
+                return q;
+            }
+            if (b >> 127) {
+                q = a >= b ? 1 : 0;
+                *rem = a >= b ? a - b : a;
+                return q;
+            }
+            /* b < 2^127, so r < b and r << 1 cannot lose a bit. */
+            for (i = 127; i >= 0; i--) {
+                r = (r << 1) | ((a >> i) & 1);
+                if (r >= b) {
+                    r -= b;
+                    q |= (al_u128)1 << i;
+                }
+            }
+            *rem = r;
+            return q;
+        }
+        /* The i128 -m (neg) or m; m fits. */
+        static al_i128 al_from_mag128(int neg, al_u128 m) {
+            if (!neg || m == 0) return (al_i128)m;
+            return -(al_i128)(m - 1) - 1;
+        }
+        /* a * b in *p; whether it overflows 128 bits. */
+        static int al_umul128_over(al_u128 a, al_u128 b, al_u128 *p) {
+            uint64_t ah = (uint64_t)(a >> 64);
+            uint64_t bh = (uint64_t)(b >> 64);
+            uint64_t small;
+            al_u128 big, p0, p1;
+            if (ah == 0 && bh == 0) {
+                *p = (al_u128)(uint64_t)a * (uint64_t)b;
+                return 0;
+            }
+            if (ah != 0 && bh != 0) return 1;
+            small = ah == 0 ? (uint64_t)a : (uint64_t)b;
+            big = ah == 0 ? b : a;
+            p1 = (al_u128)small * (uint64_t)(big >> 64);
+            if ((p1 >> 64) != 0) return 1;
+            p0 = (al_u128)small * (uint64_t)big;
+            *p = p0 + (p1 << 64);
+            return *p < p0;
+        }
         static void al_fmt_u128(al_out *o, al_u128 v) {
             uint8_t d[39];
             uint32_t n = 0;
             do {
-                d[38 - n] = (uint8_t)('0' + (int)(v % 10));
-                v /= 10;
+                d[38 - n] = (uint8_t)('0' + (int)al_udiv128_small(&v, 10));
                 n++;
             } while (v != 0);
             al_put(o, d + 39 - n, n);
@@ -337,12 +415,16 @@ public final class CGen {
             if ((b < 0 && a > AL_I128_MAX + b) || (b > 0 && a < AL_I128_MIN + b)) al_overflow("-", "i128", line, col);
             return a - b;
         }
+        static al_u128 al_mag128(al_i128 v) {
+            return v < 0 ? (al_u128)0 - (al_u128)v : (al_u128)v;
+        }
         static al_i128 al_mul_i128(al_i128 a, al_i128 b, int line, int col) {
-            int bad;
-            if (a > 0) bad = b > 0 ? a > AL_I128_MAX / b : b < AL_I128_MIN / a;
-            else bad = b > 0 ? a < AL_I128_MIN / b : (a != 0 && b < AL_I128_MAX / a);
-            if (bad) al_overflow("*", "i128", line, col);
-            return a * b;
+            int neg = (a < 0) != (b < 0);
+            al_u128 m;
+            if (al_umul128_over(al_mag128(a), al_mag128(b), &m) || m > (al_u128)AL_I128_MAX + (neg ? 1 : 0)) {
+                al_overflow("*", "i128", line, col);
+            }
+            return al_from_mag128(neg, m);
         }
         static al_u128 al_add_u128(al_u128 a, al_u128 b, int line, int col) {
             if (a + b < a) al_overflow("+", "u128", line, col);
@@ -353,8 +435,67 @@ public final class CGen {
             return a - b;
         }
         static al_u128 al_mul_u128(al_u128 a, al_u128 b, int line, int col) {
-            if (a != 0 && b > AL_U128_MAX / a) al_overflow("*", "u128", line, col);
-            return a * b;
+            al_u128 p;
+            if (al_umul128_over(a, b, &p)) al_overflow("*", "u128", line, col);
+            return p;
+        }
+        static al_i128 al_div_i128(al_i128 a, al_i128 b, int line, int col) {
+            al_u128 r;
+            if (b == 0) al_div_zero("division by zero", line, col);
+            if (a == AL_I128_MIN && b == -1) al_overflow("/", "i128", line, col);
+            return al_from_mag128((a < 0) != (b < 0), al_udivmod128(al_mag128(a), al_mag128(b), &r));
+        }
+        static al_i128 al_rem_i128(al_i128 a, al_i128 b, int line, int col) {
+            al_u128 r;
+            if (b == 0) al_div_zero("remainder by zero", line, col);
+            (void)al_udivmod128(al_mag128(a), al_mag128(b), &r);
+            return al_from_mag128(a < 0, r);
+        }
+        static al_u128 al_div_u128(al_u128 a, al_u128 b, int line, int col) {
+            al_u128 r;
+            if (b == 0) al_div_zero("division by zero", line, col);
+            return al_udivmod128(a, b, &r);
+        }
+        static al_u128 al_rem_u128(al_u128 a, al_u128 b, int line, int col) {
+            al_u128 r;
+            if (b == 0) al_div_zero("remainder by zero", line, col);
+            (void)al_udivmod128(a, b, &r);
+            return r;
+        }
+        /* A u128 as a double or float, rounded once to nearest-even, as BigInteger.doubleValue() and floatValue(). */
+        static double al_u128_to_f64(al_u128 v) {
+            uint64_t hi = (uint64_t)(v >> 64);
+            uint64_t top;
+            int k = 0;
+            if (hi == 0) return al_u64_to_f64((uint64_t)v);
+            while (k < 64 && (hi >> k) != 0) k++;
+            /* The top 64 bits, with the bits shifted out kept as a sticky bit: 11 bits below where it rounds. */
+            top = (uint64_t)(v >> k) | (((v << (128 - k)) != 0) ? 1u : 0u);
+            return ldexp(al_u64_to_f64(top), k);
+        }
+        static float al_u128_to_f32(al_u128 v) {
+            uint64_t hi = (uint64_t)(v >> 64);
+            uint64_t top;
+            int k = 0;
+            if (hi == 0) return al_u64_to_f32((uint64_t)v);
+            while (k < 64 && (hi >> k) != 0) k++;
+            top = (uint64_t)(v >> k) | (((v << (128 - k)) != 0) ? 1u : 0u);
+            /* Scaling by a power of two is exact, or overflows to infinity as floatValue() does. */
+            return (float)ldexp((double)al_u64_to_f32(top), k);
+        }
+        static double al_i128_to_f64(al_i128 v) {
+            return v < 0 ? -al_u128_to_f64(al_mag128(v)) : al_u128_to_f64((al_u128)v);
+        }
+        static float al_i128_to_f32(al_i128 v) {
+            return v < 0 ? -al_u128_to_f32(al_mag128(v)) : al_u128_to_f32((al_u128)v);
+        }
+        /* A whole double t, 0 <= t < 2^128, as a u128: the high half exactly, then the rest, which is exact too. */
+        static al_u128 al_f64_to_u128(double t) {
+            double two64 = 18446744073709551616.0;
+            uint64_t hi;
+            if (t < two64) return (al_u128)(uint64_t)t;
+            hi = (uint64_t)(t / two64);
+            return AL_U128(hi, (uint64_t)(t - (double)hi * two64));
         }
         /* R0009 for the value -mag (neg) or mag, which does not fit in type. */
         static void al_range_trap_w(int neg, al_u128 mag, const char *type, int line, int col) {
@@ -365,9 +506,6 @@ public final class CGen {
             AL_PUTS(&e, " does not fit in ");
             al_puts_c(&e, type);
             al_trap_end(&e, line, col);
-        }
-        static al_u128 al_mag128(al_i128 v) {
-            return v < 0 ? (al_u128)0 - (al_u128)v : (al_u128)v;
         }
         /* A shift by an i128 or u128 amount, -mag (neg) or mag. */
         static int al_shamt_w(int neg, al_u128 mag, int bits, const char *type, int line, int col) {
@@ -400,7 +538,8 @@ public final class CGen {
                 unsigned d;
                 if (b[i] < '0' || b[i] > '9') return 0;
                 d = (unsigned)(b[i] - '0');
-                if (*mag > (AL_U128_MAX - d) / 10) *big = 1;
+                /* (2^128 - 1) / 10 and (2^128 - 1) % 10, written out. */
+                if (*mag > AL_U128(UINT64_C(0x1999999999999999), UINT64_C(0x9999999999999999)) || (*mag == AL_U128(UINT64_C(0x1999999999999999), UINT64_C(0x9999999999999999)) && d > 5)) *big = 1;
                 else *mag = *mag * 10 + d;
             }
             return 1;
@@ -420,6 +559,31 @@ public final class CGen {
             if (!al_parse_dec128(b, n, &neg, &mag, &big)) al_parse_trap(b, n, "u128", 0, line, col);
             if (big || (neg && mag != 0)) al_parse_trap(b, n, "u128", 1, line, col);
             return mag;
+        }
+        /* al_jnum_int for an i128 or u128: up to 40 integer digits, as the interpreter reads them. */
+        static int al_jnum_int128(const al_json *j, const al_jnum *x, al_u128 max, al_u128 max_neg, al_u128 *mag, int *neg) {
+            uint64_t total = (uint64_t)(x->ie - x->is) + (x->fe - x->fs), first = 0, k;
+            int64_t int_digits;
+            al_u128 m = 0;
+            al_u128 tenth = AL_U128(UINT64_C(0x1999999999999999), UINT64_C(0x9999999999999999));
+            while (first < total && al_jnum_digit(j, x, first) == 0) first++;
+            *neg = 0;
+            *mag = 0;
+            if (first == total) return 1;
+            int_digits = (int64_t)(total - first) - ((int64_t)(x->fe - x->fs) - x->exp);
+            if (int_digits > 40 || int_digits <= 0) return 0;
+            for (k = 0; k < (uint64_t)int_digits; k++) {
+                int d = first + k < total ? al_jnum_digit(j, x, first + k) : 0;
+                if (m > tenth || (m == tenth && d > 5)) return 0;
+                m = m * 10u + (al_u128)d;
+            }
+            for (k = first + (uint64_t)int_digits; k < total; k++) {
+                if (al_jnum_digit(j, x, k) != 0) return 0;
+            }
+            if (x->neg ? m > max_neg : m > max) return 0;
+            *mag = m;
+            *neg = x->neg;
+            return 1;
         }
         static al_i128 al_from_s_i128(int64_t v, int line, int col) {
             (void)line;
@@ -441,11 +605,12 @@ public final class CGen {
             return (al_u128)v;
         }
         static al_i128 al_from_f_i128(double d, int line, int col) {
-            return (al_i128)al_f2i_check(d, -170141183460469231731687303715884105728.0, 170141183460469231731687303715884105728.0,
+            double t = al_f2i_check(d, -170141183460469231731687303715884105728.0, 170141183460469231731687303715884105728.0,
                 "i128", line, col);
+            return t < 0 ? al_from_mag128(1, al_f64_to_u128(-t)) : (al_i128)al_f64_to_u128(t);
         }
         static al_u128 al_from_f_u128(double d, int line, int col) {
-            return (al_u128)al_f2i_check(d, 0.0, 340282366920938463463374607431768211456.0, "u128", line, col);
+            return al_f64_to_u128(al_f2i_check(d, 0.0, 340282366920938463463374607431768211456.0, "u128", line, col));
         }
         static al_u128 al_from_sw_u128(al_i128 v, int line, int col) {
             if (v < 0) al_range_trap_w(1, al_mag128(v), "u128", line, col);
@@ -474,7 +639,7 @@ public final class CGen {
         StringBuilder sb = new StringBuilder(WIDE);
         for (PrimKind k : List.of(PrimKind.I128, PrimKind.U128)) {
             Set<String> tags = Set.of(k.signed ? "s" : "u");
-            String code = DIV_REM + (k.signed ? BITS_SIGNED : BITS_UNSIGNED);
+            String code = k.signed ? BITS_SIGNED : BITS_UNSIGNED;
             code = TAGGED_LINE.matcher(code).replaceAll(m ->
                 tags.contains(m.group(2)) == m.group(1).isEmpty() ? Matcher.quoteReplacement(m.group(3)) : "");
             sb.append(code.replace("$T", cPrim(k)).replace("$N", k.name).replace("$U", "al_u128")
@@ -2330,6 +2495,13 @@ public final class CGen {
             case Type.Prim p when p.kind().isFloat -> b.append("    al_jnum x;\n    double d;\n")
                 .append("    if (!al_json_num(j, &x) || !al_jnum_float(j, &x, ").append(p.kind() == PrimKind.F32 ? 1 : 0).append(", &d)) return 0;\n")
                 .append("    *out = (").append(ty).append(")d;\n    return 1;\n");
+            case Type.Prim p when p.kind().wide() -> {
+                String max = p.kind().signed ? "(al_u128)AL_I128_MAX" : "AL_U128_MAX";
+                String maxNeg = p.kind().signed ? "(al_u128)AL_I128_MAX + 1u" : "0u";
+                b.append("    al_jnum x;\n    al_u128 mag;\n    int neg;\n")
+                    .append("    if (!al_json_num(j, &x) || !al_jnum_int128(j, &x, ").append(max).append(", ").append(maxNeg).append(", &mag, &neg)) return 0;\n")
+                    .append("    *out = ").append(p.kind().signed ? "al_from_mag128(neg, mag)" : "mag").append(";\n    return 1;\n");
+            }
             case Type.Prim p -> {
                 PrimKind k = p.kind();
                 String max = k.signed ? "(uint64_t)INT" + k.bits + "_MAX" : "(uint64_t)UINT" + k.bits + "_MAX";
@@ -2934,7 +3106,7 @@ public final class CGen {
             return tmp(t, "al_from_f_" + to.name + "((double)(" + v + "), " + at + ")");
         }
         if (from.wide()) {
-            if (to.isFloat) return tmp(t, "(" + cPrim(to) + ")(" + v + ")");
+            if (to.isFloat) return tmp(t, "al_" + from.name + "_to_" + to.name + "(" + v + ")");
             if (to.wide()) return tmp(t, "al_from_" + (from.signed ? "sw_" : "uw_") + to.name + "(" + v + ", " + at + ")");
             return tmp(t, "al_from_" + (from.signed ? "sw_" : "uw_") + to.name + "(" + v + ", " + at + ")");
         }

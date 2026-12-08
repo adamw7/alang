@@ -1752,6 +1752,8 @@ code's explanation. The exit code is 1. There are no exceptions: model recoverab
 - A program with imports is still one C file; a trap in an imported file names that file.
 - `i128` and `u128` become the `__int128` of GCC and Clang (`__extension__` keeps `-pedantic` quiet); a
   program that uses neither compiles with any C99 compiler, and one that does stops at an `#error` elsewhere.
+  Their division, checked multiplication and float conversions are written out from 64-bit operations, so the
+  file needs none of the compiler's runtime helpers (`__udivti3`, ...), which Clang targeting MSVC lacks.
 - Expressions are lowered to statements so the ALang evaluation order is kept exactly, with every check
   (overflow, bounds, contracts, loop limits) and identical trap messages.
 - The runtime prelude formats numbers itself (floats exactly, with big-number arithmetic), so output is
