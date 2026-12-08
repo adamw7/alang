@@ -770,6 +770,11 @@ public final class Checker {
                 int cap = capacity(st.cap(), st.span(), "set[" + e + "; _]", "set capacity");
                 yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.SetT(e, cap);
             }
+            case DequeRef dq -> {
+                Type e = resolveType(dq.elem());
+                int cap = capacity(dq.cap(), dq.span(), "deque[" + e + "; _]", "deque capacity");
+                yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.DequeT(e, cap);
+            }
             case TupleRef t -> {
                 List<Type> elems = resolveTypes(t.elems());
                 yield elems.stream().anyMatch(Type::isError) ? Type.ERROR : new Type.TupleT(elems);
@@ -875,6 +880,7 @@ public final class Checker {
             case Type.TupleT tt -> tt.elems().stream().anyMatch(Checker::hasFunction);
             case Type.MapT m -> hasFunction(m.key()) || hasFunction(m.value());
             case Type.SetT st -> hasFunction(st.elem());
+            case Type.DequeT d -> hasFunction(d.elem());
             case Type.StructT st -> st.decl().fields.stream().anyMatch(f -> hasFunction(f.type));
             case Type.EnumT et -> et.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(Checker::hasFunction));
             default -> false;
@@ -1025,6 +1031,7 @@ public final class Checker {
                 children.add(mt.value());
             }
             case Type.SetT st -> children.add(st.elem());
+            case Type.DequeT d -> children.add(d.elem());
             default -> {
             }
         }
@@ -1240,6 +1247,7 @@ public final class Checker {
             case Type.TupleT tt -> tt.elems().stream().anyMatch(e -> mentionsType(e, v));
             case Type.MapT m -> mentionsType(m.key(), v) || mentionsType(m.value(), v);
             case Type.SetT st -> mentionsType(st.elem(), v);
+            case Type.DequeT d -> mentionsType(d.elem(), v);
             case Type.FnT fn -> fn.params().stream().anyMatch(e -> mentionsType(e, v)) || mentionsType(fn.ret(), v);
             case Type.StructT st -> Type.typeArgs(st).stream().anyMatch(e -> mentionsType(e, v));
             case Type.EnumT et -> Type.typeArgs(et).stream().anyMatch(e -> mentionsType(e, v));
@@ -1334,6 +1342,10 @@ public final class Checker {
                 cap.accept(s.cap());
                 capacityNames(s.elem(), out);
             }
+            case DequeRef d -> {
+                cap.accept(d.cap());
+                capacityNames(d.elem(), out);
+            }
             case TupleRef t -> t.elems().forEach(e -> capacityNames(e, out));
             case FnRef fr -> {
                 fr.params().forEach(e -> capacityNames(e, out));
@@ -1392,6 +1404,7 @@ public final class Checker {
             case Type.ArrayT a -> new int[] {a.len()};
             case Type.MapT m -> new int[] {m.cap()};
             case Type.SetT s -> new int[] {s.cap()};
+            case Type.DequeT d -> new int[] {d.cap()};
             default -> null;
         };
     }
@@ -3072,7 +3085,9 @@ public final class Checker {
         if (b != null) {
             c.builtin = b;
             int mark = diags.mark();
+            int errors = diags.errorCount();
             Type t = builtins.builtin(c, b, expected);
+            if (diags.errorCount() == errors) dequeArgs(c, b);
             secretArgs(c, b, mark);
             unordered(c, b);
             checkMutCallPosition(c, t);
@@ -3136,6 +3151,29 @@ public final class Checker {
         c.asExpr = conv;
         Type base = expr(conv, null);
         return Type.isError(base) ? base : t;
+    }
+
+    /**
+     * E0203 for a deque given to a builtin that does not take one: a deque is changed at its ends and read by position, so
+     * only these work on it as a whole.
+     */
+    private void dequeArgs(Call c, Builtin b) {
+        switch (b) {
+            case LEN, CAP, PUSH, PUSH_FRONT, POP, POP_FRONT, CLEAR, FIRST, LAST, CONTAINS, PRINT, APPEND, TO_JSON, COMPARE,
+                 ASSERT_EQ -> {
+                return;
+            }
+            default -> { }
+        }
+        for (Arg a : c.args) {
+            if (a.expr().type instanceof Type.DequeT dq) {
+                diags.error(Code.E0203, a.span(), b.name + "() does not take a deque, found " + dq,
+                    "a deque has push, push_front, pop, pop_front, clear, len, cap, first, last, contains and q[i]; for the "
+                        + "rest, copy it to a list: var xs: list[" + dq.elem() + "; " + dq.cap() + "] = []; for x in "
+                        + exprText(a.expr()) + " { push(mut xs, x); }");
+                return;
+            }
+        }
     }
 
     /** The function that the parameter {@code fv} of a function type stands for in the instance being checked, or null. */
@@ -3422,6 +3460,7 @@ public final class Checker {
             case Type.ArrayT at when !Type.hasAnyCapacity(at.elem()) ->
                 a.elems.isEmpty() ? null : new Type.ArrayT(at.elem(), at.len() < 0 ? a.elems.size() : at.len());
             case Type.ListT lt when !Type.hasAnyCapacity(lt.elem()) -> new Type.ListT(lt.elem(), lt.cap() < 0 ? n : lt.cap());
+            case Type.DequeT dq when !Type.hasAnyCapacity(dq.elem()) -> new Type.DequeT(dq.elem(), dq.cap() < 0 ? n : dq.cap());
             case Type.SetT st when !Type.hasAnyCapacity(st.elem()) -> new Type.SetT(st.elem(), st.cap() < 0 ? n : st.cap());
             case Type.MapT mt when a.elems.isEmpty() && !Type.hasAnyCapacity(mt.key()) && !Type.hasAnyCapacity(mt.value()) ->
                 new Type.MapT(mt.key(), mt.value(), mt.cap() < 0 ? 1 : mt.cap());
@@ -3531,6 +3570,7 @@ public final class Checker {
             case Type.TupleT tt -> tt.elems().stream().mapToInt(Checker::anyCapacities).max().orElse(0);
             case Type.MapT m -> Math.max(Math.max(0, -m.cap()), Math.max(anyCapacities(m.key()), anyCapacities(m.value())));
             case Type.SetT st -> Math.max(Math.max(0, -st.cap()), anyCapacities(st.elem()));
+            case Type.DequeT d -> Math.max(Math.max(0, -d.cap()), anyCapacities(d.elem()));
             default -> 0;
         };
     }
@@ -4366,6 +4406,7 @@ public final class Checker {
             case Type.TupleT tt -> tt.elems().stream().allMatch(e -> typeVarsOwnedBy(e, owner));
             case Type.MapT m -> typeVarsOwnedBy(m.key(), owner) && typeVarsOwnedBy(m.value(), owner);
             case Type.SetT st -> typeVarsOwnedBy(st.elem(), owner);
+            case Type.DequeT d -> typeVarsOwnedBy(d.elem(), owner);
             case Type.FnT fn -> fn.params().stream().allMatch(e -> typeVarsOwnedBy(e, owner)) && typeVarsOwnedBy(fn.ret(), owner);
             case Type.StructT st -> Type.typeArgs(st).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
             case Type.EnumT et -> Type.typeArgs(et).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
@@ -4890,6 +4931,14 @@ public final class Checker {
             for (Expr e : a.elems) requireAssignable(e, expr(e, lt.elem()), lt.elem());
             return lt;
         }
+        if (expected instanceof Type.DequeT dq) {
+            if (dq.cap() >= 0 && a.elems.size() > dq.cap()) {
+                diags.error(Code.E0201, a.span, "deque literal has " + a.elems.size() + " elements but the capacity of "
+                    + dq + " is " + dq.cap());
+            }
+            for (Expr e : a.elems) requireAssignable(e, expr(e, dq.elem()), dq.elem());
+            return dq;
+        }
         if (expected instanceof Type.MapT mt) {
             // [(key, value), ...]: a key given twice keeps its last value.
             Type entry = new Type.TupleT(List.of(mt.key(), mt.value()));
@@ -4971,6 +5020,11 @@ public final class Checker {
         if ((expected instanceof Type.MapT mt && mt.cap() < 0 || expected instanceof Type.SetT st && st.cap() < 0) && elements) {
             diags.error(Code.E0201, lit.span, "a literal may not fit " + expected + ": its capacity is not known here",
                 "clear it and insert each entry, which traps (R0004) when it is full: clear(mut m); insert(mut m, k, v);");
+            return true;
+        }
+        if (expected instanceof Type.DequeT dq && dq.cap() < 0 && elements) {
+            diags.error(Code.E0201, lit.span, "a deque literal may not fit " + expected + ": its capacity is not known here",
+                "clear the deque and push each element, which traps (R0004) when it is full: clear(mut q); push(mut q, v);");
             return true;
         }
         if (expected instanceof Type.ListT lt && lt.cap() < 0 && elements) {
@@ -5088,6 +5142,10 @@ public final class Checker {
         }
         int n = constSize(r.count, "repeat count");
         r.n = Math.max(n, 0);
+        if (expected instanceof Type.DequeT) {
+            expr(r.value, null);
+            return error(Code.E0201, r.span, "[v; n] cannot fill a deque", "start empty, [], and push each value");
+        }
         if (expected instanceof Type.MapT || expected instanceof Type.SetT) {
             expr(r.value, null);
             return error(Code.E0201, r.span, "[v; n] repeats one value, which a " + (expected instanceof Type.MapT ? "map" : "set")

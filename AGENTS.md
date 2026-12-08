@@ -251,6 +251,7 @@ Most library names are the familiar ones, called as functions (table below). The
 | `sorted(set(xs))`, `list(dict.fromkeys(xs))` | `sort(mut xs); dedup(mut xs);`, `unique(mut xs);` |
 | `heapq.heappush(h, x)`, `heapq.heappop(h)` | `heap_push(mut h, x);`, `let x: T = heap_pop(mut h);` |
 | `xs.pop(0)`, `xs.pop(i)`, `xs + ys` | `pop_front(mut xs)`, `remove(mut xs, i)`, `extend(mut xs, ys);` |
+| `collections.deque(maxlen=64)`, `appendleft`, `popleft` | `var q: deque[T; 64] = [];`, `push_front(mut q, x);`, `pop_front(mut q)`: both ends cost the same |
 | `a \| b`, `a & b`, `a - b`, `a <= b` on sets | `union(a, b)`, `intersection(a, b)`, `difference(a, b)`, `is_subset(a, b)` |
 | `json.dumps(x)`, `json.loads(s)` | `to_json(x)`, `let cfg: Option<Config> = from_json(s);` |
 | `Color.Red.name`, `Color[s]`, `list(Color)` | `variant_name(c)`, `parse_variant(s)` (an `Option`), `variants(Color)` |

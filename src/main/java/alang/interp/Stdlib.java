@@ -491,6 +491,7 @@ final class Stdlib {
             case ListV l -> l.len;
             case StrV s -> s.len;
             case MapV m -> m.len;
+            case DequeV d -> d.len;
             default -> throw new IllegalStateException();
         };
     }
@@ -1259,6 +1260,8 @@ final class Stdlib {
             case Type.ListT l -> compareAll(((ListV) a).items, ((ListV) b).items, ((ListV) a).len, ((ListV) b).len, l.elem(), cost);
             case Type.StructT st -> compareFields((StructV) a, (StructV) b, i -> st.decl().fields.get(i).type, cost);
             case Type.SetT st -> compareAll(((ListV) a).items, ((ListV) b).items, ((ListV) a).len, ((ListV) b).len, st.elem(), cost);
+            case Type.DequeT d -> compareAll(((DequeV) a).asList().items, ((DequeV) b).asList().items, ((DequeV) a).len,
+                ((DequeV) b).len, d.elem(), cost);
             case Type.MapT mt -> {
                 // Entry by entry, key then value; a map that is a prefix of the other first.
                 MapV x = (MapV) a;

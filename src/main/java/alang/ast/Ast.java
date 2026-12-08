@@ -473,6 +473,8 @@ public final class Ast {
     /** {@code cap} is null for `_`: any capacity, in the type of a function parameter. */
     public record SetRef(Span span, TypeRef elem, Expr cap) implements TypeRef {}
 
+    public record DequeRef(Span span, TypeRef elem, Expr cap) implements TypeRef {}
+
     /** fn(T1, T2) -> R: a function type, for a parameter; {@code ret} is null for none. */
     public record FnRef(Span span, List<TypeRef> params, TypeRef ret) implements TypeRef {}
 

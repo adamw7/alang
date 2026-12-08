@@ -103,6 +103,10 @@ final class FuzzInputs {
                 return mutateList(l.elem(), v, items(schema, l.elem()), intOf(schema.get("minItems"), 0),
                     Math.min(l.cap(), intOf(schema.get("maxItems"), l.cap())), rnd, words);
             }
+            case Type.DequeT d -> {
+                return mutateList(d.elem(), v, items(schema, d.elem()), intOf(schema.get("minItems"), 0),
+                    Math.min(d.cap(), intOf(schema.get("maxItems"), d.cap())), rnd, words);
+            }
             case Type.SetT st -> {
                 return mutateList(st.elem(), v, JsonValues.schema(st.elem()), 0, st.cap(), rnd, words);
             }
@@ -232,6 +236,9 @@ final class FuzzInputs {
             }
             case Type.ListT l when v instanceof List<?> list -> {
                 return shrinkList(l.elem(), list, items(schema, l.elem()), intOf(schema.get("minItems"), 0), fails, budget);
+            }
+            case Type.DequeT d when v instanceof List<?> list -> {
+                return shrinkList(d.elem(), list, items(schema, d.elem()), intOf(schema.get("minItems"), 0), fails, budget);
             }
             case Type.SetT st when v instanceof List<?> list -> {
                 return shrinkList(st.elem(), list, JsonValues.schema(st.elem()), 0, fails, budget);

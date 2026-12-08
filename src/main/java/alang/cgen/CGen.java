@@ -359,6 +359,7 @@ public final class CGen {
                 yield "m" + m.cap() + "_" + k.length() + k + mangle(m.value());
             }
             case Type.SetT st -> "z" + st.cap() + "_" + mangle(st.elem());
+            case Type.DequeT d -> "q" + d.cap() + "_" + mangle(d.elem());
             case Type.TupleT tt -> {
                 // T2, then each element's name after its length: (i64, str[8]) is T2_3i64_2s8.
                 StringBuilder sb = new StringBuilder("T").append(tt.elems().size());
@@ -399,6 +400,12 @@ public final class CGen {
             case Type.ListT l -> {
                 String e = ct(l.elem());
                 sb.append("typedef struct {\n    uint32_t len;\n    ").append(e).append(" v[").append(l.cap()).append("];\n} ");
+            }
+            // A ring: element i is v[(head + i) % N].
+            case Type.DequeT d -> {
+                String e = ct(d.elem());
+                sb.append("typedef struct {\n    uint32_t head;\n    uint32_t len;\n    ").append(e).append(" v[")
+                    .append(Math.max(1, d.cap())).append("];\n} ");
             }
             case Type.StructT s -> {
                 List<String> fields = new ArrayList<>();
@@ -469,6 +476,7 @@ public final class CGen {
         switch (t) {
             case Type.ArrayT a -> sequenceFmt(sb, "[", String.valueOf(a.len()), fmtStmt(a.elem(), "o", "x->v[i]", "1"), "]");
             case Type.ListT l -> sequenceFmt(sb, "[", "x->len", fmtStmt(l.elem(), "o", "x->v[i]", "1"), "]");
+            case Type.DequeT d -> sequenceFmt(sb, "[", "x->len", fmtStmt(d.elem(), "o", dequeAt("(*x)", d, "i"), "1"), "]");
             case Type.SetT st -> sequenceFmt(sb, "{", "x->len", fmtStmt(st.elem(), "o", "x->v[i]", "1"), "}");
             case Type.MapT m -> sequenceFmt(sb, "{", "x->len", fmtStmt(m.key(), "o", "x->k[i]", "1") + "\n        AL_PUTS(o, \": \");\n        "
                 + fmtStmt(m.value(), "o", "x->v[i]", "1"), "}");
@@ -547,12 +555,22 @@ public final class CGen {
         return name;
     }
 
+    /** Element {@code i} (a C expression) of the deque lvalue {@code q}. */
+    private static String dequeAt(String q, Type.DequeT d, String i) {
+        return "(" + q + ").v[((" + q + ").head + (uint32_t)(" + i + ")) % " + Math.max(1, d.cap()) + "u]";
+    }
+
     private String eqFn(Type t) {
         String name = "al_eq_" + mangle(t);
         if (!doneHelpers.add(name)) return name;
         String ty = ct(t);
         StringBuilder body = new StringBuilder();
         switch (t) {
+            case Type.DequeT d -> {
+                String cmp = eqExpr(d.elem(), d.elem(), dequeAt("(*a)", d, "i"), dequeAt("(*b)", d, "i"));
+                body.append("    uint32_t i;\n    if (a->len != b->len) return false;\n    for (i = 0; i < a->len; i++) {\n")
+                    .append("        if (!").append(cmp).append(") return false;\n    }\n    return true;\n");
+            }
             case Type.ArrayT a -> {
                 String cmp = eqExpr(a.elem(), a.elem(), "a->v[i]", "b->v[i]");
                 body.append("    uint32_t i;\n    for (i = 0; i < ").append(a.len()).append("; i++) {\n")
@@ -657,6 +675,12 @@ public final class CGen {
                 List<String> parts = new ArrayList<>();
                 for (int i = 0; i < lv.len; i++) parts.add(init(lv.items[i], st.elem()));
                 yield lv.len == 0 ? "{0}" : "{" + lv.len + "u, {" + String.join(", ", parts) + "}}";
+            }
+            case Type.DequeT d -> {
+                ListV lv = ((alang.interp.Values.DequeV) v).asList();
+                List<String> parts = new ArrayList<>();
+                for (int i = 0; i < lv.len; i++) parts.add(init(lv.items[i], d.elem()));
+                yield lv.len == 0 ? "{0}" : "{0u, " + lv.len + "u, {" + String.join(", ", parts) + "}}";
             }
             case Type.MapT m -> {
                 MapV mv = (MapV) v;
@@ -1375,7 +1399,8 @@ public final class CGen {
             } else if (f.indexVar != null) {
                 declare("int64_t", f.indexVar, "(int64_t)" + i);
             }
-            declare(ct(f.var.type) + " *", f.var, "&" + p + "->" + (ct instanceof Type.Str ? "b" : "v") + "[" + i + "]");
+            declare(ct(f.var.type) + " *", f.var, ct instanceof Type.DequeT d ? "&" + dequeAt("(*" + p + ")", d, i)
+                : "&" + p + "->" + (ct instanceof Type.Str ? "b" : "v") + "[" + i + "]");
             loopBody(f, f.body);
             return;
         }
@@ -1384,7 +1409,8 @@ public final class CGen {
         String coll = f.snapshot ? tmp(ct, lower(f.from)) : lower(f.from);
         String i = fresh();
         String n = ct instanceof Type.ArrayT a ? a.len() + "u" : coll + ".len";
-        String elem = ct instanceof Type.Str ? coll + ".b[" + i + "]" : coll + ".v[" + i + "]";
+        String elem = ct instanceof Type.Str ? coll + ".b[" + i + "]" : ct instanceof Type.DequeT d ? dequeAt(coll, d, i)
+            : coll + ".v[" + i + "]";
         emit("uint32_t " + i + ";");
         open(f.rev ? "for (" + i + " = " + n + "; " + i + "-- > 0;) {" : "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
         if (ct instanceof Type.MapT) {
@@ -1788,7 +1814,7 @@ public final class CGen {
                 for (Expr x : a.elems) vals.add(coerce(lower(x), x.type, elem));
                 String t = tmp(a.type, "{0}");
                 for (int i = 0; i < vals.size(); i++) emit(t + ".v[" + i + "] = " + vals.get(i) + ";");
-                if (a.type instanceof Type.ListT) emit(t + ".len = " + vals.size() + "u;");
+                if (a.type instanceof Type.ListT || a.type instanceof Type.DequeT) emit(t + ".len = " + vals.size() + "u;");
                 yield t;
             }
             case SliceExpr s -> slice(s);
@@ -1908,6 +1934,7 @@ public final class CGen {
             : "al_idx_u((uint64_t)(" + idx + "), " + len + ", " + loc(ix.span) + ")";
         String i = fresh();
         emit("uint32_t " + i + " = " + check + ";");
+        if (tt instanceof Type.DequeT d) return dequeAt(base, d, i);
         return "(" + base + ")." + (tt instanceof Type.Str ? "b" : "v") + "[" + i + "]";
     }
 
@@ -2049,6 +2076,13 @@ public final class CGen {
                     .append("        if (!").append(e).append("(j, &out->v[i])) return 0;\n    }\n")
                     .append("    return al_json_eat(j, ']');\n");
             }
+            case Type.DequeT d -> {
+                String e = jsonFn(d.elem());
+                b.append("    out->head = 0;\n    out->len = 0;\n    if (!al_json_eat(j, '[')) return 0;\n    if (al_json_eat(j, ']')) return 1;\n")
+                    .append("    for (;;) {\n        if (out->len >= ").append(d.cap()).append("u || !").append(e)
+                    .append("(j, &out->v[out->len])) return 0;\n")
+                    .append("        out->len++;\n        if (al_json_eat(j, ']')) return 1;\n        if (!al_json_eat(j, ',')) return 0;\n    }\n");
+            }
             case Type.ListT l -> {
                 String e = jsonFn(l.elem());
                 b.append("    out->len = 0;\n    if (!al_json_eat(j, '[')) return 0;\n    if (al_json_eat(j, ']')) return 1;\n")
@@ -2181,6 +2215,7 @@ public final class CGen {
             case Type.Str s -> b.append("    al_json_quote(o, x->b, x->len, line, col);\n");
             case Type.ArrayT a -> sequenceFmt(b, "[", a.len() + "u", toJsonFn(a.elem()) + "(o, &x->v[i], line, col);", "]");
             case Type.ListT l -> sequenceFmt(b, "[", "x->len", toJsonFn(l.elem()) + "(o, &x->v[i], line, col);", "]");
+            case Type.DequeT d -> sequenceFmt(b, "[", "x->len", toJsonFn(d.elem()) + "(o, &" + dequeAt("(*x)", d, "i") + ", line, col);", "]");
             case Type.SetT st -> sequenceFmt(b, "[", "x->len", toJsonFn(st.elem()) + "(o, &x->v[i], line, col);", "]");
             case Type.TupleT tt -> {
                 b.append("    AL_PUTS(o, \"[\");\n");
@@ -2664,14 +2699,36 @@ public final class CGen {
                 // The value cannot refer to the target (E0208), so an aggregate is stored from where it is.
                 String vt = Type.isAggregate(elem) ? v : tmp(elem, v);
                 int cap = Type.capacity(t);
-                String kind = t instanceof Type.Str ? "str" : "list";
+                String kind = t instanceof Type.Str ? "str" : t instanceof Type.DequeT ? "deque" : "list";
                 emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"push to a full " + kind + " (capacity " + cap + ")\", " + at + ");");
+                if (t instanceof Type.DequeT d) {
+                    emit(dequeAt(place, d, "(" + place + ").len") + " = " + vt + ";");
+                    emit("(" + place + ").len++;");
+                    return null;
+                }
                 emit(elems(t, place) + "[(" + place + ").len++] = " + vt + ";");
+                return null;
+            }
+            case PUSH_FRONT -> {
+                Type.DequeT d = (Type.DequeT) args.get(0).expr().type;
+                String place = lower(args.get(0).expr());
+                String v = coerce(lower(args.get(1).expr()), args.get(1).expr().type, d.elem());
+                String vt = Type.isAggregate(d.elem()) ? v : tmp(d.elem(), v);
+                int cap = d.cap();
+                emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"push_front to a full deque (capacity " + cap + ")\", " + at + ");");
+                emit("(" + place + ").head = ((" + place + ").head + " + (cap - 1) + "u) % " + cap + "u;");
+                emit("(" + place + ").v[(" + place + ").head] = " + vt + ";");
+                emit("(" + place + ").len++;");
                 return null;
             }
             case POP -> {
                 Type t = args.get(0).expr().type;
                 String place = lower(args.get(0).expr());
+                if (t instanceof Type.DequeT d) {
+                    emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop from an empty deque\", " + at + ");");
+                    emit("(" + place + ").len--;");
+                    return tmp(d.elem(), dequeAt(place, d, "(" + place + ").len"));
+                }
                 String kind = t instanceof Type.Str ? "str" : "list";
                 emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop from an empty " + kind + "\", " + at + ");");
                 return tmp(Type.elementOf(t), elems(t, place) + "[--(" + place + ").len]");
@@ -2679,6 +2736,7 @@ public final class CGen {
             case CLEAR -> {
                 String place = lower(args.get(0).expr());
                 emit("(" + place + ").len = 0;");
+                if (args.get(0).expr().type instanceof Type.DequeT) emit("(" + place + ").head = 0;");
                 return null;
             }
             case APPEND -> {
@@ -3095,6 +3153,21 @@ public final class CGen {
             }
             case CONTAINS, INDEX_OF -> {
                 Expr xs = args.get(0).expr();
+                if (xs.type instanceof Type.DequeT d) {
+                    String h = lowerLvalue(xs);
+                    String key = keyLvalue(args.get(1).expr(), d.elem());
+                    String found = tmp(Type.BOOL, "0");
+                    String i = fresh();
+                    open("{");
+                    emit("uint32_t " + i + ";");
+                    open("for (" + i + " = 0; " + i + " < (" + h + ").len; " + i + "++) {");
+                    emit("if (!" + eqExpr(d.elem(), d.elem(), dequeAt(h, d, i), key) + ") continue;");
+                    emit(found + " = 1;");
+                    emit("break;");
+                    close("}");
+                    close("}");
+                    return found;
+                }
                 if (xs.type instanceof Type.MapT || xs.type instanceof Type.SetT) {
                     Type kt = xs.type instanceof Type.MapT mt ? mt.key() : ((Type.SetT) xs.type).elem();
                     String h = lowerLvalue(xs);
@@ -3564,6 +3637,13 @@ public final class CGen {
             case POP_FRONT -> {
                 Type t = args.get(0).expr().type;
                 String place = lower(args.get(0).expr());
+                if (t instanceof Type.DequeT d) {
+                    emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop_front from an empty deque\", " + at + ");");
+                    String r = tmp(d.elem(), "(" + place + ").v[(" + place + ").head]");
+                    emit("(" + place + ").head = ((" + place + ").head + 1u) % " + Math.max(1, d.cap()) + "u;");
+                    emit("(" + place + ").len--;");
+                    return r;
+                }
                 String kind = t instanceof Type.Str ? "str" : "list";
                 String arr = elems(t, place);
                 emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop_front from an empty " + kind + "\", " + at + ");");
@@ -4034,6 +4114,7 @@ public final class CGen {
                 boolean str = xs.type instanceof Type.Str;
                 String n = str ? "(" + h + ").len" : lenOf(xs.type, h);
                 String i = c.builtin == Builtin.FIRST ? "0" : n + " - 1u";
+                if (xs.type instanceof Type.DequeT d) return optionValue(c.type, n + " > 0", dequeAt(h, d, i));
                 return optionValue(c.type, n + " > 0", "(" + h + ")." + (str ? "b" : "v") + "[" + i + "]");
             }
             case IS_ASCII -> {
@@ -4361,6 +4442,9 @@ public final class CGen {
                 .append("        if (c != 0) return c;\n    }\n    return 0;\n");
             case Type.ListT l -> body.append("    uint32_t i;\n    for (i = 0; i < a->len && i < b->len; i++) {\n")
                 .append("        int c = ").append(cmpExpr(l.elem(), "a->v[i]", "b->v[i]")).append(";\n")
+                .append("        if (c != 0) return c;\n    }\n    return (a->len > b->len) - (a->len < b->len);\n");
+            case Type.DequeT d -> body.append("    uint32_t i;\n    for (i = 0; i < a->len && i < b->len; i++) {\n")
+                .append("        int c = ").append(cmpExpr(d.elem(), dequeAt("(*a)", d, "i"), dequeAt("(*b)", d, "i"))).append(";\n")
                 .append("        if (c != 0) return c;\n    }\n    return (a->len > b->len) - (a->len < b->len);\n");
             case Type.StructT st -> {
                 body.append("    int c;\n");

@@ -601,7 +601,9 @@ public enum Builtin {
             + "of the same type."),
     POP_FRONT(Group.COLLECTIONS, false, "pop_front", "pop_front(mut xs) -> T",
         "Removes and returns the first element of a list (first byte of a str), shifting the rest down: a queue with "
-            + "push(mut q, x) at the back. Traps (R0012) if it is empty."),
+            + "push(mut q, x) at the back; of a deque, without shifting anything. Traps (R0012) if it is empty."),
+    PUSH_FRONT(Group.COLLECTIONS, false, "push_front", "push_front(mut q, value)",
+        "Adds one element at the front of a deque, before the others, which move nowhere. Traps (R0004) if it is full."),
     UNION(Group.COLLECTIONS, true, "union", "union(a, b) -> set[T; N]",
         "The values in either of two sets of the same element type, as a set of the type of a. Traps (R0004) if they do "
             + "not fit in its capacity."),
@@ -788,7 +790,7 @@ public enum Builtin {
     /** Whether the first argument is modified, and so passed as `mut`. */
     public boolean modifiesFirst() {
         return switch (this) {
-            case PUSH, POP, POP_FRONT, CLEAR, APPEND, PUSH_CHAR, SORT, SORT_BY, SORT_BY_KEY, HEAP_PUSH, HEAP_POP, RETAIN,
+            case PUSH, POP, POP_FRONT, PUSH_FRONT, CLEAR, APPEND, PUSH_CHAR, SORT, SORT_BY, SORT_BY_KEY, HEAP_PUSH, HEAP_POP, RETAIN,
                  REVERSE, DEDUP, INSERT, REMOVE, SWAP, TRY_SPLIT, TRY_WORDS, TRY_SPLIT_CSV, EXTEND, FILL, ROTATE, RANDOM_U64, RANDOM_INT,
                  RANDOM_F64, SHUFFLE, NEXT_PERMUTATION, NEXT_COMBINATION, UNIQUE -> true;
             default -> false;

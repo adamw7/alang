@@ -233,8 +233,9 @@ public final class ToolDefinitions {
             case LE, EQ -> c;
             default -> null;
         };
-        String min = t instanceof Type.Str ? "minLength" : t instanceof Type.ListT ? "minItems" : null;
-        String max = t instanceof Type.Str ? "maxLength" : t instanceof Type.ListT ? "maxItems" : null;
+        boolean items = t instanceof Type.ListT || t instanceof Type.DequeT;
+        String min = t instanceof Type.Str ? "minLength" : items ? "minItems" : null;
+        String max = t instanceof Type.Str ? "maxLength" : items ? "maxItems" : null;
         if (min == null) return;  // an array's length is fixed by its type
         if (atLeast != null && atLeast.signum() > 0) raise(node, min, t instanceof Type.Str ? BigInteger.ONE : atLeast);
         if (atMost != null && atMost.signum() >= 0) lower(node, max, atMost);

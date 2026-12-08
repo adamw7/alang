@@ -115,7 +115,7 @@
     "types": {
       "patterns": [
         { "name": "storage.type.primitive.alang", "match": "\\b(?:bool|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64)\\b" },
-        { "name": "storage.type.collection.alang", "match": "\\b(?:str|list|map|set)(?=\\s*\\[)" },
+        { "name": "storage.type.collection.alang", "match": "\\b(?:str|list|map|set|deque)(?=\\s*\\[)" },
         { "name": "support.type.builtin.alang", "match": "\\b(?:Option|Result|Secret)\\b" },
         { "name": "entity.name.type.alang", "match": "\\b[A-Z][A-Za-z0-9_]*[a-z][A-Za-z0-9_]*\\b" },
         { "name": "variable.other.constant.alang", "match": "\\b[A-Z][A-Z0-9_]*\\b" }

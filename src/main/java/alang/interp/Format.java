@@ -84,6 +84,10 @@ public final class Format {
                 ListV lv = (ListV) v;
                 list(out, lv.items, lv.len, l.elem(), cost);
             }
+            case Type.DequeT d -> {
+                ListV lv = ((DequeV) v).asList();
+                list(out, lv.items, lv.len, d.elem(), cost);
+            }
             // Never the value: what a trap, the debugger or a test's failure shows may reach whoever reads it.
             case Type.StructT st when Type.isSecret(st) -> ascii(out, "<secret>");
             case Type.StructT st -> {

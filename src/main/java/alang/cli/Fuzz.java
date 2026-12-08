@@ -420,6 +420,8 @@ final class Fuzz {
             }
             case Type.ListT l -> listValues(out, l.elem(), map(schema.get("items")), intOf(schema.get("minItems"), 0),
                 Math.min(l.cap(), intOf(schema.get("maxItems"), l.cap())));
+            case Type.DequeT d -> listValues(out, d.elem(), map(schema.get("items")), intOf(schema.get("minItems"), 0),
+                Math.min(d.cap(), intOf(schema.get("maxItems"), d.cap())));
             case Type.ArrayT a -> listValues(out, a.elem(), map(schema.get("items")), a.len(), a.len());
             case Type.StructT st -> {
                 Map<String, Object> props = map(schema.get("properties"));

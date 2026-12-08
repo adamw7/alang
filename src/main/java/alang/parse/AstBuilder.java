@@ -255,6 +255,7 @@ final class AstBuilder {
         }
         if (ctx instanceof MapTypeRefContext m) return new MapRef(sp, type(m.type(0)), type(m.type(1)), capacity(m.capacity()));
         if (ctx instanceof SetTypeRefContext s) return new SetRef(sp, type(s.type()), capacity(s.capacity()));
+        if (ctx instanceof DequeTypeRefContext d) return new DequeRef(sp, type(d.type()), capacity(d.capacity()));
         if (ctx instanceof TupleTypeRefContext t) {
             List<TypeRef> elems = new ArrayList<>();
             for (TypeContext e : t.type()) elems.add(type(e));
@@ -290,6 +291,7 @@ final class AstBuilder {
             case ArrayRef a -> a.len() == null || anyCapacity(a.elem());
             case MapRef m -> m.cap() == null || anyCapacity(m.key()) || anyCapacity(m.value());
             case SetRef s -> s.cap() == null || anyCapacity(s.elem());
+            case DequeRef d -> d.cap() == null || anyCapacity(d.elem());
             case TupleRef tr -> tr.elems().stream().anyMatch(AstBuilder::anyCapacity);
             default -> false;
         };

@@ -23,7 +23,7 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
 - Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`. `_` alone is the wildcard, not a name.
 - Reserved words: `fn let var const struct enum if else while for in match break continue return assert
   requires ensures mut and or not true false bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 str list`.
-  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `priv`, `distinct`, `type`, `untrusted` and `result`
+  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `priv`, `distinct`, `deque`, `type`, `untrusted` and `result`
   are contextual and may be used as names.
 - The names of the builtin functions, the standard library included (§9), cannot be redefined (E0108),
   but may be variable names.
@@ -62,7 +62,16 @@ nearest-even, directly to `f32` or `f64`; one that would round to `inf` is E0202
 | `(T1, T2, ...)` | a tuple of two or more values, read as `t.0`, `t.1`, ... | as a struct of those fields |
 | `map[K, V; N]` | up to N entries from distinct keys to values, in key order | 4 + N × (size(K) + size(V)) (aligned) |
 | `set[T; N]` | up to N distinct values, in order | as `list[T; N]` |
+| `deque[T; N]` | up to N values in order, added and taken at either end, stored inline as a ring | 8 + N × size(T) (aligned) |
 | `Name` | a declared `struct` or `enum` | sum of fields / tag + largest payload |
+
+A **deque** is a queue that costs the same at either end however full it is, where a list moves its elements
+to take the first: `var q: deque[i64; 64] = [];` then `push(mut q, x)` and `push_front(mut q, x)` add,
+`pop(mut q)` and `pop_front(mut q)` take, and `q[i]` reads or changes the i-th from the front. `len`, `cap`,
+`clear`, `first`, `last`, `contains`, `for x in q` (also `mut`, `rev` and with the index), `==`, `compare`,
+`print` and JSON (an array) work as for a list; other builtins do not take a deque (E0203), and a deque never
+widens or converts to a list: copy it with a loop. A list literal, `[]` or `[a, b]`, makes one where a deque is
+expected.
 
 `N` is a compile-time integer constant (a literal or a `const`) from 1 to 1 048 576; only in the type of
 a function parameter may it be `_`, any capacity (§5). A function's type parameters (`fn first<T>(...)`) and
@@ -699,7 +708,8 @@ them all.
 | `cap(x) -> i64` | Capacity N of a `list[T; N]` or `str[N]`. |
 | `push(mut xs, v)` | Appends an element (a `u8` byte for str). Traps if full (R0004). |
 | `pop(mut xs) -> T` | Removes and returns the last element. Traps if empty (R0012). |
-| `pop_front(mut xs) -> T` | Removes and returns the first element, moving the rest down: a queue with `push` at the back. Traps if empty (R0012). |
+| `pop_front(mut xs) -> T` | Removes and returns the first element, moving the rest down: a queue with `push` at the back. Of a deque, it moves nothing. Traps if empty (R0012). |
+| `push_front(mut q, v)` | Adds an element at the front of a deque, moving no other. Traps if full (R0004). |
 | `clear(mut xs)` | Removes all elements. |
 | `append(mut s, values...)` | Appends the text of each value to a str. Traps if it does not fit (R0004). |
 | `panic(message)` | Stops with trap R0010. |

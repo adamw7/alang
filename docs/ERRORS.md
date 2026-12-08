@@ -1055,7 +1055,8 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `min_by(xs, before) -> T` | The first element of an array or list that no other comes before, in the order that before, a function fn(T, T) -> bool passed by name, gives (as for sort_by): the smallest by any key. Traps (R0013) if xs is empty. |
 | `max_by(xs, before) -> T` | The first element of an array or list that comes before no other, in the order of before (as for min_by): the largest by any key. Traps (R0013) if xs is empty. |
 | `swap(mut xs, i, j)` | Exchanges the elements at positions i and j of a list or array (bytes of a str); traps (R0003) unless both are below len(xs). swap(mut a, mut b) exchanges two variables (or fields, or elements of different variables) of the same type. |
-| `pop_front(mut xs) -> T` | Removes and returns the first element of a list (first byte of a str), shifting the rest down: a queue with push(mut q, x) at the back. Traps (R0012) if it is empty. |
+| `pop_front(mut xs) -> T` | Removes and returns the first element of a list (first byte of a str), shifting the rest down: a queue with push(mut q, x) at the back; of a deque, without shifting anything. Traps (R0012) if it is empty. |
+| `push_front(mut q, value)` | Adds one element at the front of a deque, before the others, which move nowhere. Traps (R0004) if it is full. |
 | `union(a, b) -> set[T; N]` | The values in either of two sets of the same element type, as a set of the type of a. Traps (R0004) if they do not fit in its capacity. |
 | `intersection(a, b) -> set[T; N]` | The values in both of two sets of the same element type, as a set of the type of a. |
 | `difference(a, b) -> set[T; N]` | The values of the set a that are not in the set b (of the same element type), as a set of the type of a. |

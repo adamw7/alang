@@ -1173,7 +1173,13 @@
     "name": "pop_front",
     "group": "collections",
     "signature": "pop_front(mut xs) -> T",
-    "description": "Removes and returns the first element of a list (first byte of a str), shifting the rest down: a queue with push(mut q, x) at the back. Traps (R0012) if it is empty."
+    "description": "Removes and returns the first element of a list (first byte of a str), shifting the rest down: a queue with push(mut q, x) at the back; of a deque, without shifting anything. Traps (R0012) if it is empty."
+  },
+  {
+    "name": "push_front",
+    "group": "collections",
+    "signature": "push_front(mut q, value)",
+    "description": "Adds one element at the front of a deque, before the others, which move nowhere. Traps (R0004) if it is full."
   },
   {
     "name": "union",

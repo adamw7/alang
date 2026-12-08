@@ -789,7 +789,8 @@ public final class Interpreter {
             int i = f.rev ? n - 1 - k : k;
             step(f.span);
             int r = m != null ? iteration(f, slots, m.keys[i], f.indexVar != null ? m.vals[i] : m.keys[i])
-                : iteration(f, slots, (long) i, items != null ? items[i] : (Object) (long) (((StrV) coll).b[i] & 0xFF));
+                : iteration(f, slots, (long) i, items != null ? items[i] : coll instanceof DequeV d ? d.get(i)
+                    : (Object) (long) (((StrV) coll).b[i] & 0xFF));
             if (r != GO) return r;
         }
         return NORMAL;
@@ -810,6 +811,7 @@ public final class Interpreter {
                 case MapV mv -> new SlotRef(mv.vals, i);
                 case ListV l -> new SlotRef(l.items, i);
                 case ArrV a -> new SlotRef(a.items, i);
+                case DequeV d -> new SlotRef(d.items, d.slot(i));
                 default -> new ByteRef((StrV) coll, i);
             };
             int res = iteration(f, slots, m != null ? m.keys[i] : (Object) (long) i, r);
@@ -920,6 +922,7 @@ public final class Interpreter {
         return switch (coll) {
             case ListV l -> l.items[i];
             case ArrV a -> a.items[i];
+            case DequeV d -> d.get(i);
             default -> (long) (((StrV) coll).b[i] & 0xFF);
         };
     }
@@ -1117,6 +1120,7 @@ public final class Interpreter {
         return switch (container) {
             case ArrV a -> new SlotRef(a.items, (int) i);
             case ListV l -> new SlotRef(l.items, (int) i);
+            case DequeV d -> new SlotRef(d.items, d.slot((int) i));
             default -> new ByteRef((StrV) container, (int) i);
         };
     }
@@ -1248,6 +1252,12 @@ public final class Interpreter {
                 ListV s = new ListV(new Object[st.cap()], 0);
                 for (Expr x : a.elems) Stdlib.setInsert(s, Values.coerce(owned(x, slots), st.elem(), meter), st.elem(), a.span, meter);
                 yield s;
+            }
+            case ArrayLit a when a.type instanceof Type.DequeT dq -> {
+                Object[] vals = new Object[dq.cap()];
+                for (int i = 0; i < a.elems.size(); i++) vals[i] = Values.coerce(owned(a.elems.get(i), slots), dq.elem(), meter);
+                meter.slots(dq.cap());
+                yield new DequeV(vals, 0, a.elems.size());
             }
             case ArrayLit a -> {
                 Type elem = Type.elementOf(a.type);
@@ -1569,7 +1579,13 @@ public final class Interpreter {
                 Object container = ref(args.get(0).expr(), slots).get();
                 Type elem = Type.elementOf(args.get(0).expr().type);
                 Object v = Values.coerce(owned(args.get(1).expr(), slots), elem, meter);
-                if (container instanceof ListV l) {
+                if (container instanceof DequeV d) {
+                    if (d.len == d.items.length) {
+                        throw new Trap(Code.R0004, c.span, "push to a full deque (capacity " + d.items.length + ")",
+                            TrapHints.pushFull(text(args.get(0).expr().span)));
+                    }
+                    d.items[d.slot(d.len++)] = v;
+                } else if (container instanceof ListV l) {
                     if (l.len == l.items.length) {
                         throw new Trap(Code.R0004, c.span, "push to a full list (capacity " + l.items.length + ")",
                             TrapHints.pushFull(text(args.get(0).expr().span)));
@@ -1585,8 +1601,30 @@ public final class Interpreter {
                 }
                 return null;
             }
+            case PUSH_FRONT -> {
+                DequeV d = (DequeV) ref(args.get(0).expr(), slots).get();
+                Object v = Values.coerce(owned(args.get(1).expr(), slots), Type.elementOf(args.get(0).expr().type), meter);
+                if (d.len == d.items.length) {
+                    throw new Trap(Code.R0004, c.span, "push_front to a full deque (capacity " + d.items.length + ")",
+                        TrapHints.pushFull(text(args.get(0).expr().span)));
+                }
+                d.head = d.head == 0 ? d.items.length - 1 : d.head - 1;
+                d.items[d.head] = v;
+                d.len++;
+                return null;
+            }
             case POP -> {
                 Object container = ref(args.get(0).expr(), slots).get();
+                if (container instanceof DequeV d) {
+                    if (d.len == 0) {
+                        throw new Trap(Code.R0012, c.span, "pop from an empty deque",
+                            TrapHints.emptyPop("pop", text(args.get(0).expr().span)));
+                    }
+                    int at = d.slot(--d.len);
+                    Object v = d.items[at];
+                    d.items[at] = null;
+                    return v;
+                }
                 if (container instanceof ListV l) {
                     if (l.len == 0) {
                         throw new Trap(Code.R0012, c.span, "pop from an empty list",
@@ -1614,6 +1652,11 @@ public final class Interpreter {
                     meter.slots(l.items.length);
                     Arrays.fill(l.items, null);
                     l.len = 0;
+                } else if (container instanceof DequeV d) {
+                    meter.slots(d.items.length);
+                    Arrays.fill(d.items, null);
+                    d.head = 0;
+                    d.len = 0;
                 } else {
                     ((StrV) container).len = 0;
                 }
@@ -1920,6 +1963,13 @@ public final class Interpreter {
                 Type ct = args.get(0).expr().type;
                 if (ct instanceof Type.MapT mt) return Stdlib.find(((MapV) xs).keys, ((MapV) xs).len, x, mt.key(), meter) >= 0;
                 if (ct instanceof Type.SetT st) return Stdlib.find(((ListV) xs).items, ((ListV) xs).len, x, st.elem(), meter) >= 0;
+                if (xs instanceof DequeV d) {
+                    for (int i = 0; i < d.len; i++) {
+                        meter.elements(1);
+                        if (Values.equal(d.get(i), x, ((Type.DequeT) ct).elem(), meter)) return true;
+                    }
+                    return false;
+                }
                 int from = 0;
                 if (args.size() == 3) {
                     long f = (Long) eval(args.get(2).expr(), slots);
@@ -2354,10 +2404,18 @@ public final class Interpreter {
             }
             case POP_FRONT -> {
                 Object xs = ref(args.get(0).expr(), slots).get();
-                int n = xs instanceof StrV s ? s.len : ((ListV) xs).len;
+                int n = length(xs);
                 if (n == 0) {
-                    throw new Trap(Code.R0012, c.span, "pop_front from an empty " + (xs instanceof StrV ? "str" : "list"),
+                    throw new Trap(Code.R0012, c.span, "pop_front from an empty "
+                            + (xs instanceof StrV ? "str" : xs instanceof DequeV ? "deque" : "list"),
                         TrapHints.emptyPop("pop_front", text(args.get(0).expr().span)));
+                }
+                if (xs instanceof DequeV d) {
+                    Object v = d.items[d.head];
+                    d.items[d.head] = null;
+                    d.head = d.slot(1);
+                    d.len--;
+                    return v;
                 }
                 return Stdlib.remove(xs, 0, PrimKind.I64, c.span, meter);
             }
