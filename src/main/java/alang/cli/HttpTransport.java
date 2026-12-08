@@ -100,9 +100,7 @@ final class HttpTransport implements McpServer.Observer {
         List<String> has = Arrays.asList(supported);
         List<String> groups = new ArrayList<>(PQ_GROUPS.stream().filter(has::contains).toList());
         if (!pqOnly) {
-            for (String g : defaults) {
-                if (!groups.contains(g)) groups.add(g);
-            }
+            for (String g : defaults) if (!groups.contains(g)) groups.add(g);
         }
         return groups.toArray(String[]::new);
     }
@@ -254,9 +252,7 @@ final class HttpTransport implements McpServer.Observer {
     /** Whether {@code host} names only this machine. */
     static boolean isLoopback(String host) {
         try {
-            for (InetAddress a : InetAddress.getAllByName(host)) {
-                if (!a.isLoopbackAddress()) return false;
-            }
+            for (InetAddress a : InetAddress.getAllByName(host)) if (!a.isLoopbackAddress()) return false;
             return true;
         } catch (IOException e) {
             return false;
@@ -430,9 +426,7 @@ final class HttpTransport implements McpServer.Observer {
             // Anyone may ask whether the server is up; only a request that every other path would admit learns what it
             // serves, so that a stranger, or a page rebound to 127.0.0.1, cannot read the version to look up its flaws.
             // A wrong token is refused as everywhere else, so that guessing it here is counted and logged as a 401.
-            if (ex.getRequestHeaders().containsKey("Authorization") && !authorized(ex.getRequestHeaders())) {
-                return unauthorized(ex);
-            }
+            if (ex.getRequestHeaders().containsKey("Authorization") && !authorized(ex.getRequestHeaders())) return unauthorized(ex);
             Map<String, Object> health = Json.obj("status", "ok");
             if (admitted(ex.getRequestHeaders())) {
                 health.putAll(Json.obj("version", Main.VERSION, "tools", mcp.toolCount(), "skills", mcp.skillCount()));
@@ -503,9 +497,7 @@ final class HttpTransport implements McpServer.Observer {
         boolean created = false;
         if ("initialize".equals(rpc)) {
             id = newSession();
-            if (id == null) {
-                return respond(ex, 503, Json.obj("error", "too many sessions (" + MAX_SESSIONS + "); end one with DELETE"));
-            }
+            if (id == null) return respond(ex, 503, Json.obj("error", "too many sessions (" + MAX_SESSIONS + "); end one with DELETE"));
             session = sessions.get(id);
             created = true;
         } else if (id == null) {
@@ -647,9 +639,7 @@ final class HttpTransport implements McpServer.Observer {
      */
     static String headerMismatch(Headers h, Map<?, ?> message, String version, String asked) {
         if (version == null) return "the MCP-Protocol-Version header is missing";
-        if (!version.equals(asked)) {
-            return "MCP-Protocol-Version header value '" + version + "' does not match body value '" + asked + "'";
-        }
+        if (!version.equals(asked)) return "MCP-Protocol-Version header value '" + version + "' does not match body value '" + asked + "'";
         String method = h.getFirst("Mcp-Method");
         Object rpc = message.get("method");
         if (method == null) return "the Mcp-Method header is missing";
@@ -659,9 +649,7 @@ final class HttpTransport implements McpServer.Observer {
             case "resources/read" -> "uri";
             default -> null;
         };
-        if (field == null || !(message.get("params") instanceof Map<?, ?> p) || !(p.get(field) instanceof String value)) {
-            return null;
-        }
+        if (field == null || !(message.get("params") instanceof Map<?, ?> p) || !(p.get(field) instanceof String value)) return null;
         String name = h.getFirst("Mcp-Name");
         if (name == null) return "the Mcp-Name header is missing";
         String decoded = headerValue(name);
@@ -812,9 +800,7 @@ final class HttpTransport implements McpServer.Observer {
         }
         PublicKey pub = chain.get(0).getPublicKey();
         PrivateKey key = privateKey(keyPem, pub.getAlgorithm());
-        if (!pairs(key, pub)) {
-            throw new IllegalArgumentException("--tls-key is not the private key of the first certificate in --tls-cert");
-        }
+        if (!pairs(key, pub)) throw new IllegalArgumentException("--tls-key is not the private key of the first certificate in --tls-cert");
         try {
             char[] password = "alang".toCharArray();  // the store lives only in memory
             KeyStore store = KeyStore.getInstance("PKCS12");
@@ -940,9 +926,7 @@ final class HttpTransport implements McpServer.Observer {
         if (n.equals("localhost") || n.endsWith(".localhost")) return true;
         Matcher m = IPV4.matcher(n);
         if (m.matches()) {
-            for (int i = 1; i <= 4; i++) {
-                if (Integer.parseInt(m.group(i)) > 255) return false;
-            }
+            for (int i = 1; i <= 4; i++) if (Integer.parseInt(m.group(i)) > 255) return false;
             return m.group(1).equals("127");
         }
         if (!IPV6.matcher(n).matches()) return false;

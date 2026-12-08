@@ -64,9 +64,7 @@ public final class Checker {
         /** The names in the current scope. */
         List<String> keySet() {
             List<String> out = new ArrayList<>();
-            for (T t : byKey.values()) {
-                if (t.scope == ctx.scope || t.scope == BUILTIN_SCOPE) out.add(t.name);
-            }
+            for (T t : byKey.values()) if (t.scope == ctx.scope || t.scope == BUILTIN_SCOPE) out.add(t.name);
             return out;
         }
     }
@@ -184,9 +182,7 @@ public final class Checker {
         if (!recursion && !diags.hasErrors()) recursion = checkInstanceRecursion();
         // Constants computed by functions: only now are the functions checked, and known not to recurse.
         if (!diags.hasErrors() && !recursiveTypes && !recursion) {
-            for (ConstDecl c : consts.values()) {
-                if (c.computed) compute(c, new HashSet<>());
-            }
+            for (ConstDecl c : consts.values()) if (c.computed) compute(c, new HashSet<>());
         }
         MemoryReport memory = null;
         if (!diags.hasErrors() && !recursiveTypes && !recursion) {
@@ -254,17 +250,13 @@ public final class Checker {
                     if (!declareType(s, structs)) break;
                     if (s.generics.generic()) s.generics.instantiate = args -> instantiate(s, args);
                     Set<String> seen = new HashSet<>();
-                    for (Field f : s.fields) {
-                        if (!seen.add(f.name)) duplicate(f.span, "field", f.name);
-                    }
+                    for (Field f : s.fields) if (!seen.add(f.name)) duplicate(f.span, "field", f.name);
                 }
                 case EnumDecl e -> {
                     if (!declareType(e, enums)) break;
                     if (e.generics.generic()) e.generics.instantiate = args -> instantiate(e, args);
                     Set<String> seen = new HashSet<>();
-                    for (Variant v : e.variants) {
-                        if (!seen.add(v.name)) duplicate(v.span, "variant", v.name);
-                    }
+                    for (Variant v : e.variants) if (!seen.add(v.name)) duplicate(v.span, "variant", v.name);
                 }
                 case ConstDecl c -> {
                     if (consts.containsKey(c.name)) duplicate(c.span, "constant", c.name, consts.get(c.name).span);
@@ -481,15 +473,18 @@ public final class Checker {
         Map<String, Type> m = new HashMap<>();
         for (int i = 0; i < g.params.size(); i++) {
             String t = g.params.get(i);
-            Span at = g.paramSpans.get(i);
-            if (m.containsKey(t)) {
-                diags.error(Code.E0105, at, "duplicate type parameter `" + t + "`");
-            } else if (typeExists(t) || PrimKind.byName(t) != null) {
-                diags.error(Code.E0105, at, "type parameter `" + t + "` has the name of a type", "use a name of its own, such as T");
-            }
+            typeParamName(t, g.paramSpans.get(i), m.containsKey(t));
             m.put(t, new Type.TypeVar(t, i, d));
         }
         return m;
+    }
+
+    /** Reports a type parameter named as one before it, or as a type. */
+    private void typeParamName(String t, Span at, boolean duplicate) {
+        if (duplicate) diags.error(Code.E0105, at, "duplicate type parameter `" + t + "`");
+        else if (typeExists(t) || PrimKind.byName(t) != null) {
+            diags.error(Code.E0105, at, "type parameter `" + t + "` has the name of a type", "use a name of its own, such as T");
+        }
     }
 
     /** E0216 for a type parameter that no field or payload has: a value could never say what it stands for. */
@@ -1267,9 +1262,7 @@ public final class Checker {
 
     /** The impl of {@code iface} for the type {@code t}, or null. */
     private ImplDecl implFor(Type t, InterfaceDecl iface) {
-        for (ImplDecl i : impls) {
-            if (i.iface == iface && t.equals(i.forType)) return i;
-        }
+        for (ImplDecl i : impls) if (i.iface == iface && t.equals(i.forType)) return i;
         return null;
     }
 
@@ -1542,15 +1535,7 @@ public final class Checker {
     /** The names of a function's type parameters: distinct, and none of them a type's or a constant's. */
     private void checkTypeParams(FnDecl f) {
         Set<String> seen = new HashSet<>();
-        for (int i = 0; i < f.typeParams.size(); i++) {
-            String t = f.typeParams.get(i);
-            Span at = f.typeParamSpans.get(i);
-            if (!seen.add(t)) {
-                diags.error(Code.E0105, at, "duplicate type parameter `" + t + "`");
-            } else if (typeExists(t) || PrimKind.byName(t) != null) {
-                diags.error(Code.E0105, at, "type parameter `" + t + "` has the name of a type", "use a name of its own, such as T");
-            }
-        }
+        for (int i = 0; i < f.typeParams.size(); i++) typeParamName(f.typeParams.get(i), f.typeParamSpans.get(i), !seen.add(f.typeParams.get(i)));
         if (f.tool && !f.typeParams.isEmpty()) {
             diags.error(Code.E0601, f.typeParamSpans.get(0), "a tool cannot have type parameters",
                 "callers send JSON values of fixed types; have the tool call a generic function of your own");
@@ -1572,9 +1557,7 @@ public final class Checker {
      */
     private void untrustedSources() {
         Set<String> sources = new TreeSet<>();
-        for (FnDecl f : fns.values()) {
-            if (f.host && !f.replySource.isEmpty()) sources.add(f.replySource);
-        }
+        for (FnDecl f : fns.values()) if (f.host && !f.replySource.isEmpty()) sources.add(f.replySource);
         for (FnDecl f : fns.values()) {
             if (f.replySources != null) {
                 diags.error(Code.E0603, f.untrustedReply, "a host fn's reply comes from one source, and this names "
@@ -1620,9 +1603,7 @@ public final class Checker {
             String written = u.qualifier() == null ? u.name() : u.qualifier() + "." + u.name();
             if (h == null) {
                 List<String> hosts = new ArrayList<>();
-                for (FnDecl g : fns.values()) {
-                    if (g.host && (g.scope == ctx.scope || u.qualifier() != null)) hosts.add(g.name);
-                }
+                for (FnDecl g : fns.values()) if (g.host && (g.scope == ctx.scope || u.qualifier() != null)) hosts.add(g.name);
                 String near = didYouMean(u.name(), hosts);
                 diags.error(Code.E0804, u.span(), "`uses` names `" + written + "`, which is no host fn here",
                     near != null ? near : "list host fns, each declared as host fn " + u.name() + "(...) -> T;");
@@ -1667,9 +1648,7 @@ public final class Checker {
             } else if (b.left instanceof Call c && c.name.equals("sum") && c.args.size() == 1 && c.args.get(0).expr() instanceof Name n
                 && !c.args.get(0).mut()) {
                 param = -1;
-                for (int i = 0; i < f.paramVars.size(); i++) {
-                    if (f.paramVars.get(i).name.equals(n.name)) param = i;
-                }
+                for (int i = 0; i < f.paramVars.size(); i++) if (f.paramVars.get(i).name.equals(n.name)) param = i;
                 if (param < 0) {
                     diags.error(Code.E0805, n.span, "host fn `" + f.name + "` has no parameter `" + n.name + "`", hint);
                     continue;
@@ -1764,9 +1743,7 @@ public final class Checker {
     /** The number of variants of an enum whose variants carry no values, or null for any other type. */
     static Integer flagCount(Type t) {
         if (!(t instanceof Type.EnumT et) || !et.decl().generics.params.isEmpty()) return null;
-        for (Variant v : et.decl().variants) {
-            if (!v.payloadRefs.isEmpty()) return null;
-        }
+        for (Variant v : et.decl().variants) if (!v.payloadRefs.isEmpty()) return null;
         return et.decl().variants.size();
     }
 
@@ -1837,9 +1814,7 @@ public final class Checker {
         if (idx == null || got == null || idx[0] >= 0 || got[0] < 0) return false;
         Integer before = caps.get(-1 - idx[0]);
         String name = null;
-        for (Map.Entry<String, Integer> e : f.capacityIndex.entrySet()) {
-            if (e.getValue() == idx[0]) name = e.getKey();
-        }
+        for (Map.Entry<String, Integer> e : f.capacityIndex.entrySet()) if (e.getValue() == idx[0]) name = e.getKey();
         if (before == null || name == null || before == got[0]) return false;
         diags.error(Code.E0201, a.span(), "capacity parameter `" + name + "` of `" + f.name + "` is " + before
                 + " from an argument before this one, but this one gives it " + got[0],
@@ -2940,79 +2915,67 @@ public final class Checker {
             for (BindPat b : Ast.bindings(p)) b.var = binder.bind(b, Type.ERROR);
             return false;
         }
-        switch (p) {
-            case WildPat w -> {
-                return true;
-            }
+        return switch (p) {
+            case WildPat w -> true;
             case BindPat b -> {
                 b.var = binder.bind(b, t);
-                return true;
+                yield true;
             }
             case IntPat i -> {
-                if (!Type.isInt(t)) return mismatchedPattern(p, "integer pattern", t);
+                if (!Type.isInt(t)) yield mismatchedPattern(p, "integer pattern", t);
                 if (i.codePoint && Type.kind(t).bits == 8) {
                     codePointNotByte(p.span, i.value, t);
-                    return false;
+                    yield false;
                 }
                 if (!Type.kind(t).fits(i.value)) {
                     diags.error(Code.E0202, p.span, "pattern " + i.value + " is out of range for " + t);
-                    return false;
+                    yield false;
                 }
-                return true;
+                yield true;
             }
             case RangePat r -> {
-                if (!Type.isInt(t)) return mismatchedPattern(p, "range pattern", t);
+                if (!Type.isInt(t)) yield mismatchedPattern(p, "range pattern", t);
                 if (r.codePoint && Type.kind(t).bits == 8) {
                     codePointNotByte(p.span, r.hi, t);
-                    return false;
+                    yield false;
                 }
                 for (java.math.BigInteger bound : List.of(r.lo, r.inclusive ? r.hi : r.hi.add(java.math.BigInteger.ONE))) {
                     if (!Type.kind(t).fits(bound) && !(!r.inclusive && bound.equals(Type.kind(t).max().add(java.math.BigInteger.ONE)))) {
                         diags.error(Code.E0202, p.span, "bound " + bound + " of the range is out of range for " + t,
                             t + " holds " + Type.kind(t).min() + ".." + Type.kind(t).max());
-                        return false;
+                        yield false;
                     }
                 }
                 if (r.lo.compareTo(r.hi) > 0) {
                     diags.error(Code.E0308, p.span, "range pattern " + exprTextOf(p.span) + " matches no value",
                         "write the smaller bound first, and use ..= to include the second: 1..=5");
-                    return false;
+                    yield false;
                 }
                 r.kind = Type.kind(t);
-                return true;
+                yield true;
             }
-            case StrPat sp -> {
-                return t instanceof Type.Str || mismatchedPattern(p, "string pattern", t);
-            }
-            case BoolPat b -> {
-                return Type.isBool(t) || mismatchedPattern(p, "bool pattern", t);
-            }
-            case VariantPat v -> {
-                return variantPattern(v, t, binder);
-            }
+            case StrPat sp -> t instanceof Type.Str || mismatchedPattern(p, "string pattern", t);
+            case BoolPat b -> Type.isBool(t) || mismatchedPattern(p, "bool pattern", t);
+            case VariantPat v -> variantPattern(v, t, binder);
             case TuplePat tp -> {
-                if (!(t instanceof Type.TupleT tt)) return mismatchedPattern(p, "tuple pattern", t);
+                if (!(t instanceof Type.TupleT tt)) yield mismatchedPattern(p, "tuple pattern", t);
                 if (tt.elems().size() != tp.elems.size()) {
                     diags.error(Code.E0308, p.span, "a pattern of " + tp.elems.size() + " elements cannot match a tuple of "
                         + tt.elems().size(), "write one pattern per element, and _ for one you do not need");
                     for (BindPat b : Ast.bindings(p)) b.var = binder.bind(b, Type.ERROR);
-                    return false;
+                    yield false;
                 }
                 boolean ok = true;
                 for (int i = 0; i < tp.elems.size(); i++) ok &= pattern(tp.elems.get(i), tt.elems().get(i), binder);
-                return ok;
+                yield ok;
             }
-            case StructPat sp -> {
-                return structPattern(sp, t, binder);
-            }
-            case OrPat o -> {
-                return orPattern(o, t, binder);
-            }
+            case StructPat sp -> structPattern(sp, t, binder);
+            case OrPat o -> orPattern(o, t, binder);
             case ListPat lp -> {
                 Type elem = Type.elementOf(t);
                 if (elem == null) {
                     for (BindPat b : Ast.bindings(p)) b.var = binder.bind(b, Type.ERROR);
-                    return mismatchedPattern(p, "list pattern", t);
+                    yield mismatchedPattern(p, "list pattern", t);
                 }
                 // The most elements a value of t has: an array has exactly its length.
                 int most = t instanceof Type.ArrayT a ? a.len() : Type.capacity(t);
@@ -3025,9 +2988,9 @@ public final class Checker {
                 }
                 for (Pattern e : lp.prefix) ok &= pattern(e, elem, binder);
                 for (Pattern e : lp.suffix) ok &= pattern(e, elem, binder);
-                return ok;
+                yield ok;
             }
-        }
+        };
     }
 
     /** E0308 for a pattern of the wrong kind; its names are declared all the same, so their uses are no errors. */
@@ -3130,9 +3093,7 @@ public final class Checker {
     private boolean orPattern(OrPat o, Type t, Binder binder) {
         boolean ok = pattern(o.alts.get(0), t, binder);
         Map<String, LocalVar> first = new LinkedHashMap<>();
-        for (BindPat b : Ast.bindings(o.alts.get(0))) {
-            if (b.var != null) first.put(b.name, b.var);
-        }
+        for (BindPat b : Ast.bindings(o.alts.get(0))) if (b.var != null) first.put(b.name, b.var);
         for (int k = 1; k < o.alts.size(); k++) {
             Pattern alt = o.alts.get(k);
             Set<String> bound = new HashSet<>();
@@ -3217,14 +3178,10 @@ public final class Checker {
         if (!(t instanceof Type.EnumT et)) return null;
         Set<Variant> named = new HashSet<>();
         for (Pattern p : rows) {
-            for (Pattern alt : p instanceof OrPat o ? o.alts : List.of(p)) {
-                if (alt instanceof VariantPat v) named.add(v.variant);
-            }
+            for (Pattern alt : p instanceof OrPat o ? o.alts : List.of(p)) if (alt instanceof VariantPat v) named.add(v.variant);
         }
         List<String> names = new ArrayList<>();
-        for (Variant v : et.decl().variants) {
-            if (!named.contains(v)) names.add(et.decl().name + "." + v.name);
-        }
+        for (Variant v : et.decl().variants) if (!named.contains(v)) names.add(et.decl().name + "." + v.name);
         return names.isEmpty() ? null : String.join(", ", names);
     }
 
@@ -3749,9 +3706,7 @@ public final class Checker {
                 Arg a = c.args.get(i);
                 LocalVar p = f.paramVars.get(i);
                 boolean typeVar = Type.hasTypeVar(p.type);
-                if (done[i] || pass == 0 && typeVar && contextTyped(a.expr()) || pass == 1 && typeVar && givesNoType(a.expr())) {
-                    continue;
-                }
+                if (done[i] || pass == 0 && typeVar && contextTyped(a.expr()) || pass == 1 && typeVar && givesNoType(a.expr())) continue;
                 done[i] = true;
                 if (p.type instanceof Type.FnT ft) {
                     fnArgs[i] = functionValue(a, ft, f, caps, types);
@@ -3819,9 +3774,7 @@ public final class Checker {
             }
         }
         if (ctx.routine != null) {
-            for (FnDecl v : fnArgs) {
-                if (v != null && v != DYNAMIC) ctx.routine.fnValues.add(v);
-            }
+            for (FnDecl v : fnArgs) if (v != null && v != DYNAMIC) ctx.routine.fnValues.add(v);
         }
         if (f.generic() && diags.errorCount() == before && ctx.routine != null && !(ctx.fn != null && ctx.fn.generic())) {
             // Every capacity, type and function of the call is known: run the copy of `f` made for them. In a function
@@ -3836,9 +3789,7 @@ public final class Checker {
             List<FnDecl> fns2 = new ArrayList<>();
             for (FnDecl v : fnArgs) fns2.add(v == DYNAMIC ? null : v);
             boolean allFns = true;
-            for (int i = 0; i < f.params.size(); i++) {
-                if (f.paramVars.get(i).type instanceof Type.FnT && fnArgs[i] == null) allFns = false;
-            }
+            for (int i = 0; i < f.params.size(); i++) if (f.paramVars.get(i).type instanceof Type.FnT && fnArgs[i] == null) allFns = false;
             if (known.size() == nc && !typeArgs.contains(null) && allFns) c.fn = instance(f, known, typeArgs, fns2);
         }
         if (ctx.routine != null) ctx.routine.callees.add(c.fn);
@@ -5088,9 +5039,7 @@ public final class Checker {
                 List<Type> args = inferTypeArgs(d, values, declared, s.span);
                 Item made = args == null ? null : instantiate(d, args);
                 if (made == null) {
-                    for (FieldInit fi : s.fields) {
-                        if (!values.contains(fi.value())) expr(fi.value(), null);
-                    }
+                    for (FieldInit fi : s.fields) if (!values.contains(fi.value())) expr(fi.value(), null);
                     return Type.ERROR;
                 }
                 inst = (StructDecl) made;
@@ -5234,33 +5183,33 @@ public final class Checker {
     }
 
     private Type unary(Unary u, Type expected) {
-        switch (u.op) {
+        return switch (u.op) {
             case NOT -> {
                 Type t = expr(u.operand, Type.BOOL);
                 if (!Type.isBool(t) && !Type.isError(t)) {
-                    return error(Code.E0211, u.operand.span, "`not` needs a bool, found " + t,
+                    yield error(Code.E0211, u.operand.span, "`not` needs a bool, found " + t,
                         Type.isInt(t) ? "for bitwise complement use ~x" : null);
                 }
-                return Type.BOOL;
+                yield Type.BOOL;
             }
             case NEG -> {
                 Type t = expr(u.operand, Type.isNumeric(expected) ? expected : null);
-                if (Type.isError(t)) return t;
+                if (Type.isError(t)) yield t;
                 if (!Type.isNumeric(t) || !Type.kind(t).signed) {
-                    return error(Code.E0203, u.span, "unary `-` needs a signed integer or float, found " + t);
+                    yield error(Code.E0203, u.span, "unary `-` needs a signed integer or float, found " + t);
                 }
-                return t;
+                yield t;
             }
             default -> {
                 Type t = expr(u.operand, Type.isInt(expected) ? expected : null);
-                if (Type.isError(t)) return t;
+                if (Type.isError(t)) yield t;
                 if (!Type.isInt(t)) {
-                    return error(Code.E0203, u.span, "`~` needs an integer, found " + t,
+                    yield error(Code.E0203, u.span, "`~` needs an integer, found " + t,
                         Type.isBool(t) ? "for logical negation use `not`" : null);
                 }
-                return t;
+                yield t;
             }
-        }
+        };
     }
 
     /** True for literals and operators on literals, whose type comes from context. */
@@ -5519,9 +5468,7 @@ public final class Checker {
         if (t0 instanceof Type.Void) {
             diags.error(Code.E0201, a.elems.get(anchor).span, "`" + exprText(a.elems.get(anchor)) + "` returns nothing, "
                 + "so it cannot be an element of an array", "call it as a statement of its own");
-            for (int i = 0; i < n; i++) {
-                if (i != anchor) expr(a.elems.get(i), null);
-            }
+            for (int i = 0; i < n; i++) if (i != anchor) expr(a.elems.get(i), null);
             return Type.ERROR;
         }
         Type elem = t0;
@@ -6008,9 +5955,7 @@ public final class Checker {
         // of many large strs must not exhaust the memory of the checker. Past the budget the rest count for none.
         long built = 0;
         for (Expr k : keys) {
-            if (k == null || Type.isError(k.type) || !(k.type instanceof Type.Prim || k.type instanceof Type.Str) || !isConst(k)) {
-                continue;
-            }
+            if (k == null || Type.isError(k.type) || !(k.type instanceof Type.Prim || k.type instanceof Type.Str) || !isConst(k)) continue;
             built = Layout.add(built, Layout.add(Layout.size(k.type), Temporaries.expr(k)));
             if (maxStack > 0 && built > maxStack) break;
             Object v;

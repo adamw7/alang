@@ -438,9 +438,7 @@ final class Stdlib {
         if (xs instanceof StrV s) {
             cost.bytes(s.len);
             int w = 0;
-            for (int i = 0; i < s.len; i++) {
-                if (w == 0 || s.b[w - 1] != s.b[i]) s.b[w++] = s.b[i];
-            }
+            for (int i = 0; i < s.len; i++) if (w == 0 || s.b[w - 1] != s.b[i]) s.b[w++] = s.b[i];
             s.len = w;
             return;
         }
@@ -835,9 +833,7 @@ final class Stdlib {
         int i = 0;
         if (s.len > 0 && (s.b[0] == '+' || s.b[0] == '-')) i = 1;
         if (i == s.len) return null;
-        for (int j = i; j < s.len; j++) {
-            if (!isDigit(s.b[j])) return null;
-        }
+        for (int j = i; j < s.len; j++) if (!isDigit(s.b[j])) return null;
         while (i < s.len - 1 && s.b[i] == '0') i++;
         BigInteger v = s.len - i > 40 ? BEYOND_128_BITS : new BigInteger(new String(s.b, i, s.len - i, StandardCharsets.US_ASCII));
         return s.b[0] == '-' ? v.negate() : v;
@@ -1076,9 +1072,7 @@ final class Stdlib {
         ListV r = new ListV(new Object[t.cap()], 0);
         for (int i = 0; i < s.len; ) {
             long d = utf8Next(s.b, s.len, i);
-            if (r.len == t.cap()) {
-                throw new Trap(Code.R0004, at, "chars makes more than " + t.cap() + " code points, the capacity of " + t);
-            }
+            if (r.len == t.cap()) throw new Trap(Code.R0004, at, "chars makes more than " + t.cap() + " code points, the capacity of " + t);
             r.items[r.len++] = d >>> 8;
             i += (int) (d & 7);
         }

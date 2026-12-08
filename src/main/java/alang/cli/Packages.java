@@ -186,9 +186,7 @@ final class Packages {
     /** The bytes with each CR LF pair turned into LF. */
     private static byte[] lf(byte[] b) {
         ByteArrayOutputStream out = new ByteArrayOutputStream(b.length);
-        for (int i = 0; i < b.length; i++) {
-            if (b[i] != '\r' || i + 1 == b.length || b[i + 1] != '\n') out.write(b[i]);
-        }
+        for (int i = 0; i < b.length; i++) if (b[i] != '\r' || i + 1 == b.length || b[i + 1] != '\n') out.write(b[i]);
         return out.toByteArray();
     }
 
@@ -197,9 +195,7 @@ final class Packages {
     static String withPins(Manifest m, Map<String, String> pins) {
         Map<String, Object> top = (Map<String, Object>) Json.parse(m.text());
         Map<String, Object> deps = (Map<String, Object>) top.get("dependencies");
-        for (Map.Entry<String, String> e : pins.entrySet()) {
-            ((Map<String, Object>) deps.get(e.getKey())).put("sha256", e.getValue());
-        }
+        for (Map.Entry<String, String> e : pins.entrySet()) ((Map<String, Object>) deps.get(e.getKey())).put("sha256", e.getValue());
         StringBuilder sb = new StringBuilder();
         pretty(sb, top, "");
         return sb.append('\n').toString();

@@ -7,6 +7,10 @@ import java.math.*;
 import java.util.*;
 import java.util.function.Predicate;
 
+import static alang.cli.Fuzz.intOf;
+import static alang.cli.Fuzz.integer;
+import static alang.cli.Fuzz.map;
+
 /**
  * The JSON values `alang fuzz` makes beyond its sweep of each type's limits: mutations of the inputs that reached code no
  * call had reached (each a small change of one part, within the type and its schema's bounds), and the shrinking of an
@@ -60,10 +64,8 @@ final class FuzzInputs {
 
     /** A small change of {@code v}, a value of type {@code t} within {@code schema}: one part of it, or all of it. */
     static Object mutate(Type t, Object v, Map<String, Object> schema, Seeded rnd, List<String> words) {
-        switch (t) {
-            case Type.Prim p when p.kind() == PrimKind.BOOL -> {
-                return !(v instanceof Boolean b && b);
-            }
+        return switch (t) {
+            case Type.Prim p when p.kind() == PrimKind.BOOL -> !(v instanceof Boolean b && b);
             case Type.Prim p when p.kind().isFloat -> {
                 BigDecimal d = v instanceof Number n ? new BigDecimal(n.toString()) : BigDecimal.ZERO;
                 BigDecimal r = switch (rnd.nextInt(7)) {
@@ -75,11 +77,11 @@ final class FuzzInputs {
                     case 5 -> BigDecimal.ZERO;
                     default -> BigDecimal.valueOf(rnd.nextInt(2001) - 1000).movePointLeft(rnd.nextInt(4));
                 };
-                return withinFloat(r, schema, d);
+                yield withinFloat(r, schema, d);
             }
             case Type.Prim p -> {
-                BigInteger lo = bound(schema.get("minimum"), p.kind().min());
-                BigInteger hi = bound(schema.get("maximum"), p.kind().max());
+                BigInteger lo = integer(schema.get("minimum"), p.kind().min());
+                BigInteger hi = integer(schema.get("maximum"), p.kind().max());
                 BigInteger i = v instanceof BigInteger b ? b : v instanceof Number n ? BigInteger.valueOf(n.longValue()) : BigInteger.ZERO;
                 BigInteger r = switch (rnd.nextInt(9)) {
                     case 0 -> i.add(BigInteger.ONE);
@@ -92,45 +94,41 @@ final class FuzzInputs {
                     case 7 -> i.add(BigInteger.valueOf(rnd.nextInt(201) - 100));
                     default -> BigInteger.valueOf(rnd.nextLong(-1_000_000, 1_000_000));
                 };
-                return r.max(lo).min(hi);
+                yield r.max(lo).min(hi);
             }
             case Type.Str s -> {
                 int max = Math.min(s.cap(), intOf(schema.get("maxLength"), s.cap()));
                 int min = intOf(schema.get("minLength"), 0);
-                return mutateText(v instanceof String str ? str : "", min, max, rnd, words);
+                yield mutateText(v instanceof String str ? str : "", min, max, rnd, words);
             }
             case Type.ListT l -> {
-                return mutateList(l.elem(), v, items(schema, l.elem()), intOf(schema.get("minItems"), 0),
+                yield mutateList(l.elem(), v, items(schema, l.elem()), intOf(schema.get("minItems"), 0),
                     Math.min(l.cap(), intOf(schema.get("maxItems"), l.cap())), rnd, words);
             }
             case Type.DequeT d -> {
-                return mutateList(d.elem(), v, items(schema, d.elem()), intOf(schema.get("minItems"), 0),
+                yield mutateList(d.elem(), v, items(schema, d.elem()), intOf(schema.get("minItems"), 0),
                     Math.min(d.cap(), intOf(schema.get("maxItems"), d.cap())), rnd, words);
             }
-            case Type.SetT st -> {
-                return mutateList(st.elem(), v, JsonValues.schema(st.elem()), 0, st.cap(), rnd, words);
-            }
-            case Type.ArrayT a -> {
-                return mutateList(a.elem(), v, items(schema, a.elem()), a.len(), a.len(), rnd, words);
-            }
+            case Type.SetT st -> mutateList(st.elem(), v, JsonValues.schema(st.elem()), 0, st.cap(), rnd, words);
+            case Type.ArrayT a -> mutateList(a.elem(), v, items(schema, a.elem()), a.len(), a.len(), rnd, words);
             case Type.StructT st -> {
-                if (!(v instanceof Map<?, ?>) || st.decl().fields.isEmpty()) return v;
+                if (!(v instanceof Map<?, ?>) || st.decl().fields.isEmpty()) yield v;
                 @SuppressWarnings("unchecked")
                 Map<String, Object> m = (Map<String, Object>) copy(v);
                 Field f = st.decl().fields.get(rnd.nextInt(st.decl().fields.size()));
                 Map<String, Object> props = map(schema.get("properties"));
                 Map<String, Object> fs = props.containsKey(f.name) ? map(props.get(f.name)) : JsonValues.schema(f.type);
                 m.put(f.name, mutate(f.type, m.containsKey(f.name) ? m.get(f.name) : first(f.type, fs), fs, rnd, words));
-                return m;
+                yield m;
             }
             case Type.TupleT tt -> {
-                if (!(v instanceof List<?>)) return v;
+                if (!(v instanceof List<?>)) yield v;
                 @SuppressWarnings("unchecked")
                 List<Object> l = (List<Object>) copy(v);
                 int i = rnd.nextInt(tt.elems().size());
                 Type et = tt.elems().get(i);
                 l.set(i, mutate(et, l.get(i), JsonValues.schema(et), rnd, words));
-                return l;
+                yield l;
             }
             case Type.MapT mt -> {
                 // As a list of entries: a key added or removed, or one value changed.
@@ -148,16 +146,16 @@ final class FuzzInputs {
                         String k = new ArrayList<>(out.keySet()).get(rnd.nextInt(out.size()));
                         out.put(k, mutate(mt.value(), out.get(k), JsonValues.schema(mt.value()), rnd, words));
                     }
-                    return out;
+                    yield out;
                 }
-                return v;
+                yield v;
             }
             default -> {
                 // An enum, an Option: another of the values of its type.
                 List<Object> vs = Fuzz.values(t, schema);
-                return vs.isEmpty() ? v : copy(vs.get(rnd.nextInt(vs.size())));
+                yield vs.isEmpty() ? v : copy(vs.get(rnd.nextInt(vs.size())));
             }
-        }
+        };
     }
 
     /** A text with a piece inserted, a run deleted, doubled or cut off, or a byte replaced, within min to max bytes. */
@@ -229,26 +227,20 @@ final class FuzzInputs {
      * removed, texts cut, numbers moved toward zero. Each candidate costs a call; {@code budget} counts them down.
      */
     static Object shrink(Type t, Object v, Map<String, Object> schema, Predicate<Object> fails, int[] budget) {
-        switch (t) {
+        return switch (t) {
             case Type.Str s when v instanceof String str -> {
                 int min = intOf(schema.get("minLength"), 0);
-                return shrinkText(str, min, fails, budget);
+                yield shrinkText(str, min, fails, budget);
             }
-            case Type.ListT l when v instanceof List<?> list -> {
-                return shrinkList(l.elem(), list, items(schema, l.elem()), intOf(schema.get("minItems"), 0), fails, budget);
-            }
-            case Type.DequeT d when v instanceof List<?> list -> {
-                return shrinkList(d.elem(), list, items(schema, d.elem()), intOf(schema.get("minItems"), 0), fails, budget);
-            }
-            case Type.SetT st when v instanceof List<?> list -> {
-                return shrinkList(st.elem(), list, JsonValues.schema(st.elem()), 0, fails, budget);
-            }
-            case Type.ArrayT a when v instanceof List<?> list -> {
-                return shrinkList(a.elem(), list, items(schema, a.elem()), a.len(), fails, budget);
-            }
+            case Type.ListT l when v instanceof List<?> list -> shrinkList(l.elem(), list, items(schema, l.elem()),
+                intOf(schema.get("minItems"), 0), fails, budget);
+            case Type.DequeT d when v instanceof List<?> list -> shrinkList(d.elem(), list, items(schema, d.elem()),
+                intOf(schema.get("minItems"), 0), fails, budget);
+            case Type.SetT st when v instanceof List<?> list -> shrinkList(st.elem(), list, JsonValues.schema(st.elem()), 0, fails, budget);
+            case Type.ArrayT a when v instanceof List<?> list -> shrinkList(a.elem(), list, items(schema, a.elem()), a.len(), fails, budget);
             case Type.Prim p when p.kind().isInt() && v instanceof BigInteger i -> {
-                BigInteger lo = bound(schema.get("minimum"), p.kind().min());
-                BigInteger hi = bound(schema.get("maximum"), p.kind().max());
+                BigInteger lo = integer(schema.get("minimum"), p.kind().min());
+                BigInteger hi = integer(schema.get("maximum"), p.kind().max());
                 BigInteger target = BigInteger.ZERO.max(lo).min(hi);
                 BigInteger cur = i;
                 // Halve the distance to the plainest number while the call still fails at the same place.
@@ -265,7 +257,7 @@ final class FuzzInputs {
                     if (next == null) break;
                     cur = next;
                 }
-                return cur;
+                yield cur;
             }
             case Type.StructT st when v instanceof Map<?, ?> m -> {
                 @SuppressWarnings("unchecked")
@@ -283,27 +275,17 @@ final class FuzzInputs {
                     cur = new LinkedHashMap<>(cur);
                     cur.put(f.name, best);
                 }
-                return cur;
+                yield cur;
             }
             case Type.TupleT tt when v instanceof List<?> l -> {
                 List<Object> cur = new ArrayList<>(l);
                 for (int i = 0; i < tt.elems().size() && i < cur.size(); i++) {
-                    int k = i;
-                    List<Object> base = cur;
-                    Object best = shrink(tt.elems().get(i), cur.get(i), JsonValues.schema(tt.elems().get(i)), x -> {
-                        List<Object> c = new ArrayList<>(base);
-                        c.set(k, x);
-                        return fails.test(c);
-                    }, budget);
-                    cur = new ArrayList<>(cur);
-                    cur.set(i, best);
+                    cur = shrinkAt(cur, i, tt.elems().get(i), JsonValues.schema(tt.elems().get(i)), fails, budget);
                 }
-                return cur;
+                yield cur;
             }
-            default -> {
-                return v;
-            }
-        }
+            default -> v;
+        };
     }
 
     /** A text with runs taken out, halves first, then quarters, down to single characters, while it still fails. */
@@ -349,18 +331,21 @@ final class FuzzInputs {
             }
             if (chunk == 1) break;
         }
-        for (int i = 0; i < cur.size() && budget[0] > 0; i++) {
-            int k = i;
-            List<Object> base = cur;
-            Object best = shrink(elem, cur.get(i), items, x -> {
-                List<Object> c = new ArrayList<>(base);
-                c.set(k, x);
-                return fails.test(c);
-            }, budget);
-            cur = new ArrayList<>(cur);
-            cur.set(i, best);
-        }
+        for (int i = 0; i < cur.size() && budget[0] > 0; i++) cur = shrinkAt(cur, i, elem, items, fails, budget);
         return cur;
+    }
+
+    /** A copy of cur with its element i, of type t and schema, shrunk while the whole still fails. */
+    private static List<Object> shrinkAt(List<Object> cur, int i, Type t, Map<String, Object> schema, Predicate<Object> fails,
+                                         int[] budget) {
+        Object best = shrink(t, cur.get(i), schema, x -> {
+            List<Object> c = new ArrayList<>(cur);
+            c.set(i, x);
+            return fails.test(c);
+        }, budget);
+        List<Object> out = new ArrayList<>(cur);
+        out.set(i, best);
+        return out;
     }
 
     // ------------------------------------------------------------------ helpers
@@ -391,20 +376,5 @@ final class FuzzInputs {
 
     private static int utf8Length(String s) {
         return s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static Map<String, Object> map(Object o) {
-        return o instanceof Map<?, ?> ? (Map<String, Object>) o : Map.of();
-    }
-
-    private static BigInteger bound(Object b, BigInteger otherwise) {
-        if (b instanceof BigInteger i) return i;
-        if (b instanceof Number n) return new BigDecimal(n.toString()).toBigInteger();
-        return otherwise;
-    }
-
-    private static int intOf(Object bound, int otherwise) {
-        return bound instanceof Number n ? (int) Math.max(0, Math.min(Integer.MAX_VALUE, n.longValue())) : otherwise;
     }
 }

@@ -86,9 +86,7 @@ final class Money {
         long q = IntOps.div(k, a, b, at);
         long r = IntOps.rem(k, a, b, at);
         if (r == 0) return q;
-        if (k == PrimKind.U64) {
-            return Long.compareUnsigned(r, b - r) >= 0 ? q + 1 : q;
-        }
+        if (k == PrimKind.U64) return Long.compareUnsigned(r, b - r) >= 0 ? q + 1 : q;
         // Magnitudes as unsigned longs: |b| may be 2^63.
         long ar = r < 0 ? -r : r;
         long ab = b < 0 ? -b : b;
@@ -121,9 +119,7 @@ final class Money {
         cost.elements(left * n);
         for (long k = 0; k < left; k++) {
             int best = -1;
-            for (int i = 0; i < n; i++) {
-                if (rem[i] > 0 && (best < 0 || rem[i] > rem[best])) best = i;
-            }
+            for (int i = 0; i < n; i++) if (rem[i] > 0 && (best < 0 || rem[i] > rem[best])) best = i;
             parts[best]++;
             rem[best] = 0;
         }

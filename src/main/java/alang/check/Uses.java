@@ -94,9 +94,7 @@ final class Uses {
                     LocalVar v = b.var;
                     if (v == null || v.name.startsWith("_") || s.read.contains(v) || !reported.add(v)) continue;
                     List<Edit> fix = new ArrayList<>();
-                    for (BindPat each : Ast.allBindings(p)) {
-                        if (each.var == v) fix.add(new Edit(each.span, "_"));
-                    }
+                    for (BindPat each : Ast.allBindings(p)) if (each.var == v) fix.add(new Edit(each.span, "_"));
                     diags.fixable(Code.W0304, b.span, "`" + v.name + "` is never used", "write _ in its place", fix);
                 }
             }

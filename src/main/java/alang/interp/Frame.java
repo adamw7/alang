@@ -81,9 +81,7 @@ public final class Frame {
     private List<LocalVar> visible() {
         List<LocalVar> vars = new ArrayList<>();
         if (routine instanceof FnDecl f) {
-            for (LocalVar p : f.paramVars) {
-                if (slots[p.slot] != null) vars.add(p);
-            }
+            for (LocalVar p : f.paramVars) if (slots[p.slot] != null) vars.add(p);
         }
         for (LocalVar v : live) {
             // The hidden variable of `for (a, b) in xs`, whose names are shown instead, starts with `$`.

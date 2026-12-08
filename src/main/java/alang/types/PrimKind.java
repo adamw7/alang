@@ -61,9 +61,7 @@ public enum PrimKind {
     }
 
     public static PrimKind byName(String name) {
-        for (PrimKind k : values()) {
-            if (k.name.equals(name)) return k;
-        }
+        for (PrimKind k : values()) if (k.name.equals(name)) return k;
         return null;
     }
 }

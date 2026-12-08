@@ -288,9 +288,7 @@ final class WebText {
     }
 
     private static int word(byte[] b, int n, int i, String w) {
-        for (int k = 0; k < w.length(); k++) {
-            if (i + k >= n || b[i + k] != w.charAt(k)) return -1;
-        }
+        for (int k = 0; k < w.length(); k++) if (i + k >= n || b[i + k] != w.charAt(k)) return -1;
         return i + w.length();
     }
 

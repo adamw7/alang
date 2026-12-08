@@ -373,9 +373,7 @@ public final class JsonValues {
                     yield out;
                 }
                 List<Object> out = new ArrayList<>();
-                for (int i = 0; i < mv.len; i++) {
-                    out.add(List.of(element(mv.keys[i], mt.key(), i), element(mv.vals[i], mt.value(), i)));
-                }
+                for (int i = 0; i < mv.len; i++) out.add(List.of(element(mv.keys[i], mt.key(), i), element(mv.vals[i], mt.value(), i)));
                 yield out;
             }
             case Type.EnumT et when nullable(et) != null -> {
@@ -488,11 +486,11 @@ public final class JsonValues {
     }
 
     public static Object fromJson(Object j, Type t, String path) {
-        switch (t) {
+        return switch (t) {
             case Type.Prim p -> {
                 PrimKind k = p.kind();
                 if (k == PrimKind.BOOL) {
-                    if (j instanceof Boolean b) return b;
+                    if (j instanceof Boolean b) yield b;
                     throw fail(path, "expected a boolean");
                 }
                 if (k.isFloat) {
@@ -508,7 +506,7 @@ public final class JsonValues {
                     else throw fail(path, "expected a number");
                     // Too large a number rounds to an infinity, which is not the number that was sent.
                     if (Double.isInfinite(d)) throw fail(path, j + " is out of range for " + k.name);
-                    return d;
+                    yield d;
                 }
                 BigInteger v;
                 if (j instanceof Double) {
@@ -537,7 +535,7 @@ public final class JsonValues {
                     throw fail(path, "expected an integer");
                 }
                 if (!k.fits(v)) throw fail(path, v + " is out of range for " + k.name + " (" + k.min() + ".." + k.max() + ")");
-                return IntOps.of(k, v);
+                yield IntOps.of(k, v);
             }
             case Type.Str s -> {
                 if (!(j instanceof String str)) throw fail(path, "expected a string");
@@ -545,30 +543,28 @@ public final class JsonValues {
                 if (b.length > s.cap()) throw fail(path, "string is " + b.length + " bytes, capacity is " + s.cap());
                 byte[] buf = new byte[s.cap()];
                 System.arraycopy(b, 0, buf, 0, b.length);
-                return new StrV(buf, b.length);
+                yield new StrV(buf, b.length);
             }
             case Type.ArrayT a -> {
                 if (!(j instanceof List<?> l)) throw fail(path, "expected an array");
                 if (l.size() != a.len()) throw fail(path, "expected exactly " + a.len() + " items, found " + l.size());
                 Object[] items = new Object[a.len()];
                 for (int i = 0; i < items.length; i++) items[i] = fromJson(l.get(i), a.elem(), path + "[" + i + "]");
-                return new ArrV(items);
+                yield new ArrV(items);
             }
             case Type.ListT lt -> {
                 if (!(j instanceof List<?> l)) throw fail(path, "expected an array");
                 if (l.size() > lt.cap()) throw fail(path, "at most " + lt.cap() + " items allowed, found " + l.size());
                 Object[] items = new Object[lt.cap()];
                 for (int i = 0; i < l.size(); i++) items[i] = fromJson(l.get(i), lt.elem(), path + "[" + i + "]");
-                return new ListV(items, l.size());
+                yield new ListV(items, l.size());
             }
-            case Type.DequeT dq -> {
-                return DequeV.of((ListV) fromJson(j, new Type.ListT(dq.elem(), dq.cap()), path));
-            }
+            case Type.DequeT dq -> DequeV.of((ListV) fromJson(j, new Type.ListT(dq.elem(), dq.cap()), path));
             case Type.StructT st when Type.isSecret(st) -> {
                 // A recording holds no secret: a replay answers one with a value that holds nothing.
-                if (isRedacted(j)) return new StructV(new Object[] {zero(secretValue(st))});
+                if (isRedacted(j)) yield new StructV(new Object[] {zero(secretValue(st))});
                 try {
-                    return new StructV(new Object[] {fromJson(j, secretValue(st), path)});
+                    yield new StructV(new Object[] {fromJson(j, secretValue(st), path)});
                 } catch (DecodeException e) {
                     // Said without the value, which is secret.
                     throw fail(path, "not the JSON of " + secretValue(st) + " (the value is secret)");
@@ -576,9 +572,7 @@ public final class JsonValues {
             }
             case Type.StructT st -> {
                 if (!(j instanceof Map<?, ?> m)) throw fail(path, "expected an object");
-                for (Object key : m.keySet()) {
-                    if (st.decl().fieldIndex((String) key) < 0) throw fail(path, "unknown field \"" + key + "\"");
-                }
+                for (Object key : m.keySet()) if (st.decl().fieldIndex((String) key) < 0) throw fail(path, "unknown field \"" + key + "\"");
                 Object[] fields = new Object[st.decl().fields.size()];
                 int i = 0;
                 for (Field f : st.decl().fields) {
@@ -594,7 +588,7 @@ public final class JsonValues {
                     }
                     fields[i++] = fromJson(m.get(f.name), f.type, path + "." + f.name);
                 }
-                return new StructV(fields);
+                yield new StructV(fields);
             }
             case Type.SetT st -> {
                 if (!(j instanceof List<?> l)) throw fail(path, "expected an array");
@@ -607,7 +601,7 @@ public final class JsonValues {
                     if (Stdlib.find(s.items, s.len, x, st.elem(), free) >= 0) throw fail(path + "[" + i + "]", "duplicate item");
                     Stdlib.setInsert(s, x, st.elem(), null, free);
                 }
-                return s;
+                yield s;
             }
             case Type.MapT mt -> {
                 MapV m = new MapV(new Object[mt.cap()], new Object[mt.cap()], 0);
@@ -629,7 +623,7 @@ public final class JsonValues {
                     if (Stdlib.find(m.keys, m.len, k, mt.key(), free) >= 0) throw fail(path + e[2], "duplicate key");
                     Stdlib.mapPut(m, k, fromJson(e[1], mt.value(), path + e[2]), mt.key(), null, free);
                 }
-                return m;
+                yield m;
             }
             case Type.TupleT tt -> {
                 int n = tt.elems().size();
@@ -637,12 +631,12 @@ public final class JsonValues {
                 if (l.size() != n) throw fail(path, "expected exactly " + n + " items, found " + l.size());
                 Object[] vals = new Object[n];
                 for (int i = 0; i < n; i++) vals[i] = fromJson(l.get(i), tt.elems().get(i), path + "[" + i + "]");
-                return new StructV(vals);
+                yield new StructV(vals);
             }
             case Type.EnumT et when nullable(et) != null -> {
                 // JSON's null is the absent value; anything else is the value itself.
-                if (j == null) return none();
-                return new EnumV(1, new Object[] {fromJson(j, nullable(et), path)});
+                if (j == null) yield none();
+                yield new EnumV(1, new Object[] {fromJson(j, nullable(et), path)});
             }
             case Type.EnumT et -> {
                 EnumDecl d = et.decl();
@@ -650,7 +644,7 @@ public final class JsonValues {
                     Variant v = d.variant(name);
                     if (v == null) throw fail(path, "unknown variant \"" + name + "\" of " + d.name);
                     if (!v.payload.isEmpty()) throw fail(path, "variant " + name + " needs values: {\"" + name + "\": [...]}");
-                    return new EnumV(v.index, new Object[0]);
+                    yield new EnumV(v.index, new Object[0]);
                 }
                 if (j instanceof Map<?, ?> m && m.size() == 1) {
                     String name = (String) m.keySet().iterator().next();
@@ -661,12 +655,12 @@ public final class JsonValues {
                     }
                     Object[] p = new Object[vals.size()];
                     for (int i = 0; i < p.length; i++) p[i] = fromJson(vals.get(i), v.payload.get(i), path + "." + name + "[" + i + "]");
-                    return new EnumV(v.index, p);
+                    yield new EnumV(v.index, p);
                 }
                 throw fail(path, "expected a variant name or {\"Variant\": [values]}");
             }
             default -> throw fail(path, "unsupported type");
-        }
+        };
     }
 
     private static DecodeException fail(String path, String msg) {

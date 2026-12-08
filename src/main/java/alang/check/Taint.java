@@ -128,9 +128,7 @@ final class Taint {
         for (Item item : program.items) any |= item instanceof FnDecl f && f.host && f.untrustedReply != null;
         if (!any) return;
         Taint t = new Taint(program, diags);
-        for (Item item : program.items) {
-            if (item instanceof FnDecl f && !f.host && !f.generic()) t.summary(f);
-        }
+        for (Item item : program.items) if (item instanceof FnDecl f && !f.host && !f.generic()) t.summary(f);
         for (Map.Entry<FnDecl, Summary> e : t.summaries.entrySet()) {
             Origin o = e.getValue().result.origin();
             if (o != null) e.getKey().untrustedResultFrom = o.host;
@@ -452,9 +450,7 @@ final class Taint {
                 if (c.builtin == Builtin.TRUST) return Label.CLEAN;
                 // any, transform, sort_by, ...: the function they are given gets the other arguments' values, not its own.
                 Label data = Label.CLEAN;
-                for (int i = 0; i < args.size(); i++) {
-                    if (!(c.args.get(i).expr().type instanceof Type.FnT)) data = data.join(args.get(i));
-                }
+                for (int i = 0; i < args.size(); i++) if (!(c.args.get(i).expr().type instanceof Type.FnT)) data = data.join(args.get(i));
                 if (c.fnArg != null) {
                     for (List<Sink> ss : sinksOf(c.fnArg).values()) for (Sink s : ss) reaches(data, s, c.span);
                     all = all.join(fnValue(c.fnArg));
@@ -463,9 +459,7 @@ final class Taint {
                     for (int i = 0; i < ft.params().size(); i++) each.add(data);
                     dynamicCall(ft, each, c.span);
                 }
-                for (Arg a : c.args) {
-                    if (a.mut()) assign(root(a.expr()), all);
-                }
+                for (Arg a : c.args) if (a.mut()) assign(root(a.expr()), all);
                 return all;
             }
             if (c.fn != null) {
