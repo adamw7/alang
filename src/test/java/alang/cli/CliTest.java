@@ -1171,7 +1171,7 @@ class CliTest {
         assertEquals(0, run("check", temporary.toString(), "--max-stack", "0").code());
         Path small = write("small.al", "fn main() { let xs: [i64; 4] = [1, 2, 3, 4]; print(xs); }\n");
         assertEquals(0, run("check", small.toString()).code());
-        assertTrue(run("check", small.toString(), "--max-stack", "32").err().startsWith("error[E0402]: "));
+        assertTrue(run("check", small.toString(), "--max-stack", "31").err().startsWith("error[E0402]: "));
     }
 
     @Test

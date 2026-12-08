@@ -191,12 +191,12 @@ every entry point:
 ```
 $ bin/alang check examples/maze_bfs.al --memory
 ok: examples/maze_bfs.al: 3 function(s), 1 test(s), 0 warning(s)
-memory: heap 0 B, static 96 B, worst-case stack 2738 B
+memory: heap 0 B, static 96 B, worst-case stack 1466 B
   routine                                     frame (B)    stack (B)
   fn find                                            77           77
-  fn shortest_path                                 2617         2694
-  fn main                                            44         2738  (entry)
-  test "finds the shortest path"                      0         2694  (entry)
+  fn shortest_path                                 1345         1422
+  fn main                                            44         1466  (entry)
+  test "finds the shortest path"                      0         1422  (entry)
 ```
 
 A program over the budget (8 MiB, or `--max-stack`) does not compile (E0402, E0405). Elsewhere, memory use

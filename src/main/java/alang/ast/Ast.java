@@ -591,13 +591,12 @@ public final class Ast {
         }
 
         /**
-         * Whether the initializer is built straight into the variable: split, words, join and replace take
-         * the variable's type, and the C backend fills the variable itself rather than a temporary that is
-         * then copied, so the memory bound counts the value once. The variable is new, so the arguments
-         * cannot refer to it.
+         * Whether the initializer is built straight into the variable (see {@link Expr#builtInPlace}), rather than in a
+         * temporary that is then copied, so the memory bound counts the value once. The variable is new, so nothing in
+         * the initializer can refer to it.
          */
         public boolean builtInPlace() {
-            return init instanceof Call c && c.builtin != null && c.builtin.typedByTarget() && c.type.equals(var.type);
+            return init.builtInPlace(var.type);
         }
     }
 
@@ -1142,6 +1141,39 @@ public final class Ast {
         public boolean isPlace() {
             return this instanceof Name n && n.function == null && n.capacity == null || this instanceof Index
                 || (this instanceof FieldAccess f && f.variant == null && f.constant == null && f.function == null);
+        }
+
+        /**
+         * Whether the C backend builds this value straight in the place of type {@code to} it is stored in: a new
+         * variable a let/var declares, or a field, element or payload of a struct, tuple, list or variant being made.
+         * That is so for split, words, join, replace and the other builtins typed by their target, and for a value
+         * of type {@code to} made anew: a literal, a struct, tuple or variant, a call of a function, an if or match
+         * value.
+         */
+        public boolean builtInPlace(Type to) {
+            if (this instanceof Call c && c.builtin != null && c.builtin.typedByTarget()) return c.type.equals(to);
+            return Type.isAggregate(to) && type.equals(to) && built(this);
+        }
+
+        /** Whether lowering e makes a new value in a variable of its own, which can be the place it is stored in. */
+        private static boolean built(Expr e) {
+            return switch (e) {
+                case Call c when c.asExpr != null -> built(c.asExpr);
+                // A function's own call: not a builtin's, nor one of a function value.
+                case Call c -> c.builtin == null && c.fn != null;
+                case VariantCall v when v.asValueCall != null -> built(v.asValueCall);
+                case VariantCall v when v.asCall != null -> built(v.asCall);
+                case VariantCall v -> true;
+                // A variant without a payload, `Color.Red`.
+                case FieldAccess f -> f.variant != null && f.constant == null && f.function == null;
+                case StructLit s -> true;
+                case ArrayLit a -> true;
+                case TupleLit t -> true;
+                case Repeat r -> true;
+                case IfExpr i -> true;
+                case MatchExpr m -> true;
+                default -> false;
+            };
         }
     }
 

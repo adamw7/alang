@@ -690,10 +690,12 @@ order:
   `mut` parameters by address), the locals, the return value and the aggregate temporaries of all its
   statements (literals, call results, copies, the copy a `for x in xs` loop makes of a variable its body
   changes), so the figure is an upper bound: temporaries of different statements are added up, because
-  the C backend gives each its own variable and a C compiler need not reuse a dead one's stack slot. Two
-  values are counted once, as they are built where they are kept: what `split`, `words`, `join` and
-  `replace` build for the variable a `let`/`var` declares, and the pieces of `for p in split(s, sep)`, made
-  one at a time in the loop variable. `alang check` prints the bound, and
+  the C backend gives each its own variable and a C compiler need not reuse a dead one's stack slot. Some
+  values are counted once, as they are built where they are kept: the value of a `let`/`var` made anew (a
+  literal, a struct, tuple or variant, a call, an `if` or `match` value, what `split`, `words`, `join` and
+  `replace` build), copied or widened into the variable it declares; a field, element or payload of a
+  struct, tuple, list or variant literal, made or widened in its place in the value; and the pieces of
+  `for p in split(s, sep)`, made one at a time in the loop variable. `alang check` prints the bound, and
   `--memory` prints it per function.
 - Every command checks the program against a **memory budget**: 8 MiB (8 388 608 bytes) unless
   `--max-stack BYTES` sets another (`0`: none). An entry point (`main`, a tool or a test) whose worst-case

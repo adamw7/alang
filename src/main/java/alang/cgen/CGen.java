@@ -50,13 +50,22 @@ public final class CGen {
     private StringBuilder out;
     private int indent;
     private int tmpCount;
-    /** The variable a let/var builds its value in (see {@link Let#builtInPlace}), until a builtin takes it. */
-    private String into;
+    /**
+     * Where the value being lowered is built (see {@link Expr#builtInPlace}), until the builtin, call or literal that
+     * makes it takes it, before lowering any of its parts.
+     */
+    private Into into;
     private FnDecl fn;
 
-    /** {@link #into}, which the builtin being lowered takes, leaving none for its arguments. */
-    private String takeInto() {
-        String target = into;
+    /**
+     * A place a value is built in: a new variable that a let/var declares, or a field, element or payload of a value
+     * being made, which exists and is still all zero.
+     */
+    private record Into(String name, boolean exists) {}
+
+    /** {@link #into}, which the value being lowered takes, leaving none for its parts. */
+    private Into takeInto() {
+        Into target = into;
         into = null;
         return target;
     }
@@ -988,7 +997,11 @@ public final class CGen {
      * it in its own frame, which the checker's stack bound does not count.
      */
     private String coerce(String x, Type from, Type to) {
-        if (!needsCoerce(from, to)) return x;
+        return needsCoerce(from, to) ? coerce(x, from, to, null) : x;
+    }
+
+    /** Converts lvalue {@code x} of type {@code from} to {@code to}, into target (a new temporary if null). */
+    private String coerce(String x, Type from, Type to, Into target) {
         String name = "al_cv_" + mangle(to) + "_" + mangle(from);
         if (doneHelpers.add(name)) {
             String tt = ct(to);
@@ -1000,7 +1013,7 @@ public final class CGen {
             if (to instanceof Type.MapT) helpers.append("    for (i = 0; i < x->len; i++) r->k[i] = x->k[i];\n");
             helpers.append("}\n\n");
         }
-        String t = tmp(to, "{0}");
+        String t = dest(to, target);
         emit(name + "(&" + t + ", &(" + x + "));");
         return t;
     }
@@ -1316,13 +1329,41 @@ public final class CGen {
     }
 
     /**
-     * Where split, words, join or replace builds its value: the variable {@code target} that a let/var
-     * declares, or else a new temporary. Each takes {@link #into} before it lowers its arguments.
+     * Where a builtin such as split or join, a literal or a variant builds its value, all zero to start with: the
+     * place {@code target}, or else a new temporary. Each takes {@link #into} before it lowers its parts.
      */
-    private String dest(Type t, String target) {
-        if (target == null) return tmp(t, "{0}");
-        emit(ct(t) + " " + target + " = {0};");
-        return target;
+    private String dest(Type t, Into target) {
+        return declare(t, target, "{0}");
+    }
+
+    /** The place target of type t, or a new temporary if target is null, set to init (which a part already is if zero). */
+    private String declare(Type t, Into target, String init) {
+        if (target == null) return tmp(t, init);
+        if (!target.exists()) emit(ct(t) + " " + target.name() + " = " + init + ";");
+        else if (!init.equals("{0}")) emit(target.name() + " = " + init + ";");
+        return target.name();
+    }
+
+    /**
+     * Lowers e as the part of type {@code to} of a value being made that {@code place} names (still all zero): built or
+     * widened there, when null is returned, or else the value to copy there.
+     */
+    private String part(Expr e, Type to, String place) {
+        if (e.builtInPlace(to)) {
+            build(e, new Into(place, true));
+            return null;
+        }
+        String v = lower(e);
+        if (!needsCoerce(e.type, to)) return v;
+        coerce(v, e.type, to, new Into(place, true));
+        return null;
+    }
+
+    /** Lowers e straight into target, which it must take. */
+    private void build(Expr e, Into target) {
+        into = target;
+        String v = lower(e);
+        if (into != null || !target.name().equals(v)) throw new IllegalStateException("not built in " + target.name() + ": " + e);
     }
 
     /** Exchanges two places of type t in a block of its own, through the temporary w. */
@@ -1360,12 +1401,14 @@ public final class CGen {
     private void stmt(Stmt s) {
         switch (s) {
             case Let l -> {
+                String name = cName(l.var);
                 if (l.builtInPlace()) {
-                    into = cName(l.var);
-                    lower(l.init);
+                    build(l.init, new Into(name, false));
+                } else if (needsCoerce(l.init.type, l.var.type)) {
+                    // Widened straight into the variable.
+                    coerce(lower(l.init), l.init.type, l.var.type, new Into(name, false));
                 } else {
-                    String v = lower(l.init);
-                    emit(ct(l.var.type) + " " + cName(l.var) + " = " + coerce(v, l.init.type, l.var.type) + ";");
+                    emit(ct(l.var.type) + " " + name + " = " + lower(l.init) + ";");
                 }
                 emit("(void)" + cName(l.var) + ";");
             }
@@ -2164,7 +2207,7 @@ public final class CGen {
                     StructDecl d = ((Type.StructT) f.target.type).decl();
                     yield "(" + lower(f.target) + ").f_" + d.fields.get(f.fieldIndex).name;
                 }
-                String t = tmp(f.type, "{0}");
+                String t = dest(f.type, takeInto());
                 emit(t + ".tag = " + f.variant.index + "u;");
                 yield t;
             }
@@ -2172,26 +2215,29 @@ public final class CGen {
             case Call c when c.asExpr != null -> lower(c.asExpr);
             case Call c -> c.builtin != null ? builtin(c) : call(c);
             case VariantCall v -> {
-                List<String> vals = new ArrayList<>();
-                for (int i = 0; i < v.args.size(); i++) {
-                    Expr a = v.args.get(i).expr();
-                    vals.add(coerce(lower(a), a.type, v.variant.payload.get(i)));
+                // Each part is made in its place in the value, or else copied there after them all.
+                String t = dest(v.type, takeInto());
+                String[] vals = new String[v.args.size()];
+                for (int i = 0; i < vals.length; i++) {
+                    vals[i] = part(v.args.get(i).expr(), v.variant.payload.get(i), t + ".u.v_" + v.variant.name + ".p" + i);
                 }
-                String t = tmp(v.type, "{0}");
                 emit(t + ".tag = " + v.variant.index + "u;");
-                for (int i = 0; i < vals.size(); i++) emit(t + ".u.v_" + v.variant.name + ".p" + i + " = " + vals.get(i) + ";");
+                for (int i = 0; i < vals.length; i++) {
+                    if (vals[i] != null) emit(t + ".u.v_" + v.variant.name + ".p" + i + " = " + vals[i] + ";");
+                }
                 yield t;
             }
             case StructLit s -> {
+                String t = dest(s.type, takeInto());
                 String[] given = new String[s.fields.size()];
                 for (int i = 0; i < given.length; i++) {
                     FieldInit fi = s.fields.get(i);
-                    Type ft = s.decl.fields.get(s.decl.fieldIndex(fi.name())).type;
-                    given[i] = coerce(lower(fi.value()), fi.value().type, ft);
+                    Field f = s.decl.fields.get(s.decl.fieldIndex(fi.name()));
+                    given[i] = part(fi.value(), f.type, t + ".f_" + f.name);
                 }
-                String t = tmp(s.type, "{0}");
                 for (int i = 0; i < s.decl.fields.size(); i++) {
-                    emit(t + ".f_" + s.decl.fields.get(i).name + " = " + given[s.order[i]] + ";");
+                    String v = given[s.order[i]];
+                    if (v != null) emit(t + ".f_" + s.decl.fields.get(i).name + " = " + v + ";");
                 }
                 yield t;
             }
@@ -2229,7 +2275,7 @@ public final class CGen {
                 yield "(" + v + ").u.v_" + ok.name + ".p0";
             }
             case ArrayLit a when a.type instanceof Type.MapT mt -> {
-                String r = tmp(mt, "{0}");
+                String r = dest(mt, takeInto());
                 String m = keyedFns(mt);
                 Type entry = new Type.TupleT(List.of(mt.key(), mt.value()));
                 for (Expr x : a.elems) {
@@ -2239,18 +2285,20 @@ public final class CGen {
                 yield r;
             }
             case ArrayLit a when a.type instanceof Type.SetT st -> {
-                String r = tmp(st, "{0}");
+                String r = dest(st, takeInto());
                 String m = keyedFns(st);
                 for (Expr x : a.elems) emit("al_ins_" + m + "(&" + r + ", &" + keyLvalue(x, st.elem()) + ", " + loc(a.span) + ");");
                 yield r;
             }
             case ArrayLit a -> {
+                String t = dest(a.type, takeInto());
                 Type elem = Type.elementOf(a.type);
-                List<String> vals = new ArrayList<>();
-                for (Expr x : a.elems) vals.add(coerce(lower(x), x.type, elem));
-                String t = tmp(a.type, "{0}");
-                for (int i = 0; i < vals.size(); i++) emit(t + ".v[" + i + "] = " + vals.get(i) + ";");
-                if (a.type instanceof Type.ListT || a.type instanceof Type.DequeT) emit(t + ".len = " + vals.size() + "u;");
+                String[] vals = new String[a.elems.size()];
+                for (int i = 0; i < vals.length; i++) vals[i] = part(a.elems.get(i), elem, t + ".v[" + i + "]");
+                for (int i = 0; i < vals.length; i++) {
+                    if (vals[i] != null) emit(t + ".v[" + i + "] = " + vals[i] + ";");
+                }
+                if (a.type instanceof Type.ListT || a.type instanceof Type.DequeT) emit(t + ".len = " + vals.length + "u;");
                 yield t;
             }
             case SliceExpr s -> slice(s);
@@ -2268,18 +2316,17 @@ public final class CGen {
                 yield r;
             }
             case TupleLit t -> {
+                String r = dest(t.type, takeInto());
                 List<Type> elems = ((Type.TupleT) t.type).elems();
-                List<String> vals = new ArrayList<>();
-                for (int i = 0; i < t.elems.size(); i++) {
-                    Expr x = t.elems.get(i);
-                    vals.add(coerce(lower(x), x.type, elems.get(i)));
+                String[] vals = new String[t.elems.size()];
+                for (int i = 0; i < vals.length; i++) vals[i] = part(t.elems.get(i), elems.get(i), r + ".e" + i);
+                for (int i = 0; i < vals.length; i++) {
+                    if (vals[i] != null) emit(r + ".e" + i + " = " + vals[i] + ";");
                 }
-                String r = tmp(t.type, "{0}");
-                for (int i = 0; i < vals.size(); i++) emit(r + ".e" + i + " = " + vals.get(i) + ";");
                 yield r;
             }
             case MatchExpr m -> {
-                String r = tmp(m.type, zeroInit(m.type));
+                String r = declare(m.type, takeInto(), zeroInit(m.type));
                 matchArms(m.subject, m.arms.stream().map(ExprArm::pattern).toList(), m.arms.stream().map(ExprArm::guard).toList(),
                     k -> {
                         Expr value = m.arms.get(k).value();
@@ -2288,7 +2335,7 @@ public final class CGen {
                 yield r;
             }
             case IfExpr i -> {
-                String r = tmp(i.type, zeroInit(i.type));
+                String r = declare(i.type, takeInto(), zeroInit(i.type));
                 String c = lower(i.cond);
                 open("if (" + c + ") {");
                 emit(r + " = " + coerce(lower(i.then), i.then.type, i.type) + ";");
@@ -2299,11 +2346,12 @@ public final class CGen {
                 yield r;
             }
             case Repeat r -> {
+                Into target = takeInto();
                 Type elem = Type.elementOf(r.type);
                 String v = coerce(lower(r.value), r.value.type, elem);
                 // An aggregate is already in a variable or temporary that nothing changes during the fill.
                 String val = Type.isAggregate(elem) ? v : tmp(elem, v);
-                String t = tmp(r.type, "{0}");
+                String t = dest(r.type, target);
                 String i = fresh();
                 emit("{");
                 emit("    uint32_t " + i + ";");
@@ -2733,6 +2781,7 @@ public final class CGen {
     }
 
     private String call(Call c) {
+        Into target = takeInto();
         FnDecl f = c.fn;
         List<String> args = new ArrayList<>();
         for (int i = 0; i < c.args.size(); i++) {
@@ -2753,7 +2802,7 @@ public final class CGen {
             emit(call + ";");
             return null;
         }
-        return tmp(f.ret, call);
+        return declare(f.ret, target, call);
     }
 
     /**
@@ -3687,7 +3736,7 @@ public final class CGen {
             case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, TO_JSON, GROUP_DIGITS, BASE64_ENCODE, HEX_ENCODE,
                  URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD -> {
                 // Stored in a str: the text is written into it, and must fit.
-                String target = takeInto();
+                Into target = takeInto();
                 Consumer<String> w = format(c);
                 int cap = ((Type.Str) c.type).cap();
                 String r = dest(c.type, target);
@@ -3704,7 +3753,7 @@ public final class CGen {
                 return tmp(Type.BOOL, (c.builtin == Builtin.IS_INT ? "al_is_int((" : "al_is_float((") + v + ").b, (" + v + ").len)");
             }
             case SPLIT, WORDS -> {
-                String target = takeInto();
+                Into target = takeInto();
                 String v = lowerLvalue(args.get(0).expr());
                 boolean words = c.builtin == Builtin.WORDS;
                 String[] p = words ? new String[] {"0", "0u"} : pattern(args.get(1).expr());
@@ -3719,7 +3768,7 @@ public final class CGen {
                     : tmp(Type.I64, "al_char_count((" + v + ").b, (" + v + ").len)");
             }
             case CHARS -> {
-                String target = takeInto();
+                Into target = takeInto();
                 String v = lowerLvalue(args.get(0).expr());
                 String r = dest(c.type, target);
                 emit(charsFn((Type.ListT) c.type) + "(&" + r + ", (" + v + ").b, (" + v + ").len, " + at + ");");
@@ -3741,7 +3790,7 @@ public final class CGen {
                 return r;
             }
             case SPLIT_CSV -> {
-                String target = takeInto();
+                Into target = takeInto();
                 String v = lowerLvalue(args.get(0).expr());
                 String sep = args.size() > 1 ? tmp(Type.U8, lower(args.get(1).expr())) : "(uint8_t)','";
                 String r = dest(c.type, target);
@@ -3765,7 +3814,7 @@ public final class CGen {
                     + p[1] + ", " + (words ? 1 : 0) + ", 1, " + at + ")");
             }
             case JOIN -> {
-                String target = takeInto();
+                Into target = takeInto();
                 Type pt = args.get(0).expr().type;
                 String parts = lowerLvalue(args.get(0).expr());
                 String[] p = pattern(args.get(1).expr());
@@ -3774,7 +3823,7 @@ public final class CGen {
                 return r;
             }
             case REPLACE -> {
-                String target = takeInto();
+                Into target = takeInto();
                 String v = lowerLvalue(args.get(0).expr());
                 String[] f = pattern(args.get(1).expr());
                 String[] t = pattern(args.get(2).expr());
@@ -4016,7 +4065,7 @@ public final class CGen {
                 return optionValue(c.type, ok + " != 0", r);
             }
             case RE_REPLACE, RE_SPLIT -> {
-                String target = takeInto();
+                Into target = takeInto();
                 String v = lowerLvalue(args.get(0).expr());
                 String p = lowerLvalue(args.get(1).expr());
                 String[] t = c.builtin == Builtin.RE_REPLACE ? pattern(args.get(2).expr()) : null;
@@ -4583,7 +4632,7 @@ public final class CGen {
                 return null;
             }
             case FREQUENCIES -> {
-                String target = takeInto();
+                Into target = takeInto();
                 Expr xs = args.get(0).expr();
                 String h = lowerLvalue(xs);
                 Type.MapT mt = (Type.MapT) c.type;
