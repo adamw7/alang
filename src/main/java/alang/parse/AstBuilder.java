@@ -184,7 +184,7 @@ final class AstBuilder {
             for (ParamContext p : f.paramList().param()) {
                 params.add(new Param(span(p.identifier()), p.identifier().getText(), p.MUT() != null, type(p.type()),
                     docComment(p.getStart()), p.expression() == null ? null : expr(p.expression()),
-                    p.UNTRUSTED() == null ? null : span(p.UNTRUSTED().getSymbol())));
+                    p.untrustedMark() == null ? null : span(p.untrustedMark()), sources(p.untrustedMark())));
             }
         }
         List<Expr> requires = new ArrayList<>();
@@ -235,7 +235,12 @@ final class AstBuilder {
         fn.limits.addAll(limits);
         fn.limitsText.addAll(limitsText);
         fn.confirm = confirm;
-        if (f.UNTRUSTED() != null) fn.untrustedReply = span(f.UNTRUSTED().getSymbol());
+        if (f.untrustedMark() != null) {
+            fn.untrustedReply = span(f.untrustedMark());
+            List<String> from = sources(f.untrustedMark());
+            if (!from.isEmpty()) fn.replySource = from.get(0);
+            if (from.size() > 1) fn.replySources = from;
+        }
         if (!typeParams.isEmpty() || params.stream().anyMatch(p -> anyCapacity(p.typeRef()) || p.typeRef() instanceof FnRef)) {
             // A function that takes any capacity is checked once as written, then once more for each set of
             // capacities it is called with, on a fresh copy of its tree; the syntax errors were reported already.
@@ -303,6 +308,13 @@ final class AstBuilder {
         List<TypeRef> args = new ArrayList<>();
         for (TypeContext t : n.type()) args.add(type(t));
         return new NamedRef(sp, n.identifier(n.identifier().size() - 1).getText(), n.qual == null ? null : n.qual.getText(), args);
+    }
+
+    /** The sources `untrusted<web, email>` names, in order; empty for a plain `untrusted` or none. */
+    private static List<String> sources(UntrustedMarkContext m) {
+        List<String> out = new ArrayList<>();
+        if (m != null) for (IdentifierContext id : m.identifier()) out.add(id.getText());
+        return out;
     }
 
     /** A capacity or length: its expression, or null for `_` (any capacity, in a parameter's type). */

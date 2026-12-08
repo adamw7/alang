@@ -1,0 +1,21 @@
+error[E0603]: a host fn's reply comes from one source, and this names 2: web, mail
+ --> tests/errors/E0603_sources.al:3:33
+  |
+3 | host fn fetch(url: str[256]) -> untrusted<web, mail> str[1024];
+  |                                 ^^^^^^^^^^^^^^^^^^^^
+  = hint: name the one it is from, as in -> untrusted<web> T
+
+error[E0603]: `text` takes outside data from source `mial`, but no host fn's reply is untrusted<mial>
+ --> tests/errors/E0603_sources.al:5:20
+  |
+5 | host fn post(text: untrusted<mial> str[1024], note: untrusted<mail, mail> str[1024]) -> bool;
+  |                    ^^^^^^^^^^^^^^^
+  = hint: did you mean `mail`?
+
+error[E0603]: `note` names source `mail` twice
+ --> tests/errors/E0603_sources.al:5:53
+  |
+5 | host fn post(text: untrusted<mial> str[1024], note: untrusted<mail, mail> str[1024]) -> bool;
+  |                                                     ^^^^^^^^^^^^^^^^^^^^^
+  = hint: name it once
+

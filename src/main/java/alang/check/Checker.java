@@ -161,6 +161,7 @@ public final class Checker {
         boolean recursiveTypes = checkRecursiveTypes();
         for (ConstDecl c : consts.values()) ensureConst(c);
         for (FnDecl f : fns.values()) signature(f);
+        untrustedSources();
         Set<FnDecl> failed = new HashSet<>();
         for (Item item : program.items) {
             int before = diags.errorCount();
@@ -1298,6 +1299,40 @@ public final class Checker {
             diags.error(Code.E0109, f.nameSpan, what + " cannot be `priv`", f.tool
                 ? "a tool is for the agent that calls it, which no file's privacy limits; remove `priv`"
                 : f.host ? "the host answers it for every file; remove `priv`" : "`main` is where a run starts; remove `priv`");
+        }
+    }
+
+    /**
+     * `-> untrusted<web> T` names the one source a host fn's reply is from, and `body: untrusted<web, email> str[N]` the
+     * sources a host fn's parameter takes: each the source of some host fn's reply (E0603).
+     */
+    private void untrustedSources() {
+        Set<String> sources = new TreeSet<>();
+        for (FnDecl f : fns.values()) {
+            if (f.host && !f.replySource.isEmpty()) sources.add(f.replySource);
+        }
+        for (FnDecl f : fns.values()) {
+            if (f.replySources != null) {
+                diags.error(Code.E0603, f.untrustedReply, "a host fn's reply comes from one source, and this names "
+                    + f.replySources.size() + ": " + String.join(", ", f.replySources),
+                    "name the one it is from, as in -> untrusted<" + f.replySources.get(0) + "> T");
+            }
+            if (!f.host) continue;
+            for (Param p : f.params) {
+                Set<String> seen = new HashSet<>();
+                for (String s : p.sources()) {
+                    if (!seen.add(s)) {
+                        diags.error(Code.E0603, p.untrustedSpan(), "`" + p.name() + "` names source `" + s + "` twice", "name it once");
+                    } else if (!sources.contains(s)) {
+                        String near = didYouMean(s, sources);
+                        diags.error(Code.E0603, p.untrustedSpan(), "`" + p.name() + "` takes outside data from source `" + s
+                                + "`, but no host fn's reply is untrusted<" + s + ">",
+                            near != null ? near : sources.isEmpty()
+                                ? "name the source of a host fn's reply: host fn fetch(url: str[256]) -> untrusted<" + s + "> str[1024];"
+                                : "the sources are " + String.join(", ", sources));
+                    }
+                }
+            }
         }
     }
 

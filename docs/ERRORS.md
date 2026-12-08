@@ -521,7 +521,7 @@ fn main(input: str[4096]) { print(len(input)); }
 
 ## E0603
 
-**invalid host fn**: A `host fn` has no body: the program's host answers each call, receiving the arguments as a JSON object and replying with the JSON of the result. So its parameters cannot be `mut`, and its parameters and result have fixed capacities and no functions. `main` cannot be one. Only a host fn can be `confirm`.
+**invalid host fn**: A `host fn` has no body: the program's host answers each call, receiving the arguments as a JSON object and replying with the JSON of the result. So its parameters cannot be `mut`, and its parameters and result have fixed capacities and no functions. `main` cannot be one. Only a host fn can be `confirm`. Its reply names at most one source, `-> untrusted<web> T`, and each source a parameter names, `untrusted<web, mail>`, is that of some host fn's reply, named once.
 
 ```
 host fn price(sku: str[16]) -> Option<i64>;  // ok
@@ -623,7 +623,7 @@ let u: str[8] = declassify(k);           // ok, and easy to find
 
 ## E0803
 
-**untrusted data reaches a host fn**: The reply of a host fn declared `-> untrusted T` was written by someone other than the tool's caller: a web page, an email, a document. It may hold instructions meant for the model or the program (a prompt injection), so nothing computed from it may reach a host fn's parameter that is not declared `untrusted`: it must not choose where an email goes, which URL is fetched next or which row is deleted. The checker follows the data through variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if or match runs: check the value and turn it into one of the program's own (match trim(reply) { "yes" => Answer.Yes, \_ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or write trust(x) where vouching for the value is intended, so that a search finds every such place.
+**untrusted data reaches a host fn**: The reply of a host fn declared `-> untrusted T` was written by someone other than the tool's caller: a web page, an email, a document. It may hold instructions meant for the model or the program (a prompt injection), so nothing computed from it may reach a host fn's parameter that is not declared `untrusted`: it must not choose where an email goes, which URL is fetched next or which row is deleted. The checker follows the data through variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if or match runs: check the value and turn it into one of the program's own (match trim(reply) { "yes" => Answer.Yes, \_ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or write trust(x) where vouching for the value is intended, so that a search finds every such place. A reply may name its source, `-> untrusted<web> T`, and a parameter the sources it takes, `text: untrusted<web> str[N]`: data of any other source, or of a reply that names none, is rejected there too.
 
 ```
 host fn fetch(url: str[256]) -> untrusted str[1024];

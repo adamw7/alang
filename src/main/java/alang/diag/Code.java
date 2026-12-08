@@ -213,7 +213,9 @@ public enum Code {
     E0603("invalid host fn",
         "A `host fn` has no body: the program's host answers each call, receiving the arguments as a JSON object and "
             + "replying with the JSON of the result. So its parameters cannot be `mut`, and its parameters and result have "
-            + "fixed capacities and no functions. `main` cannot be one. Only a host fn can be `confirm`.",
+            + "fixed capacities and no functions. `main` cannot be one. Only a host fn can be `confirm`. Its reply names at "
+            + "most one source, `-> untrusted<web> T`, and each source a parameter names, `untrusted<web, mail>`, is that of "
+            + "some host fn's reply, named once.",
         "host fn price(sku: str[16]) -> Option<i64>;  // ok\nhost fn grow(xs: mut list[i64; 8]);  // error: `mut`"),
     E0604("invalid host binding",
         "`test \"...\" with price = fixed_price { }` runs fixed_price for each call of host fn price in that test. The name "
@@ -282,7 +284,9 @@ public enum Code {
             + "variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if "
             + "or match runs: check the value and turn it into one of the program's own (match trim(reply) { \"yes\" => "
             + "Answer.Yes, _ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or "
-            + "write trust(x) where vouching for the value is intended, so that a search finds every such place.",
+            + "write trust(x) where vouching for the value is intended, so that a search finds every such place. A reply may "
+            + "name its source, `-> untrusted<web> T`, and a parameter the sources it takes, `text: untrusted<web> str[N]`: "
+            + "data of any other source, or of a reply that names none, is rejected there too.",
         "host fn fetch(url: str[256]) -> untrusted str[1024];\nhost fn send(to: str[64], body: untrusted str[1024]);\n"
             + "tool fn forward(url: str[256], to: str[64]) {\n    let page: str[1024] = fetch(url);\n"
             + "    send(to, page);            // ok: body takes untrusted data\n"

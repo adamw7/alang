@@ -303,6 +303,10 @@ public final class Ast {
          * someone other than the tool's caller wrote (a web page, an email), or null (SPEC §10.3).
          */
         public Span untrustedReply;
+        /** `-> untrusted<web> T`: the source its reply is from, as a parameter may name it; "" when none is written. */
+        public String replySource = "";
+        /** Every source written after `untrusted` on its result, when there are several, which is E0603; else null. */
+        public List<String> replySources;
         /**
          * Set by the checker for a function whose result may hold an untrusted reply: the host fn it may come from, and
          * where that is called; null for one whose result holds none.
@@ -444,7 +448,12 @@ public final class Ast {
      * constant expression of `name: T = value`, or null. {@code untrusted} is `body: untrusted str[1024]`, on a host fn:
      * the host takes outside data there (SPEC §10.3); {@code untrustedSpan} is where the word is, or null.
      */
-    public record Param(Span span, String name, boolean mut, TypeRef typeRef, String doc, Expr def, Span untrustedSpan) {
+    /**
+     * A parameter; {@code untrustedSpan} is where `untrusted` is written, on a host fn's parameter that takes outside data,
+     * and {@code sources} the sources it names, `untrusted<web, email>`: empty for one that takes outside data of any.
+     */
+    public record Param(Span span, String name, boolean mut, TypeRef typeRef, String doc, Expr def, Span untrustedSpan,
+                        List<String> sources) {
         public boolean untrusted() {
             return untrustedSpan != null;
         }

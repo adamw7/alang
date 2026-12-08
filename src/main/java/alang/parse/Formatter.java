@@ -133,7 +133,10 @@ public final class Formatter {
             if (tokens.get(i).getType() != ALangLexer.LT || !nameLike(tokens.get(i - 1).getType())) continue;
             int before = i >= 2 ? tokens.get(i - 2).getType() : -1;
             boolean declaration = before == ALangLexer.FN || before == ALangLexer.STRUCT || before == ALangLexer.ENUM
-                || before == ALangLexer.TYPE;
+                || before == ALangLexer.TYPE
+                // `body: untrusted<web> str[64]`, `-> untrusted<web> T`: the sources of outside data, before a type.
+                || tokens.get(i - 1).getType() == ALangLexer.UNTRUSTED
+                    && (before == ALangLexer.COLON || before == ALangLexer.ARROW || before == ALangLexer.MUT);
             int close = typeArgsClose(tokens, i);
             if (close < 0) continue;
             int after = close + 1 < tokens.size() ? tokens.get(close + 1).getType() : -1;

@@ -48,7 +48,8 @@ fetched page may turn it against its caller:
 2. **Every reply a third party wrote is `untrusted`** (web pages, emails, documents, search results, another
    user's records): `-> untrusted str[4096]`. Nothing computed from it may reach a host fn parameter not
    marked `untrusted` (E0803). Mark only parameters that may carry such text (a body, a summary), never one
-   that chooses where something goes or what changes: an address, a URL, an id, an amount.
+   that chooses where something goes or what changes: an address, a URL, an id, an amount. Name sources to keep
+   them apart: `-> untrusted<web> str[4096]`, and `text: untrusted<web> str[1024]` takes web text but no email.
 3. **Fix E0801 and E0803 by changing the flow**: check outside text and map it to a value of your own,
    `match trim(page) { "yes" => Answer.Yes, _ => Answer.No }`. The escape hatches `declassify(s)` and
    `trust(x)` go only where meant, with a comment saying why.

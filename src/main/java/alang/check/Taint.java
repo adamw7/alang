@@ -26,22 +26,34 @@ import java.util.*;
  * functions a function calls are always computed before its own.
  */
 final class Taint {
-    /** The call of a host fn whose reply is untrusted: where an untrusted value comes from. */
-    record Origin(String host, Span call) {}
+    /**
+     * The call of a host fn whose reply is untrusted: where an untrusted value comes from, and the source its reply is
+     * from, `untrusted<web>` ("" when it names none).
+     */
+    record Origin(String host, Span call, String source) {}
 
     /**
-     * What a value may hold: an untrusted reply ({@code origin}, the first one found, or null) and, within the function
-     * being analysed, the values of its parameters ({@code params}, by index).
+     * What a value may hold: untrusted replies ({@code origins}, the first one found from each source) and, within the
+     * function being analysed, the values of its parameters ({@code params}, by index).
      */
-    record Label(Origin origin, Set<Integer> params) {
-        static final Label CLEAN = new Label(null, Set.of());
+    record Label(SortedMap<String, Origin> origins, Set<Integer> params) {
+        static final Label CLEAN = new Label(Collections.emptySortedMap(), Set.of());
 
         static Label param(int i) {
-            return new Label(null, Set.of(i));
+            return new Label(Collections.emptySortedMap(), Set.of(i));
+        }
+
+        static Label from(Origin o) {
+            return new Label(Collections.unmodifiableSortedMap(new TreeMap<>(Map.of(o.source, o))), Set.of());
         }
 
         boolean clean() {
-            return origin == null && params.isEmpty();
+            return origins.isEmpty() && params.isEmpty();
+        }
+
+        /** The first untrusted reply it may hold, of the source first in order; null for none. */
+        Origin origin() {
+            return origins.isEmpty() ? null : origins.get(origins.firstKey());
         }
 
         Label join(Label o) {
@@ -53,25 +65,32 @@ final class Taint {
                 ps.addAll(o.params);
                 ps = Collections.unmodifiableSet(ps);
             }
-            return new Label(origin != null ? origin : o.origin, ps);
+            SortedMap<String, Origin> os = origins;
+            if (!origins.keySet().containsAll(o.origins.keySet())) {
+                TreeMap<String, Origin> m = new TreeMap<>(origins);
+                o.origins.forEach(m::putIfAbsent);
+                os = Collections.unmodifiableSortedMap(m);
+            }
+            return new Label(os, ps);
         }
 
-        /** Only the untrusted reply: what a value of a callee holds whatever its arguments. */
+        /** Only the untrusted replies: what a value of a callee holds whatever its arguments. */
         Label originOnly() {
-            return origin == null ? CLEAN : new Label(origin, Set.of());
+            return origins.isEmpty() ? CLEAN : new Label(origins, Set.of());
         }
     }
 
     /**
-     * A host fn's parameter that takes no untrusted data, and the functions of the program that pass a value on to it,
-     * from the outermost: {@code via} is empty for the host fn's own call.
+     * A host fn's parameter that takes no untrusted data, or only that of the sources {@code accepts} names
+     * (`untrusted<web>`), and the functions of the program that pass a value on to it, from the outermost: {@code via}
+     * is empty for the host fn's own call.
      */
-    record Sink(String host, String param, List<String> via) {
+    record Sink(String host, String param, List<String> via, Set<String> accepts) {
         Sink through(String fn) {
             List<String> v = new ArrayList<>();
             v.add(fn);
             v.addAll(via);
-            return new Sink(host, param, List.copyOf(v));
+            return new Sink(host, param, List.copyOf(v), accepts);
         }
     }
 
@@ -80,8 +99,11 @@ final class Taint {
         Label result = Label.CLEAN;
         /** For each `mut` parameter, what it may hold when the function returns. */
         final Map<Integer, Label> mutOut = new TreeMap<>();
-        /** For each parameter that reaches a host fn's parameter taking no untrusted data, the first such found. */
-        final Map<Integer, Sink> sinks = new TreeMap<>();
+        /**
+         * For each parameter that reaches a host fn's parameter taking no untrusted data, or only some sources', the first
+         * such found for each set of sources taken.
+         */
+        final Map<Integer, List<Sink>> sinks = new TreeMap<>();
     }
 
     private final Program program;
@@ -110,7 +132,7 @@ final class Taint {
             if (item instanceof FnDecl f && !f.host && !f.generic()) t.summary(f);
         }
         for (Map.Entry<FnDecl, Summary> e : t.summaries.entrySet()) {
-            Origin o = e.getValue().result.origin;
+            Origin o = e.getValue().result.origin();
             if (o != null) e.getKey().untrustedResultFrom = o.host;
         }
     }
@@ -128,20 +150,26 @@ final class Taint {
     /** The label of a function used as a value: the untrusted reply a call of it may return whatever its arguments. */
     private Label fnValue(FnDecl g) {
         if (g == null) return Label.CLEAN;
-        if (g.host) return g.untrustedReply == null ? Label.CLEAN : new Label(new Origin(g.name, g.nameSpan), Set.of());
+        if (g.host) return g.untrustedReply == null ? Label.CLEAN : Label.from(new Origin(g.name, g.nameSpan, g.replySource));
         return summary(g).result.originOnly();
     }
 
     /** For each parameter of {@code g} that takes no untrusted data, directly or further on, the place it reaches. */
-    private Map<Integer, Sink> sinksOf(FnDecl g) {
+    private Map<Integer, List<Sink>> sinksOf(FnDecl g) {
+        Map<Integer, List<Sink>> out = new TreeMap<>();
         if (!g.host) {
-            Map<Integer, Sink> out = new TreeMap<>();
-            summary(g).sinks.forEach((i, s) -> out.put(i, s.through(g.name)));
+            summary(g).sinks.forEach((i, ss) -> {
+                List<Sink> l = new ArrayList<>();
+                for (Sink s : ss) l.add(s.through(g.name));
+                out.put(i, l);
+            });
             return out;
         }
-        Map<Integer, Sink> out = new TreeMap<>();
         for (int i = 0; i < g.params.size(); i++) {
-            if (!g.params.get(i).untrusted()) out.put(i, new Sink(g.name, g.params.get(i).name(), List.of()));
+            Param p = g.params.get(i);
+            // `untrusted` takes outside data of every source; `untrusted<web>` only that of those it names.
+            if (p.untrusted() && p.sources().isEmpty()) continue;
+            out.put(i, List.of(new Sink(g.name, p.name(), List.of(), Set.copyOf(p.sources()))));
         }
         return out;
     }
@@ -195,18 +223,39 @@ final class Taint {
 
         /** {@code data} reaches {@code sink} at {@code at}: E0803 for an untrusted reply, a sink of this function for a parameter. */
         private void reaches(Label data, Sink sink, Span at) {
-            if (data.origin != null && reported.add(at.where(null) + ":" + at.length() + ":" + sink)) {
-                Origin o = data.origin;
+            Origin o = null;
+            for (Origin x : data.origins.values()) {
+                if (!sink.accepts.contains(x.source)) {
+                    o = x;
+                    break;
+                }
+            }
+            if (o != null && reported.add(at.where(null) + ":" + at.length() + ":" + sink)) {
                 String path = sink.via.isEmpty() ? "" : "goes there through " + String.join("() and ", sink.via) + "(), and ";
-                diags.error(Code.E0803, at, "`" + sink.param + "` of host fn " + sink.host + " takes no untrusted data, but this "
-                        + path + "may come from the untrusted reply of " + o.host + " (" + line(o.call, at) + ")",
-                    "check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the "
-                        + "parameter `" + sink.param + ": untrusted ...` if the host treats it as outside data; or, where that is "
-                        + "intended, vouch for it with trust(...)");
+                String from = o.source.isEmpty() ? "" : ", from untrusted<" + o.source + ">";
+                if (sink.accepts.isEmpty()) {
+                    diags.error(Code.E0803, at, "`" + sink.param + "` of host fn " + sink.host + " takes no untrusted data, but this "
+                            + path + "may come from the untrusted reply of " + o.host + from + " (" + line(o.call, at) + ")",
+                        "check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the "
+                            + "parameter `" + sink.param + ": untrusted ...` if the host treats it as outside data; or, where that is "
+                            + "intended, vouch for it with trust(...)");
+                } else {
+                    String takes = "untrusted<" + String.join(", ", new TreeSet<>(sink.accepts)) + ">";
+                    diags.error(Code.E0803, at, "`" + sink.param + "` of host fn " + sink.host + " takes outside data only from "
+                            + takes + ", but this " + path + "may come from the untrusted reply of " + o.host
+                            + (o.source.isEmpty() ? ", which names no source" : from) + " (" + line(o.call, at) + ")",
+                        o.source.isEmpty()
+                            ? "name the source of " + o.host + "'s reply, as in -> untrusted<web> T, and add it to `" + sink.param
+                                + "` if the host may take it; or check the value and turn it into one of the program's own"
+                            : "add the source to `" + sink.param + ": untrusted<" + String.join(", ", new TreeSet<>(sink.accepts))
+                                + ", " + o.source + "> ...` if the host may take it; or check the value and turn it into one of "
+                                + "the program's own, e.g. match it against what you accept");
+                }
             }
             for (int i : data.params) {
-                if (!summary.sinks.containsKey(i)) {
-                    summary.sinks.put(i, sink);
+                List<Sink> l = summary.sinks.computeIfAbsent(i, k -> new ArrayList<>());
+                if (l.stream().noneMatch(s -> s.accepts.equals(sink.accepts))) {
+                    l.add(sink);
                     changed = true;
                 }
             }
@@ -222,8 +271,8 @@ final class Taint {
             if (args.stream().allMatch(Label::clean)) return;
             for (FnDecl v : program.functionValues) {
                 if (!v.fnType().equals(type)) continue;
-                sinksOf(v).forEach((i, s) -> {
-                    if (i < args.size()) reaches(args.get(i), s, at);
+                sinksOf(v).forEach((i, ss) -> {
+                    if (i < args.size()) for (Sink s : ss) reaches(args.get(i), s, at);
                 });
             }
         }
@@ -407,7 +456,7 @@ final class Taint {
                     if (!(c.args.get(i).expr().type instanceof Type.FnT)) data = data.join(args.get(i));
                 }
                 if (c.fnArg != null) {
-                    for (Sink s : sinksOf(c.fnArg).values()) reaches(data, s, c.span);
+                    for (List<Sink> ss : sinksOf(c.fnArg).values()) for (Sink s : ss) reaches(data, s, c.span);
                     all = all.join(fnValue(c.fnArg));
                 } else if (c.fnArgLocal != null && c.fnArgLocal.type instanceof Type.FnT ft) {
                     List<Label> each = new ArrayList<>();
@@ -421,11 +470,11 @@ final class Taint {
             }
             if (c.fn != null) {
                 FnDecl f = c.fn;
-                Map<Integer, Sink> sinks = sinksOf(f);
-                sinks.forEach((i, s) -> {
-                    if (i < args.size()) reaches(args.get(i), s, c.args.get(i).span());
+                Map<Integer, List<Sink>> sinks = sinksOf(f);
+                sinks.forEach((i, ss) -> {
+                    if (i < args.size()) for (Sink s : ss) reaches(args.get(i), s, c.args.get(i).span());
                 });
-                if (f.host) return f.untrustedReply == null ? Label.CLEAN : new Label(new Origin(f.name, c.span), Set.of());
+                if (f.host) return f.untrustedReply == null ? Label.CLEAN : Label.from(new Origin(f.name, c.span, f.replySource));
                 Summary s = summary(f);
                 Label result = s.result.originOnly();
                 for (int i : s.result.params) if (i < args.size()) result = result.join(args.get(i));

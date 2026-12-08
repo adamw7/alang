@@ -80,7 +80,7 @@ final class ApiDocs {
     private static Entry function(FnDecl f, Source src) {
         List<Part> parts = new ArrayList<>();
         for (Param p : f.params) {
-            parts.add(new Part(p.name(), (p.mut() ? "mut " : "") + (p.untrusted() ? "untrusted " : "") + text(src, p.typeRef().span())
+            parts.add(new Part(p.name(), (p.mut() ? "mut " : "") + untrustedMark(p) + text(src, p.typeRef().span())
                 + (p.def() == null ? "" : " = " + text(src, p.def().span)), p.doc()));
         }
         List<String> notes = new ArrayList<>();
@@ -115,12 +115,18 @@ final class ApiDocs {
         }
         List<String> ps = new ArrayList<>();
         for (Param p : f.params) {
-            ps.add(p.name() + ": " + (p.mut() ? "mut " : "") + (p.untrusted() ? "untrusted " : "") + text(src, p.typeRef().span())
+            ps.add(p.name() + ": " + (p.mut() ? "mut " : "") + untrustedMark(p) + text(src, p.typeRef().span())
                 + (p.def() == null ? "" : " = " + text(src, p.def().span)));
         }
         sb.append('(').append(String.join(", ", ps)).append(')');
-        if (f.retRef != null) sb.append(" -> ").append(f.untrustedReply != null ? "untrusted " : "").append(text(src, f.retRef.span()));
+        if (f.retRef != null) sb.append(" -> ").append(f.untrustedReply == null ? "" : f.replySource.isEmpty() ? "untrusted " : "untrusted<" + f.replySource + "> ").append(text(src, f.retRef.span()));
         return sb.toString();
+    }
+
+    /** "untrusted ", "untrusted<web, email> " or "", as the parameter is marked. */
+    private static String untrustedMark(Param p) {
+        if (!p.untrusted()) return "";
+        return p.sources().isEmpty() ? "untrusted " : "untrusted<" + String.join(", ", p.sources()) + "> ";
     }
 
     private static String params(List<String> ps) {

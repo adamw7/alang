@@ -93,7 +93,7 @@ functionDecl
     : TOOL? FN identifier typeParams? LPAREN paramList? RPAREN (ARROW type)? contract* block
     // host fn price(sku: str[16]) -> Option<i64>;  no body: the program's host answers each call, with JSON
     // host fn fetch(url: str[256]) -> untrusted str[4096];  a reply that someone other than the caller wrote
-    | HOST FN identifier LPAREN paramList? RPAREN (ARROW UNTRUSTED? type)? contract* SEMI
+    | HOST FN identifier LPAREN paramList? RPAREN (ARROW untrustedMark? type)? contract* SEMI
     ;
 
 typeParams
@@ -108,7 +108,12 @@ paramList
 // `limit: i64 = 10` has a default: a constant that a call leaving the argument out passes instead.
 // `body: untrusted str[1024]`, on a host fn only: the host takes outside data there (SPEC §10.3).
 param
-    : identifier COLON MUT? UNTRUSTED? type (ASSIGN expression)?
+    : identifier COLON MUT? untrustedMark? type (ASSIGN expression)?
+    ;
+
+// untrusted: outside data of any source; untrusted<web, email>: of those sources only (SPEC §10.3)
+untrustedMark
+    : UNTRUSTED (LT identifier (COMMA identifier)* GT)?
     ;
 
 // uses fetch, send: the host fns a call may reach, and no others (SPEC §10.4)

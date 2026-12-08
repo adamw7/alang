@@ -1543,6 +1543,11 @@ which of its data comes from outside, and the checker follows it:
   the caller, who is the one the tool works for.
 - **Rejected (E0803)**: a value that may come from an untrusted reply as an argument of a parameter that is not
   `untrusted`, also where a function of the program passes it on to one (the message names the path).
+- **Named sources**: outside data need not all be alike. `-> untrusted<web> T` names the one source a reply is
+  from, and `text: untrusted<web, docs> str[1024]` takes outside data from those sources only, so that a channel
+  open to web text takes no email: data from another source, or from a reply that names none, is E0803 there. A
+  plain `untrusted` parameter takes data of every source. Each source a parameter names is that of some host fn's
+  reply, named once, and a reply names one source (E0603).
 
 The checker follows the data, not the control: a value is untrusted if it is computed from an untrusted one by an
 operator, a builtin (`trim`, `split`, `parse_i64`, `len`, ...), a field, an element, a slice, a conversion, a pattern
