@@ -471,7 +471,8 @@ public final class Ast {
     public record MapRef(Span span, TypeRef key, TypeRef value, Expr cap) implements TypeRef {}
 
     /** {@code cap} is null for `_`: any capacity, in the type of a function parameter. */
-    public record SetRef(Span span, TypeRef elem, Expr cap) implements TypeRef {}
+    /** set[T; cap]; with no capacity written (set[Color]), {@code whole} is true: room for every variant of an enum. */
+    public record SetRef(Span span, TypeRef elem, Expr cap, boolean whole) implements TypeRef {}
 
     public record DequeRef(Span span, TypeRef elem, Expr cap) implements TypeRef {}
 

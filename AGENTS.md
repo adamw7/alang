@@ -253,6 +253,7 @@ Most library names are the familiar ones, called as functions (table below). The
 | `xs.pop(0)`, `xs.pop(i)`, `xs + ys` | `pop_front(mut xs)`, `remove(mut xs, i)`, `extend(mut xs, ys);` |
 | `collections.deque(maxlen=64)`, `appendleft`, `popleft` | `var q: deque[T; 64] = [];`, `push_front(mut q, x);`, `pop_front(mut q)`: both ends cost the same |
 | `a \| b`, `a & b`, `a - b`, `a <= b` on sets | `union(a, b)`, `intersection(a, b)`, `difference(a, b)`, `is_subset(a, b)` |
+| `enum.Flag`, `Perm.READ \| Perm.EXEC`, `~flags`, `int(flags)` | `var p: set[Perm] = [Perm.Read, Perm.Exec];` (room for every variant), `complement(p)`, `to_bits(p)`, `from_bits(n)` |
 | `json.dumps(x)`, `json.loads(s)` | `to_json(x)`, `let cfg: Option<Config> = from_json(s);` |
 | `Color.Red.name`, `Color[s]`, `list(Color)` | `variant_name(c)`, `parse_variant(s)` (an `Option`), `variants(Color)` |
 | `Decimal("19.99")`, money as a float | `parse_decimal(s, 2)` (cents, an `Option`), `format_decimal(c, 2)`, `div_round(a, b)`, `allocate(total, weights)` |
@@ -291,7 +292,7 @@ adds tested helpers (an insertion-ordered map, ...).
 | Ordering | `sort(mut xs)` (numbers, strs by bytes, structs field by field, enums by variant) `sort_by(mut xs, before)` `sort_by_key(mut xs, key)` (both stable) `is_sorted` `compare(a, b)` (-1, 0, 1) `binary_search(xs, x)` (-1 if absent) `lower_bound(xs, x)` `upper_bound(xs, x)` `heap_push(mut h, x)` `heap_pop(mut h)` (smallest first; or `heap_push(mut h, x, before)`) `next_permutation(mut xs)` `next_combination(mut idx, n)` |
 | Reading a list | `len` `cap` `first(xs)` `last(xs)` (an `Option`) `zip(a, b)` (pairs, as long as the shorter) `frequencies(xs)` (a map, keys in order) `min_by(xs, before)` `max_by(xs, before)`; in a `for` only: `windows(xs, k)` `chunks(xs, k)` |
 | With a function | `any(xs, f)` `all(xs, f)` `count_if(xs, f)` `find_index(xs, f)` (-1 if none) `transform(xs, f)` (of the capacity of `xs`; an array for an array) `fold(xs, init, f)` with `fn f(acc: A, x: T) -> A` |
-| Maps, sets | `var m: map[str[8], i64; 16] = [];` `m[k] = v;` `m[k]` `get(m, k)` (an `Option`) `get_or(m, k, d)` `keys(m)` `values(m)` (in key order) `first_key` `last_key` `floor_key(m, k)` `ceil_key(m, k)` (an `Option`) `insert(mut s, x)` `remove(mut m, k)` `contains` `len` `clear` `union` `intersection` `difference` `symmetric_difference` `is_subset(a, b)` |
+| Maps, sets | `var m: map[str[8], i64; 16] = [];` `m[k] = v;` `m[k]` `get(m, k)` (an `Option`) `get_or(m, k, d)` `keys(m)` `values(m)` (in key order) `first_key` `last_key` `floor_key(m, k)` `ceil_key(m, k)` (an `Option`) `insert(mut s, x)` `remove(mut m, k)` `contains` `len` `clear` `union` `intersection` `difference` `symmetric_difference` `is_subset(a, b)`; flags, a `set[E]` of an enum: `complement(s)` `to_bits(s)` `from_bits(n)` (an `Option`) |
 
 - `split`, `words`, `join`, `replace`, `split_csv`, `re_replace`, `re_split`, `frequencies` take their type
   from the typed `let`/`var`/assignment/`return` they are the whole right side of. Pieces that do not fit

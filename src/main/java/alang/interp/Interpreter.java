@@ -2543,6 +2543,44 @@ public final class Interpreter {
                 };
                 return option(at >= 0 ? Values.copy(keys[at], meter) : null);
             }
+            case COMPLEMENT -> {
+                Type.SetT st = (Type.SetT) c.type;
+                ListV a = (ListV) eval(args.get(0).expr(), slots);
+                int n = ((Type.EnumT) st.elem()).decl().variants.size();
+                meter.slots(n);
+                Object[] out = new Object[st.cap()];
+                int k = 0;
+                int i = 0;
+                for (int tag = 0; tag < n; tag++) {
+                    if (i < a.len && ((EnumV) a.items[i]).tag == tag) {
+                        i++;
+                        continue;
+                    }
+                    if (k == out.length) throw new Trap(Code.R0004, c.span, "complement exceeds set capacity " + st.cap());
+                    out[k++] = new EnumV(tag, new Object[0]);
+                }
+                return new ListV(out, k);
+            }
+            case TO_BITS -> {
+                ListV a = (ListV) eval(args.get(0).expr(), slots);
+                meter.elements(a.len);
+                long bits = 0;
+                for (int i = 0; i < a.len; i++) bits |= 1L << ((EnumV) a.items[i]).tag;
+                return bits;
+            }
+            case FROM_BITS -> {
+                long bits = (Long) eval(args.get(0).expr(), slots);
+                Type.SetT st = (Type.SetT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+                int n = ((Type.EnumT) st.elem()).decl().variants.size();
+                if (n < 64 && bits >>> n != 0 || Long.bitCount(bits) > st.cap()) return option(null);
+                meter.slots(st.cap());
+                Object[] out = new Object[st.cap()];
+                int k = 0;
+                for (int tag = 0; tag < n; tag++) {
+                    if ((bits >>> tag & 1) != 0) out[k++] = new EnumV(tag, new Object[0]);
+                }
+                return option(new ListV(out, k));
+            }
             case IS_SUBSET -> {
                 Type.SetT st = (Type.SetT) args.get(0).expr().type;
                 ListV a = (ListV) eval(args.get(0).expr(), slots);

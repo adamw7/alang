@@ -3678,6 +3678,54 @@ public final class CGen {
                 exchange(elem, fresh(), arr + "[" + ij[0] + "]", arr + "[" + ij[1] + "]");
                 return null;
             }
+            case COMPLEMENT -> {
+                Type.SetT st = (Type.SetT) c.type;
+                String a = lowerLvalue(args.get(0).expr());
+                int n = ((Type.EnumT) st.elem()).decl().variants.size();
+                String r = tmp(st, "{0}");
+                String i = fresh(), tag = fresh();
+                open("{");
+                emit("uint32_t " + i + " = 0, " + tag + ";");
+                open("for (" + tag + " = 0; " + tag + " < " + n + "u; " + tag + "++) {");
+                open("if (" + i + " < (" + a + ").len && (" + a + ").v[" + i + "].tag == " + tag + ") {");
+                emit(i + "++;");
+                emit("continue;");
+                close("}");
+                emit("if (" + r + ".len >= " + st.cap() + "u) AL_TRAP(\"R0004\", \"complement exceeds set capacity " + st.cap() + "\", " + at + ");");
+                emit(r + ".v[" + r + ".len++].tag = " + tag + ";");
+                close(2);
+                return r;
+            }
+            case TO_BITS -> {
+                String a = lowerLvalue(args.get(0).expr());
+                String r = tmp(Type.U64, "0");
+                String i = fresh();
+                open("{");
+                emit("uint32_t " + i + ";");
+                emit("for (" + i + " = 0; " + i + " < (" + a + ").len; " + i + "++) " + r + " |= (uint64_t)1 << (" + a + ").v[" + i + "].tag;");
+                close("}");
+                return r;
+            }
+            case FROM_BITS -> {
+                String bits = lower(args.get(0).expr());
+                Type.SetT st = (Type.SetT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+                int n = ((Type.EnumT) st.elem()).decl().variants.size();
+                String b = tmp(Type.U64, bits);
+                String r = tmp(st, "{0}");
+                String ok = fresh(), tag = fresh();
+                emit("int " + ok + " = " + (n < 64 ? "(" + b + " >> " + n + ") == 0" : "1") + ";");
+                open("if (" + ok + ") {");
+                emit("uint32_t " + tag + ";");
+                open("for (" + tag + " = 0; " + tag + " < " + n + "u; " + tag + "++) {");
+                open("if (((" + b + " >> " + tag + ") & 1u) != 0) {");
+                open("if (" + r + ".len >= " + st.cap() + "u) {");
+                emit(ok + " = 0;");
+                emit("break;");
+                close("}");
+                emit(r + ".v[" + r + ".len++].tag = " + tag + ";");
+                close(3);
+                return optionValue(c.type, ok, r);
+            }
             case UNION, INTERSECTION, DIFFERENCE, SYMMETRIC_DIFFERENCE -> {
                 Type.SetT st = (Type.SetT) c.type;
                 String a = lowerLvalue(args.get(0).expr());

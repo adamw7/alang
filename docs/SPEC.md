@@ -61,7 +61,7 @@ nearest-even, directly to `f32` or `f64`; one that would round to `inf` is E0202
 | `list[T; N]` | list of 0..N elements, stored inline | 4 + N × size(T) (aligned) |
 | `(T1, T2, ...)` | a tuple of two or more values, read as `t.0`, `t.1`, ... | as a struct of those fields |
 | `map[K, V; N]` | up to N entries from distinct keys to values, in key order | 4 + N × (size(K) + size(V)) (aligned) |
-| `set[T; N]` | up to N distinct values, in order | as `list[T; N]` |
+| `set[T; N]` | up to N distinct values, in order; `set[E]` of an enum whose variants carry no values holds every variant | as `list[T; N]` |
 | `deque[T; N]` | up to N values in order, added and taken at either end, stored inline as a ring | 8 + N × size(T) (aligned) |
 | `Name` | a declared `struct` or `enum` | sum of fields / tag + largest payload |
 
@@ -72,6 +72,12 @@ to take the first: `var q: deque[i64; 64] = [];` then `push(mut q, x)` and `push
 `print` and JSON (an array) work as for a list; other builtins do not take a deque (E0203), and a deque never
 widens or converts to a list: copy it with a loop. A list literal, `[]` or `[a, b]`, makes one where a deque is
 expected.
+
+**Flags** are a set of an enum whose variants carry no values. Its capacity may be left out: `set[Perm]` is
+`set[Perm; K]`, K the number of variants, so it holds any of them (`set[i64]` is E0210). `complement(s)` is every
+variant `s` lacks, `to_bits(s)` the set as a `u64` whose bit i stands for the variant declared i-th (from 0), and
+`from_bits(n)` reads one back as an `Option` (`Option.None` when a bit stands for no variant):
+`let p: Option<set[Perm]> = from_bits(5);`.
 
 `N` is a compile-time integer constant (a literal or a `const`) from 1 to 1 048 576; only in the type of
 a function parameter may it be `_`, any capacity (§5). A function's type parameters (`fn first<T>(...)`) and
@@ -982,6 +988,9 @@ the character classes (`is_alpha`, `to_upper`, ...) stay ASCII.
 | `union(a, b)`, `intersection(a, b)`, `difference(a, b)` | The values in either set, in both, or in `a` but not `b`, as a set of the type of `a`; the sets have one element type, of any capacities. A union that does not fit traps (R0004). |
 | `symmetric_difference(a, b)` | The values in exactly one of the two sets, as a set of the type of `a`, as for `union`; traps (R0004) when it does not fit. |
 | `is_subset(a, b) -> bool` | Whether every value of the set `a` is in the set `b` (one element type, any capacities); true when `a` is empty. |
+| `complement(s)` | Every variant of an enum that the set `s` lacks, as a set of the type of `s`; the enum's variants carry no values. Traps (R0004) when they do not fit. |
+| `to_bits(s) -> u64` | The set `s` of an enum as bit flags: bit i is 1 when `s` holds the variant declared i-th, from 0. The enum's variants carry no values, and there are at most 64. |
+| `from_bits(n) -> Option<set[E; N]>` | The set of an enum whose variants are the 1 bits of the `u64` `n`, of the type of the `Option` it is stored in, as for `from_json`; `Option.None` when a 1 bit stands for no variant or they do not fit. |
 | `get(m, k) -> Option<V>` | `Option.Some` of the value of `k` in the map `m`, or `Option.None` when there is none: unlike `get_or`, it tells a missing key from one holding the default. |
 | `first_key(m) -> Option<K>`, `last_key(m) -> Option<K>` | The smallest (largest) key of the map `m`, or value of the set `m`, or `Option.None` when it is empty. |
 | `floor_key(m, k) -> Option<K>`, `ceil_key(m, k) -> Option<K>` | The largest key (value of a set) `<= k`, or the smallest `>= k`, in the order of `sort`, or `Option.None` when there is none: a lookup between the keys. About log2(len(m)) keys are looked at. |

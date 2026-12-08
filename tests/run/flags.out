@@ -1,0 +1,13 @@
+run.sh r-x 5 cap 3
+missing: -w-
+0 ---
+1 r--
+2 -w-
+3 rw-
+4 --x
+5 r-x
+6 -wx
+7 rwx
+8 no such flags
+Option.None 3
+{Perm.Read, Perm.Write, Perm.Exec} 0

@@ -929,6 +929,47 @@ final class BuiltinCalls {
                 if (probe) keyArg(b, args.get(1), kt);
                 return optionOf(kt);
             }
+            case COMPLEMENT, TO_BITS -> {
+                Type ret = b == Builtin.TO_BITS ? Type.U64 : Type.ERROR;
+                if (!arity(c, 1)) return ret;
+                ck.noMut(args.get(0));
+                Type t = ck.expr(args.get(0).expr(), null);
+                Checker.readInPlace(args.get(0).expr());
+                if (Type.isError(t)) return ret;
+                Integer n = t instanceof Type.SetT st ? Checker.flagCount(st.elem()) : null;
+                if (n == null) {
+                    ck.diags.error(Code.E0203, args.get(0).span(), b.name + "() needs a set of an enum whose variants carry no values, found " + t,
+                        t instanceof Type.SetT ? "keep the values in a set and test them with contains(s, x)" : null);
+                    return ret;
+                }
+                if (b == Builtin.TO_BITS && n > 64) {
+                    ck.diags.error(Code.E0203, args.get(0).span(), "to_bits() writes at most 64 flags, and "
+                        + ((Type.SetT) t).elem() + " has " + n + " variants", "keep the set itself, or write to_json(s)");
+                    return ret;
+                }
+                return b == Builtin.TO_BITS ? Type.U64 : t;
+            }
+            case FROM_BITS -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                ck.noMut(args.get(0));
+                Type n = ck.expr(args.get(0).expr(), Type.U64);
+                if (!Type.isError(n) && !Type.U64.equals(n)) {
+                    ck.diags.error(Code.E0201, args.get(0).span(), "from_bits() needs a u64, found " + n,
+                        Type.isInt(n) ? "convert it: from_bits(u64(" + ck.exprText(args.get(0).expr()) + "))" : null);
+                }
+                Type want = ck.successType(expected);
+                Integer count = want instanceof Type.SetT st ? Checker.flagCount(st.elem()) : null;
+                if (ck.fallible(expected) != 1 || count == null) {
+                    return ck.error(Code.E0201, c.span, "from_bits() takes its type from the Option<set[E]> it is stored in, E an "
+                        + "enum whose variants carry no values",
+                        "store it in a variable of that type: let p: Option<set[Perm]> = from_bits(n);");
+                }
+                if (count > 64) {
+                    return ck.error(Code.E0203, c.span, "from_bits() reads at most 64 flags, and " + ((Type.SetT) want).elem()
+                        + " has " + count + " variants");
+                }
+                return expected;
+            }
             case IS_SUBSET, SYMMETRIC_DIFFERENCE -> {
                 Type ret = b == Builtin.IS_SUBSET ? Type.BOOL : Type.ERROR;
                 if (!arity(c, 2)) return ret;

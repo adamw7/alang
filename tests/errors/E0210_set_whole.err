@@ -1,0 +1,14 @@
+error[E0210]: set[i64] needs a capacity: only a set of an enum whose variants carry no values may leave it out
+ --> tests/errors/E0210_set_whole.al:5:12
+  |
+5 |     var a: set[i64] = [];
+  |            ^^^^^^^^
+  = hint: write the most values it holds: set[i64; 16]
+
+error[E0210]: set[Shape] needs a capacity: only a set of an enum whose variants carry no values may leave it out
+ --> tests/errors/E0210_set_whole.al:6:12
+  |
+6 |     var b: set[Shape] = [];
+  |            ^^^^^^^^^^
+  = hint: write the most values it holds: set[Shape; 16]
+

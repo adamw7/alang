@@ -83,7 +83,8 @@ public enum Code {
             + "const N: i64 = f();\n"
             + "fn first(xs: [i64; N]) -> i64 { }       // error: N is known only after the types"),
     E0210("invalid size",
-        "Array lengths and str/list capacities must be integer constants between 1 and 1048576.",
+        "Array lengths and str/list capacities must be integer constants between 1 and 1048576. Only a set of an enum "
+            + "whose variants carry no values, set[Perm], may leave its capacity out: it holds every variant.",
         "let a: [i32; 0] = [];  // error"),
     E0211("condition must be bool",
         "Conditions of `if`, `while`, `assert`, `requires`, `ensures` and operands of and/or/not must have type bool. There is no truthiness.",

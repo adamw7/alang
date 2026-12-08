@@ -268,7 +268,7 @@ fn first(xs: [i64; N]) -> i64 { }       // error: N is known only after the type
 
 ## E0210
 
-**invalid size**: Array lengths and str/list capacities must be integer constants between 1 and 1048576.
+**invalid size**: Array lengths and str/list capacities must be integer constants between 1 and 1048576. Only a set of an enum whose variants carry no values, set[Perm], may leave its capacity out: it holds every variant.
 
 ```
 let a: [i32; 0] = [];  // error
@@ -1075,6 +1075,9 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `ceil_key(m, key) -> Option<K>` | The smallest key of a map (value of a set) that is >= key in the order of sort, or Option.None if there is none: the entry at or after key. |
 | `is_subset(a, b) -> bool` | Whether every value of the set a is in the set b (two sets of one element type, of any capacities); true if a is empty. |
 | `symmetric_difference(a, b) -> set[T; N]` | The values in exactly one of two sets of the same element type, as a set of the type of a. Traps (R0004) if it does not fit in its capacity. |
+| `complement(s) -> set[E; N]` | Every variant of an enum that the set s does not hold, as a set of the type of s: complement(s) of a set[Perm] holding Perm.Read is every other Perm. The enum's variants carry no values. Traps (R0004) if they do not fit in the set's capacity. |
+| `to_bits(s) -> u64` | The set s of an enum as bit flags: bit i is 1 when s holds the variant declared i-th (from 0), so a set[Perm] holding Perm.Read (the first) and Perm.Exec (the third) is 5. The enum's variants carry no values, and it has at most 64. from_bits reads it back. |
+| `from_bits(n) -> Option<set[E; N]>` | The set of an enum whose variants are the 1 bits of the u64 n, as to_bits writes it, the set's type being that of the Option it is stored in: let p: Option\<set[Perm]> = from_bits(5);. Option.None when a 1 bit stands for no variant, or the variants do not fit in the set's capacity. |
 | `extend(mut xs, ys)` | Appends every element of the array or list ys to the list xs, in order. Traps (R0004), changing nothing, if they do not all fit. For text, append(mut s, t). |
 | `fill(mut xs, value)` | Sets every element of a list or array (every byte of a str) to value; the length stays the same. |
 | `rotate(mut xs, k)` | Moves the elements of a list, array or str k places toward the front, the first ones coming back at the end: [1, 2, 3, 4] rotated by 1 is [2, 3, 4, 1]. k is any integer, taken as rem_euclid(k, len(xs)), so a negative k rotates toward the back. |

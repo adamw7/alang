@@ -1290,6 +1290,24 @@
     "description": "The values in exactly one of two sets of the same element type, as a set of the type of a. Traps (R0004) if it does not fit in its capacity."
   },
   {
+    "name": "complement",
+    "group": "collections",
+    "signature": "complement(s) -> set[E; N]",
+    "description": "Every variant of an enum that the set s does not hold, as a set of the type of s: complement(s) of a set[Perm] holding Perm.Read is every other Perm. The enum's variants carry no values. Traps (R0004) if they do not fit in the set's capacity."
+  },
+  {
+    "name": "to_bits",
+    "group": "collections",
+    "signature": "to_bits(s) -> u64",
+    "description": "The set s of an enum as bit flags: bit i is 1 when s holds the variant declared i-th (from 0), so a set[Perm] holding Perm.Read (the first) and Perm.Exec (the third) is 5. The enum's variants carry no values, and it has at most 64. from_bits reads it back."
+  },
+  {
+    "name": "from_bits",
+    "group": "collections",
+    "signature": "from_bits(n) -> Option<set[E; N]>",
+    "description": "The set of an enum whose variants are the 1 bits of the u64 n, as to_bits writes it, the set's type being that of the Option it is stored in: let p: Option<set[Perm]> = from_bits(5);. Option.None when a 1 bit stands for no variant, or the variants do not fit in the set's capacity."
+  },
+  {
     "name": "extend",
     "group": "collections",
     "signature": "extend(mut xs, ys)",

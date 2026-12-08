@@ -1,0 +1,28 @@
+error[E0203]: to_bits() needs a set of an enum whose variants carry no values, found set[i64; 4]
+ --> tests/errors/E0203_flags.al:6:19
+  |
+6 |     print(to_bits(c));
+  |                   ^
+  = hint: keep the values in a set and test them with contains(s, x)
+
+error[E0203]: complement() needs a set of an enum whose variants carry no values, found set[i64; 4]
+ --> tests/errors/E0203_flags.al:7:22
+  |
+7 |     print(complement(c));
+  |                      ^
+  = hint: keep the values in a set and test them with contains(s, x)
+
+error[E0201]: from_bits() takes its type from the Option<set[E]> it is stored in, E an enum whose variants carry no values
+ --> tests/errors/E0203_flags.al:8:24
+  |
+8 |     let d: set[Perm] = from_bits(1);
+  |                        ^^^^^^^^^^^^
+  = hint: store it in a variable of that type: let p: Option<set[Perm]> = from_bits(n);
+
+error[E0201]: from_bits() needs a u64, found i32
+ --> tests/errors/E0203_flags.al:9:42
+  |
+9 |     let f: Option<set[Perm]> = from_bits(i32(1));
+  |                                          ^^^^^^
+  = hint: convert it: from_bits(u64(i32(1)))
+

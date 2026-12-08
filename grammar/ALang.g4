@@ -138,7 +138,7 @@ type
     | LBRACK type SEMI capacity RBRACK           # arrayTypeRef    // [i32; 16]: exactly 16 items
     | LPAREN type (COMMA type)+ COMMA? RPAREN    # tupleTypeRef    // (i64, str[8]): a pair
     | MAP LBRACK type COMMA type SEMI capacity RBRACK  # mapTypeRef  // map[str[16], i64; 64]: up to 64 entries, in key order
-    | SET LBRACK type SEMI capacity RBRACK       # setTypeRef      // set[i64; 32]: up to 32 distinct values, in order
+    | SET LBRACK type (SEMI capacity)? RBRACK    # setTypeRef      // set[i64; 32]: up to 32 distinct values, in order; set[Color]: room for every variant
     | DEQUE LBRACK type SEMI capacity RBRACK     # dequeTypeRef    // deque[i64; 32]: up to 32 items, added and taken at either end
     | FN LPAREN (type (COMMA type)*)? RPAREN (ARROW type)?  # fnTypeRef  // fn(i64) -> bool: a function, as a value
     | (qual=identifier DOT)? identifier (LT type (COMMA type)* GT)?   # namedTypeRef  // struct or enum, or ns.Name; Pair<i64, bool>

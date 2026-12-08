@@ -767,6 +767,16 @@ public final class Checker {
                 if (!orderable(e, st.elem().span(), "the values of a set", "keep them in a list instead", "keep them in a list instead")) {
                     yield Type.ERROR;
                 }
+                if (st.whole()) {
+                    if (Type.isError(e)) yield Type.ERROR;
+                    Integer n = flagCount(e);
+                    if (n == null) {
+                        diags.error(Code.E0210, st.span(), "set[" + e + "] needs a capacity: only a set of an enum whose variants "
+                            + "carry no values may leave it out", "write the most values it holds: set[" + e + "; 16]");
+                        yield Type.ERROR;
+                    }
+                    yield new Type.SetT(e, n);
+                }
                 int cap = capacity(st.cap(), st.span(), "set[" + e + "; _]", "set capacity");
                 yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.SetT(e, cap);
             }
@@ -1316,6 +1326,15 @@ public final class Checker {
                 f.capacityParamSpans.add(0, f.typeParamSpans.remove(i));
             }
         }
+    }
+
+    /** The number of variants of an enum whose variants carry no values, or null for any other type. */
+    static Integer flagCount(Type t) {
+        if (!(t instanceof Type.EnumT et) || !et.decl().generics.params.isEmpty()) return null;
+        for (Variant v : et.decl().variants) {
+            if (!v.payloadRefs.isEmpty()) return null;
+        }
+        return et.decl().variants.size();
     }
 
     /** The plain names written as a capacity or length anywhere in a type. */
