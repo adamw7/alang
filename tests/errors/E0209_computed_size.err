@@ -1,0 +1,7 @@
+error[E0209]: array length must be a compile-time constant
+ --> tests/errors/E0209_computed_size.al:9:22
+  |
+9 | fn head_of(xs: [i64; SIZE]) -> i64 {
+  |                      ^^^^
+  = hint: a constant computed by functions gets its value only once the types are checked, so it cannot size one: compute the size from literals, constants and operators, e.g. const N: i64 = 16;
+

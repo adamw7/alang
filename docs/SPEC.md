@@ -186,7 +186,13 @@ test "description" with host_fn = fn_name, ... { ... }
 - **Constants** are evaluated at compile time from literals, other constants, operators, conversions,
   struct, enum and array literals, and the builtins that only compute: all but `print`, `push`, `pop`,
   `clear`, `append`, `panic`, `sort`, `reverse`, `insert` and `remove` (`const MASK: u32 = pow(2, 12) - 1;`).
-  User function calls are not allowed (E0209). There are no global variables.
+  A constant may also call the program's functions, with constant arguments:
+  `const CRC_TABLE: [u32; 256] = crc_table();`. Such a constant is **computed by functions**: it is evaluated
+  once its functions are checked, in this process, within 100 million steps, and the program (and its C) gets
+  the value; the functions are not called again at run time. Constants computed so may use each other in any
+  order, but none may depend on itself (E0209), and a computation that prints, calls a host fn or traps is
+  E0209. Its value is not known while types are checked, so it cannot size an array, str, list, map or set
+  (E0209); default values of parameters and fields cannot call functions. There are no global variables.
 - **`type Name = T;`** gives the type T another name: `type Grid = [[i64; 3]; 3];`, `type Counts = map[str[16],
   i64; 8];`, `type Pred = fn(i64) -> bool;`. The alias and T are the same type, interchangeable everywhere. An
   alias may have type parameters, `type Pair<T> = (T, T);`, used as `Pair<str[4]>`; it may not be defined in

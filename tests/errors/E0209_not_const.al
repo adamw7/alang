@@ -1,4 +1,5 @@
 // expect: E0209
-fn f() -> i64 { return 3; }
-const N: i64 = f();
-fn main() { }
+// A host fn is answered while the program runs: a constant cannot call it.
+host fn rate() -> i64;
+const N: i64 = rate();
+fn main() { print(N); }

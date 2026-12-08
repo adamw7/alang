@@ -48,6 +48,12 @@ final class Uses {
             // A function a test binds a host fn to runs for each call of it.
             if (r instanceof TestDecl t) called.addAll(t.hosts.values());
         }
+        // A constant computed by functions calls them when the program is checked.
+        for (Item item : program.items) {
+            if (item instanceof ConstDecl c) {
+                for (FnDecl f : c.callees) called.add(f.origin != null ? f.origin : f);
+            }
+        }
         for (Item item : program.items) {
             if (!(item instanceof Routine r)) continue;
             Scan s = new Scan();

@@ -176,6 +176,34 @@ public final class Interpreter {
         return in.owned(e, null);
     }
 
+    /**
+     * The value of a constant computed by functions of the program (SPEC §3), within {@code maxSteps}; what it prints
+     * goes to {@code out}. Reading another such constant that has no value yet throws {@link Pending}.
+     */
+    public static Object evalComputed(Expr e, long maxSteps, OutputStream out) {
+        Interpreter in = new Interpreter(null, out, maxSteps);
+        try {
+            return in.owned(e, null);
+        } finally {
+            in.flush();
+        }
+    }
+
+    /** A constant computed by functions was read before it had a value: the checker evaluates it first, then again. */
+    public static final class Pending extends RuntimeException {
+        public final ConstDecl constant;
+
+        Pending(ConstDecl constant) {
+            super(constant.name, null, false, false);
+            this.constant = constant;
+        }
+    }
+
+    private static Object constant(ConstDecl c) {
+        if (c.value == null && c.computed) throw new Pending(c);
+        return c.value;
+    }
+
     /** What the run has cost so far, in steps (see {@link Meter}). */
     public long steps() {
         return meter.steps();
@@ -1148,13 +1176,13 @@ public final class Interpreter {
             case Name n -> {
                 if (n.function != null) yield n.function;
                 if (n.capacity != null) yield n.capacity;
-                if (n.local == null) yield n.constant.value;
+                if (n.local == null) yield constant(n.constant);
                 Object v = slots[n.local.slot];
                 yield n.local.byRef ? ((Ref) v).get() : v;
             }
             // One case for each kind of node, as a guarded case that fails starts the search for a case again.
             case FieldAccess f -> {
-                if (f.constant != null) yield f.constant.value;
+                if (f.constant != null) yield constant(f.constant);
                 if (f.function != null) yield f.function;
                 yield f.variant != null ? new EnumV(f.variant.index, new Object[0])
                     : ((StructV) eval(f.target, slots)).fields[f.fieldIndex];

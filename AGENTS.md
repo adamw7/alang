@@ -164,7 +164,8 @@ test "counts repeated words" {
 ## Rules to remember
 
 1. **Every variable has a type and a value**: `let x: i32 = 0;` (immutable), `var x: i32 = 0;` (mutable).
-   `const` is for the top level of a file only.
+   `const` is for the top level of a file only; it may call your functions (`const TABLE: [u32; 256] =
+   crc_table();`), computed once when the program is checked.
 2. **No implicit conversions**: `i64(x)`, `f64(n)`, `u8(c)`. Integer literals adapt to context and default
    to `i64`; `len()` returns `i64`. Constants: `i64.MAX`, `u8.MIN` (on every integer type), `f64.PI`,
    `f64.E`, `f64.TAU`, `f64.INFINITY`, `f64.NAN`, `f64.EPSILON`, `f64.MAX`, `f64.MIN_POSITIVE`.

@@ -258,10 +258,12 @@ swap(mut xs[i], mut xs[j]);  // error: i and j may be equal
 
 ## E0209
 
-**not a constant expression**: Constants, array sizes, capacities and repeat counts must be computable at compile time: literals, other constants, operators, conversions and literals of structs, enums and arrays. Function calls are not allowed.
+**not a constant expression**: Constants, array sizes, capacities and repeat counts must be computable at compile time: literals, other constants, operators, conversions and literals of structs, enums and arrays. A top-level constant may also call the program's functions with constant arguments; it is then computed when the program is checked, within 100 million steps, and that computation may not print, call a host fn, trap or depend on the constant itself. Such a constant's value comes after the types are checked, so it cannot be a size or a capacity, and default values cannot call functions.
 
 ```
-const N: i32 = f();  // error
+const TABLE: [u32; 256] = crc_table();  // ok: computed once, when checked
+const N: i64 = f();
+fn first(xs: [i64; N]) -> i64 { }       // error: N is known only after the types
 ```
 
 ## E0210

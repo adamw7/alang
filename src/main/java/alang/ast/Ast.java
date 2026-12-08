@@ -143,6 +143,13 @@ public final class Ast {
         public Object value;
         public State state = State.NEW;
         /**
+         * Its initializer calls functions of the program, `const TABLE: [u32; 256] = crc_table();`, so it is evaluated once
+         * they are checked (SPEC §3).
+         */
+        public boolean computed;
+        /** The functions its initializer calls, for the warning about functions never called. */
+        public final Set<FnDecl> callees = new LinkedHashSet<>();
+        /**
          * For the default value of a parameter, `fn f(n: i64 = 3)`: the function. The constant is then named after the
          * parameter, cannot be named in code, and is what a call that leaves the argument out passes.
          */

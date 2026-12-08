@@ -175,6 +175,12 @@ public final class Checker {
         dynamicCallees();
         boolean recursion = checkRecursion();
         if (!recursion && !diags.hasErrors()) recursion = checkInstanceRecursion();
+        // Constants computed by functions: only now are the functions checked, and known not to recurse.
+        if (!diags.hasErrors() && !recursiveTypes && !recursion) {
+            for (ConstDecl c : consts.values()) {
+                if (c.computed) compute(c, new HashSet<>());
+            }
+        }
         MemoryReport memory = null;
         if (!diags.hasErrors() && !recursiveTypes && !recursion) {
             // Only on a program without recursion, whose every call and name the checker has resolved (SPEC §10.3).
@@ -587,27 +593,35 @@ public final class Checker {
         int before = diags.errorCount();
         c.type = resolveType(c.typeRef);
         ctx.stored = c.init;
+        ConstDecl outer = computing;
+        computing = c;
         Type t = expr(c.init, c.type);
+        computing = outer;
         ctx.stored = null;
         requireAssignable(c.init, t, c.type);
         // An error-typed initializer (e.g. one using a constant that already failed) was reported
         // where it went wrong; skip evaluation without piling on another diagnostic.
         if (diags.errorCount() == before && !Type.isError(t)) {
-            if (!isConst(c.init)) {
-                boolean isDefault = c.defaultOf != null || c.fieldOf != null;
+            boolean isDefault = c.defaultOf != null || c.fieldOf != null;
+            if (!isDefault && !isConst(c.init) && isConst(c.init, true)) {
+                // It calls functions of the program, which are checked later: it is evaluated after them (run()).
+                c.computed = true;
+            } else if (!isConst(c.init)) {
                 diags.error(Code.E0209, c.init.span, (isDefault ? "" : "the value of ") + constLabel(c)
                         + " is not a constant expression",
-                    (isDefault ? "a default value is a constant: it" : "constants")
-                        + " may use literals, other constants, operators, conversions and the builtins that only compute "
-                        + "(such as len, pow or split), but not other function calls"
-                        + (c.defaultOf == null ? "" : " or parameters"));
+                    isDefault ? "a default value is a constant: it may use literals, other constants, operators, conversions and "
+                        + "the builtins that only compute (such as len, pow or split), but not other function calls"
+                        + (c.defaultOf == null ? "" : " or parameters")
+                        : "constants may use literals, other constants, operators, conversions, the builtins that only "
+                            + "compute (such as len, pow or split) and calls of the program's functions with constant "
+                            + "arguments, but not host fns, variables or loops");
             } else if (withinBudget(c)) {
                 c.value = evalConst(c.init);
             }
         }
         // A constant without a value is error-typed, so its uses (other constants, array sizes)
         // stay quiet instead of each reporting a follow-on error.
-        if (c.value == null) c.type = Type.ERROR;
+        if (c.value == null && !c.computed) c.type = Type.ERROR;
         ctx = saved;
         c.state = State.DONE;
     }
@@ -628,6 +642,66 @@ public final class Checker {
         }
         staticBytes = Layout.add(staticBytes, size);
         return true;
+    }
+
+    /** The steps a constant computed by functions may take, as many as a tool's call by default (SPEC §10). */
+    static final long COMPUTE_STEPS = 100_000_000L;
+    /** The constant whose initializer is being checked, which records the functions it calls; null in code. */
+    private ConstDecl computing;
+    private final Set<ConstDecl> computeFailed = new HashSet<>();
+
+    /**
+     * Evaluates the constant {@code c} computed by functions, and first each such constant its evaluation reads (found
+     * as it reads them); {@code active} holds those being evaluated, to find a constant that depends on itself. Whether
+     * it has a value.
+     */
+    private boolean compute(ConstDecl c, Set<ConstDecl> active) {
+        if (c.value != null) return true;
+        if (computeFailed.contains(c)) return false;
+        if (!active.add(c)) {
+            diags.error(Code.E0209, c.span, constLabel(c) + " depends on itself, through the functions that compute it",
+                "compute it from constants that do not need it");
+            computeFailed.add(c);
+            return false;
+        }
+        try {
+            if (!withinBudget(c)) {
+                computeFailed.add(c);
+                return false;
+            }
+            while (true) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                try {
+                    Object v = Interpreter.evalComputed(c.init, COMPUTE_STEPS, out);
+                    if (out.size() > 0) {
+                        diags.error(Code.E0209, c.init.span, "computing " + constLabel(c) + " prints",
+                            "a constant is computed when the program is checked, where nothing is shown: remove the print, "
+                                + "or compute the value at run time in a function");
+                        computeFailed.add(c);
+                        return false;
+                    }
+                    c.value = v;
+                    return true;
+                } catch (Interpreter.Pending p) {
+                    // It reads a constant computed by functions that has no value yet: that one first, then this again.
+                    if (!compute(p.constant, active)) {
+                        computeFailed.add(c);
+                        return false;
+                    }
+                } catch (Trap t) {
+                    diags.error(Code.E0209, c.init.span, t.code == Code.R0015
+                            ? "computing " + constLabel(c) + " calls a host fn, which only a running program can ask"
+                            : "computing " + constLabel(c) + " failed: " + t.getMessage(),
+                        t.code == Code.R0015 ? "call the host fn at run time, in the function that needs its answer"
+                            : "a constant is computed when the program is checked, within " + COMPUTE_STEPS
+                                + " steps; a trap there is an error of the program");
+                    computeFailed.add(c);
+                    return false;
+                }
+            }
+        } finally {
+            active.remove(c);
+        }
     }
 
     private Object evalConst(Expr e) {
@@ -887,7 +961,10 @@ public final class Checker {
         }
         if (!isConst(e)) {
             diags.error(Code.E0209, e.span, what + " must be a compile-time constant",
-                "use an integer literal or a `const`, e.g. const N: i64 = 16;");
+                isConst(e, true)
+                    ? "a constant computed by functions gets its value only once the types are checked, so it cannot "
+                        + "size one: compute the size from literals, constants and operators, e.g. const N: i64 = 16;"
+                    : "use an integer literal or a `const`, e.g. const N: i64 = 16;");
             return -1;
         }
         // Evaluated now, in this process, like a constant: what the expression builds on the way must fit the
@@ -3199,6 +3276,7 @@ public final class Checker {
             if (known.size() == nc && !typeArgs.contains(null) && allFns) c.fn = instance(f, known, typeArgs, fns2);
         }
         if (ctx.routine != null) ctx.routine.callees.add(c.fn);
+        else if (computing != null && c.fn != null) computing.callees.add(c.fn);
         // A result with capacity parameters, -> list[T; N], has what the arguments gave them.
         Type result = Type.substituteCaps(Type.substituteTypes(f.ret, f, types), caps);
         // A type parameter the arguments did not fix was reported; its type variable must not reach the caller.
@@ -5289,25 +5367,36 @@ public final class Checker {
 
     /** Can this expression be evaluated at compile time? */
     static boolean isConst(Expr e) {
+        return isConst(e, false);
+    }
+
+    /**
+     * Whether {@code e} is a constant expression; with {@code calls}, one that a constant computed by the program's
+     * functions may have, whose calls of them (with constant arguments) and uses of other such constants count too.
+     */
+    static boolean isConst(Expr e, boolean calls) {
         return switch (e) {
             case IntLit i -> true;
             case FloatLit f -> true;
             case StrLit s -> true;
             case BoolLit b -> true;
-            case Name n -> n.capacity != null || n.function != null || n.constant != null && n.constant.value != null;
-            case FieldAccess f -> f.function != null || (f.constant != null ? f.constant.value != null : f.variant != null || isConst(f.target));
-            case Index i -> isConst(i.target) && isConst(i.index);
-            case Call c when c.asExpr != null -> isConst(c.asExpr);
-            case Call c -> c.builtin != null && c.builtin.pure && c.args.stream().allMatch(a -> isConst(a.expr()));
-            case VariantCall v -> v.asCall == null && v.args.stream().allMatch(a -> isConst(a.expr()));
-            case StructLit s -> s.fields.stream().allMatch(f -> isConst(f.value()));
-            case Convert c -> isConst(c.arg);
-            case Resize r -> isConst(r.arg);
-            case Unary u -> isConst(u.operand);
-            case Binary b -> isConst(b.left) && isConst(b.right);
-            case ArrayLit a -> a.elems.stream().allMatch(Checker::isConst);
-            case Repeat r -> isConst(r.value);
-            case IfExpr i -> isConst(i.cond) && isConst(i.then) && isConst(i.otherwise);
+            case Name n -> n.capacity != null || n.function != null || n.constant != null && (n.constant.value != null
+                || calls && n.constant.computed);
+            case FieldAccess f -> f.function != null || (f.constant != null ? f.constant.value != null || calls && f.constant.computed
+                : f.variant != null || isConst(f.target, calls));
+            case Index i -> isConst(i.target, calls) && isConst(i.index, calls);
+            case Call c when c.asExpr != null -> isConst(c.asExpr, calls);
+            case Call c -> (c.builtin != null && c.builtin.pure || calls && c.fn != null && !c.fn.host)
+                && c.args.stream().allMatch(a -> !a.mut() && isConst(a.expr(), calls));
+            case VariantCall v -> v.asCall != null ? isConst(v.asCall, calls) : v.args.stream().allMatch(a -> isConst(a.expr(), calls));
+            case StructLit s -> s.fields.stream().allMatch(f -> isConst(f.value(), calls));
+            case Convert c -> isConst(c.arg, calls);
+            case Resize r -> isConst(r.arg, calls);
+            case Unary u -> isConst(u.operand, calls);
+            case Binary b -> isConst(b.left, calls) && isConst(b.right, calls);
+            case ArrayLit a -> a.elems.stream().allMatch(x -> isConst(x, calls));
+            case Repeat r -> isConst(r.value, calls);
+            case IfExpr i -> isConst(i.cond, calls) && isConst(i.then, calls) && isConst(i.otherwise, calls);
             // Its arms bind names, which need a frame.
             case MatchExpr m -> false;
             // It returns from a function.
@@ -5315,8 +5404,9 @@ public final class Checker {
             // It runs statements, in a frame.
             case LoopExpr l -> false;
             case CallValue c -> false;
-            case TupleLit t -> t.elems.stream().allMatch(Checker::isConst);
-            case SliceExpr s -> isConst(s.target) && (s.from == null || isConst(s.from)) && (s.to == null || isConst(s.to));
+            case TupleLit t -> t.elems.stream().allMatch(x -> isConst(x, calls));
+            case SliceExpr s -> isConst(s.target, calls) && (s.from == null || isConst(s.from, calls))
+                && (s.to == null || isConst(s.to, calls));
         };
     }
 
