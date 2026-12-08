@@ -1553,6 +1553,227 @@ class CliTest {
     }
 
     @Test
+    void aTestWithPrintsComparesItsWholeOutput() throws IOException {
+        Path p = write("prints.al", """
+            fn greet(name: str[16]) {
+                print("hello, ", name);
+            }
+
+            test "same" prints "hello, ann\\n" {
+                greet("ann");
+            }
+
+            test "lines" prints \"""
+                hello, a
+                hello, b
+                \""" {
+                greet("a");
+                greet("b");
+            }
+
+            test "after its trap" traps R0010 prints "hello, x\\n" {
+                greet("x");
+                panic("stop");
+            }
+
+            test "different" prints "hello, bob\\n" {
+                greet("ann");
+                greet("cy");
+            }
+
+            test "too short" prints "hello, a\\nhello, b\\n" {
+                greet("a");
+            }
+            """);
+        Result r = run("test", p.toString());
+        assertEquals(1, r.code(), r.err());
+        assertTrue(r.out().contains("test \"same\" ... ok\ntest \"lines\" ... ok\ntest \"after its trap\" ... ok\n"), r.out());
+        assertTrue(r.err().contains("trap[R0005]: the test printed 21 byte(s), not what `prints` expects: line 1 is "
+            + "\"hello, ann\\n\", expected \"hello, bob\\n\"\n"), r.err());
+        assertTrue(r.err().contains("line 2 is missing, expected \"hello, b\\n\""), r.err());
+        assertTrue(r.out().contains("5 test(s): 3 passed, 2 failed"), r.out());
+    }
+
+    @Test
+    void docListsToolsFirstWithTheirCommentsAndContracts() throws IOException {
+        Path p = write("lib.al", """
+            /// A point on the grid.
+            struct Point {
+                /// Across, from the left.
+                x: i64,
+                y: i64 = 0,
+            }
+
+            const LIMIT: i64 = 10;
+
+            /// Moves a point right by `by` | wraps nothing.
+            fn shift(p: Point, by: i64 = 1) -> Point {
+                return Point(..p, x: p.x + by);
+            }
+
+            /// The price of an item.
+            host fn price(sku: str[16]) -> i64;
+
+            /// The total of a few items.
+            tool fn total(
+                /// Item codes.
+                skus: list[str[16]; 4],
+            ) -> i64
+                requires len(skus) > 0
+            {
+                var t: i64 = 0;
+                for s in skus {
+                    t += price(s);
+                }
+                return t;
+            }
+
+            test "unlisted" {
+                assert shift(Point(x: 1)).x == 2;
+            }
+            """);
+        Result r = run("doc", p.toString());
+        assertEquals(0, r.code(), r.err());
+        String md = r.out();
+        assertTrue(md.startsWith("# lib.al\n\n## Tools\n\n### total\n\n```alang\ntool fn total(skus: list[str[16]; 4]) -> i64\n```\n"), md);
+        assertTrue(md.contains("| `skus` | `list[str[16]; 4]` | Item codes. |"), md);
+        assertTrue(md.contains("- requires `len(skus) > 0`\n- asks the host: price\n"), md);
+        assertTrue(md.contains("fn shift(p: Point, by: i64 = 1) -> Point"), md);
+        assertTrue(md.contains("Moves a point right by `by` | wraps nothing."), md);
+        assertTrue(md.contains("| `x` | `i64` | Across, from the left. |\n| `y` | `i64 = 0` |  |"), md);
+        assertTrue(md.contains("## Host functions\n\n### price"), md);
+        assertTrue(md.contains("const LIMIT: i64 = 10"), md);
+        assertFalse(md.contains("unlisted"), md);
+        assertTrue(md.indexOf("## Tools") < md.indexOf("## Functions") && md.indexOf("## Structs") < md.indexOf("## Constants"), md);
+
+        Result j = run("doc", p.toString(), "--json");
+        Map<?, ?> report = (Map<?, ?>) Json.parse(j.out());
+        assertEquals(true, report.get("ok"));
+        Map<?, ?> first = (Map<?, ?>) ((List<?>) report.get("items")).get(0);
+        assertEquals("tool", first.get("kind"));
+        assertEquals("total", first.get("name"));
+
+        Path md2 = dir.resolve("API.md");
+        assertEquals(0, run("doc", p.toString(), "-o", md2.toString()).code());
+        assertEquals(md, Files.readString(md2));
+    }
+
+    @Test
+    void coverReportsTheStatementsAndBlocksTheTestsRun() throws IOException {
+        Path p = write("cov.al", """
+            fn sign_of(x: i64) -> i64 {
+                if x > 0 {
+                    return 1;
+                } else if x < 0 {
+                    return -1;
+                }
+                return 0;
+            }
+
+            fn first_even(xs: list[i64; _]) -> i64 {
+                let i: i64 = for x in xs {
+                    if x % 2 == 0 {
+                        break x;
+                    }
+                } else -1;
+                return i;
+            }
+
+            test "positive" {
+                assert sign_of(5) == 1;
+            }
+
+            test "zero" {
+                assert sign_of(0) == 0;
+            }
+            """);
+        Result r = run("cover", p.toString());
+        assertEquals(0, r.code(), r.err());
+        // sign_of: 3 of its 4 statements run; first_even: none of its 4. Blocks: the if's two branches, and the loop's
+        // body and its if's: one of four.
+        assertTrue(r.out().startsWith(p + ": 3 of 8 statements (37.5%), 1 of 4 blocks\n  not run: lines 5, 11-13, 16\n"),
+            r.out());
+        assertTrue(r.out().contains("total: 3 of 8 statements (37.5%), from 2 test(s)"), r.out());
+
+        r = run("cover", p.toString(), "--filter", "zero", "--min", "50", "--json");
+        assertEquals(1, r.code(), r.out());
+        Map<?, ?> j = (Map<?, ?>) Json.parse(r.out());
+        assertEquals(false, j.get("ok"));
+        assertEquals(2, ((Number) j.get("statements_run")).intValue());
+        assertEquals(25.0, ((Number) j.get("percent")).doubleValue());
+        List<Integer> missed = new ArrayList<>();
+        for (Object l : (List<?>) ((Map<?, ?>) ((List<?>) j.get("files")).get(0)).get("lines_not_run")) missed.add(((Number) l).intValue());
+        assertEquals(List.of(3, 5, 11, 12, 13, 16), missed);
+        assertEquals(2, run("cover", p.toString(), "--min", "101").code());
+    }
+
+    @Test
+    void profileChargesEachStepToOneFunction() throws IOException {
+        Path p = write("prof.al", """
+            host fn price(sku: str[8]) -> i64;
+
+            fn three(sku: str[8]) -> i64 {
+                return 3;
+            }
+
+            fn square(x: i64) -> i64 {
+                return x * x;
+            }
+
+            fn sum_squares(n: i64) -> i64 {
+                var t: i64 = 0;
+                for i in 0..n {
+                    t += square(i);
+                }
+                return t;
+            }
+
+            tool fn cost(n: i64) -> i64
+                requires n >= 0 and n <= 100
+            {
+                return sum_squares(n) + price("tea");
+            }
+
+            fn main() {
+                print(sum_squares(5));
+            }
+
+            test "cost" with price = three {
+                assert cost(3) == 8;
+            }
+            """);
+        Result r = run("profile", p.toString(), "--test", "cost", "--json");
+        assertEquals(0, r.code(), r.out());
+        Map<?, ?> j = (Map<?, ?>) Json.parse(r.out());
+        long steps = ((Number) j.get("steps")).longValue();
+        long self = 0;
+        Map<String, Map<?, ?>> byName = new HashMap<>();
+        for (Object o : (List<?>) j.get("functions")) {
+            Map<?, ?> row = (Map<?, ?>) o;
+            byName.put((String) row.get("function"), row);
+            self += ((Number) row.get("self")).longValue();
+        }
+        // Every step is some function's own; the test's steps in all are the run's.
+        assertEquals(steps, self);
+        assertEquals(steps, ((Number) byName.get("test \"cost\"").get("total")).longValue());
+        assertEquals(3, ((Number) byName.get("fn square").get("calls")).intValue());
+        // The host fn's frame runs no statement, and the function the test binds it to runs inside it.
+        assertEquals(1, ((Number) byName.get("fn price").get("calls")).intValue());
+        assertEquals(1, ((Number) byName.get("fn three").get("calls")).intValue());
+
+        r = run("profile", p.toString());
+        assertEquals(0, r.code(), r.err());
+        assertTrue(r.out().startsWith("fn main: "), r.out());
+        assertTrue(r.out().contains("      5  fn square\n"), r.out());
+        assertEquals("30\n", r.err());
+
+        r = run("profile", p.toString(), "--call", "cost", "{\"n\": 2}");
+        assertEquals(1, r.code());
+        assertTrue(r.out().contains(", stopped by trap R0015"), r.out());
+        assertEquals(2, run("profile", p.toString(), "--test", "cost", "--call", "cost").code());
+    }
+
+    @Test
     void truncatedOutputNeverEndsInHalfACharacter() {
         // "a", "é" and "€" are 1, 2 and 3 bytes long; a cap that cuts a character drops all of it.
         byte[] text = "a\u00e9\u20ac".getBytes(StandardCharsets.UTF_8);
@@ -1627,8 +1848,8 @@ class CliTest {
         assertEquals(1, r.code(), r.out() + r.err());
         assertTrue(r.out().startsWith("tool counts: "), r.out());
         assertTrue(r.out().contains("trap[R0004]: push to a full list (capacity 8)\n"), r.out());
-        assertTrue(r.out().contains("  = arguments: {\"text\": \"a b c d e f g h i j k l m n o p q r s t u v w x … (255 bytes)\"}\n"),
-            r.out());
+        // The smallest text found that still fills the list: nine different words.
+        assertTrue(r.out().contains("  = arguments: {\"text\": \"e f g h i l m n c\"}\n"), r.out());
         assertTrue(r.out().matches("(?s).*\nfuzz: 1 trap\\(s\\) in \\d+ call\\(s\\)\n"), r.out());
 
         Result j = run("fuzz", p.toString(), "--json");
@@ -1641,7 +1862,50 @@ class CliTest {
         Map<?, ?> trap = (Map<?, ?>) ((List<?>) entry.get("traps")).get(0);
         assertEquals("R0004", trap.get("code"));
         String text = (String) ((Map<?, ?>) trap.get("arguments")).get("text");
-        assertTrue(text.length() <= 256 && text.startsWith("a b c d "), text);
+        assertEquals(9, text.split(" ").length, text);
+    }
+
+    @Test
+    void fuzzIsGuidedByCoverageAndShrinksWhatTraps() throws IOException {
+        // No value of the sweep holds a '{' and a '}', or a line that starts with '#' and holds '=': changes of the inputs
+        // that reach new code find both, and each is reported with the smallest input found that traps there.
+        Path p = write("guided.al", """
+            /// Reads a template.
+            tool fn render(text: str[64]) -> i64 {
+                var n: i64 = 0;
+                if contains(text, '{') {
+                    n += 1;
+                    if contains(text, '}') {
+                        panic("a template");
+                    }
+                }
+                return n;
+            }
+
+            fn main(input: str[128]) {
+                var total: i64 = 0;
+                for line in split(input, '\\n') {
+                    if starts_with(line, "#") {
+                        if contains(line, '=') {
+                            total += i64(trim(str[64](line[1..])));
+                        }
+                    }
+                }
+                print(total);
+            }
+            """);
+        Result r = run("fuzz", p.toString(), "--json");
+        assertEquals(1, r.code(), r.out());
+        Map<?, ?> report = (Map<?, ?>) Json.parse(r.out());
+        List<?> entries = (List<?>) report.get("entries");
+        Map<?, ?> render = (Map<?, ?>) ((Map<?, ?>) ((List<?>) ((Map<?, ?>) entries.get(0)).get("traps")).get(0)).get("arguments");
+        String text = (String) render.get("text");
+        assertTrue(text.equals("{}") || text.equals("}{"), text);
+        Map<?, ?> main = (Map<?, ?>) ((List<?>) ((Map<?, ?>) entries.get(1)).get("traps")).get(0);
+        assertEquals("R0009", main.get("code"));
+        assertEquals("#=", main.get("input"));
+        // The same on every run.
+        assertEquals(r.out(), run("fuzz", p.toString(), "--json").out());
     }
 
     @Test
@@ -1663,8 +1927,8 @@ class CliTest {
             """);
         Result r = run("fuzz", p.toString());
         assertEquals(1, r.code(), r.out() + r.err());
-        assertTrue(r.out().startsWith("tool ratio: 15 call(s), 1 bad result(s)\n"
-            + "bad_result: result: the f64 value nan has no JSON representation;"), r.out());
+        assertTrue(r.out().matches("(?s)tool ratio: \\d+ call\\(s\\), 1 bad result\\(s\\)\n"
+            + "bad_result: result: the f64 value nan has no JSON representation;.*"), r.out());
         assertTrue(r.out().contains("  = arguments: {\"a\": 0, \"b\": 0}\n"), r.out());
         assertTrue(r.out().contains("tool safe_ratio: "), r.out());
         assertTrue(r.out().matches("(?s).*tool safe_ratio: \\d+ call\\(s\\), no traps\n.*"), r.out());

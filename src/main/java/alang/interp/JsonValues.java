@@ -100,10 +100,12 @@ public final class JsonValues {
      */
     static Object zero(Type t) {
         return switch (t) {
-            case Type.Prim p -> p.kind() == PrimKind.BOOL ? (Object) false : p.kind().isFloat ? (Object) 0.0 : (Object) 0L;
+            case Type.Prim p -> p.kind() == PrimKind.BOOL ? (Object) false : p.kind().isFloat ? (Object) 0.0
+                : p.kind().wide() ? (Object) BigInteger.ZERO : (Object) 0L;
             case Type.Str st -> new StrV(new byte[st.cap()], 0);
             case Type.ListT l -> new ListV(new Object[l.cap()], 0);
             case Type.SetT st -> new ListV(new Object[st.cap()], 0);
+            case Type.DequeT d -> new DequeV(new Object[d.cap()], 0, 0);
             case Type.MapT m -> new MapV(new Object[m.cap()], new Object[m.cap()], 0);
             case Type.ArrayT a -> {
                 Object[] items = new Object[a.len()];
@@ -206,6 +208,7 @@ public final class JsonValues {
                 "description", "UTF-8 text of at most " + s.cap() + " bytes");
             case Type.ArrayT a -> Json.obj("type", "array", "items", schema(a.elem()), "minItems", a.len(), "maxItems", a.len());
             case Type.ListT l -> Json.obj("type", "array", "items", schema(l.elem()), "maxItems", l.cap());
+            case Type.DequeT d -> Json.obj("type", "array", "items", schema(d.elem()), "maxItems", d.cap());
             case Type.StructT st when Type.isSecret(st) -> {
                 // A secret the caller sends: never written back, which writeOnly says.
                 Map<String, Object> inner = new LinkedHashMap<>(schema(secretValue(st)));
@@ -327,7 +330,7 @@ public final class JsonValues {
                     // which JSON readers such as Python's turn into an int, while 1234567.0 stayed a float.
                     yield shortest.scale() == 0 ? shortest.setScale(1) : shortest;
                 }
-                yield IntOps.toBig(k, (Long) v);
+                yield IntOps.big(k, v);
             }
             case Type.Str s -> {
                 StrV sv = (StrV) v;
@@ -335,6 +338,7 @@ public final class JsonValues {
             }
             case Type.ArrayT a -> elements(((ArrV) v).items, ((ArrV) v).items.length, a.elem());
             case Type.ListT l -> elements(((ListV) v).items, ((ListV) v).len, l.elem());
+            case Type.DequeT d -> elements(((DequeV) v).asList().items, ((DequeV) v).len, d.elem());
             case Type.StructT st when Type.isSecret(st) -> toJson(((StructV) v).fields[0], secretValue(st));
             case Type.StructT st -> {
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -518,7 +522,7 @@ public final class JsonValues {
                     long intDigits = (long) bd.precision() - bd.scale();
                     if (bd.signum() == 0) {
                         v = BigInteger.ZERO;
-                    } else if (intDigits > 20) {
+                    } else if (intDigits > (k.wide() ? 40 : 20)) {
                         throw fail(path, bd + " is out of range for " + k.name + " (" + k.min() + ".." + k.max() + ")");
                     } else if (intDigits <= 0) {
                         throw fail(path, "expected an integer, found " + bd);
@@ -533,7 +537,7 @@ public final class JsonValues {
                     throw fail(path, "expected an integer");
                 }
                 if (!k.fits(v)) throw fail(path, v + " is out of range for " + k.name + " (" + k.min() + ".." + k.max() + ")");
-                return v.longValue();
+                return IntOps.of(k, v);
             }
             case Type.Str s -> {
                 if (!(j instanceof String str)) throw fail(path, "expected a string");
@@ -556,6 +560,9 @@ public final class JsonValues {
                 Object[] items = new Object[lt.cap()];
                 for (int i = 0; i < l.size(); i++) items[i] = fromJson(l.get(i), lt.elem(), path + "[" + i + "]");
                 return new ListV(items, l.size());
+            }
+            case Type.DequeT dq -> {
+                return DequeV.of((ListV) fromJson(j, new Type.ListT(dq.elem(), dq.cap()), path));
             }
             case Type.StructT st when Type.isSecret(st) -> {
                 // A recording holds no secret: a replay answers one with a value that holds nothing.

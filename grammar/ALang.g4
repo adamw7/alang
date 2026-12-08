@@ -45,19 +45,41 @@ importDecl
     : IMPORT STRING_LIT (AS identifier)? SEMI
     ;
 
+// priv fn helper() { }: a declaration only its own file can use (priv const, struct, enum, type and fn).
 item
-    : constDecl
+    : PRIV? (constDecl
     | structDecl
     | enumDecl
     | typeAliasDecl
     | functionDecl
+    | interfaceDecl)
+    | implDecl
     | testDecl
+    ;
+
+// interface Priced { fn cost(x: Self) -> i64; }  what a type needs for a function with a bound, fn total<T: Priced>,
+// to take it: functions, each called on a value of the type (`Self`), which `impl` names for each type.
+interfaceDecl
+    : INTERFACE identifier LBRACE interfaceFn* RBRACE
+    ;
+
+interfaceFn
+    : FN identifier LPAREN paramList? RPAREN (ARROW type)? SEMI
+    ;
+
+// impl Priced for Item { cost = item_cost; }  the functions of the program that are Item's.
+implDecl
+    : IMPL identifier FOR type LBRACE implBinding* RBRACE
+    ;
+
+implBinding
+    : identifier ASSIGN identifier SEMI
     ;
 
 // type Grid = [[i64; 8]; 8];  another name for a type, which means exactly that type wherever it is written.
 // type Pair<T> = (T, T);  with type parameters, which each use fixes: Pair<i64>.
 typeAliasDecl
-    : TYPE identifier typeParams? ASSIGN type SEMI
+    : TYPE identifier typeParams? ASSIGN DISTINCT? type SEMI
     ;
 
 // const MAX_USERS: i32 = 64;
@@ -92,11 +114,16 @@ functionDecl
     : TOOL? FN identifier typeParams? LPAREN paramList? RPAREN (ARROW type)? contract* block
     // host fn price(sku: str[16]) -> Option<i64>;  no body: the program's host answers each call, with JSON
     // host fn fetch(url: str[256]) -> untrusted str[4096];  a reply that someone other than the caller wrote
-    | HOST FN identifier LPAREN paramList? RPAREN (ARROW UNTRUSTED? type)? contract* SEMI
+    | HOST FN identifier LPAREN paramList? RPAREN (ARROW untrustedMark? type)? contract* SEMI
     ;
 
+// fn total<T: Priced + Named>: a bound names the interfaces T's type must have an impl of.
 typeParams
-    : LT identifier (COMMA identifier)* GT
+    : LT typeParam (COMMA typeParam)* GT
+    ;
+
+typeParam
+    : identifier (COLON identifier (PLUS identifier)*)?
     ;
 
 paramList
@@ -107,18 +134,34 @@ paramList
 // `limit: i64 = 10` has a default: a constant that a call leaving the argument out passes instead.
 // `body: untrusted str[1024]`, on a host fn only: the host takes outside data there (SPEC §10.3).
 param
-    : identifier COLON MUT? UNTRUSTED? type (ASSIGN expression)?
+    : identifier COLON MUT? untrustedMark? type (ASSIGN expression)?
     ;
 
+// untrusted: outside data of any source; untrusted<web, email>: of those sources only (SPEC §10.3)
+untrustedMark
+    : UNTRUSTED (LT identifier (COMMA identifier)* GT)?
+    ;
+
+// uses fetch, send: the host fns a call may reach, and no others (SPEC §10.4)
+// limit calls <= 3, limit sum(cents) <= 10000: on a host fn, what one run may ask of it
+// confirm: on a host fn, each call waits for the person to approve it
 contract
     : kind=(REQUIRES | ENSURES) expression
+    | USES usedFn (COMMA usedFn)*
+    | LIMIT expression
+    | CONFIRM
+    ;
+
+usedFn
+    : (qual=identifier DOT)? identifier
     ;
 
 // test "sum of empty list is zero" { assert sum([]) == 0; }
 // test "zero is refused" traps R0006 { let _q: i64 = div(1, 0); }  passes only if the body stops with that trap
 // test "priced" with price = fixed_price { }  each call to host fn price runs fixed_price instead
+// test "greets" prints "hello\n" { greet(); }  passes only if the body prints exactly that text
 testDecl
-    : TEST STRING_LIT (TRAPS identifier)? (WITH hostBinding (COMMA hostBinding)*)? block
+    : TEST STRING_LIT (TRAPS identifier)? (PRINTS STRING_LIT)? (WITH hostBinding (COMMA hostBinding)*)? block
     ;
 
 hostBinding
@@ -136,7 +179,8 @@ type
     | LBRACK type SEMI capacity RBRACK           # arrayTypeRef    // [i32; 16]: exactly 16 items
     | LPAREN type (COMMA type)+ COMMA? RPAREN    # tupleTypeRef    // (i64, str[8]): a pair
     | MAP LBRACK type COMMA type SEMI capacity RBRACK  # mapTypeRef  // map[str[16], i64; 64]: up to 64 entries, in key order
-    | SET LBRACK type SEMI capacity RBRACK       # setTypeRef      // set[i64; 32]: up to 32 distinct values, in order
+    | SET LBRACK type (SEMI capacity)? RBRACK    # setTypeRef      // set[i64; 32]: up to 32 distinct values, in order; set[Color]: room for every variant
+    | DEQUE LBRACK type SEMI capacity RBRACK     # dequeTypeRef    // deque[i64; 32]: up to 32 items, added and taken at either end
     | FN LPAREN (type (COMMA type)*)? RPAREN (ARROW type)?  # fnTypeRef  // fn(i64) -> bool: a function, as a value
     | (qual=identifier DOT)? identifier (LT type (COMMA type)* GT)?   # namedTypeRef  // struct or enum, or ns.Name; Pair<i64, bool>
     // Option<Option<i64>>: the lexer reads `>>` as one token, which closes the last type argument's list and this one.
@@ -157,8 +201,8 @@ capacity
 
 primitiveType
     : BOOL
-    | I8 | I16 | I32 | I64
-    | U8 | U16 | U32 | U64
+    | I8 | I16 | I32 | I64 | I128
+    | U8 | U16 | U32 | U64 | U128
     | F32 | F64
     ;
 
@@ -427,7 +471,7 @@ literal
     | FALSE
     ;
 
-// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `type` and
+// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `priv`, `distinct`, `deque`, `uses`, `confirm`, `type` and
 // `untrusted` are contextual keywords and remain usable as names.
 identifier
     : IDENT
@@ -445,7 +489,15 @@ identifier
     | SET
     | AS
     | TRAPS
+    | PRINTS
+    | PRIV
+    | DISTINCT
+    | DEQUE
+    | USES
+    | CONFIRM
     | UNTRUSTED
+    | INTERFACE
+    | IMPL
     ;
 
 // =====================================================================
@@ -486,6 +538,14 @@ REQUIRES  : 'requires' ;
 ENSURES   : 'ensures' ;
 TEST      : 'test' ;
 TRAPS     : 'traps' ;
+PRINTS    : 'prints' ;
+PRIV      : 'priv' ;
+DISTINCT  : 'distinct' ;
+DEQUE     : 'deque' ;
+USES      : 'uses' ;
+CONFIRM   : 'confirm' ;
+INTERFACE : 'interface' ;
+IMPL      : 'impl' ;
 MUT       : 'mut' ;
 AND       : 'and' ;
 OR        : 'or' ;
@@ -499,10 +559,12 @@ I8        : 'i8' ;
 I16       : 'i16' ;
 I32       : 'i32' ;
 I64       : 'i64' ;
+I128      : 'i128' ;
 U8        : 'u8' ;
 U16       : 'u16' ;
 U32       : 'u32' ;
 U64       : 'u64' ;
+U128      : 'u128' ;
 F32       : 'f32' ;
 F64       : 'f64' ;
 STR       : 'str' ;

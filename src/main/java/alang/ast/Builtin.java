@@ -601,7 +601,9 @@ public enum Builtin {
             + "of the same type."),
     POP_FRONT(Group.COLLECTIONS, false, "pop_front", "pop_front(mut xs) -> T",
         "Removes and returns the first element of a list (first byte of a str), shifting the rest down: a queue with "
-            + "push(mut q, x) at the back. Traps (R0012) if it is empty."),
+            + "push(mut q, x) at the back; of a deque, without shifting anything. Traps (R0012) if it is empty."),
+    PUSH_FRONT(Group.COLLECTIONS, false, "push_front", "push_front(mut q, value)",
+        "Adds one element at the front of a deque, before the others, which move nowhere. Traps (R0004) if it is full."),
     UNION(Group.COLLECTIONS, true, "union", "union(a, b) -> set[T; N]",
         "The values in either of two sets of the same element type, as a set of the type of a. Traps (R0004) if they do "
             + "not fit in its capacity."),
@@ -653,6 +655,18 @@ public enum Builtin {
     SYMMETRIC_DIFFERENCE(Group.COLLECTIONS, true, "symmetric_difference", "symmetric_difference(a, b) -> set[T; N]",
         "The values in exactly one of two sets of the same element type, as a set of the type of a. Traps (R0004) if it "
             + "does not fit in its capacity."),
+    COMPLEMENT(Group.COLLECTIONS, true, "complement", "complement(s) -> set[E; N]",
+        "Every variant of an enum that the set s does not hold, as a set of the type of s: complement(s) of a set[Perm] "
+            + "holding Perm.Read is every other Perm. The enum's variants carry no values. Traps (R0004) if they do not "
+            + "fit in the set's capacity."),
+    TO_BITS(Group.COLLECTIONS, true, "to_bits", "to_bits(s) -> u64",
+        "The set s of an enum as bit flags: bit i is 1 when s holds the variant declared i-th (from 0), so a set[Perm] "
+            + "holding Perm.Read (the first) and Perm.Exec (the third) is 5. The enum's variants carry no values, and it "
+            + "has at most 64. from_bits reads it back."),
+    FROM_BITS(Group.COLLECTIONS, true, "from_bits", "from_bits(n) -> Option<set[E; N]>",
+        "The set of an enum whose variants are the 1 bits of the u64 n, as to_bits writes it, the set's type being that "
+            + "of the Option it is stored in: let p: Option<set[Perm]> = from_bits(5);. Option.None when a 1 bit stands "
+            + "for no variant, or the variants do not fit in the set's capacity."),
     EXTEND(Group.COLLECTIONS, false, "extend", "extend(mut xs, ys)",
         "Appends every element of the array or list ys to the list xs, in order. Traps (R0004), changing nothing, if "
             + "they do not all fit. For text, append(mut s, t)."),
@@ -788,7 +802,7 @@ public enum Builtin {
     /** Whether the first argument is modified, and so passed as `mut`. */
     public boolean modifiesFirst() {
         return switch (this) {
-            case PUSH, POP, POP_FRONT, CLEAR, APPEND, PUSH_CHAR, SORT, SORT_BY, SORT_BY_KEY, HEAP_PUSH, HEAP_POP, RETAIN,
+            case PUSH, POP, POP_FRONT, PUSH_FRONT, CLEAR, APPEND, PUSH_CHAR, SORT, SORT_BY, SORT_BY_KEY, HEAP_PUSH, HEAP_POP, RETAIN,
                  REVERSE, DEDUP, INSERT, REMOVE, SWAP, TRY_SPLIT, TRY_WORDS, TRY_SPLIT_CSV, EXTEND, FILL, ROTATE, RANDOM_U64, RANDOM_INT,
                  RANDOM_F64, SHUFFLE, NEXT_PERMUTATION, NEXT_COMBINATION, UNIQUE -> true;
             default -> false;

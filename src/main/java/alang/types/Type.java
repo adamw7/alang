@@ -9,10 +9,18 @@ import java.util.*;
  */
 public sealed interface Type {
 
-    record Prim(PrimKind kind) implements Type {
+    /**
+     * A primitive type; or, with {@code distinct}, a distinct type declared as one (`type UserId = distinct i64;`), which
+     * has the values and representation of {@code kind} but is equal to no other type.
+     */
+    record Prim(PrimKind kind, Ast.TypeAlias distinct) implements Type {
+        public Prim(PrimKind kind) {
+            this(kind, null);
+        }
+
         @Override
         public String toString() {
-            return kind.name;
+            return distinct != null ? distinct.name : kind.name;
         }
     }
 
@@ -51,6 +59,17 @@ public sealed interface Type {
         @Override
         public String toString() {
             return "map[" + key + ", " + value + "; " + capText(cap) + "]";
+        }
+    }
+
+    /**
+     * A double-ended queue: up to {@code cap} values in order, stored inline in a ring, so that adding or taking one at
+     * either end costs the same however many it holds.
+     */
+    record DequeT(Type elem, int cap) implements Type {
+        @Override
+        public String toString() {
+            return "deque[" + elem + "; " + capText(cap) + "]";
         }
     }
 
@@ -113,6 +132,7 @@ public sealed interface Type {
             case TupleT tt -> tt.elems().stream().anyMatch(e -> holdsSecret(e, seen));
             case MapT m -> holdsSecret(m.key(), seen) || holdsSecret(m.value(), seen);
             case SetT st -> holdsSecret(st.elem(), seen);
+            case DequeT d -> holdsSecret(d.elem(), seen);
             default -> false;
         };
     }
@@ -126,6 +146,7 @@ public sealed interface Type {
             case TupleT tt -> tt.elems().stream().anyMatch(Type::hasTypeVar);
             case MapT m -> hasTypeVar(m.key()) || hasTypeVar(m.value());
             case SetT s -> hasTypeVar(s.elem());
+            case DequeT d -> hasTypeVar(d.elem());
             case FnT f -> f.params().stream().anyMatch(Type::hasTypeVar) || hasTypeVar(f.ret());
             case StructT st -> typeArgs(st).stream().anyMatch(Type::hasTypeVar);
             case EnumT e -> typeArgs(e).stream().anyMatch(Type::hasTypeVar);
@@ -142,6 +163,7 @@ public sealed interface Type {
             case TupleT tt -> new TupleT(tt.elems().stream().map(e -> substituteTypes(e, owner, types)).toList());
             case MapT m -> new MapT(substituteTypes(m.key(), owner, types), substituteTypes(m.value(), owner, types), m.cap());
             case SetT s -> new SetT(substituteTypes(s.elem(), owner, types), s.cap());
+            case DequeT d -> new DequeT(substituteTypes(d.elem(), owner, types), d.cap());
             case FnT f -> new FnT(f.params().stream().map(e -> substituteTypes(e, owner, types)).toList(),
                 substituteTypes(f.ret(), owner, types));
             case StructT st when !typeArgs(st).isEmpty() ->
@@ -181,6 +203,7 @@ public sealed interface Type {
             case TupleT tt -> tt.elems().stream().anyMatch(Type::hasAnyCapacity);
             case MapT m -> m.cap() < 0 || hasAnyCapacity(m.key()) || hasAnyCapacity(m.value());
             case SetT s -> s.cap() < 0 || hasAnyCapacity(s.elem());
+            case DequeT d -> d.cap() < 0 || hasAnyCapacity(d.elem());
             default -> false;
         };
     }
@@ -195,6 +218,7 @@ public sealed interface Type {
             case TupleT tt -> new TupleT(tt.elems().stream().map(e -> substituteCaps(e, caps)).toList());
             case MapT m -> new MapT(substituteCaps(m.key(), caps), substituteCaps(m.value(), caps), f.applyAsInt(m.cap()));
             case SetT s -> new SetT(substituteCaps(s.elem(), caps), f.applyAsInt(s.cap()));
+            case DequeT d -> new DequeT(substituteCaps(d.elem(), caps), f.applyAsInt(d.cap()));
             default -> t;
         };
     }
@@ -208,6 +232,7 @@ public sealed interface Type {
             case TupleT tt -> new TupleT(tt.elems().stream().map(e -> substitute(e, caps)).toList());
             case MapT m -> new MapT(substitute(m.key(), caps), substitute(m.value(), caps), m.cap() < 0 ? caps.get(-1 - m.cap()) : m.cap());
             case SetT s -> new SetT(substitute(s.elem(), caps), s.cap() < 0 ? caps.get(-1 - s.cap()) : s.cap());
+            case DequeT d -> new DequeT(substitute(d.elem(), caps), d.cap() < 0 ? caps.get(-1 - d.cap()) : d.cap());
             default -> t;
         };
     }
@@ -252,6 +277,8 @@ public sealed interface Type {
             case MapT p when arg instanceof MapT a -> bind(p.key(), a.key(), true, caps, owner, types) && bind(p.value(), a.value(), true, caps, owner, types)
                 && bindCap(p.cap(), a.cap(), exact, caps);
             case SetT p when arg instanceof SetT a -> bind(p.elem(), a.elem(), true, caps, owner, types) && bindCap(p.cap(), a.cap(), exact, caps);
+            // A deque's ring is laid out by its capacity: it binds exactly, as an array's length does.
+            case DequeT p when arg instanceof DequeT a -> bind(p.elem(), a.elem(), true, caps, owner, types) && bindCap(p.cap(), a.cap(), true, caps);
             case TupleT p when arg instanceof TupleT a && p.elems().size() == a.elems().size() -> {
                 for (int i = 0; i < p.elems().size(); i++) {
                     if (!bind(p.elems().get(i), a.elems().get(i), true, caps, owner, types)) yield false;
@@ -412,6 +439,7 @@ public sealed interface Type {
         if (a instanceof Str && b instanceof Str) return true;
         if (a instanceof MapT ma && b instanceof MapT mb) return ma.key().equals(mb.key()) && ma.value().equals(mb.value());
         if (a instanceof SetT sa && b instanceof SetT sb) return sa.elem().equals(sb.elem());
+        if (a instanceof DequeT da && b instanceof DequeT db) return da.elem().equals(db.elem());
         return a instanceof ListT la && b instanceof ListT lb && la.elem().equals(lb.elem());
     }
 
@@ -419,6 +447,7 @@ public sealed interface Type {
     static Type elementOf(Type t) {
         if (t instanceof ArrayT a) return a.elem();
         if (t instanceof ListT l) return l.elem();
+        if (t instanceof DequeT d) return d.elem();
         if (t instanceof Str) return U8;
         return null;
     }
@@ -429,6 +458,7 @@ public sealed interface Type {
             case Str s -> s.cap();
             case MapT m -> m.cap();
             case SetT s -> s.cap();
+            case DequeT d -> d.cap();
             default -> ((ListT) t).cap();
         };
     }

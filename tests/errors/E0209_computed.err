@@ -1,0 +1,28 @@
+error[E0209]: computing constant `LOUD` prints
+ --> tests/errors/E0209_computed.al:6:19
+  |
+6 | const LOUD: i64 = loud(1);
+  |                   ^^^^^^^
+  = hint: a constant is computed when the program is checked, where nothing is shown: remove the print, or compute the value at run time in a function
+
+error[E0209]: computing constant `ASKS` calls a host fn, which only a running program can ask
+ --> tests/errors/E0209_computed.al:7:19
+  |
+7 | const ASKS: i64 = asks();
+  |                   ^^^^^^
+  = hint: call the host fn at run time, in the function that needs its answer
+
+error[E0209]: computing constant `BROKEN` failed: division by zero
+ --> tests/errors/E0209_computed.al:8:21
+  |
+8 | const BROKEN: i64 = half(0);
+  |                     ^^^^^^^
+  = hint: a constant is computed when the program is checked, within 100000000 steps; a trap there is an error of the program
+
+error[E0209]: constant `AGAIN` depends on itself, through the functions that compute it
+ --> tests/errors/E0209_computed.al:9:7
+  |
+9 | const AGAIN: i64 = again();
+  |       ^^^^^
+  = hint: compute it from constants that do not need it
+

@@ -34,6 +34,44 @@ public final class Values {
         }
     }
 
+    /**
+     * A deque: {@code len} elements in a ring of {@code items.length} slots, the first at {@code head}, so that adding
+     * or taking one at either end moves no other.
+     */
+    public static final class DequeV {
+        public final Object[] items;
+        public int head;
+        public int len;
+
+        public DequeV(Object[] items, int head, int len) {
+            this.items = items;
+            this.head = head;
+            this.len = len;
+        }
+
+        /** The slot of element i, counted from the front. */
+        public int slot(int i) {
+            int s = head + i;
+            return s >= items.length ? s - items.length : s;
+        }
+
+        public Object get(int i) {
+            return items[slot(i)];
+        }
+
+        /** Its elements in order, as a list of the same capacity (which shares the elements). */
+        public ListV asList() {
+            Object[] out = new Object[items.length];
+            for (int i = 0; i < len; i++) out[i] = get(i);
+            return new ListV(out, len);
+        }
+
+        /** The deque of the elements of a list, in order, from the front of the ring. */
+        public static DequeV of(ListV l) {
+            return new DequeV(l.items, 0, l.len);
+        }
+    }
+
     /** A map: its first {@code len} keys in order, each with the value at the same position. A set is a ListV in order. */
     public static final class MapV {
         public final Object[] keys;
@@ -94,6 +132,11 @@ public final class Values {
                 m.elements(1);
                 m.slots(a.items.length);
                 yield new ArrV(copy(a.items, a.items.length, m));
+            }
+            case DequeV d -> {
+                m.elements(1);
+                m.slots(d.items.length);
+                yield DequeV.of(new ListV(copy(d.asList().items, d.len, m), d.len));
             }
             case StructV s -> {
                 m.elements(1);
@@ -162,6 +205,8 @@ public final class Values {
             case Type.StructT st -> allEqual(((StructV) a).fields, ((StructV) b).fields, st.decl().fields.size(),
                 i -> st.decl().fields.get(i).type, m);
             case Type.TupleT tt -> allEqual(((StructV) a).fields, ((StructV) b).fields, tt.elems().size(), i -> tt.elems().get(i), m);
+            case Type.DequeT d -> ((DequeV) a).len == ((DequeV) b).len
+                && allEqual(((DequeV) a).asList().items, ((DequeV) b).asList().items, ((DequeV) a).len, i -> d.elem(), m);
             case Type.SetT st -> ((ListV) a).len == ((ListV) b).len
                 && allEqual(((ListV) a).items, ((ListV) b).items, ((ListV) a).len, i -> st.elem(), m);
             case Type.MapT mt -> {

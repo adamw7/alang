@@ -1,4 +1,4 @@
-error[E0001]: unexpected '[', expected one of 'requires', 'ensures', '{'
+error[E0001]: unexpected '[', expected one of 'limit', 'requires', 'ensures', 'uses', 'confirm', '{'
  --> tests/errors/E0001_python_generic.al:2:39
   |
 2 | fn first(xs: list[i64; 8]) -> Optional[i64] {

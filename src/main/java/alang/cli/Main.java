@@ -43,13 +43,17 @@ public final class Main {
           check <file.al>              type-check; report diagnostics and the static memory bound
           run <file.al>                check, then run fn main(); a main(input: str[N]) gets all of stdin
           test <file.al>               check, then run every `test "..." { }` block
+          cover <file.al>              run the tests and report which statements of the program's functions
+                                       they run, and which blocks (branches, arms, loop bodies) they enter
           tools <file.al>              print JSON tool definitions of all `tool fn` functions, with
                                        example arguments from the tests' calls
           call <file.al> <tool> [json] call a tool with a JSON object of arguments (`-`: read it from
                                        stdin; omitted: {}, for a tool without parameters)
           fuzz <file.al>               call every `tool fn`, and a fn main that takes input, with arguments
                                        at their limits (empty and full strs and lists of many shapes, the
-                                       smallest and largest numbers); report each trap and what hit it
+                                       smallest and largest numbers), then with small changes of those
+                                       that reached new code; report each trap and the smallest input
+                                       found that hits it
           serve <file.al>              serve the `tool fn` functions to an agent host over MCP: JSON-RPC
                                        messages, one per line, on stdin and stdout, or over HTTP with
                                        --http; --watch serves each new version of the program's files
@@ -65,26 +69,37 @@ public final class Main {
           debug <file.al> [json]       run fn main under a debugger that reads commands from stdin (`help`
                                        lists them): breakpoints, stepping, the stack and the variables,
                                        also where a trap happens; --test or --call debugs a test or a tool
+          doc <file.al>                print the reference of the file's tools, functions, host fns, types and
+                                       constants as Markdown, from their `///` comments and signatures
           deps <file.al>               list the packages the program's alang.json declares, with each one's
                                        version and whether its files match their pinned sha256; --lock
                                        pins each package to its files as they are now
+          profile <file.al> [json]     run fn main (with stdin), or a test (--test) or tool call (--call), and
+                                       show where its steps go: per function, its calls, its own steps and
+                                       its steps with those of the functions it calls
           explain <CODE>               explain a diagnostic or trap code, e.g. E0201 (or --all, markdown)
+          lsp                          serve the Language Server Protocol on stdin and stdout, for editors:
+                                       diagnostics as you type, go to definition, find references, rename,
+                                       hover and the outline
           grammar                      print the path of the ANTLR grammar, grammar/ALang.g4
           version                      print the version
 
         options (an option a command does not take is a usage error):
-          --json             machine-readable output (check, run, test, tools, fuzz, fix, deps, debug; call
+          --json             machine-readable output (check, run, test, cover, tools, fuzz, fix, deps, debug, doc,
+                             profile; call
                              always prints JSON)
           --max-steps N      interpreter step budget: statements, and the data they go through (run, test,
-                             call, tools, fuzz, serve, debug; default %d, 0 = unlimited)
+                             cover, call, tools, fuzz, serve, debug, profile; default %d, 0 = unlimited)
           --timeout SECONDS  stop a tool call that runs longer, a backstop to the step budget (call, serve;
                              default %d, 0 = unlimited)
           --max-stack BYTES  memory budget: the worst-case stack of each entry point, and the
-                             constants (check, run, test, tools, call, fuzz, serve, build, fix, debug;
+                             constants (check, run, test, cover, tools, call, fuzz, serve, build, fix, debug, doc,
+                             profile;
                              default %d = 8 MiB, 0 = unlimited)
-          --filter TEXT      only run tests whose name contains TEXT (test)
+          --filter TEXT      only run tests whose name contains TEXT (test, cover)
+          --min PERCENT      fail when the tests run less than PERCENT of the statements (cover)
           --memory           print the per-function memory table (check)
-          -o FILE            output file (build)
+          -o FILE            output file (build, doc)
           --write            rewrite the file in place (fmt, fix)
           --check            report a file that is not formatted, and change nothing (fmt)
           --lock             write the sha256 of each package that is unpinned or changed into
@@ -92,8 +107,9 @@ public final class Main {
           --break LOC        a breakpoint before the first command: a line, file:line or a function (debug;
                              may be given more than once)
           --input FILE       the standard input of a fn main that takes it (debug, whose stdin is commands)
-          --test NAME        debug the test whose name is, or contains, NAME (debug)
-          --call TOOL        debug a call of tool fn TOOL, with the JSON arguments after the file (debug)
+          --test NAME        debug or profile the test whose name is, or contains, NAME (debug, profile)
+          --call TOOL        debug or profile a call of tool fn TOOL, with the JSON arguments after the file
+                             (debug, profile)
           --max-stops N      once the commands run out, show at most N more stops (debug; default %d)
           --watch            poll the program's files and serve each version that compiles, telling the
                              host when the tools change (serve)
@@ -125,9 +141,12 @@ public final class Main {
           --hosts FILE       the commands that answer the program's `host fn` calls, as JSON: {"price":
                              {"command": ["python3", "price.py"], "timeout": 5}} ("*" for any other); each
                              call runs one with {"fn": ..., "args": {...}} on stdin and reads its JSON result
-                             from stdout (run, call, serve, debug)
+                             from stdout (run, call, serve, debug, profile)
           --replay FILE      answer `host fn` calls from a recording: the "host_calls" that `call` and
-                             `run --json` report, in the same order (run, call, debug)
+                             `run --json` report, in the same order (run, call, debug, profile)
+          --approve NAMES    approve the calls of these host fns declared `confirm` (comma-separated, or
+                             all) without asking; others are asked on the terminal, or declined (R0018)
+                             where there is none (run, call, serve, debug, profile)
 
         exit codes: 0 success, 1 errors / traps / failed tests, 2 usage error
         """;
@@ -138,20 +157,24 @@ public final class Main {
      */
     static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
         Map.entry("check", Set.of("--json", "--memory", "--max-stack")),
-        Map.entry("run", Set.of("--json", "--max-steps", "--max-stack", "--hosts", "--replay")),
+        Map.entry("run", Set.of("--json", "--max-steps", "--max-stack", "--hosts", "--replay", "--approve")),
         Map.entry("test", Set.of("--json", "--filter", "--max-steps", "--max-stack")),
+        Map.entry("cover", Set.of("--json", "--filter", "--max-steps", "--max-stack", "--min")),
         Map.entry("tools", Set.of("--json", "--max-steps", "--max-stack")),
-        Map.entry("call", Set.of("--json", "--max-steps", "--max-stack", "--timeout", "--hosts", "--replay")),
+        Map.entry("call", Set.of("--json", "--max-steps", "--max-stack", "--timeout", "--hosts", "--replay", "--approve")),
         Map.entry("fuzz", Set.of("--json", "--max-steps", "--max-stack")),
         Map.entry("serve", Set.of("--max-steps", "--max-stack", "--timeout", "--watch", "--workers", "--max-queued",
-            "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--tls-pq-only", "--hosts", "--skills", "--no-alang-skill")),
+            "--http", "--token-file", "--allow-origin", "--tls-cert", "--tls-key", "--tls-pq-only", "--hosts", "--approve", "--skills", "--no-alang-skill")),
         Map.entry("build", Set.of("-o", "--max-stack")),
         Map.entry("fmt", Set.of("--write", "--check")),
         Map.entry("fix", Set.of("--write", "--json", "--max-stack")),
         Map.entry("debug", Set.of("--json", "--max-steps", "--max-stack", "--break", "--input", "--test", "--call",
-            "--max-stops", "--hosts", "--replay")),
+            "--max-stops", "--hosts", "--replay", "--approve")),
         Map.entry("deps", Set.of("--json", "--lock")),
+        Map.entry("profile", Set.of("--json", "--max-steps", "--max-stack", "--test", "--call", "--hosts", "--replay", "--approve")),
+        Map.entry("doc", Set.of("--json", "-o", "--max-stack")),
         Map.entry("explain", Set.of()),
+        Map.entry("lsp", Set.of()),
         Map.entry("grammar", Set.of()),
         Map.entry("version", Set.of()),
         Map.entry("--version", Set.of()));
@@ -159,7 +182,7 @@ public final class Main {
     /** The options that take a value, the next argument. */
     private static final Set<String> VALUE_OPTIONS = Set.of("--max-steps", "--max-stack", "--timeout", "--filter", "-o",
         "--break", "--input", "--test", "--call", "--max-stops", "--workers", "--max-queued", "--http", "--token-file",
-        "--allow-origin", "--tls-cert", "--tls-key", "--hosts", "--replay", "--skills");
+        "--allow-origin", "--tls-cert", "--tls-key", "--hosts", "--replay", "--approve", "--skills", "--min");
 
     private static final Set<String> KNOWN_OPTIONS = OPTIONS.values().stream().flatMap(Set::stream)
         .collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -178,6 +201,7 @@ public final class Main {
     private long maxStack = Checker.DEFAULT_MAX_STACK;
     private long timeoutMillis = Watchdog.DEFAULT_MILLIS;
     private String filter;
+    private Double minPercent;
     private String output;
     private final List<String> breaks = new ArrayList<>();
     private String inputFile;
@@ -194,6 +218,8 @@ public final class Main {
     private boolean noAlangSkill;
     private String hostsFile;
     private String replayFile;
+    /** The host fns declared `confirm` whose calls --approve approves beforehand; "all" for every one. */
+    private final Set<String> approve = new HashSet<>();
     private final List<String> allowOrigins = new ArrayList<>();
     private final List<String> skillDirs = new ArrayList<>();
 
@@ -253,6 +279,7 @@ public final class Main {
                         case "--max-stack" -> maxStack = nonNegative(next(args, ++i, a), a);
                         case "--timeout" -> timeoutMillis = millis(next(args, ++i, a), a);
                         case "--filter" -> filter = next(args, ++i, a);
+                        case "--min" -> minPercent = percentage(next(args, ++i, a), a);
                         case "-o" -> output = next(args, ++i, a);
                         case "--break" -> breaks.add(next(args, ++i, a));
                         case "--input" -> inputFile = next(args, ++i, a);
@@ -270,6 +297,7 @@ public final class Main {
                         case "--no-alang-skill" -> noAlangSkill = true;
                         case "--hosts" -> hostsFile = next(args, ++i, a);
                         case "--replay" -> replayFile = next(args, ++i, a);
+                        case "--approve" -> approve.addAll(List.of(next(args, ++i, a).split(",")));
                         case "--skills" -> skillDirs.add(next(args, ++i, a));
                         default -> throw new IllegalStateException(a);
                     }
@@ -285,7 +313,9 @@ public final class Main {
             // A changed file name or filter would quietly open another file or match no test. The JSON
             // argument of `call` is checked by call() itself, which reports it as a JSON error.
             for (int i = 0; i < positional.size(); i++) {
-                if (!(cmd.equals("call") && i == 2) && !(cmd.equals("debug") && i == 1)) requireDecodable(positional.get(i));
+                if (!(cmd.equals("call") && i == 2) && !((cmd.equals("debug") || cmd.equals("profile")) && i == 1)) {
+                    requireDecodable(positional.get(i));
+                }
             }
             if (filter != null) requireDecodable(filter);
             if (output != null) requireDecodable(output);
@@ -293,6 +323,7 @@ public final class Main {
                 case "check" -> check(file());
                 case "run" -> runMain(file());
                 case "test" -> test(file());
+                case "cover" -> cover(file());
                 case "tools" -> tools(file());
                 case "call" -> call(file());
                 case "fuzz" -> fuzz(file());
@@ -302,7 +333,10 @@ public final class Main {
                 case "fix" -> fix(file());
                 case "debug" -> debug(file());
                 case "deps" -> deps();
+                case "profile" -> profile(file());
+                case "doc" -> doc(file());
                 case "explain" -> explain();
+                case "lsp" -> lsp();
                 case "grammar" -> {
                     line(out, "grammar/ALang.g4 (ANTLR 4) in the ALang repository");
                     yield 0;
@@ -324,8 +358,8 @@ public final class Main {
     private static int maxPositional(String cmd) {
         return switch (cmd) {
             case "call" -> 3;
-            case "debug" -> 2;
-            case "grammar", "version", "--version" -> 0;
+            case "debug", "profile" -> 2;
+            case "grammar", "version", "--version", "lsp" -> 0;
             default -> 1;
         };
     }
@@ -387,6 +421,12 @@ public final class Main {
         long n = Long.parseLong(value);
         if (n < 0) throw new UsageException(opt + " must be 0 (no limit) or more, found " + value);
         return n;
+    }
+
+    private static double percentage(String value, String opt) {
+        double p = Double.parseDouble(value);
+        if (!(p >= 0 && p <= 100)) throw new UsageException(opt + " must be a percentage from 0 to 100, found " + value);
+        return p;
     }
 
     private static int positiveInt(String value, String opt) {
@@ -507,7 +547,7 @@ public final class Main {
         CappedOutput captured = json ? new CappedOutput(MAX_CAPTURED_OUTPUT) : null;
         OutputStream sink = json ? captured : out;
         Interpreter interp = new Interpreter(src, sink, maxSteps);
-        interp.host(Hosts.load(hostsFile, replayFile).get());
+        interp.host(approving(Hosts.load(hostsFile, replayFile).get(), true));
         Trap trap = null;
         try {
             interp.runMain(main, input);
@@ -575,6 +615,195 @@ public final class Main {
         sb.append("  = hint: ").append(t.hint()).append('\n');
         bytes.writeBytes(sb.toString().getBytes(StandardCharsets.UTF_8));
         return bytes.toByteArray();
+    }
+
+    // =================================================================== doc
+
+    private int doc(Source src) {
+        Frontend.Result r = compile(src);
+        Map<String, Object> j = Json.obj("ok", false, "file", src.path);
+        if (!report(r, j)) return failCompile(r, j);
+        List<ApiDocs.Entry> entries = ApiDocs.entries(r.program(), src);
+        String text;
+        if (json) {
+            List<Object> items = new ArrayList<>();
+            for (ApiDocs.Entry e : entries) items.add(e.json());
+            j.put("ok", true);
+            j.put("items", items);
+            text = Json.write(j) + "\n";
+        } else {
+            text = ApiDocs.markdown(Path.of(src.path).getFileName().toString(), entries);
+        }
+        if (output == null) {
+            out.print(text);
+            return 0;
+        }
+        try {
+            Files.writeString(Path.of(output), text, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            line(err, "alang: cannot write " + output + ": " + e.getMessage());
+            return 1;
+        }
+        return 0;
+    }
+
+    // =================================================================== cover
+
+    private int cover(Source src) {
+        Frontend.Result r = compile(src);
+        Map<String, Object> j = Json.obj("ok", false, "file", src.path);
+        if (!report(r, j)) return failCompile(r, j);
+        CoverReport cover = new CoverReport();
+        int passed = 0;
+        List<String> failed = new ArrayList<>();
+        for (TestDecl t : r.program().itemsOf(TestDecl.class)) {
+            if (filter != null && !t.name.contains(filter)) continue;
+            Interpreter interp = new Interpreter(src, OutputStream.nullOutputStream(), maxSteps);
+            interp.attach(cover);
+            try {
+                interp.runTest(t);
+                passed++;
+            } catch (Trap e) {
+                failed.add(t.name);
+            }
+        }
+        List<CoverReport.FileCover> files = cover.files(r.program(), src);
+        int statements = 0;
+        int run = 0;
+        for (CoverReport.FileCover fc : files) {
+            statements += fc.statements.size();
+            run += fc.statementsRun;
+        }
+        double total = statements == 0 ? 100.0 : 100.0 * run / statements;
+        boolean belowMin = minPercent != null && total < minPercent;
+        boolean ok = failed.isEmpty() && !belowMin;
+        if (json) {
+            List<Object> fs = new ArrayList<>();
+            for (CoverReport.FileCover fc : files) {
+                fs.add(Json.obj("file", fc.file.path, "statements", fc.statements.size(), "statements_run", fc.statementsRun,
+                    "percent", Double.valueOf(CoverReport.percent(fc.percent())), "blocks", fc.blocks.size(), "blocks_run",
+                    fc.blocksRun, "lines_not_run", new ArrayList<Object>(fc.missedLines.stream().map(l -> (Object) (long) l).toList())));
+            }
+            j.put("ok", ok);
+            j.put("tests_passed", passed);
+            j.put("tests_failed", failed);
+            j.put("statements", statements);
+            j.put("statements_run", run);
+            j.put("percent", Double.valueOf(CoverReport.percent(total)));
+            if (minPercent != null) j.put("min", minPercent);
+            j.put("files", fs);
+            line(out, Json.write(j));
+        } else {
+            for (CoverReport.FileCover fc : files) {
+                line(out, fc.file.path + ": " + fc.statementsRun + " of " + fc.statements.size() + " statements ("
+                    + CoverReport.percent(fc.percent()) + "%), " + fc.blocksRun + " of " + fc.blocks.size() + " blocks");
+                if (!fc.missedLines.isEmpty()) line(out, "  not run: " + (fc.missedLines.size() == 1 ? "line " : "lines ") + CoverReport.ranges(fc.missedLines));
+            }
+            line(out, "");
+            line(out, "total: " + run + " of " + statements + " statements (" + CoverReport.percent(total) + "%), from "
+                + (passed + failed.size()) + " test(s)");
+            for (String name : failed) line(err, "test \"" + name + "\" failed; `alang test` shows why");
+            if (belowMin) line(err, "coverage " + CoverReport.percent(total) + "% is below --min " + minPercent);
+        }
+        return ok ? 0 : 1;
+    }
+
+    // =================================================================== profile
+
+    private int profile(Source src) {
+        Frontend.Result r = compile(src);
+        Map<String, Object> j = Json.obj("ok", false, "file", src.path);
+        if (!report(r, j)) return failCompile(r, j);
+        Program p = r.program();
+        // The program's output goes to stderr in text, so that stdout is the table; --json keeps it in the report.
+        CappedOutput captured = new CappedOutput(MAX_CAPTURED_OUTPUT);
+        Interpreter interp = new Interpreter(src, json ? captured : err, maxSteps);
+        interp.host(approving(Hosts.load(hostsFile, replayFile).get(), true));
+        Profiler profiler = new Profiler(interp);
+        interp.attach(profiler);
+        String what;
+        Runnable target;
+        if (debugTest != null && debugTool != null) throw new UsageException("give --test or --call, not both");
+        if (debugTest != null) {
+            List<TestDecl> found = new ArrayList<>();
+            for (TestDecl t : p.itemsOf(TestDecl.class)) {
+                if (t.name.equals(debugTest)) {
+                    found.clear();
+                    found.add(t);
+                    break;
+                }
+                if (t.name.contains(debugTest)) found.add(t);
+            }
+            if (found.size() != 1) {
+                return fail(j, found.isEmpty() ? "no test name contains \"" + debugTest + "\""
+                    : "--test \"" + debugTest + "\" matches " + found.size() + " tests; give one's whole name");
+            }
+            TestDecl t = found.get(0);
+            what = "test \"" + t.name + "\"";
+            target = () -> interp.runTest(t);
+        } else if (debugTool != null) {
+            FnDecl f = p.function(debugTool);
+            if (f == null || !f.tool) return fail(j, "no tool fn `" + debugTool + "` in " + src.path);
+            Object[] args;
+            try {
+                args = toolArguments(f, Json.parse(positional.size() > 1 ? positional.get(1) : "{}"));
+            } catch (Json.ParseException e) {
+                return fail(j, "arguments are not valid JSON: " + e.getMessage());
+            } catch (JsonValues.DecodeException e) {
+                return fail(j, "bad arguments: " + e.getMessage());
+            }
+            what = "tool fn " + f.name;
+            target = () -> interp.call(f, args, f.nameSpan);
+        } else {
+            FnDecl main = p.function("main");
+            if (main == null) return fail(j, "no `fn main()` in " + src.path + "; profile a test with --test, or a tool with --call");
+            if (positional.size() > 1) throw new UsageException("JSON arguments go with --call");
+            byte[] input = new byte[0];
+            if (!main.paramVars.isEmpty()) {
+                try {
+                    input = in.readNBytes(Interpreter.inputCapacity(main.paramVars.get(0)) + 1);
+                } catch (IOException e) {
+                    throw new UsageException("cannot read stdin: " + e.getMessage());
+                }
+            }
+            byte[] stdin = input;
+            what = "fn main";
+            target = () -> interp.runMain(main, stdin);
+        }
+        Trap trap = null;
+        try {
+            target.run();
+        } catch (Trap t) {
+            trap = t;
+        }
+        profiler.finish();
+        long steps = interp.steps();
+        List<Profiler.Cost> costs = profiler.costs();
+        if (json) {
+            List<Object> rows = new ArrayList<>();
+            for (Profiler.Cost c : costs) rows.add(Json.obj("function", c.name, "calls", c.calls, "self", c.self, "total", c.total));
+            j.put("ok", trap == null);
+            j.put("run", what);
+            j.put("steps", steps);
+            j.put("functions", rows);
+            putStdout(j, captured);
+            j.put("trap", trap == null ? null : trapJson(src, trap));
+            line(out, Json.write(j));
+        } else {
+            err.flush();
+            line(out, what + ": " + steps + " steps" + (trap == null ? "" : ", stopped by trap " + trap.code.name()));
+            line(out, String.format(Locale.ROOT, "%12s %7s %12s %7s %8s  %s", "self", "%", "total", "%", "calls", "function"));
+            for (Profiler.Cost c : costs) {
+                line(out, String.format(Locale.ROOT, "%12d %6.1f%% %12d %6.1f%% %8d  %s", c.self, share(c.self, steps), c.total,
+                    share(c.total, steps), c.calls, c.name));
+            }
+            if (trap != null) err.writeBytes(renderTrapBytes(src, trap));
+        }
+        return trap == null ? 0 : 1;
+    }
+
+    private static double share(long part, long whole) {
+        return whole == 0 ? 0 : 100.0 * part / whole;
     }
 
     // =================================================================== test
@@ -746,7 +975,7 @@ public final class Main {
         } catch (Json.ParseException e) {
             return callError(j, "bad_json", "arguments are not valid JSON: " + e.getMessage());
         }
-        Host host = Hosts.load(hostsFile, replayFile).get();
+        Host host = approving(Hosts.load(hostsFile, replayFile).get(), true);
         Meter meter = new Meter(maxSteps);
         Map<String, Object> report;
         try (Watchdog watchdog = new Watchdog(timeoutMillis)) {
@@ -861,7 +1090,7 @@ public final class Main {
         }
         java.io.ByteArrayOutputStream held = json ? new java.io.ByteArrayOutputStream() : null;
         Interpreter interp = new Interpreter(src, json ? held : out, maxSteps);
-        interp.host(Hosts.load(hostsFile, replayFile).get());
+        interp.host(approving(Hosts.load(hostsFile, replayFile).get(), true));
         java.io.BufferedReader commands = new java.io.BufferedReader(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
         boolean interactive = in == System.in && System.console() != null;
         Debug d = new Debug(src, p, commands, out, json, interactive, maxStops, held, r.check().expressions());
@@ -966,6 +1195,32 @@ public final class Main {
         // it was stopped by the clock), as `run --json` reports.
         j.put("steps", in.steps());
         return j;
+    }
+
+    /** `alang lsp`: the language server, on the process's own stdin and stdout. */
+    private int lsp() {
+        try {
+            return new LanguageServer(in, out).run();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * {@code host}, with the calls of host fns declared `confirm` approved as the options say: a replay as recorded; one
+     * named by --approve (or every one, for --approve all) at once; another, when {@code ask} and there is a terminal,
+     * by the person at it; otherwise declined (R0018).
+     */
+    private Host approving(Host host, boolean ask) {
+        if (replayFile != null) return host;
+        Set<String> names = Set.copyOf(approve);
+        java.io.Console console = ask && System.console() != null && System.console().isTerminal() ? System.console() : null;
+        return host.approving((name, shown) -> {
+            if (names.contains("all") || names.contains(name)) return true;
+            if (console == null) return false;
+            String answer = console.readLine("alang: allow %s(%s)? [y/N] ", name, Json.write(shown));
+            return answer != null && (answer.strip().equalsIgnoreCase("y") || answer.strip().equalsIgnoreCase("yes"));
+        });
     }
 
     /**
@@ -1132,6 +1387,7 @@ public final class Main {
             // A caller of the tools is not the operator: why a host command failed goes to the log, not to it.
             server.hosts(Hosts.load(hostsFile, null, (fn, detail) -> server.withhold(
                 Json.obj("event", "host_failure", "fn", fn, "detail", detail), "host fn `" + fn + "` failed: " + detail)));
+            server.approve(approve);
             if (skills != null) server.skills(skills);
             if (watch) server.watch(new Reloader(r.program(), maxStack), WATCH_MILLIS);
             // The built-in skill is in the jar and does not change: only directories of skills are watched.

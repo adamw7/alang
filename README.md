@@ -177,7 +177,15 @@ and AGENTS.md at <https://github.com/adamw7/alang/releases/latest/download/AGENT
 in GitHub Packages as `io.github.adamw7:alang`.
 
 For VS Code, [editors/vscode](editors/vscode) adds highlighting, `alang check` diagnostics with quick fixes,
-formatting, builtin hovers, and Run / Run test / Debug lenses.
+formatting, builtin hovers, and Run / Run test / Debug lenses. Any other editor that speaks the Language
+Server Protocol (Neovim, Helix, Emacs, Zed, ...) runs `alang lsp`: diagnostics as you type, go to definition,
+find references, rename across the files a program imports, an outline and hovers. In Neovim, for example:
+
+```lua
+vim.filetype.add({extension = {al = 'alang'}})
+vim.lsp.config('alang', {cmd = {'alang', 'lsp'}, filetypes = {'alang'}, root_markers = {'alang.json', '.git'}})
+vim.lsp.enable('alang')
+```
 
 ## Quick start
 
@@ -198,15 +206,19 @@ bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -
 |---------|---------|
 | `check FILE [--json] [--memory]` | Type-check; diagnostics and the static memory bound |
 | `run FILE` | Run `fn main()`; `fn main(input: str[N])` gets all of stdin |
-| `test FILE [--filter TEXT]` | Run the `test` blocks (`test "..." traps R0006 { }` must trap) |
+| `test FILE [--filter TEXT]` | Run the `test` blocks (`test "..." traps R0006 { }` must trap; `test "..." prints "hi\n" { }` must print exactly that) |
+| `cover FILE [--filter TEXT] [--min PERCENT]` | Run the tests and report the statements of the functions they run, and the blocks (branches, arms, loop bodies) they enter; the lines never run; `--min` fails below that share |
 | `tools FILE` | JSON tool definitions for every `tool fn` |
-| `call FILE TOOL [JSON \| -] [--timeout S]` | Call a tool; `-` reads the arguments from stdin; `--hosts FILE` or `--replay FILE` answers its host fns |
-| `fuzz FILE` | Call every tool, and a `main` that reads input, with arguments at their limits; report each trap and each result JSON cannot hold (`bad_result`), with its arguments |
+| `call FILE TOOL [JSON \| -] [--timeout S]` | Call a tool; `-` reads the arguments from stdin; `--hosts FILE` or `--replay FILE` answers its host fns; `--approve NAMES` approves calls of `confirm` host fns |
+| `fuzz FILE` | Call every tool, and a `main` that reads input, with arguments at their limits, then with changes of the inputs that reached new code; report each trap, with the smallest arguments found that hit it, and each result JSON cannot hold (`bad_result`) |
 | `serve FILE [--watch] [--http ADDR] [--skills DIR] [--no-alang-skill]` | Serve every tool, the built-in skill `skill://alang/SKILL.md` and the skills in DIR, over MCP |
 | `build FILE [-o out.c]` | Compile to heap-free C99 |
 | `fix FILE [--write]` | Apply every diagnostic's mechanical `= fix:` |
 | `fmt FILE [--write \| --check]` | Lay the file out the one way |
 | `debug FILE [--break LOC]... [--test NAME \| --call TOOL] [--json]` | Debugger driven by commands on stdin ([SPEC.md §13](docs/SPEC.md#13-the-debugger)) |
+| `doc FILE [-o FILE]` | The reference of the file's tools, functions, host fns, types and constants, as Markdown (`--json`: as data), from their `///` comments and signatures |
+| `profile FILE [--test NAME \| --call TOOL JSON]` | Run `fn main` (or a test, or a tool call) and show, per function, its calls, its own steps and its steps with its callees' |
+| `lsp` | A Language Server Protocol server on stdin and stdout: diagnostics, definition, references, rename, symbols, hover |
 | `deps FILE [--lock]` | List the packages `alang.json` declares; `--lock` pins each to the SHA-256 of its files |
 | `explain CODE \| --all \| --markdown` | Explain a diagnostic or trap code |
 | `version`, `grammar` | Print the version, or the path of the ANTLR grammar |

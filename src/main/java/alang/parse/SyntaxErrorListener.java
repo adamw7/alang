@@ -504,10 +504,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
                 names.add("a name");
                 continue;
             }
-            if (t == ALangParser.LIMIT || t == ALangParser.TEST || t == ALangParser.TOOL || t == ALangParser.HOST || t == ALangParser.WITH
-                || t == ALangParser.IMPORT
-                || t == ALangParser.STEP || t == ALangParser.REV || t == ALangParser.THEN || t == ALangParser.MAP
-                || t == ALangParser.SET || t == ALangParser.AS || t == ALangParser.TRAPS || t == ALangParser.UNTRUSTED || t == ALangParser.TYPE) {
+            if (Contextual.is(t)) {
                 // `type` starts a declaration too, where no name is expected.
                 if (expected.contains(ALangParser.IDENT)) continue;
             }
@@ -519,9 +516,9 @@ final class SyntaxErrorListener extends BaseErrorListener {
         if (expr) names.add(0, "an expression");
         if (operator) names.add("an operator");
         if (names.isEmpty()) return null;
-        // The declarations a file may have next (end of file, import, fn, tool, host, const, struct, type, enum, test)
-        // are listed; a longer list is where a statement or expression could go.
-        if (names.size() > (names.contains("end of file") ? 10 : 8)) return "a statement or expression";
+        // The declarations a file may have next (end of file, import, fn, tool, host, const, struct, type, enum, interface,
+        // impl, test, priv) are listed; a longer list is where a statement or expression could go.
+        if (names.size() > (names.contains("end of file") ? 13 : 8)) return "a statement or expression";
         if (names.size() == 1) return names.get(0);
         if (names.size() == 2) return names.get(0) + " or " + names.get(1);
         return "one of " + String.join(", ", names);
@@ -558,8 +555,8 @@ final class SyntaxErrorListener extends BaseErrorListener {
     /** Whether a token type is a primitive type's name, as in `i64::MAX`. */
     private static boolean primitive(int t) {
         return switch (t) {
-            case ALangLexer.I8, ALangLexer.I16, ALangLexer.I32, ALangLexer.I64, ALangLexer.U8, ALangLexer.U16, ALangLexer.U32,
-                 ALangLexer.U64, ALangLexer.F32, ALangLexer.F64 -> true;
+            case ALangLexer.I8, ALangLexer.I16, ALangLexer.I32, ALangLexer.I64, ALangLexer.I128, ALangLexer.U8, ALangLexer.U16,
+                 ALangLexer.U32, ALangLexer.U64, ALangLexer.U128, ALangLexer.F32, ALangLexer.F64 -> true;
             default -> false;
         };
     }
@@ -752,13 +749,16 @@ final class SyntaxErrorListener extends BaseErrorListener {
                 case "pub", "export", "public", "private" -> true;
                 default -> false;
             }) {
-                return "there is no `" + word + "`: every top-level declaration can be used by the files that import "
-                    + "this one; remove it";
+                return word.equals("private")
+                    ? "write `priv`: priv fn helper() { } is for this file only, and the files that import it cannot use it"
+                    : "there is no `" + word + "`: every top-level declaration not marked `priv` can be used by the files "
+                        + "that import this one; remove it";
             }
-            if (t == ALangLexer.IDENT && (word.equals("class") || word.equals("impl") || word.equals("trait")
-                || word.equals("interface"))) {
-                return "there are no classes or methods; declare the data with `struct Name { field: T, }` and the "
-                    + "behavior with functions that take it as a parameter: fn area(s: Shape) -> f64";
+            if (t == ALangLexer.IDENT && (word.equals("class") || word.equals("trait") || word.equals("protocol"))) {
+                return word.equals("class")
+                    ? "there are no classes or methods; declare the data with `struct Name { field: T, }` and the "
+                        + "behavior with functions that take it as a parameter: fn area(s: Shape) -> f64"
+                    : "write `interface Name { fn f(x: Self) -> i64; }` and bind a function per type: impl Name for Point { f = point_f; }";
             }
             if (t == ALangLexer.IMPORT) return "imports come first: move this import above every other declaration of the file";
             if (t == ALangLexer.IDENT && switch (word) {

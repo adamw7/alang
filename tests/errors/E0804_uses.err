@@ -1,0 +1,14 @@
+warning[W0308]: `read_page` lists host fn `send` in `uses`, but never reaches it
+  --> tests/errors/E0804_uses.al:10:59
+   |
+10 | tool fn read_page(url: str[256]) -> str[1024] uses fetch, send {
+   |                                                           ^^^^
+  = hint: remove it from `uses`: the clause grants what it lists
+
+error[E0804]: tool `summarize` reaches host fn `send`, which its `uses` does not list: summarize -> notify -> send
+  --> tests/errors/E0804_uses.al:14:9
+   |
+14 | tool fn summarize(url: str[256]) -> bool uses fetch {
+   |         ^^^^^^^^^
+  = hint: if it should, list it: uses fetch, send; if not, stop calling it
+

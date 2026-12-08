@@ -20,6 +20,7 @@ Codes are never reused for a different meaning.
 | [E0106](#e0106) | unknown field |
 | [E0107](#e0107) | unknown enum variant |
 | [E0108](#e0108) | reserved name |
+| [E0109](#e0109) | private declaration |
 | [E0201](#e0201) | type mismatch |
 | [E0202](#e0202) | literal out of range |
 | [E0203](#e0203) | invalid operand |
@@ -39,6 +40,9 @@ Codes are never reused for a different meaning.
 | [E0217](#e0217) | `_` capacity not allowed here |
 | [E0218](#e0218) | misplaced default value |
 | [E0219](#e0219) | missing type |
+| [E0220](#e0220) | invalid distinct type |
+| [E0221](#e0221) | missing impl |
+| [E0222](#e0222) | invalid interface or impl |
 | [E0301](#e0301) | missing return |
 | [E0302](#e0302) | break/continue outside loop |
 | [E0303](#e0303) | bad return |
@@ -68,6 +72,8 @@ Codes are never reused for a different meaning.
 | [E0801](#e0801) | secret could be revealed |
 | [E0802](#e0802) | secret opened directly |
 | [E0803](#e0803) | untrusted data reaches a host fn |
+| [E0804](#e0804) | host fn not in uses |
+| [E0805](#e0805) | invalid host fn limit |
 | [W0301](#w0301) | unreachable code |
 | [W0302](#w0302) | unused result |
 | [W0303](#w0303) | character literal printed as a number |
@@ -75,6 +81,7 @@ Codes are never reused for a different meaning.
 | [W0305](#w0305) | variable changed but never read |
 | [W0306](#w0306) | unused function |
 | [W0307](#w0307) | split or words may trap |
+| [W0308](#w0308) | host fn in uses never reached |
 | [R0001](#r0001) | integer overflow |
 | [R0002](#r0002) | division by zero |
 | [R0003](#r0003) | index out of bounds |
@@ -91,6 +98,8 @@ Codes are never reused for a different meaning.
 | [R0014](#r0014) | input is not JSON of its type |
 | [R0015](#r0015) | host call failed |
 | [R0016](#r0016) | host reply does not fit |
+| [R0017](#r0017) | host fn limit reached |
+| [R0018](#r0018) | call not approved |
 
 ## E0001
 
@@ -171,6 +180,18 @@ fn print() { }  // error: `print` is a builtin
 enum Option { None }  // error: Option<T> is built in
 ```
 
+## E0109
+
+**private declaration**: A declaration marked `priv` belongs to the file that declares it: its constants, types and functions are its own helpers, which no other file can name, call or use as a type, whether it imports the file plainly or with `as`. Use one of the file's other declarations, or remove `priv` where the declaration is meant for other files. A `tool fn` and `fn main` are entry points, and cannot be private.
+
+```
+// lib.al
+priv fn clean(s: str[64]) -> str[64] { return trim(s); }
+// main.al
+import "lib.al";
+let t: str[64] = clean(" a ");  // error: `clean` is private to lib.al
+```
+
 ## E0201
 
 **type mismatch**: A value of one type is used where another type is required. ALang never converts implicitly; convert explicitly with a conversion call such as i64(x) or f64(n).
@@ -244,15 +265,17 @@ swap(mut xs[i], mut xs[j]);  // error: i and j may be equal
 
 ## E0209
 
-**not a constant expression**: Constants, array sizes, capacities and repeat counts must be computable at compile time: literals, other constants, operators, conversions and literals of structs, enums and arrays. Function calls are not allowed.
+**not a constant expression**: Constants, array sizes, capacities and repeat counts must be computable at compile time: literals, other constants, operators, conversions and literals of structs, enums and arrays. A top-level constant may also call the program's functions with constant arguments; it is then computed when the program is checked, within 100 million steps, and that computation may not print, call a host fn, trap or depend on the constant itself. Such a constant's value comes after the types are checked, so it cannot be a size or a capacity, and default values cannot call functions.
 
 ```
-const N: i32 = f();  // error
+const TABLE: [u32; 256] = crc_table();  // ok: computed once, when checked
+const N: i64 = f();
+fn first(xs: [i64; N]) -> i64 { }       // error: N is known only after the types
 ```
 
 ## E0210
 
-**invalid size**: Array lengths and str/list capacities must be integer constants between 1 and 1048576.
+**invalid size**: Array lengths and str/list capacities must be integer constants between 1 and 1048576. Only a set of an enum whose variants carry no values, set[Perm], may leave its capacity out: it holds every variant.
 
 ```
 let a: [i32; 0] = [];  // error
@@ -337,6 +360,37 @@ fn bad(times: i64 = 1, name: str[16]) { ... }  // error: name needs a default to
 ```
 let n = len(xs);              // error: fix writes `let n: i64 = len(xs);`
 var name: str[32] = "ann";   // ok: room for names of up to 32 bytes
+```
+
+## E0220
+
+**invalid distinct type**: `type UserId = distinct i64;` declares a type of its own with the values and operations of a primitive type (an integer, a float, bool), which mixes with no other type until converted: UserId(x) makes one, i64(id) takes the number back. Only a primitive type can be the base, and a distinct type has no type parameters; for anything else, declare a struct.
+
+```
+type Email = distinct str[64];      // error: the base is not a primitive type
+struct Email { address: str[64], } // ok
+type UserId = distinct i64;         // ok
+```
+
+## E0221
+
+**missing impl**: A function of an interface runs the function that the impl for its argument's type names, and a function with a bound, fn total\<T: Priced>, takes only types with an impl of each interface its bound names. Write the impl, naming a function of the program for each function of the interface; inside a generic function, a value of a type parameter has the functions of the interfaces in its bound only.
+
+```
+interface Priced { fn cost(x: Self) -> i64; }
+fn item_cost(x: Item) -> i64 { return x.cents; }
+impl Priced for Item { cost = item_cost; }  // now cost(item) and total(items) work
+fn total<T: Priced>(xs: list[T; _]) -> i64 { ... cost(x) ... }  // ok: T is bounded by Priced
+```
+
+## E0222
+
+**invalid interface or impl**: An interface lists functions whose first parameter is the type, `Self`, read-only, with types of fixed capacities and no type parameters, defaults or functions. An impl names, for each of them, a function of the program whose parameters and result have exactly those types, with the impl's type for `Self`; one type has at most one impl of an interface. Only a function's type parameters have bounds.
+
+```
+interface Shown { fn show(x: Self) -> str[32]; }
+impl Shown for Point { show = point_text; }  // point_text(p: Point) -> str[32]
+impl Shown for Point { show = other; }       // error: Point has an impl of Shown already
 ```
 
 ## E0301
@@ -490,7 +544,7 @@ fn main(input: str[4096]) { print(len(input)); }
 
 ## E0603
 
-**invalid host fn**: A `host fn` has no body: the program's host answers each call, receiving the arguments as a JSON object and replying with the JSON of the result. So its parameters cannot be `mut`, and its parameters and result have fixed capacities and no functions. `main` cannot be one.
+**invalid host fn**: A `host fn` has no body: the program's host answers each call, receiving the arguments as a JSON object and replying with the JSON of the result. So its parameters cannot be `mut`, and its parameters and result have fixed capacities and no functions. `main` cannot be one. Only a host fn can be `confirm`. Its reply names at most one source, `-> untrusted<web> T`, and each source a parameter names, `untrusted<web, mail>`, is that of some host fn's reply, named once.
 
 ```
 host fn price(sku: str[16]) -> Option<i64>;  // ok
@@ -592,7 +646,7 @@ let u: str[8] = declassify(k);           // ok, and easy to find
 
 ## E0803
 
-**untrusted data reaches a host fn**: The reply of a host fn declared `-> untrusted T` was written by someone other than the tool's caller: a web page, an email, a document. It may hold instructions meant for the model or the program (a prompt injection), so nothing computed from it may reach a host fn's parameter that is not declared `untrusted`: it must not choose where an email goes, which URL is fetched next or which row is deleted. The checker follows the data through variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if or match runs: check the value and turn it into one of the program's own (match trim(reply) { "yes" => Answer.Yes, \_ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or write trust(x) where vouching for the value is intended, so that a search finds every such place.
+**untrusted data reaches a host fn**: The reply of a host fn declared `-> untrusted T` was written by someone other than the tool's caller: a web page, an email, a document. It may hold instructions meant for the model or the program (a prompt injection), so nothing computed from it may reach a host fn's parameter that is not declared `untrusted`: it must not choose where an email goes, which URL is fetched next or which row is deleted. The checker follows the data through variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if or match runs: check the value and turn it into one of the program's own (match trim(reply) { "yes" => Answer.Yes, \_ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or write trust(x) where vouching for the value is intended, so that a search finds every such place. A reply may name its source, `-> untrusted<web> T`, and a parameter the sources it takes, `text: untrusted<web> str[N]`: data of any other source, or of a reply that names none, is rejected there too.
 
 ```
 host fn fetch(url: str[256]) -> untrusted str[1024];
@@ -602,6 +656,28 @@ tool fn forward(url: str[256], to: str[64]) {
     send(to, page);            // ok: body takes untrusted data
     send(trim(page), "hi");    // error: the page would pick the address
 }
+```
+
+## E0804
+
+**host fn not in uses**: A function declared with `uses h1, h2` may reach only those host fns: through the functions it calls, the functions it passes as values and theirs. The clause states a tool's authority where a reviewer reads it, and keeps it from growing unseen: a change that makes a read-only tool reach `send` fails to check. Each name listed is a host fn, once; a host fn has no `uses` of its own. A host fn listed but never reached is W0308.
+
+```
+host fn fetch(url: str[256]) -> str[1024];
+host fn send(to: str[64], body: str[1024]) -> bool;
+tool fn read_page(url: str[256]) -> str[1024] uses fetch {
+    send("a@b.c", "x");  // error
+    return fetch(url);
+}
+```
+
+## E0805
+
+**invalid host fn limit**: A host fn may bound what one run (a tool call, a run of main, a test) asks of it: `limit calls <= N`, at most N calls, and `limit sum(p) <= N`, the values of the integer parameter p, each counted as its absolute value, adding up to at most N. N is an integer constant from 0 up. A call past a limit traps (R0017) before the host is asked. Only host fns have limits.
+
+```
+host fn pay(to: str[64], cents: i64) -> bool limit calls <= 3 limit sum(cents) <= 10000;
+host fn log(line: str[80]) limit size <= 4;  // error: calls or sum(p)
 ```
 
 ## W0301
@@ -663,6 +739,14 @@ fn helper() -> i64 { return 1; }  // warning: never called
 let parts: list[str[16]; 3] = split(line, ',');  // warning when line is a str[4096]
 var parts: list[str[16]; 3] = [];
 let ok: bool = try_split(mut parts, line, ',');  // false if it does not fit
+```
+
+## W0308
+
+**host fn in uses never reached**: A function's `uses` clause lists a host fn that nothing it calls reaches. The clause states the most authority the function has; a name it does not need grants authority for nothing, which a reviewer must still weigh. Remove it, or keep it while the code that will call it is written.
+
+```
+tool fn price(sku: str[16]) -> i64 uses stock, send {  // warning when it never reaches send
 ```
 
 ## R0001
@@ -799,6 +883,24 @@ test "no host" traps R0015 { let p: i64 = price("a"); }
 
 ```
 host fn price(sku: str[16]) -> u8;  // a reply of 300, or of "cheap": trap
+```
+
+## R0017
+
+**host fn limit reached**: A call of a host fn would pass one of its limits: more calls in this run than `limit calls <= N` allows, or a parameter's values adding up past `limit sum(p) <= N`. The host is not asked. A run is a tool call, a run of main or a test, and each starts from nothing. Bound the input that drives the calls with requires, such as requires len(items) <= 3, so that the caller learns the bound before calling.
+
+```
+host fn pay(cents: i64) -> bool limit sum(cents) <= 1000;
+// pay(600) then pay(600) in one run: trap on the second
+```
+
+## R0018
+
+**call not approved**: A host fn declared `confirm` waits, at each call, for the person to approve it, shown its arguments (secrets hidden); this call was declined, or nobody could be asked. The host is not asked. `alang run` and `call` ask on the terminal, or take --approve NAMES (or --approve all) to approve those calls beforehand; `serve` asks the person through the MCP client (elicitation) when the client offers it, and otherwise takes --approve; a test approves the call of a host fn it binds; the C backend asks al_confirm.
+
+```
+host fn pay(to: str[32], cents: i64) -> bool confirm;
+// alang call shop.al checkout '{...}' with no terminal: trap
 ```
 
 ## Builtin functions and the standard library
@@ -1029,7 +1131,8 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `min_by(xs, before) -> T` | The first element of an array or list that no other comes before, in the order that before, a function fn(T, T) -> bool passed by name, gives (as for sort_by): the smallest by any key. Traps (R0013) if xs is empty. |
 | `max_by(xs, before) -> T` | The first element of an array or list that comes before no other, in the order of before (as for min_by): the largest by any key. Traps (R0013) if xs is empty. |
 | `swap(mut xs, i, j)` | Exchanges the elements at positions i and j of a list or array (bytes of a str); traps (R0003) unless both are below len(xs). swap(mut a, mut b) exchanges two variables (or fields, or elements of different variables) of the same type. |
-| `pop_front(mut xs) -> T` | Removes and returns the first element of a list (first byte of a str), shifting the rest down: a queue with push(mut q, x) at the back. Traps (R0012) if it is empty. |
+| `pop_front(mut xs) -> T` | Removes and returns the first element of a list (first byte of a str), shifting the rest down: a queue with push(mut q, x) at the back; of a deque, without shifting anything. Traps (R0012) if it is empty. |
+| `push_front(mut q, value)` | Adds one element at the front of a deque, before the others, which move nowhere. Traps (R0004) if it is full. |
 | `union(a, b) -> set[T; N]` | The values in either of two sets of the same element type, as a set of the type of a. Traps (R0004) if they do not fit in its capacity. |
 | `intersection(a, b) -> set[T; N]` | The values in both of two sets of the same element type, as a set of the type of a. |
 | `difference(a, b) -> set[T; N]` | The values of the set a that are not in the set b (of the same element type), as a set of the type of a. |
@@ -1048,6 +1151,9 @@ Their names are reserved. [SPEC.md](SPEC.md) section 9 describes them in full.
 | `ceil_key(m, key) -> Option<K>` | The smallest key of a map (value of a set) that is >= key in the order of sort, or Option.None if there is none: the entry at or after key. |
 | `is_subset(a, b) -> bool` | Whether every value of the set a is in the set b (two sets of one element type, of any capacities); true if a is empty. |
 | `symmetric_difference(a, b) -> set[T; N]` | The values in exactly one of two sets of the same element type, as a set of the type of a. Traps (R0004) if it does not fit in its capacity. |
+| `complement(s) -> set[E; N]` | Every variant of an enum that the set s does not hold, as a set of the type of s: complement(s) of a set[Perm] holding Perm.Read is every other Perm. The enum's variants carry no values. Traps (R0004) if they do not fit in the set's capacity. |
+| `to_bits(s) -> u64` | The set s of an enum as bit flags: bit i is 1 when s holds the variant declared i-th (from 0), so a set[Perm] holding Perm.Read (the first) and Perm.Exec (the third) is 5. The enum's variants carry no values, and it has at most 64. from_bits reads it back. |
+| `from_bits(n) -> Option<set[E; N]>` | The set of an enum whose variants are the 1 bits of the u64 n, as to_bits writes it, the set's type being that of the Option it is stored in: let p: Option\<set[Perm]> = from_bits(5);. Option.None when a 1 bit stands for no variant, or the variants do not fit in the set's capacity. |
 | `extend(mut xs, ys)` | Appends every element of the array or list ys to the list xs, in order. Traps (R0004), changing nothing, if they do not all fit. For text, append(mut s, t). |
 | `fill(mut xs, value)` | Sets every element of a list or array (every byte of a str) to value; the length stays the same. |
 | `rotate(mut xs, k)` | Moves the elements of a list, array or str k places toward the front, the first ones coming back at the end: [1, 2, 3, 4] rotated by 1 is [2, 3, 4, 1]. k is any integer, taken as rem_euclid(k, len(xs)), so a negative k rotates toward the back. |

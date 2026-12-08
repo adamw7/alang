@@ -79,6 +79,10 @@ public final class Checker {
     final Table<ConstDecl> consts = new Table<>();
     final Table<FnDecl> fns = new Table<>();
     private final Table<TypeAlias> aliases = new Table<>();
+    /** The interfaces, the functions they declare (by name, as a function's), and the impls of them. */
+    final Table<InterfaceDecl> interfaces = new Table<>();
+    final Table<FnDecl> ops = new Table<>();
+    private final List<ImplDecl> impls = new ArrayList<>();
     /** The aliases whose types are being resolved, to report one that names itself. */
     private final Set<TypeAlias> resolvingAliases = new HashSet<>();
 
@@ -149,6 +153,11 @@ public final class Checker {
         for (EnumDecl e : enums.values()) ensureEnum(e);
         // An alias that no code uses is still checked: what it names must be a type.
         for (TypeAlias a : aliases.values()) {
+            if (a.distinct && !a.generics.params.isEmpty()) {
+                diags.error(Code.E0220, a.span, "distinct type `" + a.name + "` cannot have type parameters",
+                    "declare one distinct type for each base: type " + a.name + " = distinct i64;");
+                continue;
+            }
             if (!a.generics.params.isEmpty()) continue;
             enterScope(a);
             aliased(a, new NamedRef(a.span, a.name, null));
@@ -156,6 +165,9 @@ public final class Checker {
         boolean recursiveTypes = checkRecursiveTypes();
         for (ConstDecl c : consts.values()) ensureConst(c);
         for (FnDecl f : fns.values()) signature(f);
+        for (FnDecl op : ops.values()) opSignature(op);
+        for (ImplDecl i : impls) impl(i);
+        untrustedSources();
         Set<FnDecl> failed = new HashSet<>();
         for (Item item : program.items) {
             int before = diags.errorCount();
@@ -170,10 +182,17 @@ public final class Checker {
         dynamicCallees();
         boolean recursion = checkRecursion();
         if (!recursion && !diags.hasErrors()) recursion = checkInstanceRecursion();
+        // Constants computed by functions: only now are the functions checked, and known not to recurse.
+        if (!diags.hasErrors() && !recursiveTypes && !recursion) {
+            for (ConstDecl c : consts.values()) {
+                if (c.computed) compute(c, new HashSet<>());
+            }
+        }
         MemoryReport memory = null;
         if (!diags.hasErrors() && !recursiveTypes && !recursion) {
             // Only on a program without recursion, whose every call and name the checker has resolved (SPEC §10.3).
             Taint.check(program, diags);
+            Capabilities.check(program, diags);
             // Only now: in a program with errors, a name can look unused because the code using it failed to check.
             Uses.warnUnused(program, diags, this::exprText);
             memory = MemoryReport.compute(program);
@@ -267,7 +286,38 @@ public final class Checker {
                 case TestDecl t -> {
                     if (!testNames.add(t.name)) duplicate(t.span, "test", "\"" + t.name + "\"");
                 }
+                case InterfaceDecl i -> {
+                    if (typeExists(i.name) || interfaces.containsKey(i.name)) {
+                        duplicate(i.span, "interface", i.name);
+                        break;
+                    }
+                    interfaces.put(i);
+                    for (FnDecl op : i.ops) {
+                        op.scope = i.scope;
+                        if (Builtin.byName(op.name) != null) {
+                            diags.error(Code.E0108, op.nameSpan, "`" + op.name + "` is a builtin function and cannot be redefined",
+                                "choose a different name, e.g. my_" + op.name);
+                        } else if (ops.containsKey(op.name)) {
+                            duplicate(op.nameSpan, "function", op.name, ops.get(op.name).nameSpan);
+                        } else {
+                            ops.put(op);
+                        }
+                    }
+                }
+                case ImplDecl i -> impls.add(i);
             }
+        }
+        for (FnDecl op : ops.values()) {
+            enterScope(op);
+            if (fns.containsKey(op.name)) duplicate(op.nameSpan, "function", op.name, fns.get(op.name).nameSpan);
+            else if (typeExists(op.name) || consts.containsKey(op.name)) {
+                diags.error(Code.E0104, op.nameSpan, "function `" + op.name + "` has the same name as a type or constant",
+                    "names are unique across functions, types and constants; rename one of them");
+            }
+        }
+        for (InterfaceDecl i : interfaces.values()) {
+            enterScope(i);
+            if (consts.containsKey(i.name)) diags.error(Code.E0104, i.span, "interface `" + i.name + "` has the same name as a constant");
         }
         for (ConstDecl c : consts.values()) {
             enterScope(c);
@@ -316,6 +366,18 @@ public final class Checker {
                 + "another name" : "use it: Option<T> is Option.None or Option.Some(value), Result<T, E> is Result.Ok(value) or "
                 + "Result.Err(error); or choose another name");
         return true;
+    }
+
+    /**
+     * E0109 when {@code d} is private (`priv`) to a file other than the one being checked, where {@code at} uses it; a
+     * declaration of a generic struct or function is the one its instances are made from.
+     */
+    private void visible(Item d, Span at) {
+        if (d == null || !d.priv || d.span.file() == ctx.file) return;
+        String file = d.span.file() == null ? "the main file" : d.span.file().path;
+        diags.error(Code.E0109, at, "`" + d.name + "` is private to " + file,
+            "only " + file + " can use it: use what the file offers to others, or remove `priv` from its declaration if "
+                + "it is meant for other files too");
     }
 
     /** Plain names in {@code item}'s code are those of its scope, qualified ones the aliases of its file. */
@@ -514,6 +576,7 @@ public final class Checker {
      * them for the given type arguments, one per parameter.
      */
     private Type named(Item d, NamedRef n) {
+        visible(Ast.origin(d), n.span());
         Generics g = Ast.generics(d);
         String kind = d instanceof StructDecl ? "struct" : "enum";
         if (g.params.isEmpty()) {
@@ -569,27 +632,35 @@ public final class Checker {
         int before = diags.errorCount();
         c.type = resolveType(c.typeRef);
         ctx.stored = c.init;
+        ConstDecl outer = computing;
+        computing = c;
         Type t = expr(c.init, c.type);
+        computing = outer;
         ctx.stored = null;
         requireAssignable(c.init, t, c.type);
         // An error-typed initializer (e.g. one using a constant that already failed) was reported
         // where it went wrong; skip evaluation without piling on another diagnostic.
         if (diags.errorCount() == before && !Type.isError(t)) {
-            if (!isConst(c.init)) {
-                boolean isDefault = c.defaultOf != null || c.fieldOf != null;
+            boolean isDefault = c.defaultOf != null || c.fieldOf != null;
+            if (!isDefault && !isConst(c.init) && isConst(c.init, true)) {
+                // It calls functions of the program, which are checked later: it is evaluated after them (run()).
+                c.computed = true;
+            } else if (!isConst(c.init)) {
                 diags.error(Code.E0209, c.init.span, (isDefault ? "" : "the value of ") + constLabel(c)
                         + " is not a constant expression",
-                    (isDefault ? "a default value is a constant: it" : "constants")
-                        + " may use literals, other constants, operators, conversions and the builtins that only compute "
-                        + "(such as len, pow or split), but not other function calls"
-                        + (c.defaultOf == null ? "" : " or parameters"));
+                    isDefault ? "a default value is a constant: it may use literals, other constants, operators, conversions and "
+                        + "the builtins that only compute (such as len, pow or split), but not other function calls"
+                        + (c.defaultOf == null ? "" : " or parameters")
+                        : "constants may use literals, other constants, operators, conversions, the builtins that only "
+                            + "compute (such as len, pow or split) and calls of the program's functions with constant "
+                            + "arguments, but not host fns, variables or loops");
             } else if (withinBudget(c)) {
                 c.value = evalConst(c.init);
             }
         }
         // A constant without a value is error-typed, so its uses (other constants, array sizes)
         // stay quiet instead of each reporting a follow-on error.
-        if (c.value == null) c.type = Type.ERROR;
+        if (c.value == null && !c.computed) c.type = Type.ERROR;
         ctx = saved;
         c.state = State.DONE;
     }
@@ -610,6 +681,66 @@ public final class Checker {
         }
         staticBytes = Layout.add(staticBytes, size);
         return true;
+    }
+
+    /** The steps a constant computed by functions may take, as many as a tool's call by default (SPEC §10). */
+    static final long COMPUTE_STEPS = 100_000_000L;
+    /** The constant whose initializer is being checked, which records the functions it calls; null in code. */
+    private ConstDecl computing;
+    private final Set<ConstDecl> computeFailed = new HashSet<>();
+
+    /**
+     * Evaluates the constant {@code c} computed by functions, and first each such constant its evaluation reads (found
+     * as it reads them); {@code active} holds those being evaluated, to find a constant that depends on itself. Whether
+     * it has a value.
+     */
+    private boolean compute(ConstDecl c, Set<ConstDecl> active) {
+        if (c.value != null) return true;
+        if (computeFailed.contains(c)) return false;
+        if (!active.add(c)) {
+            diags.error(Code.E0209, c.span, constLabel(c) + " depends on itself, through the functions that compute it",
+                "compute it from constants that do not need it");
+            computeFailed.add(c);
+            return false;
+        }
+        try {
+            if (!withinBudget(c)) {
+                computeFailed.add(c);
+                return false;
+            }
+            while (true) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                try {
+                    Object v = Interpreter.evalComputed(c.init, COMPUTE_STEPS, out);
+                    if (out.size() > 0) {
+                        diags.error(Code.E0209, c.init.span, "computing " + constLabel(c) + " prints",
+                            "a constant is computed when the program is checked, where nothing is shown: remove the print, "
+                                + "or compute the value at run time in a function");
+                        computeFailed.add(c);
+                        return false;
+                    }
+                    c.value = v;
+                    return true;
+                } catch (Interpreter.Pending p) {
+                    // It reads a constant computed by functions that has no value yet: that one first, then this again.
+                    if (!compute(p.constant, active)) {
+                        computeFailed.add(c);
+                        return false;
+                    }
+                } catch (Trap t) {
+                    diags.error(Code.E0209, c.init.span, t.code == Code.R0015
+                            ? "computing " + constLabel(c) + " calls a host fn, which only a running program can ask"
+                            : "computing " + constLabel(c) + " failed: " + t.getMessage(),
+                        t.code == Code.R0015 ? "call the host fn at run time, in the function that needs its answer"
+                            : "a constant is computed when the program is checked, within " + COMPUTE_STEPS
+                                + " steps; a trap there is an error of the program");
+                    computeFailed.add(c);
+                    return false;
+                }
+            }
+        } finally {
+            active.remove(c);
+        }
     }
 
     private Object evalConst(Expr e) {
@@ -675,8 +806,23 @@ public final class Checker {
                 if (!orderable(e, st.elem().span(), "the values of a set", "keep them in a list instead", "keep them in a list instead")) {
                     yield Type.ERROR;
                 }
+                if (st.whole()) {
+                    if (Type.isError(e)) yield Type.ERROR;
+                    Integer n = flagCount(e);
+                    if (n == null) {
+                        diags.error(Code.E0210, st.span(), "set[" + e + "] needs a capacity: only a set of an enum whose variants "
+                            + "carry no values may leave it out", "write the most values it holds: set[" + e + "; 16]");
+                        yield Type.ERROR;
+                    }
+                    yield new Type.SetT(e, n);
+                }
                 int cap = capacity(st.cap(), st.span(), "set[" + e + "; _]", "set capacity");
                 yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.SetT(e, cap);
+            }
+            case DequeRef dq -> {
+                Type e = resolveType(dq.elem());
+                int cap = capacity(dq.cap(), dq.span(), "deque[" + e + "; _]", "deque capacity");
+                yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.DequeT(e, cap);
             }
             case TupleRef t -> {
                 List<Type> elems = resolveTypes(t.elems());
@@ -726,7 +872,21 @@ public final class Checker {
      * The type that a use of the alias {@code a} names, `Grid` or `Pair<i64>`: its type, resolved where the alias is
      * declared, with the type arguments given standing for its type parameters.
      */
+    /** The distinct type `type a = distinct t;` declares, of a primitive type t; an error for any other. */
+    private Type distinct(TypeAlias a, Type t) {
+        if (Type.isError(t) || !a.generics.params.isEmpty()) return Type.ERROR;
+        if (!(t instanceof Type.Prim p) || p.distinct() != null) {
+            return error(Code.E0220, a.typeRef.span(), "a distinct type is made from a primitive type, not " + t,
+                t instanceof Type.Prim ? "a distinct type of a distinct type is a distinct type of its base: type " + a.name + " = distinct "
+                    + ((Type.Prim) t).kind().name + ";"
+                    : "use a primitive type, such as distinct i64, distinct u32 or distinct f64; for more, declare a struct: struct "
+                        + a.name + " { value: " + t + ", }");
+        }
+        return new Type.Prim(p.kind(), a);
+    }
+
     private Type aliased(TypeAlias a, NamedRef n) {
+        visible(a, n.span());
         List<String> params = a.generics.params;
         if (n.args().size() != params.size()) {
             for (TypeRef r : n.args()) resolveType(r);
@@ -750,7 +910,8 @@ public final class Checker {
         try {
             enterScope(a);
             ctx.typeParams = args;
-            return resolveType(a.typeRef);
+            Type t = resolveType(a.typeRef);
+            return a.distinct ? distinct(a, t) : t;
         } finally {
             resolvingAliases.remove(a);
             ctx.scope = scope;
@@ -768,6 +929,7 @@ public final class Checker {
             case Type.TupleT tt -> tt.elems().stream().anyMatch(Checker::hasFunction);
             case Type.MapT m -> hasFunction(m.key()) || hasFunction(m.value());
             case Type.SetT st -> hasFunction(st.elem());
+            case Type.DequeT d -> hasFunction(d.elem());
             case Type.StructT st -> st.decl().fields.stream().anyMatch(f -> hasFunction(f.type));
             case Type.EnumT et -> et.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(Checker::hasFunction));
             default -> false;
@@ -803,6 +965,7 @@ public final class Checker {
     /** The type parameters of {@code f}: type variables as written, and the types an instance was made for. */
     private Map<String, Type> typeParamsOf(FnDecl f) {
         Map<String, Type> m = new HashMap<>();
+        if (f.iface != null) m.put("Self", new Type.TypeVar("Self", 0, f.iface));
         FnDecl owner = f.origin != null ? f.origin : f;
         for (int i = 0; i < f.typeParams.size(); i++) {
             m.put(f.typeParams.get(i), f.origin != null ? f.typeArgs.get(i) : new Type.TypeVar(f.typeParams.get(i), i, owner));
@@ -854,7 +1017,10 @@ public final class Checker {
         }
         if (!isConst(e)) {
             diags.error(Code.E0209, e.span, what + " must be a compile-time constant",
-                "use an integer literal or a `const`, e.g. const N: i64 = 16;");
+                isConst(e, true)
+                    ? "a constant computed by functions gets its value only once the types are checked, so it cannot "
+                        + "size one: compute the size from literals, constants and operators, e.g. const N: i64 = 16;"
+                    : "use an integer literal or a `const`, e.g. const N: i64 = 16;");
             return -1;
         }
         // Evaluated now, in this process, like a constant: what the expression builds on the way must fit the
@@ -915,6 +1081,7 @@ public final class Checker {
                 children.add(mt.value());
             }
             case Type.SetT st -> children.add(st.elem());
+            case Type.DequeT d -> children.add(d.elem());
             default -> {
             }
         }
@@ -938,6 +1105,7 @@ public final class Checker {
         splitCapacityParams(f);
         enterFn(f);
         if (f.origin == null) checkTypeParams(f);
+        bounds(f);
         Set<String> names = new HashSet<>();
         int[] savedCapacities = paramCapacities;
         paramCapacities = new int[1];
@@ -1022,6 +1190,14 @@ public final class Checker {
             }
         }
         defaults(f);
+        if (f.origin == null) {
+            usesClause(f);
+            limitClauses(f);
+            if (f.confirm != null && !f.host) {
+                diags.error(Code.E0603, f.confirm, "only a host fn can be `confirm`: the person approves what is asked of the host",
+                    "put `confirm` on the host fn that acts, as in host fn pay(to: str[32], cents: i64) -> bool confirm;");
+            }
+        }
         if (f.origin == null && f.paramVars.stream().noneMatch(v -> Type.isError(v.type))) {
             // A call fixes each type parameter from the arguments, so each must appear in a parameter's type.
             for (int i = 0; i < f.typeParams.size(); i++) {
@@ -1039,6 +1215,10 @@ public final class Checker {
                 "declare it as fn main() { ... }, or as fn main(input: str[4096]) { ... } to receive the standard input");
         } else if (f.name.equals("main") && f.params.size() == 1) {
             Param p = f.params.get(0);
+            if (!f.paramVars.isEmpty() && holdsWide(f.paramVars.get(0).type)) {
+                diags.error(Code.E0602, p.typeRef().span(), "the JSON input of `main` cannot hold an i128 or u128",
+                    "take the number as a str field and convert it: i128(s)");
+            }
             if (p.mut()) {
                 diags.error(Code.E0602, p.span(), "the parameter of `main` must be read-only: it receives the standard input",
                     "declare it as " + p.name() + ": str[4096] (the most bytes of input the program accepts), or as a type "
@@ -1050,6 +1230,227 @@ public final class Checker {
             f.locals.add(f.resultVar);
         }
         ctx = saved;
+    }
+
+    // =================================================================== interfaces
+
+    /** Finds the interfaces each type parameter's bound names, `fn f<T: Priced + Named>` (E0102 for an unknown one). */
+    private void bounds(FnDecl f) {
+        f.boundIfaces.clear();
+        for (int i = 0; i < f.typeParams.size(); i++) {
+            List<InterfaceDecl> found = new ArrayList<>();
+            List<String> names = i < f.bounds.size() ? f.bounds.get(i) : List.of();
+            for (int j = 0; j < names.size(); j++) {
+                InterfaceDecl d = interfaces.get(names.get(j));
+                if (d == null) {
+                    if (f.origin == null) {
+                        String near = didYouMean(names.get(j), interfaces.keySet());
+                        diags.error(Code.E0102, f.boundSpans.get(i).get(j), "unknown interface `" + names.get(j) + "`",
+                            near != null ? near : "declare it: interface " + names.get(j) + " { fn f(x: Self) -> i64; }");
+                    }
+                } else if (!found.contains(d)) {
+                    found.add(d);
+                }
+            }
+            f.boundIfaces.add(found);
+        }
+    }
+
+    /** The interfaces the type parameter {@code v} is bounded by: none for one of a struct or enum. */
+    private static List<InterfaceDecl> boundOf(Type.TypeVar v) {
+        if (v.owner() instanceof FnDecl f) {
+            FnDecl g = f.origin != null ? f.origin : f;
+            if (v.index() < g.boundIfaces.size()) return g.boundIfaces.get(v.index());
+        }
+        return List.of();
+    }
+
+    /** The impl of {@code iface} for the type {@code t}, or null. */
+    private ImplDecl implFor(Type t, InterfaceDecl iface) {
+        for (ImplDecl i : impls) {
+            if (i.iface == iface && t.equals(i.forType)) return i;
+        }
+        return null;
+    }
+
+    /** Whether values of type {@code t} have the functions of {@code iface}: by an impl, or a bound of a type parameter. */
+    private boolean hasImpl(Type t, InterfaceDecl iface) {
+        if (t instanceof Type.TypeVar v) return boundOf(v).contains(iface);
+        return implFor(t, iface) != null;
+    }
+
+    private void missingImpl(Span at, Type t, InterfaceDecl iface, String what) {
+        if (t instanceof Type.TypeVar v) {
+            diags.error(Code.E0221, at, what + ", and `" + v.name() + "` is not bounded by " + iface.name,
+                "add the bound where `" + v.name() + "` is declared: <" + v.name() + ": " + iface.name + ">");
+        } else {
+            FnDecl op = iface.ops.isEmpty() ? null : iface.ops.get(0);
+            diags.error(Code.E0221, at, what + ", and " + t + " has no impl of " + iface.name,
+                "write one: impl " + iface.name + " for " + t + " { "
+                    + (op == null ? "" : op.name + " = my_" + op.name + "; ") + "}");
+        }
+    }
+
+    /** The type of a function of an interface: its parameters and result with {@code self} for `Self`. */
+    private static Type opType(Type t, FnDecl op, Type self) {
+        return Type.substituteTypes(t, op.iface, Map.of(0, self));
+    }
+
+    /** Resolves the types of a function of an interface, and checks what an interface allows (E0222). */
+    private void opSignature(FnDecl op) {
+        signature(op);
+        Type self = new Type.TypeVar("Self", 0, op.iface);
+        if (op.paramVars.isEmpty() || !self.equals(op.paramVars.get(0).type)) {
+            diags.error(Code.E0222, op.nameSpan, "the first parameter of `" + op.name + "` must be of type Self, the type "
+                + "an impl is for", "write fn " + op.name + "(x: Self" + (op.params.isEmpty() ? "" : ", ...") + ")");
+        }
+        for (int i = 0; i < op.params.size(); i++) {
+            Param p = op.params.get(i);
+            Type t = op.paramVars.get(i).type;
+            String why = p.mut() ? "cannot be `mut`" : p.def() != null ? "cannot have a default" : hasFunction(t)
+                ? "cannot be a function" : Type.hasAnyCapacity(t) ? "needs fixed capacities, not `_`" : p.untrusted()
+                ? "cannot be `untrusted`" : null;
+            if (why != null) {
+                diags.error(Code.E0222, p.span(), "a parameter of an interface's function " + why,
+                    "an interface's functions take read-only values of fixed types, such as " + p.name() + ": Self or "
+                        + p.name() + ": str[64]; one that changes a value returns the new one: fn " + op.name + "(x: Self) -> Self;");
+            }
+        }
+        if (hasFunction(op.ret) || Type.hasAnyCapacity(op.ret)) {
+            diags.error(Code.E0222, op.retRef.span(), "an interface's function returns a value of a fixed type",
+                "write the most it holds, e.g. str[64]");
+        }
+    }
+
+    /** Checks an impl and binds each function of its interface to the function of the program it names. */
+    private void impl(ImplDecl d) {
+        ctx = new Ctx();
+        enterScope(d);
+        ctx.typeParams = new HashMap<>();
+        InterfaceDecl iface = interfaces.get(d.name);
+        if (iface == null) {
+            String near = didYouMean(d.name, interfaces.keySet());
+            diags.error(Code.E0102, d.span, "unknown interface `" + d.name + "`",
+                near != null ? near : "declare it: interface " + d.name + " { fn f(x: Self) -> i64; }");
+            return;
+        }
+        d.iface = iface;
+        visible(iface, d.span);
+        Type t = resolveType(d.forRef);
+        if (Type.isError(t)) return;
+        if (Type.hasAnyCapacity(t) || hasFunction(t)) {
+            diags.error(Code.E0222, d.forRef.span(), "an impl is for a type of fixed capacities", "write the capacity, e.g. str[64]");
+            return;
+        }
+        ImplDecl other = implFor(t, iface);
+        if (other != null) {
+            diags.error(Code.E0222, d.span, t + " has an impl of " + iface.name + " already",
+                "one type has one impl of an interface; remove one of them");
+            return;
+        }
+        d.forType = t;
+        for (ImplBinding b : d.bindings) {
+            FnDecl op = iface.op(b.op());
+            if (op == null) {
+                List<String> names = iface.ops.stream().map(o -> o.name).toList();
+                String near = didYouMean(b.op(), names);
+                diags.error(Code.E0222, b.opSpan(), iface.name + " has no function `" + b.op() + "`",
+                    near != null ? near : "its functions: " + String.join(", ", names));
+                continue;
+            }
+            if (d.fns.containsKey(op)) {
+                diags.error(Code.E0222, b.opSpan(), "`" + b.op() + "` is bound twice", "bind each function once");
+                continue;
+            }
+            FnDecl fn = fns.get(b.fn());
+            if (fn == null) {
+                String near = didYouMean(b.fn(), fns.keySet());
+                diags.error(Code.E0102, b.fnSpan(), "unknown function `" + b.fn() + "`",
+                    near != null ? near : "declare it: " + opText(op, t, b.fn()) + " { ... }");
+                continue;
+            }
+            visible(fn, b.fnSpan());
+            signature(fn);
+            boolean ok = fn.typeParams.isEmpty() && !fn.generic() && fn.params.size() == op.params.size()
+                && opType(op.ret, op, t).equals(fn.ret);
+            for (int i = 0; ok && i < fn.params.size(); i++) {
+                ok = !fn.params.get(i).mut() && opType(op.paramVars.get(i).type, op, t).equals(fn.paramVars.get(i).type);
+            }
+            if (!ok) {
+                diags.error(Code.E0222, b.fnSpan(), "`" + fn.name + "` is not " + iface.name + "'s `" + op.name + "` for " + t,
+                    "it needs exactly this signature: " + opText(op, t, fn.name) + "; found " + signatureText(fn));
+                continue;
+            }
+            d.fns.put(op, fn);
+        }
+        List<String> missing = new ArrayList<>();
+        for (FnDecl op : iface.ops) {
+            if (!d.fns.containsKey(op) && d.bindings.stream().noneMatch(b -> b.op().equals(op.name))) missing.add(op.name);
+        }
+        if (!missing.isEmpty()) {
+            diags.error(Code.E0222, d.span, "impl " + iface.name + " for " + t + " binds no function to " + String.join(", ", missing),
+                "bind each: " + missing.get(0) + " = my_" + missing.get(0) + ";");
+        }
+    }
+
+    /** `fn name(x: Item) -> i64`: the signature a function bound to {@code op} for {@code t} has. */
+    private static String opText(FnDecl op, Type t, String name) {
+        List<String> ps = new ArrayList<>();
+        for (int i = 0; i < op.params.size(); i++) ps.add(op.params.get(i).name() + ": " + opType(op.paramVars.get(i).type, op, t));
+        Type r = opType(op.ret, op, t);
+        return "fn " + name + "(" + String.join(", ", ps) + ")" + (r instanceof Type.Void ? "" : " -> " + r);
+    }
+
+    /**
+     * `cost(x)`, a function of an interface: the function the impl for x's type names; or, with x of a type parameter
+     * bounded by the interface in a function checked as written, a call whose arguments are checked against the
+     * interface (its instances call the impl's function).
+     */
+    private Type opCall(Call c, FnDecl op) {
+        c.op = op;
+        visible(op.iface, c.nameSpan);
+        if (c.args.size() != op.params.size()) {
+            for (Arg a : c.args) expr(a.expr(), null);
+            return error(Code.E0204, c.span, "`" + op.name + "` takes " + op.params.size() + " argument(s) but " + c.args.size()
+                + " were given", "signature: " + opText(op, new Type.TypeVar("Self", 0, op.iface), op.name));
+        }
+        // What the first argument is decides which function runs: found once, quietly, then checked as the call's.
+        Diagnostics saved = diags;
+        diags = new Diagnostics(saved.source());
+        Type self = expr(c.args.get(0).expr(), null);
+        diags = saved;
+        if (Type.isError(self)) {
+            for (Arg a : c.args) expr(a.expr(), null);
+            return Type.ERROR;
+        }
+        if (!(self instanceof Type.TypeVar)) {
+            ImplDecl impl = implFor(self, op.iface);
+            FnDecl target = impl == null ? null : impl.fns.get(op);
+            if (target == null) {
+                for (Arg a : c.args) expr(a.expr(), null);
+                if (impl == null) missingImpl(c.args.get(0).span(), self, op.iface, "`" + op.name + "` is " + op.iface.name + "'s");
+                return Type.ERROR;
+            }
+            Type t = callFunction(c, target);
+            c.op = op;
+            return t;
+        }
+        if (!hasImpl(self, op.iface)) {
+            for (Arg a : c.args) expr(a.expr(), null);
+            missingImpl(c.args.get(0).span(), self, op.iface, "`" + op.name + "` is " + op.iface.name + "'s");
+            return Type.ERROR;
+        }
+        for (int i = 0; i < c.args.size(); i++) {
+            Arg a = c.args.get(i);
+            Type want = opType(op.paramVars.get(i).type, op, self);
+            if (a.mut()) extraMut(a, "parameter `" + op.params.get(i).name() + "` of `" + op.name + "` is not `mut`",
+                "remove `mut`; the value is passed read-only");
+            Type at = expr(a.expr(), argExpected(want, a.expr()));
+            if (!Type.bind(want, at, false, new HashMap<>())) mismatch(a.expr(), at, want);
+        }
+        c.given = c.args.size();
+        checkMutCallPosition(c, op.ret);
+        return opType(op.ret, op, self);
     }
 
     /** The constants that hold the default values of parameters, in the order they were made (see {@link #defaults}). */
@@ -1130,6 +1531,7 @@ public final class Checker {
             case Type.TupleT tt -> tt.elems().stream().anyMatch(e -> mentionsType(e, v));
             case Type.MapT m -> mentionsType(m.key(), v) || mentionsType(m.value(), v);
             case Type.SetT st -> mentionsType(st.elem(), v);
+            case Type.DequeT d -> mentionsType(d.elem(), v);
             case Type.FnT fn -> fn.params().stream().anyMatch(e -> mentionsType(e, v)) || mentionsType(fn.ret(), v);
             case Type.StructT st -> Type.typeArgs(st).stream().anyMatch(e -> mentionsType(e, v));
             case Type.EnumT et -> Type.typeArgs(et).stream().anyMatch(e -> mentionsType(e, v));
@@ -1156,6 +1558,163 @@ public final class Checker {
         if (f.name.equals("main") && !f.typeParams.isEmpty()) {
             diags.error(Code.E0602, f.typeParamSpans.get(0), "`main` cannot have type parameters");
         }
+        if (f.priv && (f.tool || f.host || f.name.equals("main"))) {
+            String what = f.tool ? "a tool" : f.host ? "a host fn" : "`main`";
+            diags.error(Code.E0109, f.nameSpan, what + " cannot be `priv`", f.tool
+                ? "a tool is for the agent that calls it, which no file's privacy limits; remove `priv`"
+                : f.host ? "the host answers it for every file; remove `priv`" : "`main` is where a run starts; remove `priv`");
+        }
+    }
+
+    /**
+     * `-> untrusted<web> T` names the one source a host fn's reply is from, and `body: untrusted<web, email> str[N]` the
+     * sources a host fn's parameter takes: each the source of some host fn's reply (E0603).
+     */
+    private void untrustedSources() {
+        Set<String> sources = new TreeSet<>();
+        for (FnDecl f : fns.values()) {
+            if (f.host && !f.replySource.isEmpty()) sources.add(f.replySource);
+        }
+        for (FnDecl f : fns.values()) {
+            if (f.replySources != null) {
+                diags.error(Code.E0603, f.untrustedReply, "a host fn's reply comes from one source, and this names "
+                    + f.replySources.size() + ": " + String.join(", ", f.replySources),
+                    "name the one it is from, as in -> untrusted<" + f.replySources.get(0) + "> T");
+            }
+            if (!f.host) continue;
+            for (Param p : f.params) {
+                Set<String> seen = new HashSet<>();
+                for (String s : p.sources()) {
+                    if (!seen.add(s)) {
+                        diags.error(Code.E0603, p.untrustedSpan(), "`" + p.name() + "` names source `" + s + "` twice", "name it once");
+                    } else if (!sources.contains(s)) {
+                        String near = didYouMean(s, sources);
+                        diags.error(Code.E0603, p.untrustedSpan(), "`" + p.name() + "` takes outside data from source `" + s
+                                + "`, but no host fn's reply is untrusted<" + s + ">",
+                            near != null ? near : sources.isEmpty()
+                                ? "name the source of a host fn's reply: host fn fetch(url: str[256]) -> untrusted<" + s + "> str[1024];"
+                                : "the sources are " + String.join(", ", sources));
+                    }
+                }
+            }
+        }
+    }
+
+    /** `uses fetch, ns.send`: each name a host fn, listed once; a host fn itself has no such clause (SPEC §10.4). */
+    private void usesClause(FnDecl f) {
+        if (f.uses == null) return;
+        if (f.host) {
+            diags.error(Code.E0804, f.uses.get(0).span(), "a host fn has no `uses` clause: it is what the program's functions use",
+                "remove it, and list host fn " + f.name + " in the `uses` of the tools that may call it");
+            return;
+        }
+        for (UsedFn u : f.uses) {
+            FnDecl h;
+            if (u.qualifier() == null) {
+                h = fns.get(u.name());
+            } else {
+                Integer sc = qualifierScope(u.qualifier(), u.span());
+                if (sc == null) continue;
+                h = fns.in(sc, u.name());
+            }
+            String written = u.qualifier() == null ? u.name() : u.qualifier() + "." + u.name();
+            if (h == null) {
+                List<String> hosts = new ArrayList<>();
+                for (FnDecl g : fns.values()) {
+                    if (g.host && (g.scope == ctx.scope || u.qualifier() != null)) hosts.add(g.name);
+                }
+                String near = didYouMean(u.name(), hosts);
+                diags.error(Code.E0804, u.span(), "`uses` names `" + written + "`, which is no host fn here",
+                    near != null ? near : "list host fns, each declared as host fn " + u.name() + "(...) -> T;");
+            } else if (!h.host) {
+                diags.error(Code.E0804, u.span(), "`" + written + "` is a function of the program, not a host fn",
+                    "`uses` lists only host fns: what the functions it calls reach counts, and they need no listing");
+            } else if (f.usesFns.contains(h)) {
+                diags.error(Code.E0804, u.span(), "`uses` names `" + written + "` twice", "list it once");
+            } else {
+                visible(h, u.span());
+                f.usesFns.add(h);
+            }
+        }
+    }
+
+    /**
+     * `limit calls <= 3` and `limit sum(cents) <= 10000` on a host fn: the most calls one run may make of it, and the most
+     * that the values of an integer parameter, each counted as its absolute value, may add up to over one run.
+     */
+    private void limitClauses(FnDecl f) {
+        boolean calls = false;
+        Set<Integer> summed = new HashSet<>();
+        for (Expr e : f.limits) {
+            if (!f.host) {
+                diags.error(Code.E0805, e.span, "only a host fn has limits: they bound what one run asks of the host",
+                    "put the limit on the host fn this function calls; bound this function's own work with requires");
+                return;
+            }
+            String hint = "write limit calls <= N, or limit sum(p) <= N for an integer parameter p, N a constant";
+            if (!(e instanceof Binary b) || b.op != BinOp.LE) {
+                diags.error(Code.E0805, e.span, "a limit is `calls <= N` or `sum(p) <= N`", hint);
+                continue;
+            }
+            int param;
+            if (b.left instanceof Name n && n.name.equals("calls")) {
+                if (calls) {
+                    diags.error(Code.E0805, e.span, "host fn `" + f.name + "` has two limits on its calls", "keep the smaller one");
+                    continue;
+                }
+                calls = true;
+                param = -1;
+            } else if (b.left instanceof Call c && c.name.equals("sum") && c.args.size() == 1 && c.args.get(0).expr() instanceof Name n
+                && !c.args.get(0).mut()) {
+                param = -1;
+                for (int i = 0; i < f.paramVars.size(); i++) {
+                    if (f.paramVars.get(i).name.equals(n.name)) param = i;
+                }
+                if (param < 0) {
+                    diags.error(Code.E0805, n.span, "host fn `" + f.name + "` has no parameter `" + n.name + "`", hint);
+                    continue;
+                }
+                Type pt = f.paramVars.get(param).type;
+                if (!Type.isInt(pt) || Type.holdsSecret(pt) || wide(pt)) {
+                    if (!Type.isError(pt)) {
+                        diags.error(Code.E0805, n.span, "sum(" + n.name + ") adds up an integer parameter, and `" + n.name + "` is "
+                            + pt, "limit the number of calls instead: limit calls <= N");
+                    }
+                    continue;
+                }
+                if (!summed.add(param)) {
+                    diags.error(Code.E0805, e.span, "host fn `" + f.name + "` has two limits on sum(" + n.name + ")",
+                        "keep the smaller one");
+                    continue;
+                }
+            } else {
+                diags.error(Code.E0805, b.left.span, "a limit bounds `calls` or `sum(p)`, p an integer parameter", hint);
+                continue;
+            }
+            long max = limitValue(b.right);
+            if (max >= 0) f.hostLimits.add(new HostLimit(param, max, e.span));
+        }
+    }
+
+    /** The value of the constant on the right of a limit, from 0 up; -1 after reporting why it is none. */
+    private long limitValue(Expr e) {
+        int before = diags.errorCount();
+        Type t = expr(e, Type.I64);
+        if (diags.errorCount() != before || Type.isError(t)) return -1;
+        if (!Type.isInt(t) || !isConst(e) || wide(t)) {
+            diags.error(Code.E0805, e.span, "a limit is an i64 constant, found " + (Type.isInt(t) ? "a value computed when the program runs" : t),
+                "use an integer literal or a `const`, e.g. const MAX_CALLS: i64 = 3;");
+            return -1;
+        }
+        Object v = evalConst(e);
+        if (v == null) return -1;
+        long n = (Long) v;
+        if (n < 0) {
+            diags.error(Code.E0805, e.span, "a limit is 0 or more, found " + (Type.kind(t) == PrimKind.U64 ? Long.toUnsignedString(n) : n),
+                "write the most the run may ask for");
+            return -1;
+        }
+        return n;
     }
 
     /** A host fn's parameter is sent to the host as JSON: read-only, of a type with fixed capacities and no functions. */
@@ -1188,10 +1747,27 @@ public final class Checker {
         if (f.retRef != null) capacityNames(f.retRef, caps);
         for (int i = f.typeParams.size() - 1; i >= 0; i--) {
             if (caps.contains(f.typeParams.get(i))) {
+                if (i < f.bounds.size()) {
+                    if (!f.bounds.get(i).isEmpty() && f.origin == null) {
+                        diags.error(Code.E0222, f.boundSpans.get(i).get(0), "`" + f.typeParams.get(i) + "` stands for a "
+                            + "capacity, which has no bound", "a bound is for a type parameter: fn f<T: Priced>(xs: list[T; _])");
+                    }
+                    f.bounds.remove(i);
+                    f.boundSpans.remove(i);
+                }
                 f.capacityParams.add(0, f.typeParams.remove(i));
                 f.capacityParamSpans.add(0, f.typeParamSpans.remove(i));
             }
         }
+    }
+
+    /** The number of variants of an enum whose variants carry no values, or null for any other type. */
+    static Integer flagCount(Type t) {
+        if (!(t instanceof Type.EnumT et) || !et.decl().generics.params.isEmpty()) return null;
+        for (Variant v : et.decl().variants) {
+            if (!v.payloadRefs.isEmpty()) return null;
+        }
+        return et.decl().variants.size();
     }
 
     /** The plain names written as a capacity or length anywhere in a type. */
@@ -1217,6 +1793,10 @@ public final class Checker {
             case SetRef s -> {
                 cap.accept(s.cap());
                 capacityNames(s.elem(), out);
+            }
+            case DequeRef d -> {
+                cap.accept(d.cap());
+                capacityNames(d.elem(), out);
             }
             case TupleRef t -> t.elems().forEach(e -> capacityNames(e, out));
             case FnRef fr -> {
@@ -1276,6 +1856,7 @@ public final class Checker {
             case Type.ArrayT a -> new int[] {a.len()};
             case Type.MapT m -> new int[] {m.cap()};
             case Type.SetT s -> new int[] {s.cap()};
+            case Type.DequeT d -> new int[] {d.cap()};
             default -> null;
         };
     }
@@ -1478,6 +2059,7 @@ public final class Checker {
         for (HostBinding b : t.bindings) {
             FnDecl h = fns.get(b.host());
             FnDecl impl = fns.get(b.fn());
+            visible(impl, b.fnSpan());
             if (h == null || !h.host) {
                 diags.error(Code.E0604, b.hostSpan(), "`" + b.host() + "` is not a host fn",
                     "`with` binds a function declared `host fn " + b.host() + "(...) -> T;` to one of your own");
@@ -1716,6 +2298,8 @@ public final class Checker {
                 Type lt = expr(w.limit, Type.I64);
                 if (!Type.isInt(lt) && !Type.isError(lt)) {
                     diags.error(Code.E0201, w.limit.span, "loop limit must be an integer, found " + lt);
+                } else if (wide(lt)) {
+                    notWide(w.limit.span, "a loop limit", lt);
                 }
                 if (w.pattern == null) {
                     condition(w.cond, "while");
@@ -2071,6 +2655,9 @@ public final class Checker {
                 } else if (!ts[0].equals(ts[1])) {
                     diags.error(Code.E0201, f.to.span, "range bounds have different types: " + ts[0] + " and " + ts[1],
                         "convert one bound, e.g. 0..i64(n)");
+                    varType = Type.ERROR;
+                } else if (wide(ts[0])) {
+                    notWide(f.from.span, "a range", ts[0]);
                     varType = Type.ERROR;
                 }
             }
@@ -2461,6 +3048,7 @@ public final class Checker {
         EnumDecl d = et.decl();
         EnumDecl named = v.qualifier == null ? enums.get(v.enumName)
             : aliasScope(v.qualifier) == null ? null : enums.in(aliasScope(v.qualifier), v.enumName);
+        visible(named, v.span);
         Variant variant = v.enumName.equals(d.name) && (named == null || named == Ast.origin(d)) ? d.variant(v.variantName) : null;
         if (!v.enumName.equals(d.name) || named != null && named != Ast.origin(d)) {
             diags.error(Code.E0308, v.span, "pattern of enum `" + v.enumName + "` cannot match a value of type " + d.name,
@@ -2495,6 +3083,7 @@ public final class Checker {
     private boolean structPattern(StructPat sp, Type t, Binder binder) {
         StructDecl named = sp.qualifier == null ? structs.get(sp.name)
             : aliasScope(sp.qualifier) == null ? null : structs.in(aliasScope(sp.qualifier), sp.name);
+        visible(named, sp.span);
         if (!(t instanceof Type.StructT st) || named == null || named != Ast.origin(st.decl())) {
             for (BindPat b : Ast.bindings(sp)) b.var = binder.bind(b, Type.ERROR);
             if (named == null && sp.qualifier == null && !structs.containsKey(sp.name)) {
@@ -2743,6 +3332,8 @@ public final class Checker {
         }
         if (PrimKind.I64.fits(i.value)) return Type.I64;
         if (PrimKind.U64.fits(i.value)) return Type.U64;
+        if (PrimKind.I128.fits(i.value)) return new Type.Prim(PrimKind.I128);
+        if (PrimKind.U128.fits(i.value)) return new Type.Prim(PrimKind.U128);
         return error(Code.E0202, i.span, "literal " + i.value + " does not fit in any integer type");
     }
 
@@ -2763,6 +3354,7 @@ public final class Checker {
         }
         Type it = expr(ix.index, Type.I64);
         if (!Type.isInt(it) && !Type.isError(it)) diags.error(Code.E0212, ix.index.span, "index must be an integer, found " + it);
+        else if (wide(it)) notWide(ix.index.span, "an index", it);
         if (Type.isError(tt)) return Type.ERROR;
         Type elem = Type.elementOf(tt);
         if (elem == null) diags.error(Code.E0212, ix.target.span, "cannot index a value of type " + tt);
@@ -2799,6 +3391,7 @@ public final class Checker {
         FnDecl fd = fns.get(n.name);
         if (fd != null) {
             // A function used as a value.
+            visible(fd, n.span);
             FnDecl got = fnValue(n, fd, expected);
             n.function = got;
             return got == null ? Type.ERROR : fnType(got);
@@ -2813,6 +3406,7 @@ public final class Checker {
         }
         ConstDecl c = consts.get(n.name);
         if (c != null) {
+            visible(c, n.span);
             ensureConst(c);
             n.constant = c;
             return c.type;
@@ -2868,6 +3462,7 @@ public final class Checker {
             if (c == null && fns.in(s, f.name) != null) {
                 // ns.f as a value.
                 FnDecl d = fns.in(s, f.name);
+                visible(d, f.span);
                 int saved = ctx.scope;
                 ctx.scope = d.scope;
                 FnDecl got = fnValue(f, d, expected);
@@ -2876,6 +3471,7 @@ public final class Checker {
                 return got == null ? Type.ERROR : fnType(got);
             }
             if (c == null) return error(Code.E0101, f.span, "`" + n.name + "` has no constant `" + f.name + "`");
+            visible(c, f.span);
             ensureConst(c);
             f.constant = c;
             return c.type;
@@ -2884,11 +3480,15 @@ public final class Checker {
             && !consts.containsKey(n.name) && !enums.containsKey(n.name) && aliasScope(n.name) != null) {
             EnumDecl d = enums.in(aliasScope(n.name), q.name);
             if (d == null) return error(Code.E0103, q.span, "`" + n.name + "` has no enum `" + q.name + "`");
+            visible(d, q.span);
             return variantRef(f, d, n.name + ".", expected);
         }
         if (f.target instanceof Name n && lookupLocal(n.name) == null && !consts.containsKey(n.name)) {
             EnumDecl d = enums.get(n.name);
-            if (d != null) return variantRef(f, d, "", expected);
+            if (d != null) {
+                visible(d, n.span);
+                return variantRef(f, d, "", expected);
+            }
         }
         Type t = expr(f.target, null);
         if (Type.isError(t)) return Type.ERROR;
@@ -2945,7 +3545,10 @@ public final class Checker {
         if (b != null) {
             c.builtin = b;
             int mark = diags.mark();
+            int errors = diags.errorCount();
             Type t = builtins.builtin(c, b, expected);
+            if (diags.errorCount() == errors) dequeArgs(c, b);
+            if (diags.errorCount() == errors) wideArgs(c, b, t);
             secretArgs(c, b, mark);
             unordered(c, b);
             checkMutCallPosition(c, t);
@@ -2955,6 +3558,7 @@ public final class Checker {
             return t;
         }
         FnDecl f = fns.get(c.name);
+        if (f == null && ops.get(c.name) != null && lookupLocal(c.name) == null) return opCall(c, ops.get(c.name));
         if (f == null) {
             LocalVar fv = lookupLocal(c.name);
             if (fv != null && fv.type instanceof Type.FnT ft) {
@@ -2962,10 +3566,13 @@ public final class Checker {
                 FnDecl bound = boundFunction(fv);
                 return bound != null ? callFunction(c, bound) : callFnParam(c, fv, ft);
             }
+            if (fv == null && aliases.get(c.name) != null && aliases.get(c.name).distinct) {
+                return distinctCall(c, aliases.get(c.name), new NamedRef(c.nameSpan, c.name, null, List.of()));
+            }
             if (structs.containsKey(c.name) && c.args.isEmpty() && fv == null) {
                 // P() of a struct whose fields all have default values.
-                StructLit lit = c.asStruct != null ? c.asStruct : new StructLit(c.span, c.name, new ArrayList<>());
-                c.asStruct = lit;
+                StructLit lit = c.asExpr instanceof StructLit sl ? sl : new StructLit(c.span, c.name, new ArrayList<>());
+                c.asExpr = lit;
                 Type t = expr(lit, null);
                 return t;
             }
@@ -2986,7 +3593,106 @@ public final class Checker {
             }
             return Type.ERROR;
         }
+        visible(f, c.nameSpan);
         return callFunction(c, f);
+    }
+
+    /**
+     * `UserId(x)` of a distinct type: the conversion of x to its base, as `i64(x)` would make it, whose type is the
+     * distinct type.
+     */
+    private Type distinctCall(Call c, TypeAlias a, NamedRef ref) {
+        Type t = aliased(a, ref);
+        if (c.args.size() != 1 || c.args.get(0).mut()) {
+            for (Arg arg : c.args) expr(arg.expr(), null);
+            return Type.isError(t) ? t : error(Code.E0204, c.span, "`" + a.name + "(x)` converts one value to " + a.name,
+                "write " + a.name + "(x), with x a number or the text of one");
+        }
+        if (!(t instanceof Type.Prim p)) return Type.ERROR;
+        Convert conv = new Convert(c.span, p.kind(), c.args.get(0).expr());
+        c.asExpr = conv;
+        Type base = expr(conv, null);
+        return Type.isError(base) ? base : t;
+    }
+
+    /**
+     * E0203 for a deque given to a builtin that does not take one: a deque is changed at its ends and read by position, so
+     * only these work on it as a whole.
+     */
+    private void dequeArgs(Call c, Builtin b) {
+        switch (b) {
+            case LEN, CAP, PUSH, PUSH_FRONT, POP, POP_FRONT, CLEAR, FIRST, LAST, CONTAINS, PRINT, APPEND, TO_JSON, COMPARE,
+                 ASSERT_EQ -> {
+                return;
+            }
+            default -> { }
+        }
+        for (Arg a : c.args) {
+            if (a.expr().type instanceof Type.DequeT dq) {
+                diags.error(Code.E0203, a.span(), b.name + "() does not take a deque, found " + dq,
+                    "a deque has push, push_front, pop, pop_front, clear, len, cap, first, last, contains and q[i]; for the "
+                        + "rest, copy it to a list: var xs: list[" + dq.elem() + "; " + dq.cap() + "] = []; for x in "
+                        + exprText(a.expr()) + " { push(mut xs, x); }");
+                return;
+            }
+        }
+    }
+
+    /** Whether {@code t} is i128 or u128. */
+    static boolean wide(Type t) {
+        return t instanceof Type.Prim p && p.kind().wide();
+    }
+
+    /** Whether a value of type {@code t} holds an i128 or u128 anywhere. */
+    private static boolean holdsWide(Type t) {
+        return switch (t) {
+            case Type.Prim p -> p.kind().wide();
+            case Type.ListT l -> holdsWide(l.elem());
+            case Type.ArrayT a -> holdsWide(a.elem());
+            case Type.SetT st -> holdsWide(st.elem());
+            case Type.DequeT d -> holdsWide(d.elem());
+            case Type.MapT m -> holdsWide(m.key()) || holdsWide(m.value());
+            case Type.TupleT tt -> tt.elems().stream().anyMatch(Checker::holdsWide);
+            case Type.StructT st -> st.decl().fields.stream().anyMatch(f -> f.type != null && holdsWide(f.type));
+            case Type.EnumT et -> et.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(Checker::holdsWide));
+            default -> false;
+        };
+    }
+
+    private void notWide(Span at, String what, Type t) {
+        diags.error(Code.E0203, at, what + " takes an i64 or a narrower integer, found " + t,
+            "convert it: i64(x) (it traps if the value does not fit)");
+    }
+
+    /**
+     * The builtins that take i128 and u128 values: those that print, compare, order or move them, and min, max and abs.
+     * The rest of the math is for 64 bits and narrower (E0203).
+     */
+    private static final Set<Builtin> WIDE_BUILTINS = EnumSet.of(Builtin.PRINT, Builtin.APPEND, Builtin.ASSERT_EQ,
+        Builtin.COMPARE, Builtin.SORT, Builtin.SORT_BY, Builtin.SORT_BY_KEY, Builtin.REVERSE, Builtin.LEN, Builtin.CAP,
+        Builtin.PUSH, Builtin.POP, Builtin.POP_FRONT, Builtin.PUSH_FRONT, Builtin.INSERT, Builtin.REMOVE, Builtin.CLEAR,
+        Builtin.EXTEND, Builtin.CONTAINS, Builtin.INDEX_OF, Builtin.FIRST, Builtin.LAST, Builtin.SWAP, Builtin.MIN,
+        Builtin.MAX, Builtin.ABS, Builtin.TO_JSON, Builtin.FROM_JSON, Builtin.GET, Builtin.GET_OR, Builtin.KEYS, Builtin.VALUES,
+        Builtin.IS_SORTED, Builtin.BINARY_SEARCH, Builtin.UNIQUE, Builtin.DEDUP, Builtin.ANY, Builtin.ALL, Builtin.COUNT_IF,
+        Builtin.FIND_INDEX, Builtin.TRANSFORM, Builtin.FOLD, Builtin.RETAIN, Builtin.UNWRAP_OR, Builtin.IS_SOME,
+        Builtin.IS_NONE, Builtin.IS_OK, Builtin.IS_ERR);
+
+    /** E0203 for an i128 or u128 given to a builtin that does not take one. */
+    private void wideArgs(Call c, Builtin b, Type result) {
+        if (b == Builtin.FROM_JSON && holdsWide(result)) {
+            diags.error(Code.E0203, c.span, "from_json() does not read an i128 or u128, found " + result,
+                "read the number as a str field and convert it: i128(s)");
+            return;
+        }
+        if (WIDE_BUILTINS.contains(b)) return;
+        for (Arg a : c.args) {
+            if (a.expr().type != null && holdsWide(a.expr().type)) {
+                diags.error(Code.E0203, a.span(), b.name + "() does not take an i128 or u128, found " + a.expr().type,
+                    "i128 and u128 have + - * / %, the bit operators, comparisons, conversions, print, min, max, abs and "
+                        + "sorting; for the rest, convert to i64 where the value fits: i64(x)");
+                return;
+            }
+        }
     }
 
     /** The function that the parameter {@code fv} of a function type stands for in the instance being checked, or null. */
@@ -3103,6 +3809,15 @@ public final class Checker {
                     + f.name + "` stands for", "signature: " + signatureText(f));
             }
         }
+        if (diags.errorCount() == before) {
+            for (int i = 0; i < f.typeParams.size() && i < f.boundIfaces.size(); i++) {
+                Type t = types.get(i);
+                if (t == null || Type.isError(t)) continue;
+                for (InterfaceDecl need : f.boundIfaces.get(i)) {
+                    if (!hasImpl(t, need)) missingImpl(c.span, t, need, "`" + f.name + "` takes a " + f.typeParams.get(i) + " that is " + need.name);
+                }
+            }
+        }
         if (ctx.routine != null) {
             for (FnDecl v : fnArgs) {
                 if (v != null && v != DYNAMIC) ctx.routine.fnValues.add(v);
@@ -3127,6 +3842,7 @@ public final class Checker {
             if (known.size() == nc && !typeArgs.contains(null) && allFns) c.fn = instance(f, known, typeArgs, fns2);
         }
         if (ctx.routine != null) ctx.routine.callees.add(c.fn);
+        else if (computing != null && c.fn != null) computing.callees.add(c.fn);
         // A result with capacity parameters, -> list[T; N], has what the arguments gave them.
         Type result = Type.substituteCaps(Type.substituteTypes(f.ret, f, types), caps);
         // A type parameter the arguments did not fix was reported; its type variable must not reach the caller.
@@ -3203,6 +3919,7 @@ public final class Checker {
             fn = boundFunction(lv);
         } else {
             FnDecl d = fns.get(n.name);
+            visible(d, n.span);
             if (d == null) {
                 Builtin b = Builtin.byName(n.name);
                 if (b != null) {
@@ -3271,6 +3988,7 @@ public final class Checker {
             case Type.ArrayT at when !Type.hasAnyCapacity(at.elem()) ->
                 a.elems.isEmpty() ? null : new Type.ArrayT(at.elem(), at.len() < 0 ? a.elems.size() : at.len());
             case Type.ListT lt when !Type.hasAnyCapacity(lt.elem()) -> new Type.ListT(lt.elem(), lt.cap() < 0 ? n : lt.cap());
+            case Type.DequeT dq when !Type.hasAnyCapacity(dq.elem()) -> new Type.DequeT(dq.elem(), dq.cap() < 0 ? n : dq.cap());
             case Type.SetT st when !Type.hasAnyCapacity(st.elem()) -> new Type.SetT(st.elem(), st.cap() < 0 ? n : st.cap());
             case Type.MapT mt when a.elems.isEmpty() && !Type.hasAnyCapacity(mt.key()) && !Type.hasAnyCapacity(mt.value()) ->
                 new Type.MapT(mt.key(), mt.value(), mt.cap() < 0 ? 1 : mt.cap());
@@ -3380,6 +4098,7 @@ public final class Checker {
             case Type.TupleT tt -> tt.elems().stream().mapToInt(Checker::anyCapacities).max().orElse(0);
             case Type.MapT m -> Math.max(Math.max(0, -m.cap()), Math.max(anyCapacities(m.key()), anyCapacities(m.value())));
             case Type.SetT st -> Math.max(Math.max(0, -st.cap()), anyCapacities(st.elem()));
+            case Type.DequeT d -> Math.max(Math.max(0, -d.cap()), anyCapacities(d.elem()));
             default -> 0;
         };
     }
@@ -4087,12 +4806,20 @@ public final class Checker {
             }
         } else if (lookupLocal(v.enumName) == null && !consts.containsKey(v.enumName) && !enums.containsKey(v.enumName)
             && aliasScope(v.enumName) != null) {
-            // ns.f(args): a function of the file imported as ns.
+            // ns.f(args): a function of the file imported as ns; or ns.UserId(x), of a distinct type of that file.
             FnDecl f = fns.in(aliasScope(v.enumName), v.variantName);
+            TypeAlias da = aliases.in(aliasScope(v.enumName), v.variantName);
+            if (f == null && da != null && da.distinct) {
+                v.asCall = new Call(v.span, v.variantName, v.span, v.args);
+                Type t = distinctCall(v.asCall, da, new NamedRef(v.span, v.variantName, v.enumName, List.of()));
+                v.asCall.type = t;
+                return t;
+            }
             if (f == null) {
                 for (Arg a : v.args) expr(a.expr(), null);
                 return error(Code.E0102, v.span, "`" + v.enumName + "` has no function `" + v.variantName + "`");
             }
+            visible(f, v.span);
             v.asCall = new Call(v.span, v.variantName, v.span, v.args);
             ctx.mutCallAllowed = ctx.mutCallAllowed == v ? v.asCall : ctx.mutCallAllowed;
             Type t = callFunction(v.asCall, f);
@@ -4101,6 +4828,7 @@ public final class Checker {
         } else {
             d = enums.get(v.enumName);
         }
+        visible(d, v.span);
         if (d == null) {
             for (Arg a : v.args) expr(a.expr(), null);
             if (lookupLocal(v.enumName) != null || consts.containsKey(v.enumName)) {
@@ -4206,6 +4934,7 @@ public final class Checker {
             case Type.TupleT tt -> tt.elems().stream().allMatch(e -> typeVarsOwnedBy(e, owner));
             case Type.MapT m -> typeVarsOwnedBy(m.key(), owner) && typeVarsOwnedBy(m.value(), owner);
             case Type.SetT st -> typeVarsOwnedBy(st.elem(), owner);
+            case Type.DequeT d -> typeVarsOwnedBy(d.elem(), owner);
             case Type.FnT fn -> fn.params().stream().allMatch(e -> typeVarsOwnedBy(e, owner)) && typeVarsOwnedBy(fn.ret(), owner);
             case Type.StructT st -> Type.typeArgs(st).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
             case Type.EnumT et -> Type.typeArgs(et).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
@@ -4301,6 +5030,7 @@ public final class Checker {
         } else {
             d = structs.get(s.name);
         }
+        visible(d, s.span);
         if (d == null) {
             for (FieldInit f : s.fields) expr(f.value(), null);
             if (fns.containsKey(s.name) || Builtin.byName(s.name) != null) {
@@ -4729,6 +5459,14 @@ public final class Checker {
             for (Expr e : a.elems) requireAssignable(e, expr(e, lt.elem()), lt.elem());
             return lt;
         }
+        if (expected instanceof Type.DequeT dq) {
+            if (dq.cap() >= 0 && a.elems.size() > dq.cap()) {
+                diags.error(Code.E0201, a.span, "deque literal has " + a.elems.size() + " elements but the capacity of "
+                    + dq + " is " + dq.cap());
+            }
+            for (Expr e : a.elems) requireAssignable(e, expr(e, dq.elem()), dq.elem());
+            return dq;
+        }
         if (expected instanceof Type.MapT mt) {
             // [(key, value), ...]: a key given twice keeps its last value.
             Type entry = new Type.TupleT(List.of(mt.key(), mt.value()));
@@ -4812,6 +5550,11 @@ public final class Checker {
                 "clear it and insert each entry, which traps (R0004) when it is full: clear(mut m); insert(mut m, k, v);");
             return true;
         }
+        if (expected instanceof Type.DequeT dq && dq.cap() < 0 && elements) {
+            diags.error(Code.E0201, lit.span, "a deque literal may not fit " + expected + ": its capacity is not known here",
+                "clear the deque and push each element, which traps (R0004) when it is full: clear(mut q); push(mut q, v);");
+            return true;
+        }
         if (expected instanceof Type.ListT lt && lt.cap() < 0 && elements) {
             diags.error(Code.E0201, lit.span, "a list literal may not fit " + expected + ": its capacity is not known here",
                 "clear the list and push each element, which traps (R0004) when it is full: clear(mut xs); push(mut xs, v);");
@@ -4879,6 +5622,7 @@ public final class Checker {
             if (e == null) continue;
             Type it = expr(e, Type.I64);
             if (!Type.isInt(it) && !Type.isError(it)) diags.error(Code.E0212, e.span, "a slice's bounds are integers, found " + it);
+            else if (wide(it)) notWide(e.span, "a slice's bound", it);
         }
         if (Type.isError(t)) return t;
         if (t instanceof Type.ArrayT a) return a.len() < 0 ? new Type.ListT(a.elem(), a.len()) : new Type.ListT(a.elem(), a.len());
@@ -4927,6 +5671,10 @@ public final class Checker {
         }
         int n = constSize(r.count, "repeat count");
         r.n = Math.max(n, 0);
+        if (expected instanceof Type.DequeT) {
+            expr(r.value, null);
+            return error(Code.E0201, r.span, "[v; n] cannot fill a deque", "start empty, [], and push each value");
+        }
         if (expected instanceof Type.MapT || expected instanceof Type.SetT) {
             expr(r.value, null);
             return error(Code.E0201, r.span, "[v; n] repeats one value, which a " + (expected instanceof Type.MapT ? "map" : "set")
@@ -5206,25 +5954,36 @@ public final class Checker {
 
     /** Can this expression be evaluated at compile time? */
     static boolean isConst(Expr e) {
+        return isConst(e, false);
+    }
+
+    /**
+     * Whether {@code e} is a constant expression; with {@code calls}, one that a constant computed by the program's
+     * functions may have, whose calls of them (with constant arguments) and uses of other such constants count too.
+     */
+    static boolean isConst(Expr e, boolean calls) {
         return switch (e) {
             case IntLit i -> true;
             case FloatLit f -> true;
             case StrLit s -> true;
             case BoolLit b -> true;
-            case Name n -> n.capacity != null || n.function != null || n.constant != null && n.constant.value != null;
-            case FieldAccess f -> f.function != null || (f.constant != null ? f.constant.value != null : f.variant != null || isConst(f.target));
-            case Index i -> isConst(i.target) && isConst(i.index);
-            case Call c when c.asStruct != null -> isConst(c.asStruct);
-            case Call c -> c.builtin != null && c.builtin.pure && c.args.stream().allMatch(a -> isConst(a.expr()));
-            case VariantCall v -> v.asCall == null && v.args.stream().allMatch(a -> isConst(a.expr()));
-            case StructLit s -> s.fields.stream().allMatch(f -> isConst(f.value()));
-            case Convert c -> isConst(c.arg);
-            case Resize r -> isConst(r.arg);
-            case Unary u -> isConst(u.operand);
-            case Binary b -> isConst(b.left) && isConst(b.right);
-            case ArrayLit a -> a.elems.stream().allMatch(Checker::isConst);
-            case Repeat r -> isConst(r.value);
-            case IfExpr i -> isConst(i.cond) && isConst(i.then) && isConst(i.otherwise);
+            case Name n -> n.capacity != null || n.function != null || n.constant != null && (n.constant.value != null
+                || calls && n.constant.computed);
+            case FieldAccess f -> f.function != null || (f.constant != null ? f.constant.value != null || calls && f.constant.computed
+                : f.variant != null || isConst(f.target, calls));
+            case Index i -> isConst(i.target, calls) && isConst(i.index, calls);
+            case Call c when c.asExpr != null -> isConst(c.asExpr, calls);
+            case Call c -> (c.builtin != null && c.builtin.pure || calls && c.fn != null && !c.fn.host)
+                && c.args.stream().allMatch(a -> !a.mut() && isConst(a.expr(), calls));
+            case VariantCall v -> v.asCall != null ? isConst(v.asCall, calls) : v.args.stream().allMatch(a -> isConst(a.expr(), calls));
+            case StructLit s -> s.fields.stream().allMatch(f -> isConst(f.value(), calls));
+            case Convert c -> isConst(c.arg, calls);
+            case Resize r -> isConst(r.arg, calls);
+            case Unary u -> isConst(u.operand, calls);
+            case Binary b -> isConst(b.left, calls) && isConst(b.right, calls);
+            case ArrayLit a -> a.elems.stream().allMatch(x -> isConst(x, calls));
+            case Repeat r -> isConst(r.value, calls);
+            case IfExpr i -> isConst(i.cond, calls) && isConst(i.then, calls) && isConst(i.otherwise, calls);
             // Its arms bind names, which need a frame.
             case MatchExpr m -> false;
             // It returns from a function.
@@ -5232,8 +5991,9 @@ public final class Checker {
             // It runs statements, in a frame.
             case LoopExpr l -> false;
             case CallValue c -> false;
-            case TupleLit t -> t.elems.stream().allMatch(Checker::isConst);
-            case SliceExpr s -> isConst(s.target) && (s.from == null || isConst(s.from)) && (s.to == null || isConst(s.to));
+            case TupleLit t -> t.elems.stream().allMatch(x -> isConst(x, calls));
+            case SliceExpr s -> isConst(s.target, calls) && (s.from == null || isConst(s.from, calls))
+                && (s.to == null || isConst(s.to, calls));
         };
     }
 

@@ -318,6 +318,69 @@ class McpServerTest {
     /** 2023-11-14T22:13:20Z, a clock that does not move. */
     private static final long NOW = 1_700_000_000_000L;
 
+    private static final String CONFIRM_PROGRAM = """
+        host fn pay(to: str[8], cents: i64) -> bool confirm;
+
+        /// Pays a bill.
+        tool fn pay_bill(to: str[8], cents: i64) -> bool uses pay {
+            return pay(to, cents);
+        }
+        """;
+
+    /** The initialize request of a client that offers elicitation, or none when {@code elicits} is false. */
+    private static String initialize(boolean elicits) {
+        return "{\"jsonrpc\": \"2.0\", \"id\": 0, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-06-18\", "
+            + "\"capabilities\": " + (elicits ? "{\"elicitation\": {}}" : "{}") + ", \"clientInfo\": {\"name\": \"t\", \"version\": \"1\"}}}";
+    }
+
+    /**
+     * A call of a host fn declared `confirm` waits for the person: the server asks the client with elicitation/create,
+     * and the call goes ahead only if they accept; a client that cannot ask gets the call declined (R0018).
+     */
+    @Test
+    void aConfirmedCallAsksThePersonThroughTheClient() throws Exception {
+        for (String action : List.of("accept", "decline")) {
+            McpServer server = server(CONFIRM_PROGRAM, 1000, 0, 1);
+            server.hosts(() -> (fn, args) -> true);
+            try (Session s = new Session(server)) {
+                s.send(initialize(true));
+                s.next();
+                s.send(call("1", "pay_bill", "{\"to\": \"ann\", \"cents\": 5}"));
+                Map<?, ?> ask = (Map<?, ?>) Json.parse(s.next());
+                assertEquals("elicitation/create", ask.get("method"));
+                assertEquals("The tool pay_bill asks to call pay with {\"to\": \"ann\", \"cents\": 5}. Allow it?",
+                    ((Map<?, ?>) ask.get("params")).get("message"));
+                s.send("{\"jsonrpc\": \"2.0\", \"id\": " + Json.write(ask.get("id")) + ", \"result\": {\"action\": \"" + action + "\"}}");
+                String answer = s.next();
+                if (action.equals("accept")) {
+                    assertTrue(answer.contains("\\\"approved\\\": true"), answer);
+                } else {
+                    assertEquals("R0018", errorCode(answer));
+                }
+                assertEquals(List.of(), s.end());
+            }
+        }
+        McpServer server = server(CONFIRM_PROGRAM, 1000, 0, 1);
+        server.hosts(() -> (fn, args) -> true);
+        try (Session s = new Session(server)) {
+            s.send(initialize(false));
+            s.next();
+            s.send(call("1", "pay_bill", "{\"to\": \"ann\", \"cents\": 5}"));
+            assertEquals("R0018", errorCode(s.next()));
+            assertEquals(List.of(), s.end());
+        }
+        server = server(CONFIRM_PROGRAM, 1000, 0, 1);
+        server.hosts(() -> (fn, args) -> true);
+        server.approve(Set.of("pay"));
+        try (Session s = new Session(server)) {
+            s.send(initialize(false));
+            s.next();
+            s.send(call("1", "pay_bill", "{\"to\": \"ann\", \"cents\": 5}"));
+            assertTrue(s.next().contains("\\\"ok\\\": true"));
+            assertEquals(List.of(), s.end());
+        }
+    }
+
     /**
      * A client that offers the Tasks extension gets a task for a call that is still running after a while; it
      * asks how the task is with tasks/get and stops it with tasks/cancel.

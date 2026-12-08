@@ -1,0 +1,21 @@
+error[E0220]: a distinct type is made from a primitive type, not str[64]
+ --> tests/errors/E0220_distinct.al:3:23
+  |
+3 | type Email = distinct str[64];
+  |                       ^^^^^^^
+  = hint: use a primitive type, such as distinct i64, distinct u32 or distinct f64; for more, declare a struct: struct Email { value: str[64], }
+
+error[E0220]: distinct type `Ids` cannot have type parameters
+ --> tests/errors/E0220_distinct.al:4:6
+  |
+4 | type Ids<T> = distinct i64;
+  |      ^^^
+  = hint: declare one distinct type for each base: type Ids = distinct i64;
+
+error[E0220]: a distinct type is made from a primitive type, not UserId
+ --> tests/errors/E0220_distinct.al:6:23
+  |
+6 | type Again = distinct UserId;
+  |                       ^^^^^^
+  = hint: a distinct type of a distinct type is a distinct type of its base: type Again = distinct i64;
+

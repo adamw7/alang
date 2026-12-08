@@ -16,14 +16,20 @@ import java.util.function.IntFunction;
  * numbers, lines), empty and full lists, the smallest and largest numbers. A trap in such a call is a
  * trap the program's callers can hit with input the tool says it accepts; only the entry point's own
  * precondition is left out, which the caller breaks. So is a tool's result that JSON cannot hold (a NaN, an
- * infinity, a str that is not UTF-8), which `alang call` and `serve` refuse with `bad_result`. The calls are
- * the same on every run.
+ * infinity, a str that is not UTF-8), which `alang call` and `serve` refuse with `bad_result`.
+ *
+ * Then it is guided by coverage: each input that ran a statement no call before it had run is kept, and up to
+ * {@link #MAX_CALLS} more calls try small changes of those ({@link FuzzInputs#mutate}). Each trap found is reported with
+ * the smallest input found that still traps at the same place ({@link FuzzInputs#shrink}). A seeded generator makes the
+ * changes, so the calls are the same on every run.
  */
 final class Fuzz {
     private Fuzz() {}
 
-    /** The most calls per entry point, and the most values tried for one parameter. */
+    /** The most calls per entry point and phase, and the most values tried for one parameter. */
     static final int MAX_CALLS = 200;
+    /** The most calls spent shrinking one trap's input. */
+    static final int MAX_SHRINK_CALLS = 400;
     private static final int MAX_VALUES = 24;
 
     /**
@@ -44,15 +50,16 @@ final class Fuzz {
 
     static List<Entry> run(Program program, Source src, long maxSteps) {
         List<Entry> out = new ArrayList<>();
+        List<String> words = FuzzInputs.dictionary(program.files);
         for (FnDecl f : program.itemsOf(FnDecl.class)) {
-            if (f.tool) out.add(tool(f, program, src, maxSteps));
+            if (f.tool) out.add(tool(f, program, src, maxSteps, words));
         }
         FnDecl main = program.function("main");
-        if (main != null && !main.paramVars.isEmpty()) out.add(main(main, src, maxSteps));
+        if (main != null && !main.paramVars.isEmpty()) out.add(main(main, src, maxSteps, words));
         return out;
     }
 
-    private static Entry tool(FnDecl f, Program program, Source src, long maxSteps) {
+    private static Entry tool(FnDecl f, Program program, Source src, long maxSteps, List<String> words) {
         Map<String, Object> schema = ToolDefinitions.inputSchema(f);
         Map<String, Object> props = map(schema.get("properties"));
         // The plainest arguments: those of the first example the tests give, else each parameter's first value.
@@ -78,7 +85,6 @@ final class Fuzz {
             replies.put(h.name, vs);
             variants = Math.max(variants, vs.size());
         }
-        record Call(Map<String, Object> args, int reply) {}
         List<Map<String, Object>> argSets = new ArrayList<>();
         argSets.add(base);
         // One parameter at a time over its values, the others as in the plainest call.
@@ -97,9 +103,28 @@ final class Fuzz {
         }
         Set<String> seen = new LinkedHashSet<>();
         List<Finding> findings = new ArrayList<>();
+        List<Call> found = new ArrayList<>();
         List<BadResult> badResults = new ArrayList<>();
         Set<String> done = new LinkedHashSet<>();
+        Set<Span> reached = new HashSet<>();
+        List<Call> corpus = new ArrayList<>();
+        List<Call> tried = new ArrayList<>();
         int n = 0;
+        // Each call: a trap or a bad result not seen before is a finding, and arguments that ran new code join the corpus.
+        java.util.function.Consumer<Call> make = c -> {
+            Made in = callTool(f, c.args(), src, maxSteps, fuzzHost(replies, c.reply()), reached);
+            Trap t = in == null ? null : in.trap();
+            if (t != null && !ownPrecondition(t, f) && !hostsFault(t, f) && seen.add(key(t))) {
+                findings.add(new Finding(t, c.args(), in.interp().hostCalls()));
+                found.add(c);
+            }
+            // One report per place in the result: an inf and a NaN in the same field are the same fix.
+            if (in != null && in.badResult() != null && seen.add("bad_result " + in.badResult().where())) {
+                badResults.add(new BadResult(in.badResult().message(), c.args(), in.interp().hostCalls()));
+            }
+            if (in != null && in.novel()) corpus.add(c);
+            if (in != null) tried.add(c);
+        };
         // The argument sweep first, then the replies, each with a budget of MAX_CALLS calls.
         for (List<Call> pass : List.of(calls, replyCalls)) {
             int made = 0;
@@ -107,20 +132,65 @@ final class Fuzz {
                 if (made == MAX_CALLS) break;
                 if (!done.add(Json.write(c.args()) + " " + c.reply())) continue;
                 made++;
-                Made in = callTool(f, c.args(), src, maxSteps, fuzzHost(replies, c.reply()));
-                Trap t = in == null ? null : in.trap();
-                if (t != null && !ownPrecondition(t, f) && !hostsFault(t, f) && seen.add(key(t))) {
-                    findings.add(new Finding(t, c.args(), in.interp().hostCalls()));
-                }
-                // One report per place in the result: an inf and a NaN in the same field are the same fix.
-                if (in != null && in.badResult() != null && seen.add("bad_result " + in.badResult().where())) {
-                    badResults.add(new BadResult(in.badResult().message(), c.args(), in.interp().hostCalls()));
-                }
+                make.accept(c);
             }
             n += made;
         }
+        // Guided by coverage: small changes of the arguments that ran new code, one parameter (or reply) at a time.
+        if (!f.paramVars.isEmpty()) {
+            if (corpus.isEmpty()) corpus.add(new Call(base, 0));
+            Seeded rnd = new Seeded(f.name.hashCode() * 31L + 7);
+            int made = 0;
+            for (int tries = 0; made < MAX_CALLS && tries < 4 * MAX_CALLS; tries++) {
+                // Mostly from what ran new code; else from any call made, as a condition of several parts runs nothing
+                // new until all of them hold. One to three changes at once.
+                Call from = rnd.nextInt(3) > 0 || tried.isEmpty() ? corpus.get(rnd.nextInt(corpus.size()))
+                    : tried.get(rnd.nextInt(tried.size()));
+                @SuppressWarnings("unchecked")
+                Map<String, Object> args = (Map<String, Object>) FuzzInputs.copy(from.args());
+                for (int m = 1 + rnd.nextInt(3); m > 0; m--) {
+                    int i = rnd.nextInt(f.paramVars.size());
+                    String name = f.paramVars.get(i).name;
+                    Object cur = args.containsKey(name) ? args.get(name) : values.get(i).get(0);
+                    args.put(name, FuzzInputs.mutate(f.paramVars.get(i).type, cur, map(props.get(name)), rnd, words));
+                }
+                int reply = variants > 1 && rnd.nextInt(4) == 0 ? rnd.nextInt(variants) : from.reply();
+                if (!done.add(Json.write(args) + " " + reply)) continue;
+                made++;
+                make.accept(new Call(args, reply));
+            }
+            n += made;
+        }
+        // Each trap with the smallest arguments found that still trap at the same place.
+        for (int k = 0; k < findings.size(); k++) {
+            Call c = found.get(k);
+            String where = key(findings.get(k).trap());
+            Host host = fuzzHost(replies, c.reply());
+            int[] budget = {MAX_SHRINK_CALLS};
+            Map<String, Object> args = new LinkedHashMap<>(c.args());
+            for (int i = 0; i < f.paramVars.size() && budget[0] > 0; i++) {
+                String name = f.paramVars.get(i).name;
+                if (!args.containsKey(name)) continue;
+                Map<String, Object> at = args;
+                Object best = FuzzInputs.shrink(f.paramVars.get(i).type, args.get(name), map(props.get(name)), x -> {
+                    Map<String, Object> a = new LinkedHashMap<>(at);
+                    a.put(name, x);
+                    Made in = callTool(f, a, src, maxSteps, host, null);
+                    return in != null && in.trap() != null && key(in.trap()).equals(where);
+                }, budget);
+                args = new LinkedHashMap<>(args);
+                args.put(name, best);
+            }
+            if (!args.equals(c.args())) {
+                Made in = callTool(f, args, src, maxSteps, host, null);
+                findings.set(k, new Finding(in.trap(), args, in.interp().hostCalls()));
+            }
+        }
         return new Entry(f.name, true, n, findings, badResults);
     }
+
+    /** The arguments of a call of a tool, and which of each host fn's replies it gets. */
+    private record Call(Map<String, Object> args, int reply) {}
 
     /** A host that answers each call of a host fn with value {@code k} of those of its result type (cycling). */
     private static Host fuzzHost(Map<String, List<Object>> replies, int k) {
@@ -145,7 +215,7 @@ final class Fuzz {
         return false;
     }
 
-    private static Entry main(FnDecl main, Source src, long maxSteps) {
+    private static Entry main(FnDecl main, Source src, long maxSteps, List<String> words) {
         Type type = main.paramVars.get(0).type;
         Set<String> seen = new LinkedHashSet<>();
         List<Finding> findings = new ArrayList<>();
@@ -161,25 +231,98 @@ final class Fuzz {
         for (FnDecl h : ToolDefinitions.hostFns(main)) {
             replies.put(h.name, h.ret instanceof Type.Void ? List.of() : values(h.ret, JsonValues.schema(h.ret)));
         }
+        Set<Span> reached = new HashSet<>();
+        Set<String> done = new HashSet<>();
+        List<String> corpus = new ArrayList<>();
+        List<String> tried = new ArrayList<>();
+        List<String> found = new ArrayList<>();
         int n = 0;
+        java.util.function.Consumer<String> make = input -> {
+            Run r = runMain(main, input, src, maxSteps, fuzzHost(replies, 0), reached);
+            Trap t = r.trap();
+            if (t != null && !ownPrecondition(t, main) && !hostsFault(t, main) && seen.add(key(t))) {
+                findings.add(new Finding(t, input, r.interp().hostCalls()));
+                found.add(input);
+            }
+            if (r.novel()) corpus.add(input);
+            tried.add(input);
+        };
         for (String input : inputs) {
             if (n == MAX_CALLS) break;
+            if (!done.add(input)) continue;
             n++;
-            Interpreter in = new Interpreter(src, new CappedOutput(0), maxSteps);
-            in.host(fuzzHost(replies, 0));
-            Trap t = null;
-            try {
-                in.runMain(main, input.getBytes(StandardCharsets.UTF_8));
-            } catch (Trap trap) {
-                t = trap;
+            make.accept(input);
+        }
+        // A text input is guided by coverage too, and each trap's input shrunk (a JSON one is swept only).
+        if (type instanceof Type.Str s) {
+            if (corpus.isEmpty()) corpus.add("");
+            Seeded rnd = new Seeded(0x6d61696eL);
+            Map<String, Object> schema = Map.of("maxLength", (long) s.cap());
+            int made = 0;
+            for (int tries = 0; made < MAX_CALLS && tries < 4 * MAX_CALLS; tries++) {
+                String input = rnd.nextInt(3) > 0 ? corpus.get(rnd.nextInt(corpus.size())) : tried.get(rnd.nextInt(tried.size()));
+                for (int m = 1 + rnd.nextInt(3); m > 0; m--) input = (String) FuzzInputs.mutate(type, input, schema, rnd, words);
+                if (!done.add(input)) continue;
+                made++;
+                make.accept(input);
             }
-            if (t != null && !ownPrecondition(t, main) && !hostsFault(t, main) && seen.add(key(t))) findings.add(new Finding(t, input, in.hostCalls()));
+            n += made;
+            for (int k = 0; k < findings.size(); k++) {
+                String where = key(findings.get(k).trap());
+                Host host = fuzzHost(replies, 0);
+                String best = (String) FuzzInputs.shrink(type, found.get(k), schema, x -> {
+                    Trap t = runMain(main, (String) x, src, maxSteps, host, null).trap();
+                    return t != null && key(t).equals(where);
+                }, new int[] {MAX_SHRINK_CALLS});
+                if (!best.equals(found.get(k))) {
+                    Run r = runMain(main, best, src, maxSteps, host, null);
+                    findings.set(k, new Finding(r.trap(), best, r.interp().hostCalls()));
+                }
+            }
         }
         return new Entry("main", false, n, findings, List.of());
     }
 
-    /** A call that was made, and its trap or null, and the problem of a result JSON cannot hold or null. */
-    private record Made(Interpreter interp, Trap trap, Unencodable badResult) {}
+    /** A run of main: its interpreter, its trap or null, and whether it ran a statement no run before it had. */
+    private record Run(Interpreter interp, Trap trap, boolean novel) {}
+
+    private static Run runMain(FnDecl main, String input, Source src, long maxSteps, Host host, Set<Span> reached) {
+        Interpreter in = new Interpreter(src, new CappedOutput(0), maxSteps);
+        in.host(host.approving((name, shown) -> true));
+        Reach reach = reached == null ? null : new Reach(reached);
+        if (reach != null) in.attach(reach);
+        Trap t = null;
+        try {
+            in.runMain(main, input.getBytes(StandardCharsets.UTF_8));
+        } catch (Trap trap) {
+            t = trap;
+        }
+        return new Run(in, t, reach != null && reach.novel);
+    }
+
+    /**
+     * A call that was made, and its trap or null, and the problem of a result JSON cannot hold or null; {@code novel}
+     * when it ran a statement that no call before it had run.
+     */
+    private record Made(Interpreter interp, Trap trap, Unencodable badResult, boolean novel) {}
+
+    /** Notes the statements a call runs in {@code reached}, the statements every call so far has run. */
+    private static final class Reach implements Debugger {
+        private final Set<Span> reached;
+        boolean novel;
+
+        Reach(Set<Span> reached) {
+            this.reached = reached;
+        }
+
+        @Override
+        public void statement(Stmt s, boolean lineStart, Frame top, int depth) {
+            if (reached.add(s.span)) novel = true;
+        }
+
+        @Override
+        public void trap(Trap t, List<Frame> stack) {}
+    }
 
     /**
      * A result JSON cannot hold: the message `alang call` gives, and where in the result, with each index or key
@@ -187,8 +330,11 @@ final class Fuzz {
      */
     private record Unencodable(String message, String where) {}
 
-    /** Calls the tool with {@code args}, as `alang call` would: null for arguments its types do not take. */
-    private static Made callTool(FnDecl f, Map<String, Object> args, Source src, long maxSteps, Host host) {
+    /**
+     * Calls the tool with {@code args}, as `alang call` would: null for arguments its types do not take. With
+     * {@code reached}, the statements it runs are added to it.
+     */
+    private static Made callTool(FnDecl f, Map<String, Object> args, Source src, long maxSteps, Host host, Set<Span> reached) {
         Object[] values = new Object[f.paramVars.size()];
         try {
             for (int i = 0; i < values.length; i++) {
@@ -201,19 +347,23 @@ final class Fuzz {
             return null;
         }
         Interpreter in = new Interpreter(src, new CappedOutput(0), maxSteps);
-        in.host(host);
+        in.host(host.approving((name, shown) -> true));
+        Reach reach = reached == null ? null : new Reach(reached);
+        if (reach != null) in.attach(reach);
+        boolean novel = false;
         Object result;
         try {
             result = in.call(f, values, f.nameSpan);
         } catch (Trap t) {
-            return new Made(in, t, null);
+            return new Made(in, t, null, reach != null && reach.novel);
         }
-        if (f.ret instanceof Type.Void) return new Made(in, null, null);
+        novel = reach != null && reach.novel;
+        if (f.ret instanceof Type.Void) return new Made(in, null, null, novel);
         try {
             JsonValues.toJson(result, f.ret);
-            return new Made(in, null, null);
+            return new Made(in, null, null, novel);
         } catch (JsonValues.EncodeException e) {
-            return new Made(in, null, new Unencodable(e.messageAt("result"), e.path().replaceAll("\\[[^\\]]*\\]", "[]")));
+            return new Made(in, null, new Unencodable(e.messageAt("result"), e.path().replaceAll("\\[[^\\]]*\\]", "[]")), novel);
         }
     }
 
@@ -270,6 +420,8 @@ final class Fuzz {
             }
             case Type.ListT l -> listValues(out, l.elem(), map(schema.get("items")), intOf(schema.get("minItems"), 0),
                 Math.min(l.cap(), intOf(schema.get("maxItems"), l.cap())));
+            case Type.DequeT d -> listValues(out, d.elem(), map(schema.get("items")), intOf(schema.get("minItems"), 0),
+                Math.min(d.cap(), intOf(schema.get("maxItems"), d.cap())));
             case Type.ArrayT a -> listValues(out, a.elem(), map(schema.get("items")), a.len(), a.len());
             case Type.StructT st -> {
                 Map<String, Object> props = map(schema.get("properties"));

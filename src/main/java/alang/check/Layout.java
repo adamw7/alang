@@ -48,6 +48,11 @@ public final class Layout {
                 yield align(Math.max(off, 1), al);
             }
             case Type.SetT st -> size(new Type.ListT(st.elem(), st.cap()));
+            // struct { uint32_t head; uint32_t len; T v[N]; }
+            case Type.DequeT d -> {
+                long al = Math.max(4, align(d.elem()));
+                yield align(add(align(8, align(d.elem())), mul(size(d.elem()), d.cap())), al);
+            }
             case Type.MapT mt -> {
                 // struct { uint32_t len; K k[N]; V v[N]; }
                 long keys = add(align(4, align(mt.key())), mul(size(mt.key()), mt.cap()));
@@ -106,6 +111,7 @@ public final class Layout {
                 yield al;
             }
             case Type.SetT st -> Math.max(4, align(st.elem()));
+            case Type.DequeT d -> Math.max(4, align(d.elem()));
             case Type.MapT mt -> Math.max(4, Math.max(align(mt.key()), align(mt.value())));
             case Type.EnumT e -> {
                 long al = 4;

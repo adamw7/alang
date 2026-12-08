@@ -1,0 +1,41 @@
+error[E0203]: push_front() needs a deque, found list[i64; 4]
+ --> tests/errors/E0203_deque.al:6:16
+  |
+6 |     push_front(mut xs, 0);
+  |                ^^^^^^
+  = hint: a list adds at the front with insert(mut xs, 0, value), which moves the others up; a deque[T; N] adds at either end without moving any
+
+error[E0203]: insert() needs a list or str, found deque[i64; 4]
+ --> tests/errors/E0203_deque.al:7:12
+  |
+7 |     insert(mut q, 0, 5);
+  |            ^^^^^
+  = hint: a deque changes at its ends only: push, push_front, pop, pop_front and clear, and q[i] = v
+
+error[E0203]: sort() does not take a deque, found deque[i64; 4]
+ --> tests/errors/E0203_deque.al:8:10
+  |
+8 |     sort(mut q);
+  |          ^^^^^
+  = hint: a deque has push, push_front, pop, pop_front, clear, len, cap, first, last, contains and q[i]; for the rest, copy it to a list: var xs: list[i64; 4] = []; for x in q { push(mut xs, x); }
+
+error[E0203]: index_of() needs an array, list or str, found deque[i64; 4]
+ --> tests/errors/E0203_deque.al:9:20
+  |
+9 |     print(index_of(q, 1));
+  |                    ^
+  = hint: a deque says whether it holds a value, contains(q, x), and is read by position, q[i]
+
+error[E0201]: [v; n] cannot fill a deque
+  --> tests/errors/E0203_deque.al:10:31
+   |
+10 |     let full: deque[i64; 4] = [0; 4];
+   |                               ^^^^^^
+  = hint: start empty, [], and push each value
+
+error[E0201]: deque literal has 3 elements but the capacity of deque[i64; 2] is 2
+  --> tests/errors/E0203_deque.al:11:30
+   |
+11 |     let big: deque[i64; 2] = [1, 2, 3];
+   |                              ^^^^^^^^^
+

@@ -24,10 +24,19 @@ public final class ToolDefinitions {
         for (String clause : f.requiresText) sb.append("\nRequires: ").append(clause);
         if (!(f.ret instanceof Type.Void)) sb.append("\nReturns ").append(f.ret).append('.');
         for (String clause : f.ensuresText) sb.append("\nEnsures: ").append(clause);
-        List<String> hosts = hostFns(f).stream().map(h -> h.name).toList();
-        if (!hosts.isEmpty()) {
-            sb.append("\nAsks the host (").append(String.join(", ", hosts))
+        List<FnDecl> reached = hostFns(f);
+        if (!reached.isEmpty()) {
+            sb.append("\nAsks the host (").append(String.join(", ", reached.stream().map(h -> h.name).toList()))
                 .append("), so it may reach outside data, and a repeated call may differ.");
+            // The limits tell the calling model what one call can do at most, before it tries more.
+            for (FnDecl h : reached) {
+                if (h.confirm != null) {
+                    sb.append("\nThe person is asked to approve each call of ").append(h.name)
+                        .append(" first; a call they decline stops the tool (R0018), with nothing done.");
+                }
+                if (h.limitsText.isEmpty()) continue;
+                sb.append("\nIn one call, ").append(h.name).append(" is limited to ").append(String.join(" and ", h.limitsText)).append('.');
+            }
         }
         if (f.untrustedResultFrom != null) {
             // What a third party wrote goes back to the calling model: say so, where the model reads it (SPEC §10.3).
@@ -42,17 +51,9 @@ public final class ToolDefinitions {
      * and theirs. A tool that reaches none is a pure function of its arguments.
      */
     public static List<FnDecl> hostFns(FnDecl f) {
-        Set<Routine> seen = new HashSet<>();
-        Deque<Routine> work = new ArrayDeque<>(List.of(f));
-        TreeMap<String, FnDecl> hosts = new TreeMap<>();
-        while (!work.isEmpty()) {
-            Routine r = work.pop();
-            if (!seen.add(r)) continue;
-            if (r instanceof FnDecl fd && fd.host) hosts.put(fd.name, fd);
-            work.addAll(r.callees);
-            work.addAll(r.fnValues);
-        }
-        return List.copyOf(hosts.values());
+        List<FnDecl> hosts = new ArrayList<>();
+        for (List<FnDecl> chain : alang.check.Capabilities.reach(f).values()) hosts.add(chain.get(chain.size() - 1));
+        return hosts;
     }
 
     /**
@@ -233,8 +234,9 @@ public final class ToolDefinitions {
             case LE, EQ -> c;
             default -> null;
         };
-        String min = t instanceof Type.Str ? "minLength" : t instanceof Type.ListT ? "minItems" : null;
-        String max = t instanceof Type.Str ? "maxLength" : t instanceof Type.ListT ? "maxItems" : null;
+        boolean items = t instanceof Type.ListT || t instanceof Type.DequeT;
+        String min = t instanceof Type.Str ? "minLength" : items ? "minItems" : null;
+        String max = t instanceof Type.Str ? "maxLength" : items ? "maxItems" : null;
         if (min == null) return;  // an array's length is fixed by its type
         if (atLeast != null && atLeast.signum() > 0) raise(node, min, t instanceof Type.Str ? BigInteger.ONE : atLeast);
         if (atMost != null && atMost.signum() >= 0) lower(node, max, atMost);

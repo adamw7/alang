@@ -53,10 +53,7 @@ public final class Formatter {
 
     /** Words that are names in some places and keywords in others. */
     private static boolean contextual(int t) {
-        return t == ALangLexer.LIMIT || t == ALangLexer.TEST || t == ALangLexer.TOOL || t == ALangLexer.HOST || t == ALangLexer.WITH
-            || t == ALangLexer.IMPORT
-            || t == ALangLexer.STEP || t == ALangLexer.REV || t == ALangLexer.THEN || t == ALangLexer.MAP
-            || t == ALangLexer.SET || t == ALangLexer.AS || t == ALangLexer.TRAPS || t == ALangLexer.UNTRUSTED || t == ALangLexer.TYPE;
+        return Contextual.is(t);
     }
 
     static boolean nameLike(int t) {
@@ -136,7 +133,10 @@ public final class Formatter {
             if (tokens.get(i).getType() != ALangLexer.LT || !nameLike(tokens.get(i - 1).getType())) continue;
             int before = i >= 2 ? tokens.get(i - 2).getType() : -1;
             boolean declaration = before == ALangLexer.FN || before == ALangLexer.STRUCT || before == ALangLexer.ENUM
-                || before == ALangLexer.TYPE;
+                || before == ALangLexer.TYPE
+                // `body: untrusted<web> str[64]`, `-> untrusted<web> T`: the sources of outside data, before a type.
+                || tokens.get(i - 1).getType() == ALangLexer.UNTRUSTED
+                    && (before == ALangLexer.COLON || before == ALangLexer.ARROW || before == ALangLexer.MUT);
             int close = typeArgsClose(tokens, i);
             if (close < 0) continue;
             int after = close + 1 < tokens.size() ? tokens.get(close + 1).getType() : -1;
@@ -173,7 +173,7 @@ public final class Formatter {
                     depth -= 2;
                     if (depth <= 0) return depth >= -1 ? j : -1;
                 }
-                case ALangLexer.COMMA, ALangLexer.DOT, ALangLexer.LPAREN, ALangLexer.RPAREN, ALangLexer.ARROW, ALangLexer.FN,
+                case ALangLexer.COMMA, ALangLexer.COLON, ALangLexer.PLUS, ALangLexer.DOT, ALangLexer.LPAREN, ALangLexer.RPAREN, ALangLexer.ARROW, ALangLexer.FN,
                      ALangLexer.STR, ALangLexer.LIST, ALangLexer.UNDERSCORE -> { }
                 default -> {
                     if (!nameLike(k) && !primitiveType(k)) return -1;

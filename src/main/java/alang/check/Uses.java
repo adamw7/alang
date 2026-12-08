@@ -48,6 +48,12 @@ final class Uses {
             // A function a test binds a host fn to runs for each call of it.
             if (r instanceof TestDecl t) called.addAll(t.hosts.values());
         }
+        // A constant computed by functions calls them when the program is checked.
+        for (Item item : program.items) {
+            if (item instanceof ConstDecl c) {
+                for (FnDecl f : c.callees) called.add(f.origin != null ? f.origin : f);
+            }
+        }
         for (Item item : program.items) {
             if (!(item instanceof Routine r)) continue;
             Scan s = new Scan();
@@ -56,7 +62,8 @@ final class Uses {
                 for (Expr e : f.requires) s.read(e);
                 for (Expr e : f.ensures) s.read(e);
                 boolean main = r.span.file() == null || program.files.indexOf(r.span.file()) <= 0;
-                if (main && !f.tool && !f.name.equals("main") && !f.name.startsWith("_") && !called.contains(f)) {
+                // A private function of an imported file can be called by nothing but its own file.
+                if ((main || f.priv) && !f.tool && !f.name.equals("main") && !f.name.startsWith("_") && !called.contains(f)) {
                     diags.warning(Code.W0306, f.nameSpan, "function `" + f.name + "` is never called",
                         "call it, test it from a test block, or remove it");
                 }
@@ -187,7 +194,7 @@ final class Uses {
                     read(i.target);
                     read(i.index);
                 }
-                case Call c when c.asStruct != null -> read(c.asStruct);
+                case Call c when c.asExpr != null -> read(c.asExpr);
                 case Call c -> {
                     // A user function may read what it is given as `mut`, and so do pop, pop_front and remove, which
                     // return part of it, swap, which moves it, and the random number generators, which read their state; the other builtins that take `mut` only change it.

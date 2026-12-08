@@ -1,0 +1,21 @@
+error[E0109]: a host fn cannot be `priv`
+ --> tests/errors/E0109_private_entry.al:3:14
+  |
+3 | priv host fn price(item: str[16]) -> i64;
+  |              ^^^^^
+  = hint: the host answers it for every file; remove `priv`
+
+error[E0109]: a tool cannot be `priv`
+ --> tests/errors/E0109_private_entry.al:6:14
+  |
+6 | priv tool fn double(x: i64) -> i64 {
+  |              ^^^^^^
+  = hint: a tool is for the agent that calls it, which no file's privacy limits; remove `priv`
+
+error[E0109]: `main` cannot be `priv`
+  --> tests/errors/E0109_private_entry.al:10:9
+   |
+10 | priv fn main() {
+   |         ^^^^
+  = hint: `main` is where a run starts; remove `priv`
+

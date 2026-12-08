@@ -72,6 +72,7 @@ final class AstBuilder {
             }
             Item item = item(ic);
             item.doc = docComment(ic.getStart());
+            item.priv = ic.PRIV() != null;
             items.add(item);
         }
         return new Program(file, items, imports);
@@ -120,19 +121,27 @@ final class AstBuilder {
             return new EnumDecl(span(e.identifier()), e.identifier().getText(), variants, generics(e.typeParams()));
         }
         if (ctx.functionDecl() != null) return function(ctx.functionDecl());
+        if (ctx.interfaceDecl() != null) return iface(ctx.interfaceDecl());
+        if (ctx.implDecl() != null) return impl(ctx.implDecl());
         if (ctx.typeAliasDecl() != null) {
             TypeAliasDeclContext a = ctx.typeAliasDecl();
-            return new TypeAlias(span(a.identifier()), a.identifier().getText(), generics(a.typeParams()), type(a.type()));
+            TypeAlias alias = new TypeAlias(span(a.identifier()), a.identifier().getText(), generics(a.typeParams()), type(a.type()));
+            alias.distinct = a.DISTINCT() != null;
+            return alias;
         }
         TestDeclContext t = ctx.testDecl();
-        String name = new String(unescape(t.STRING_LIT().getSymbol()), StandardCharsets.UTF_8);
+        String name = new String(unescape(t.STRING_LIT(0).getSymbol()), StandardCharsets.UTF_8);
         Code expected = null;
         Span trapSpan = null;
         if (t.TRAPS() != null) {
             trapSpan = span(t.identifier());
             expected = trapCode(t.identifier().getText(), trapSpan);
         }
-        TestDecl test = new TestDecl(span(t.STRING_LIT().getSymbol()), name, block(t.block()), expected, trapSpan);
+        TestDecl test = new TestDecl(span(t.STRING_LIT(0).getSymbol()), name, block(t.block()), expected, trapSpan);
+        if (t.PRINTS() != null) {
+            test.expectedOutput = literalBytes(t.STRING_LIT(1).getSymbol());
+            test.outputSpan = span(t.STRING_LIT(1).getSymbol());
+        }
         for (HostBindingContext b : t.hostBinding()) {
             test.bindings.add(new HostBinding(b.identifier(0).getText(), span(b.identifier(0)), b.identifier(1).getText(),
                 span(b.identifier(1))));
@@ -163,28 +172,81 @@ final class AstBuilder {
         List<String> names = new ArrayList<>();
         List<Span> spans = new ArrayList<>();
         if (ctx != null) {
-            for (IdentifierContext t : ctx.identifier()) {
+            for (TypeParamContext tp : ctx.typeParam()) {
+                IdentifierContext t = tp.identifier(0);
                 names.add(t.getText());
                 spans.add(span(t));
+                if (tp.identifier().size() > 1) {
+                    diags.error(Code.E0222, span(tp.identifier(1)), "only a function's type parameters have bounds",
+                        "a struct, enum or type holds values of any type; put the bound on the functions that need it: "
+                            + "fn total<" + t.getText() + ": " + tp.identifier(1).getText() + ">(...)");
+                }
             }
         }
         return new Generics(names, spans);
     }
 
-    private FnDecl function(FunctionDeclContext f) {
+    private List<Param> params(ParamListContext list) {
         List<Param> params = new ArrayList<>();
-        if (f.paramList() != null) {
-            for (ParamContext p : f.paramList().param()) {
+        if (list != null) {
+            for (ParamContext p : list.param()) {
                 params.add(new Param(span(p.identifier()), p.identifier().getText(), p.MUT() != null, type(p.type()),
                     docComment(p.getStart()), p.expression() == null ? null : expr(p.expression()),
-                    p.UNTRUSTED() == null ? null : span(p.UNTRUSTED().getSymbol())));
+                    p.untrustedMark() == null ? null : span(p.untrustedMark()), sources(p.untrustedMark())));
             }
         }
+        return params;
+    }
+
+    private InterfaceDecl iface(InterfaceDeclContext ctx) {
+        List<FnDecl> ops = new ArrayList<>();
+        for (InterfaceFnContext o : ctx.interfaceFn()) {
+            FnDecl op = new FnDecl(span(o), span(o.identifier()), o.identifier().getText(), false, List.of(), List.of(),
+                params(o.paramList()), o.type() == null ? null : type(o.type()), List.of(), List.of(), List.of(), List.of(),
+                new Block(span(o.SEMI().getSymbol()), new ArrayList<>()));
+            op.doc = docComment(o.getStart());
+            ops.add(op);
+        }
+        return new InterfaceDecl(span(ctx.identifier()), ctx.identifier().getText(), ops);
+    }
+
+    private ImplDecl impl(ImplDeclContext ctx) {
+        List<ImplBinding> bindings = new ArrayList<>();
+        for (ImplBindingContext b : ctx.implBinding()) {
+            bindings.add(new ImplBinding(b.identifier(0).getText(), span(b.identifier(0)), b.identifier(1).getText(),
+                span(b.identifier(1))));
+        }
+        return new ImplDecl(span(ctx.identifier()), ctx.identifier().getText(), type(ctx.type()), bindings);
+    }
+
+    private FnDecl function(FunctionDeclContext f) {
+        List<Param> params = params(f.paramList());
         List<Expr> requires = new ArrayList<>();
         List<Expr> ensures = new ArrayList<>();
         List<String> requiresText = new ArrayList<>();
         List<String> ensuresText = new ArrayList<>();
+        List<UsedFn> uses = null;
+        List<Expr> limits = new ArrayList<>();
+        List<String> limitsText = new ArrayList<>();
+        Span confirm = null;
         for (ContractContext c : f.contract()) {
+            if (c.USES() != null) {
+                if (uses == null) uses = new ArrayList<>();
+                for (UsedFnContext u : c.usedFn()) {
+                    IdentifierContext id = u.identifier(u.identifier().size() - 1);
+                    uses.add(new UsedFn(span(u), u.qual == null ? null : u.qual.getText(), id.getText()));
+                }
+                continue;
+            }
+            if (c.CONFIRM() != null) {
+                confirm = span(c.CONFIRM().getSymbol());
+                continue;
+            }
+            if (c.LIMIT() != null) {
+                limits.add(expr(c.expression()));
+                limitsText.add(oneLine(c.expression()));
+                continue;
+            }
             boolean pre = c.kind.getType() == ALangLexer.REQUIRES;
             (pre ? requires : ensures).add(expr(c.expression()));
             (pre ? requiresText : ensuresText).add(oneLine(c.expression()));
@@ -192,10 +254,21 @@ final class AstBuilder {
         TypeRef ret = f.type() == null ? null : type(f.type());
         List<String> typeParams = new ArrayList<>();
         List<Span> typeParamSpans = new ArrayList<>();
+        List<List<String>> bounds = new ArrayList<>();
+        List<List<Span>> boundSpans = new ArrayList<>();
         if (f.typeParams() != null) {
-            for (IdentifierContext t : f.typeParams().identifier()) {
+            for (TypeParamContext tp : f.typeParams().typeParam()) {
+                IdentifierContext t = tp.identifier(0);
                 typeParams.add(t.getText());
                 typeParamSpans.add(span(t));
+                List<String> names = new ArrayList<>();
+                List<Span> spans = new ArrayList<>();
+                for (int i = 1; i < tp.identifier().size(); i++) {
+                    names.add(tp.identifier(i).getText());
+                    spans.add(span(tp.identifier(i)));
+                }
+                bounds.add(names);
+                boundSpans.add(spans);
             }
         }
         // A host fn has no body: an empty block stands for it, which the host answers instead of running.
@@ -203,7 +276,18 @@ final class AstBuilder {
         FnDecl fn = new FnDecl(span(f), span(f.identifier()), f.identifier().getText(), f.TOOL() != null && !imported,
             typeParams, typeParamSpans, params, ret, requires, ensures, requiresText, ensuresText, body);
         fn.host = f.HOST() != null;
-        if (f.UNTRUSTED() != null) fn.untrustedReply = span(f.UNTRUSTED().getSymbol());
+        fn.bounds.addAll(bounds);
+        fn.boundSpans.addAll(boundSpans);
+        fn.uses = uses;
+        fn.limits.addAll(limits);
+        fn.limitsText.addAll(limitsText);
+        fn.confirm = confirm;
+        if (f.untrustedMark() != null) {
+            fn.untrustedReply = span(f.untrustedMark());
+            List<String> from = sources(f.untrustedMark());
+            if (!from.isEmpty()) fn.replySource = from.get(0);
+            if (from.size() > 1) fn.replySources = from;
+        }
         if (!typeParams.isEmpty() || params.stream().anyMatch(p -> anyCapacity(p.typeRef()) || p.typeRef() instanceof FnRef)) {
             // A function that takes any capacity is checked once as written, then once more for each set of
             // capacities it is called with, on a fresh copy of its tree; the syntax errors were reported already.
@@ -247,7 +331,10 @@ final class AstBuilder {
             return new FnRef(sp, ps, ret ? type(ts.get(ts.size() - 1)) : null);
         }
         if (ctx instanceof MapTypeRefContext m) return new MapRef(sp, type(m.type(0)), type(m.type(1)), capacity(m.capacity()));
-        if (ctx instanceof SetTypeRefContext s) return new SetRef(sp, type(s.type()), capacity(s.capacity()));
+        if (ctx instanceof SetTypeRefContext s) {
+            return s.capacity() == null ? new SetRef(sp, type(s.type()), null, true) : new SetRef(sp, type(s.type()), capacity(s.capacity()), false);
+        }
+        if (ctx instanceof DequeTypeRefContext d) return new DequeRef(sp, type(d.type()), capacity(d.capacity()));
         if (ctx instanceof TupleTypeRefContext t) {
             List<TypeRef> elems = new ArrayList<>();
             for (TypeContext e : t.type()) elems.add(type(e));
@@ -270,6 +357,13 @@ final class AstBuilder {
         return new NamedRef(sp, n.identifier(n.identifier().size() - 1).getText(), n.qual == null ? null : n.qual.getText(), args);
     }
 
+    /** The sources `untrusted<web, email>` names, in order; empty for a plain `untrusted` or none. */
+    private static List<String> sources(UntrustedMarkContext m) {
+        List<String> out = new ArrayList<>();
+        if (m != null) for (IdentifierContext id : m.identifier()) out.add(id.getText());
+        return out;
+    }
+
     /** A capacity or length: its expression, or null for `_` (any capacity, in a parameter's type). */
     private Expr capacity(CapacityContext ctx) {
         return ctx.UNDERSCORE() != null ? null : expr(ctx.expression());
@@ -282,7 +376,8 @@ final class AstBuilder {
             case ListRef l -> l.cap() == null || anyCapacity(l.elem());
             case ArrayRef a -> a.len() == null || anyCapacity(a.elem());
             case MapRef m -> m.cap() == null || anyCapacity(m.key()) || anyCapacity(m.value());
-            case SetRef s -> s.cap() == null || anyCapacity(s.elem());
+            case SetRef s -> s.cap() == null && !s.whole() || anyCapacity(s.elem());
+            case DequeRef d -> d.cap() == null || anyCapacity(d.elem());
             case TupleRef tr -> tr.elems().stream().anyMatch(AstBuilder::anyCapacity);
             default -> false;
         };

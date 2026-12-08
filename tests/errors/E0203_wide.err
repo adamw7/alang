@@ -1,0 +1,49 @@
+error[E0805]: sum(cents) adds up an integer parameter, and `cents` is i128
+ --> tests/errors/E0203_wide.al:3:44
+  |
+3 | host fn pay(cents: i128) -> bool limit sum(cents) <= 100;
+  |                                            ^^^^^
+  = hint: limit the number of calls instead: limit calls <= N
+
+error[E0203]: sum() does not take an i128 or u128, found list[i128; 4]
+  --> tests/errors/E0203_wide.al:12:15
+   |
+12 |     print(sum(xs), gcd(a, a), pow(a, 2));
+   |               ^^
+  = hint: i128 and u128 have + - * / %, the bit operators, comparisons, conversions, print, min, max, abs and sorting; for the rest, convert to i64 where the value fits: i64(x)
+
+error[E0203]: gcd() does not take an i128 or u128, found i128
+  --> tests/errors/E0203_wide.al:12:24
+   |
+12 |     print(sum(xs), gcd(a, a), pow(a, 2));
+   |                        ^
+  = hint: i128 and u128 have + - * / %, the bit operators, comparisons, conversions, print, min, max, abs and sorting; for the rest, convert to i64 where the value fits: i64(x)
+
+error[E0203]: pow() does not take an i128 or u128, found i128
+  --> tests/errors/E0203_wide.al:12:35
+   |
+12 |     print(sum(xs), gcd(a, a), pow(a, 2));
+   |                                   ^
+  = hint: i128 and u128 have + - * / %, the bit operators, comparisons, conversions, print, min, max, abs and sorting; for the rest, convert to i64 where the value fits: i64(x)
+
+error[E0203]: a range takes an i64 or a narrower integer, found i128
+  --> tests/errors/E0203_wide.al:13:14
+   |
+13 |     for i in 0..a {
+   |              ^
+  = hint: convert it: i64(x) (it traps if the value does not fit)
+
+error[E0203]: an index takes an i64 or a narrower integer, found i128
+  --> tests/errors/E0203_wide.al:16:14
+   |
+16 |     print(xs[a]);
+   |              ^
+  = hint: convert it: i64(x) (it traps if the value does not fit)
+
+error[E0203]: from_json() does not read an i128 or u128, found Option<Big>
+  --> tests/errors/E0203_wide.al:17:26
+   |
+17 |     let b: Option<Big> = from_json("{\"n\": 1}");
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: read the number as a str field and convert it: i128(s)
+

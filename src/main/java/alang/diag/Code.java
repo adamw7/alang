@@ -38,6 +38,13 @@ public enum Code {
         "The name is reserved for a builtin function, or for a built-in type every program has (Option<T>, "
             + "Result<T, E> and Secret<T>), and cannot be used for a declaration.",
         "fn print() { }  // error: `print` is a builtin\nenum Option { None }  // error: Option<T> is built in"),
+    E0109("private declaration",
+        "A declaration marked `priv` belongs to the file that declares it: its constants, types and functions are its own "
+            + "helpers, which no other file can name, call or use as a type, whether it imports the file plainly or with "
+            + "`as`. Use one of the file's other declarations, or remove `priv` where the declaration is meant for other "
+            + "files. A `tool fn` and `fn main` are entry points, and cannot be private.",
+        "// lib.al\npriv fn clean(s: str[64]) -> str[64] { return trim(s); }\n// main.al\nimport \"lib.al\";\n"
+            + "let t: str[64] = clean(\" a \");  // error: `clean` is private to lib.al"),
 
     // ---- types ----
     E0201("type mismatch",
@@ -66,10 +73,18 @@ public enum Code {
             + "Likewise, the body of `for x in mut xs` changes xs only through x, and cannot use xs otherwise.",
         "append(mut s, s);            // error: copy first: let t: str[16] = s; append(mut s, t);\nswap(mut xs[i], mut xs[j]);  // error: i and j may be equal"),
     E0209("not a constant expression",
-        "Constants, array sizes, capacities and repeat counts must be computable at compile time: literals, other constants, operators, conversions and literals of structs, enums and arrays. Function calls are not allowed.",
-        "const N: i32 = f();  // error"),
+        "Constants, array sizes, capacities and repeat counts must be computable at compile time: literals, other "
+            + "constants, operators, conversions and literals of structs, enums and arrays. A top-level constant may "
+            + "also call the program's functions with constant arguments; it is then computed when the program is "
+            + "checked, within 100 million steps, and that computation may not print, call a host fn, trap or depend "
+            + "on the constant itself. Such a constant's value comes after the types are checked, so it cannot be a "
+            + "size or a capacity, and default values cannot call functions.",
+        "const TABLE: [u32; 256] = crc_table();  // ok: computed once, when checked\n"
+            + "const N: i64 = f();\n"
+            + "fn first(xs: [i64; N]) -> i64 { }       // error: N is known only after the types"),
     E0210("invalid size",
-        "Array lengths and str/list capacities must be integer constants between 1 and 1048576.",
+        "Array lengths and str/list capacities must be integer constants between 1 and 1048576. Only a set of an enum "
+            + "whose variants carry no values, set[Perm], may leave its capacity out: it holds every variant.",
         "let a: [i32; 0] = [];  // error"),
     E0211("condition must be bool",
         "Conditions of `if`, `while`, `assert`, `requires`, `ensures` and operands of and/or/not must have type bool. There is no truthiness.",
@@ -116,6 +131,31 @@ public enum Code {
             + "in. A str or list literal says nothing about the capacity it needs, so choose that yourself.",
         "let n = len(xs);              // error: fix writes `let n: i64 = len(xs);`\n"
             + "var name: str[32] = \"ann\";   // ok: room for names of up to 32 bytes"),
+    E0220("invalid distinct type",
+        "`type UserId = distinct i64;` declares a type of its own with the values and operations of a primitive type "
+            + "(an integer, a float, bool), which mixes with no other type until converted: UserId(x) makes one, i64(id) "
+            + "takes the number back. Only a primitive type can be the base, and a distinct type has no type parameters; "
+            + "for anything else, declare a struct.",
+        "type Email = distinct str[64];      // error: the base is not a primitive type\n"
+            + "struct Email { address: str[64], } // ok\n"
+            + "type UserId = distinct i64;         // ok"),
+    E0221("missing impl",
+        "A function of an interface runs the function that the impl for its argument's type names, and a function with a "
+            + "bound, fn total<T: Priced>, takes only types with an impl of each interface its bound names. Write the impl, "
+            + "naming a function of the program for each function of the interface; inside a generic function, a value of a "
+            + "type parameter has the functions of the interfaces in its bound only.",
+        "interface Priced { fn cost(x: Self) -> i64; }\n"
+            + "fn item_cost(x: Item) -> i64 { return x.cents; }\n"
+            + "impl Priced for Item { cost = item_cost; }  // now cost(item) and total(items) work\n"
+            + "fn total<T: Priced>(xs: list[T; _]) -> i64 { ... cost(x) ... }  // ok: T is bounded by Priced"),
+    E0222("invalid interface or impl",
+        "An interface lists functions whose first parameter is the type, `Self`, read-only, with types of fixed capacities and "
+            + "no type parameters, defaults or functions. An impl names, for each of them, a function of the program whose "
+            + "parameters and result have exactly those types, with the impl's type for `Self`; one type has at most one impl "
+            + "of an interface. Only a function's type parameters have bounds.",
+        "interface Shown { fn show(x: Self) -> str[32]; }\n"
+            + "impl Shown for Point { show = point_text; }  // point_text(p: Point) -> str[32]\n"
+            + "impl Shown for Point { show = other; }       // error: Point has an impl of Shown already"),
 
     // ---- control flow ----
     E0301("missing return",
@@ -190,7 +230,9 @@ public enum Code {
     E0603("invalid host fn",
         "A `host fn` has no body: the program's host answers each call, receiving the arguments as a JSON object and "
             + "replying with the JSON of the result. So its parameters cannot be `mut`, and its parameters and result have "
-            + "fixed capacities and no functions. `main` cannot be one.",
+            + "fixed capacities and no functions. `main` cannot be one. Only a host fn can be `confirm`. Its reply names at "
+            + "most one source, `-> untrusted<web> T`, and each source a parameter names, `untrusted<web, mail>`, is that of "
+            + "some host fn's reply, named once.",
         "host fn price(sku: str[16]) -> Option<i64>;  // ok\nhost fn grow(xs: mut list[i64; 8]);  // error: `mut`"),
     E0604("invalid host binding",
         "`test \"...\" with price = fixed_price { }` runs fixed_price for each call of host fn price in that test. The name "
@@ -259,13 +301,30 @@ public enum Code {
             + "variables, operators, builtins, fields, patterns and the program's functions, but not which branch of an if "
             + "or match runs: check the value and turn it into one of the program's own (match trim(reply) { \"yes\" => "
             + "Answer.Yes, _ => Answer.No }); declare the parameter `untrusted` when the host treats it as outside data; or "
-            + "write trust(x) where vouching for the value is intended, so that a search finds every such place.",
+            + "write trust(x) where vouching for the value is intended, so that a search finds every such place. A reply may "
+            + "name its source, `-> untrusted<web> T`, and a parameter the sources it takes, `text: untrusted<web> str[N]`: "
+            + "data of any other source, or of a reply that names none, is rejected there too.",
         "host fn fetch(url: str[256]) -> untrusted str[1024];\nhost fn send(to: str[64], body: untrusted str[1024]);\n"
             + "tool fn forward(url: str[256], to: str[64]) {\n    let page: str[1024] = fetch(url);\n"
             + "    send(to, page);            // ok: body takes untrusted data\n"
             + "    send(trim(page), \"hi\");    // error: the page would pick the address\n}"),
 
     // ---- warnings ----
+    E0804("host fn not in uses",
+        "A function declared with `uses h1, h2` may reach only those host fns: through the functions it calls, the "
+            + "functions it passes as values and theirs. The clause states a tool's authority where a reviewer reads it, and "
+            + "keeps it from growing unseen: a change that makes a read-only tool reach `send` fails to check. Each name "
+            + "listed is a host fn, once; a host fn has no `uses` of its own. A host fn listed but never reached is W0308.",
+        "host fn fetch(url: str[256]) -> str[1024];\nhost fn send(to: str[64], body: str[1024]) -> bool;\n"
+            + "tool fn read_page(url: str[256]) -> str[1024] uses fetch {\n    send(\"a@b.c\", \"x\");  // error\n"
+            + "    return fetch(url);\n}"),
+    E0805("invalid host fn limit",
+        "A host fn may bound what one run (a tool call, a run of main, a test) asks of it: `limit calls <= N`, at most N "
+            + "calls, and `limit sum(p) <= N`, the values of the integer parameter p, each counted as its absolute value, "
+            + "adding up to at most N. N is an integer constant from 0 up. A call past a limit traps (R0017) before the host "
+            + "is asked. Only host fns have limits.",
+        "host fn pay(to: str[64], cents: i64) -> bool limit calls <= 3 limit sum(cents) <= 10000;\n"
+            + "host fn log(line: str[80]) limit size <= 4;  // error: calls or sum(p)"),
     W0301("unreachable code",
         "The statement can never run because every path before it returns, breaks, continues or panics.",
         "return 1;\nprint(\"never\");  // warning"),
@@ -296,6 +355,11 @@ public enum Code {
             + "number or size. Text that is a constant, and test blocks, are left alone.",
         "let parts: list[str[16]; 3] = split(line, ',');  // warning when line is a str[4096]\n"
             + "var parts: list[str[16]; 3] = [];\nlet ok: bool = try_split(mut parts, line, ',');  // false if it does not fit"),
+    W0308("host fn in uses never reached",
+        "A function's `uses` clause lists a host fn that nothing it calls reaches. The clause states the most authority "
+            + "the function has; a name it does not need grants authority for nothing, which a reviewer must still weigh. "
+            + "Remove it, or keep it while the code that will call it is written.",
+        "tool fn price(sku: str[16]) -> i64 uses stock, send {  // warning when it never reaches send"),
 
     // ---- runtime traps ----
     R0001("integer overflow",
@@ -374,7 +438,20 @@ public enum Code {
         "The host answered a call of a host fn with JSON that is not of the host fn's result type, mapped as a tool's "
             + "arguments are: a string longer than its str, too many items for a list, a missing field, a number out of "
             + "range. The reply is not used.",
-        "host fn price(sku: str[16]) -> u8;  // a reply of 300, or of \"cheap\": trap");
+        "host fn price(sku: str[16]) -> u8;  // a reply of 300, or of \"cheap\": trap"),
+    R0017("host fn limit reached",
+        "A call of a host fn would pass one of its limits: more calls in this run than `limit calls <= N` allows, or a "
+            + "parameter's values adding up past `limit sum(p) <= N`. The host is not asked. A run is a tool call, a run of "
+            + "main or a test, and each starts from nothing. Bound the input that drives the calls with requires, such as "
+            + "requires len(items) <= 3, so that the caller learns the bound before calling.",
+        "host fn pay(cents: i64) -> bool limit sum(cents) <= 1000;\n// pay(600) then pay(600) in one run: trap on the second"),
+    R0018("call not approved",
+        "A host fn declared `confirm` waits, at each call, for the person to approve it, shown its arguments (secrets "
+            + "hidden); this call was declined, or nobody could be asked. The host is not asked. `alang run` and `call` ask "
+            + "on the terminal, or take --approve NAMES (or --approve all) to approve those calls beforehand; `serve` asks "
+            + "the person through the MCP client (elicitation) when the client offers it, and otherwise takes --approve; a "
+            + "test approves the call of a host fn it binds; the C backend asks al_confirm.",
+        "host fn pay(to: str[32], cents: i64) -> bool confirm;\n// alang call shop.al checkout '{...}' with no terminal: trap");
 
     public final String title;
     public final String explanation;

@@ -62,7 +62,7 @@ public final class Format {
                 String s;
                 if (k == PrimKind.BOOL) s = ((Boolean) v) ? "true" : "false";
                 else if (k.isFloat) s = formatFloat((Double) v);
-                else s = IntOps.toString(k, (Long) v);
+                else s = IntOps.toStringAny(k, v);
                 cost.units(k.isFloat ? Meter.floatText((Double) v) : Meter.INT_TEXT);
                 out.writeBytes(s.getBytes(StandardCharsets.US_ASCII));
             }
@@ -83,6 +83,10 @@ public final class Format {
             case Type.ListT l -> {
                 ListV lv = (ListV) v;
                 list(out, lv.items, lv.len, l.elem(), cost);
+            }
+            case Type.DequeT d -> {
+                ListV lv = ((DequeV) v).asList();
+                list(out, lv.items, lv.len, d.elem(), cost);
             }
             // Never the value: what a trap, the debugger or a test's failure shows may reach whoever reads it.
             case Type.StructT st when Type.isSecret(st) -> ascii(out, "<secret>");

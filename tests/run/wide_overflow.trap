@@ -1,0 +1,2 @@
+R0001 3:12
+integer overflow: result of `*` does not fit in i128

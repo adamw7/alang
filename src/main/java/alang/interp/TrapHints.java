@@ -49,6 +49,9 @@ final class TrapHints {
 
     static String overflow(String op, PrimKind k) {
         String type = k.name;
+        if (k.wide() && (op.equals("+") || op.equals("-") || op.equals("*"))) {
+            return "the result of `" + op + "` is beyond " + type + ", the widest integer type: bound the inputs with `requires`";
+        }
         return switch (op) {
             case "+" -> "check before adding: checked_add(a, b) is Option.None on overflow; or bound the inputs with "
                 + "`requires`, or use a type wider than " + type + " (wrapping_add or saturating_add when that is meant)";

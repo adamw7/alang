@@ -1,0 +1,30 @@
+error[E0201]: type mismatch: expected UserId, found OrderId
+  --> tests/errors/E0201_distinct_mix.al:12:21
+   |
+12 |     print(orders_of(order));
+   |                     ^^^^^
+  = hint: convert explicitly: UserId(order)
+  = fix: replace `order` with `UserId(order)`
+
+error[E0201]: type mismatch: expected UserId, found i64
+  --> tests/errors/E0201_distinct_mix.al:14:21
+   |
+14 |     let u: UserId = n;
+   |                     ^
+  = hint: convert explicitly: UserId(n)
+  = fix: replace `n` with `UserId(n)`
+
+error[E0201]: operands of `+` have different types: UserId and i64
+  --> tests/errors/E0201_distinct_mix.al:15:21
+   |
+15 |     let v: UserId = UserId(1) + n;
+   |                     ^^^^^^^^^^^^^
+  = hint: convert the operands to UserId: UserId(1) + UserId(n)
+
+error[E0204]: `UserId(x)` converts one value to UserId
+  --> tests/errors/E0201_distinct_mix.al:16:17
+   |
+16 |     print(u, v, UserId(1, 2));
+   |                 ^^^^^^^^^^^^
+  = hint: write UserId(x), with x a number or the text of one
+

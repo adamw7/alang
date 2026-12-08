@@ -1,0 +1,56 @@
+error[E0222]: the first parameter of `nothing` must be of type Self, the type an impl is for
+ --> tests/errors/E0222_interface.al:8:8
+  |
+8 |     fn nothing() -> i64;
+  |        ^^^^^^^
+  = hint: write fn nothing(x: Self)
+
+error[E0222]: a parameter of an interface's function cannot be `mut`
+ --> tests/errors/E0222_interface.al:9:13
+  |
+9 |     fn grow(x: mut Self);
+  |             ^
+  = hint: an interface's functions take read-only values of fixed types, such as x: Self or x: str[64]; one that changes a value returns the new one: fn grow(x: Self) -> Self;
+
+error[E0222]: P has an impl of Shown already
+  --> tests/errors/E0222_interface.al:32:6
+   |
+32 | impl Shown for P {
+   |      ^^^^^
+  = hint: one type has one impl of an interface; remove one of them
+
+error[E0222]: `q_short` is not Shown's `show` for Q
+  --> tests/errors/E0222_interface.al:37:12
+   |
+37 |     show = q_short;
+   |            ^^^^^^^
+  = hint: it needs exactly this signature: fn q_short(x: Q) -> str[32]; found fn q_short(q: Q) -> str[16]
+
+error[E0222]: impl Shown for i64 binds no function to show
+  --> tests/errors/E0222_interface.al:40:6
+   |
+40 | impl Shown for i64 {
+   |      ^^^^^
+  = hint: bind each: show = my_show;
+
+error[E0222]: impl Shown for bool binds no function to show
+  --> tests/errors/E0222_interface.al:43:6
+   |
+43 | impl Shown for bool {
+   |      ^^^^^
+  = hint: bind each: show = my_show;
+
+error[E0222]: Shown has no function `shw`
+  --> tests/errors/E0222_interface.al:44:5
+   |
+44 |     shw = p_text;
+   |     ^^^
+  = hint: did you mean `show`?
+
+error[E0222]: only a function's type parameters have bounds
+  --> tests/errors/E0222_interface.al:47:15
+   |
+47 | struct Box<T: Shown> {
+   |               ^^^^^
+  = hint: a struct, enum or type holds values of any type; put the bound on the functions that need it: fn total<T: Shown>(...)
+

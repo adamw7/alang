@@ -102,20 +102,20 @@
     "keywords": {
       "patterns": [
         { "name": "keyword.control.alang", "match": "\\b(?:if|then|else|for|in|while|limit|step|rev|match|return|break|continue)\\b" },
-        { "name": "keyword.other.contract.alang", "match": "\\b(?:requires|ensures|assert)\\b" },
+        { "name": "keyword.other.contract.alang", "match": "\\b(?:requires|ensures|uses|confirm|assert)\\b" },
         { "name": "keyword.operator.logical.alang", "match": "\\b(?:and|or|not)\\b" },
         { "name": "storage.type.binding.alang", "match": "\\b(?:let|var)\\b" },
         { "name": "storage.modifier.mut.alang", "match": "\\bmut\\b" },
         { "name": "storage.modifier.untrusted.alang", "match": "\\buntrusted\\b(?=\\s+[A-Za-z(\\[])" },
         { "name": "constant.language.boolean.alang", "match": "\\b(?:true|false)\\b" },
         { "name": "variable.language.result.alang", "match": "\\bresult\\b" },
-        { "name": "keyword.other.alang", "match": "\\b(?:fn|struct|enum|const|test|tool|host|with|traps|import|as)\\b" }
+        { "name": "keyword.other.alang", "match": "\\b(?:fn|struct|enum|const|test|tool|host|with|traps|prints|priv|distinct|import|as|interface|impl)\\b" }
       ]
     },
     "types": {
       "patterns": [
-        { "name": "storage.type.primitive.alang", "match": "\\b(?:bool|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64)\\b" },
-        { "name": "storage.type.collection.alang", "match": "\\b(?:str|list|map|set)(?=\\s*\\[)" },
+        { "name": "storage.type.primitive.alang", "match": "\\b(?:bool|i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|f32|f64)\\b" },
+        { "name": "storage.type.collection.alang", "match": "\\b(?:str|list|map|set|deque)(?=\\s*\\[)" },
         { "name": "support.type.builtin.alang", "match": "\\b(?:Option|Result|Secret)\\b" },
         { "name": "entity.name.type.alang", "match": "\\b[A-Z][A-Za-z0-9_]*[a-z][A-Za-z0-9_]*\\b" },
         { "name": "variable.other.constant.alang", "match": "\\b[A-Z][A-Z0-9_]*\\b" }

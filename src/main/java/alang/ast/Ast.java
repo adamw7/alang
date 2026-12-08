@@ -84,6 +84,8 @@ public final class Ast {
         public int scope;
         /** A declaration every program has, Option and Result: seen from every scope, and reserved. */
         public boolean builtin;
+        /** `priv fn helper()`: a declaration that only the file declaring it can use (SPEC §3.1). */
+        public boolean priv;
 
         Item(Span span, String name) {
             this.span = span;
@@ -141,6 +143,13 @@ public final class Ast {
         public Object value;
         public State state = State.NEW;
         /**
+         * Its initializer calls functions of the program, `const TABLE: [u32; 256] = crc_table();`, so it is evaluated once
+         * they are checked (SPEC §3).
+         */
+        public boolean computed;
+        /** The functions its initializer calls, for the warning about functions never called. */
+        public final Set<FnDecl> callees = new LinkedHashSet<>();
+        /**
          * For the default value of a parameter, `fn f(n: i64 = 3)`: the function. The constant is then named after the
          * parameter, cannot be named in code, and is what a call that leaves the argument out passes.
          */
@@ -162,6 +171,11 @@ public final class Ast {
     public static final class TypeAlias extends Item {
         public final Generics generics;
         public final TypeRef typeRef;
+        /**
+         * `type UserId = distinct i64;`: a type of its own with the values and operations of a primitive type, which mixes
+         * with no other type, its base included, but through a conversion: UserId(x), i64(id).
+         */
+        public boolean distinct;
 
         public TypeAlias(Span span, String name, Generics generics, TypeRef typeRef) {
             super(span, name);
@@ -289,6 +303,10 @@ public final class Ast {
          * someone other than the tool's caller wrote (a web page, an email), or null (SPEC §10.3).
          */
         public Span untrustedReply;
+        /** `-> untrusted<web> T`: the source its reply is from, as a parameter may name it; "" when none is written. */
+        public String replySource = "";
+        /** Every source written after `untrusted` on its result, when there are several, which is E0603; else null. */
+        public List<String> replySources;
         /**
          * Set by the checker for a function whose result may hold an untrusted reply: the host fn it may come from, and
          * where that is called; null for one whose result holds none.
@@ -297,6 +315,15 @@ public final class Ast {
         /** The names of `fn f<T, U>`'s type parameters, and where each is declared. */
         public final List<String> typeParams;
         public final List<Span> typeParamSpans;
+        /**
+         * `fn f<T: Priced + Named>`: for each type parameter, the interfaces its bound names and where (empty lists for
+         * one without a bound), and those interfaces once the checker has found them.
+         */
+        public final List<List<String>> bounds = new ArrayList<>();
+        public final List<List<Span>> boundSpans = new ArrayList<>();
+        public final List<List<InterfaceDecl>> boundIfaces = new ArrayList<>();
+        /** For a function of an interface, `fn cost(x: Self) -> i64;`: the interface; it has no body. */
+        public InterfaceDecl iface;
         public final List<Param> params;
         public final TypeRef retRef;
         public final List<Expr> requires;
@@ -349,6 +376,24 @@ public final class Ast {
             return copy != null && origin == null;
         }
 
+        /**
+         * `uses fetch, send`: the host fns a call of the function may reach, as written; null for a function without the
+         * clause, which may reach any. The checker resolves them into {@link #usesFns}.
+         */
+        public List<UsedFn> uses;
+        public final List<FnDecl> usesFns = new ArrayList<>();
+        /** `limit calls <= 3`, `limit sum(cents) <= 10000` on a host fn, as written: what one run may ask of it. */
+        public final List<Expr> limits = new ArrayList<>();
+        /**
+         * `confirm` on a host fn: where it is written, or null. Each call of it waits for the person to approve it, and one
+         * they decline traps (R0018) without asking the host (SPEC §10.4).
+         */
+        public Span confirm;
+        /** The source text of each limit on one line, for a tool's description. */
+        public final List<String> limitsText = new ArrayList<>();
+        /** The limits, as the checker reads them: each the parameter it sums (-1 for the number of calls) and its most. */
+        public final List<HostLimit> hostLimits = new ArrayList<>();
+
         public FnDecl(Span span, Span nameSpan, String name, boolean tool, List<String> typeParams, List<Span> typeParamSpans,
                       List<Param> params, TypeRef retRef, List<Expr> requires, List<Expr> ensures, List<String> requiresText,
                       List<String> ensuresText, Block body) {
@@ -366,6 +411,56 @@ public final class Ast {
         }
     }
 
+    /**
+     * `interface Priced { fn cost(x: Self) -> i64; }`: functions a type needs for a function with the bound `<T: Priced>`
+     * to take it. Each is an {@link FnDecl} without a body whose first parameter is the type, `Self`; a call of one runs
+     * the function that the type's {@link ImplDecl} names for it.
+     */
+    public static final class InterfaceDecl extends Item {
+        public final List<FnDecl> ops;
+
+        public InterfaceDecl(Span span, String name, List<FnDecl> ops) {
+            super(span, name);
+            this.ops = ops;
+            for (FnDecl op : ops) op.iface = this;
+        }
+
+        public FnDecl op(String name) {
+            for (FnDecl op : ops) {
+                if (op.name.equals(name)) return op;
+            }
+            return null;
+        }
+    }
+
+    /** `cost = item_cost` in an impl: a function of the interface, and the function of the program that is the type's. */
+    public record ImplBinding(String op, Span opSpan, String fn, Span fnSpan) {}
+
+    /** `impl Priced for Item { cost = item_cost; }`: its name is the interface's. */
+    public static final class ImplDecl extends Item {
+        public final TypeRef forRef;
+        public final List<ImplBinding> bindings;
+        /** Set by the checker: the interface, the type, and for each function of the interface the one bound to it. */
+        public InterfaceDecl iface;
+        public Type forType;
+        public final Map<FnDecl, FnDecl> fns = new LinkedHashMap<>();
+
+        public ImplDecl(Span span, String iface, TypeRef forRef, List<ImplBinding> bindings) {
+            super(span, iface);
+            this.forRef = forRef;
+            this.bindings = bindings;
+        }
+    }
+
+    /** A name in `uses fetch, ns.send`: a host fn, perhaps of a file imported `as ns`. */
+    public record UsedFn(Span span, String qualifier, String name) {}
+
+    /**
+     * A limit of a host fn: at most {@code max} calls in one run when {@code param} is -1, else the sum of that parameter's
+     * values (each counted as its absolute value) over one run's calls at most {@code max}.
+     */
+    public record HostLimit(int param, long max, Span span) {}
+
     /** `price = fixed_price` in `test "..." with price = fixed_price { }`: a host fn, and the function a test runs for it. */
     public record HostBinding(String host, Span hostSpan, String fn, Span fnSpan) {}
 
@@ -376,6 +471,12 @@ public final class Ast {
          */
         public final alang.diag.Code expectedTrap;
         public final Span trapSpan;
+        /**
+         * `test "..." prints "hello\n" { }`: the bytes the body must print, exactly, for the test to pass, and where the
+         * text is written; null for a test whose output is not checked.
+         */
+        public byte[] expectedOutput;
+        public Span outputSpan;
         /** `test "..." with price = fixed_price { }`: each host fn the test binds, to a function of the program. */
         public final List<HostBinding> bindings = new ArrayList<>();
         /** Set by the checker: for each bound host fn, the function its calls run in this test. */
@@ -397,7 +498,12 @@ public final class Ast {
      * constant expression of `name: T = value`, or null. {@code untrusted} is `body: untrusted str[1024]`, on a host fn:
      * the host takes outside data there (SPEC §10.3); {@code untrustedSpan} is where the word is, or null.
      */
-    public record Param(Span span, String name, boolean mut, TypeRef typeRef, String doc, Expr def, Span untrustedSpan) {
+    /**
+     * A parameter; {@code untrustedSpan} is where `untrusted` is written, on a host fn's parameter that takes outside data,
+     * and {@code sources} the sources it names, `untrusted<web, email>`: empty for one that takes outside data of any.
+     */
+    public record Param(Span span, String name, boolean mut, TypeRef typeRef, String doc, Expr def, Span untrustedSpan,
+                        List<String> sources) {
         public boolean untrusted() {
             return untrustedSpan != null;
         }
@@ -451,7 +557,10 @@ public final class Ast {
     public record MapRef(Span span, TypeRef key, TypeRef value, Expr cap) implements TypeRef {}
 
     /** {@code cap} is null for `_`: any capacity, in the type of a function parameter. */
-    public record SetRef(Span span, TypeRef elem, Expr cap) implements TypeRef {}
+    /** set[T; cap]; with no capacity written (set[Color]), {@code whole} is true: room for every variant of an enum. */
+    public record SetRef(Span span, TypeRef elem, Expr cap, boolean whole) implements TypeRef {}
+
+    public record DequeRef(Span span, TypeRef elem, Expr cap) implements TypeRef {}
 
     /** fn(T1, T2) -> R: a function type, for a parameter; {@code ret} is null for none. */
     public record FnRef(Span span, List<TypeRef> params, TypeRef ret) implements TypeRef {}
@@ -1061,7 +1170,8 @@ public final class Ast {
             Boxed b = boxed;
             if (b != null && b.type == type) return b.value;
             Type t = type;
-            Object v = t instanceof Type.Prim p && p.kind().isFloat ? (Object) floatValue(p.kind()) : (Object) value.longValue();
+            Object v = t instanceof Type.Prim p && p.kind().isFloat ? (Object) floatValue(p.kind())
+                : t instanceof Type.Prim p && p.kind().wide() ? (Object) value : (Object) value.longValue();
             boxed = new Boxed(t, v);
             return v;
         }
@@ -1185,6 +1295,11 @@ public final class Ast {
          */
         public LocalVar fnParam;
         /**
+         * A call of a function of an interface, `cost(x)`: which one. In a function checked as written, with `x` of a
+         * type parameter, {@link #fn} is null; elsewhere it is the function the impl for x's type names.
+         */
+        public FnDecl op;
+        /**
          * For a builtin such as any or sort_by given a variable that holds a function value rather than a function's
          * name: that variable, whose function it calls.
          */
@@ -1204,8 +1319,11 @@ public final class Ast {
          * out to {@link #args}; -1 before.
          */
         public int given = -1;
-        /** `P()` of a struct whose fields all have default values: the struct value it builds. */
-        public StructLit asStruct;
+        /**
+         * What the call stands for: for `P()` of a struct whose fields all have default values, the struct value it builds;
+         * for `UserId(x)` of a distinct type (`type UserId = distinct i64;`), the conversion of x.
+         */
+        public Expr asExpr;
         /** variants(E): the enum E, once the checker has replaced the argument with its variants, E.A, E.B, ... */
         public EnumDecl variantsOf;
 

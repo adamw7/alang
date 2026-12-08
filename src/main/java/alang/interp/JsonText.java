@@ -33,7 +33,7 @@ public final class JsonText {
                     }
                     ascii(out, floatText(d, k == PrimKind.F32, meter));
                 } else {
-                    ascii(out, IntOps.toString(k, (Long) v));
+                    ascii(out, IntOps.toStringAny(k, v));
                 }
             }
             case Type.Str s -> quote(out, (StrV) v, at, meter);
@@ -42,6 +42,7 @@ public final class JsonText {
                 elements(out, items, items.length, a.elem(), at, meter);
             }
             case Type.ListT l -> elements(out, ((ListV) v).items, ((ListV) v).len, l.elem(), at, meter);
+            case Type.DequeT d -> elements(out, ((DequeV) v).asList().items, ((DequeV) v).len, d.elem(), at, meter);
             case Type.SetT st -> elements(out, ((ListV) v).items, ((ListV) v).len, st.elem(), at, meter);
             case Type.TupleT tt -> {
                 out.write('[');

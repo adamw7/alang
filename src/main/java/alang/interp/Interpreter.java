@@ -68,6 +68,7 @@ public final class Interpreter {
         }
 
         void drain() {
+            if (recording != null) recording.write(buf, 0, len);
             try {
                 out.write(buf, 0, len);
             } catch (IOException e) {
@@ -78,6 +79,8 @@ public final class Interpreter {
     }
 
     private final PrintSink printSink = new PrintSink();
+    /** While a test written `prints "..."` runs: what it prints, which is compared with that text when it ends. */
+    private ByteArrayOutputStream recording;
 
     /**
      * append() formats into the target's spare capacity. Bytes past the capacity are only counted, so
@@ -173,6 +176,34 @@ public final class Interpreter {
         return in.owned(e, null);
     }
 
+    /**
+     * The value of a constant computed by functions of the program (SPEC §3), within {@code maxSteps}; what it prints
+     * goes to {@code out}. Reading another such constant that has no value yet throws {@link Pending}.
+     */
+    public static Object evalComputed(Expr e, long maxSteps, OutputStream out) {
+        Interpreter in = new Interpreter(null, out, maxSteps);
+        try {
+            return in.owned(e, null);
+        } finally {
+            in.flush();
+        }
+    }
+
+    /** A constant computed by functions was read before it had a value: the checker evaluates it first, then again. */
+    public static final class Pending extends RuntimeException {
+        public final ConstDecl constant;
+
+        Pending(ConstDecl constant) {
+            super(constant.name, null, false, false);
+            this.constant = constant;
+        }
+    }
+
+    private static Object constant(ConstDecl c) {
+        if (c.value == null && c.computed) throw new Pending(c);
+        return c.value;
+    }
+
     /** What the run has cost so far, in steps (see {@link Meter}). */
     public long steps() {
         return meter.steps();
@@ -242,10 +273,12 @@ public final class Interpreter {
     public void runTest(TestDecl t) {
         String entry = "test \"" + t.name + "\"";
         Trap got = null;
+        if (t.expectedOutput != null) recording = new ByteArrayOutputStream();
         try {
             Object[] slots = new Object[t.locals.size()];
             callStack.push(new Frame(entry, t.span, t, slots));
             bound = t.hosts;
+            spent.clear();
             execBlock(t.body, slots);
             callStack.pop();
         } catch (Trap trap) {
@@ -255,7 +288,18 @@ public final class Interpreter {
             bound = Map.of();
             flush();
         }
+        byte[] printed = recording == null ? null : recording.toByteArray();
+        recording = null;
         Code want = t.expectedTrap;
+        // The output counts once the body has ended as the test expects: run to its end, or stopped with its trap.
+        if (printed != null && (want == null ? got == null : got != null && got.code == want)
+            && !Arrays.equals(printed, t.expectedOutput)) {
+            Trap differs = new Trap(Code.R0005, t.outputSpan, outputDifference(t.expectedOutput, printed),
+                "the text after `prints` is the whole output, byte for byte: each print ends its line with \\n, so "
+                    + "`print(\"hi\")` prints \"hi\\n\"; a \"\"\" literal holds several lines");
+            differs.trace.add(entry + " (entry point, line " + t.span.line() + ")");
+            throw differs;
+        }
         if (want == null) {
             if (got != null) throw got;
             return;
@@ -274,6 +318,57 @@ public final class Interpreter {
             wrong.trace.addAll(got.trace);
             throw wrong;
         }
+    }
+
+    /**
+     * Why a test's output is not the text its `prints` gives: the first line that differs, both ways, with the bytes
+     * that are not printable ASCII escaped as in a str literal.
+     */
+    static byte[] outputDifference(byte[] want, byte[] got) {
+        List<byte[]> w = lines(want);
+        List<byte[]> g = lines(got);
+        int i = 0;
+        while (i < w.size() && i < g.size() && Arrays.equals(w.get(i), g.get(i))) i++;
+        ByteArrayOutputStream msg = new ByteArrayOutputStream();
+        msg.writeBytes(utf8("the test printed " + got.length + " byte(s), not what `prints` expects: line " + (i + 1) + " is "));
+        msg.writeBytes(utf8(i < g.size() ? quoted(g.get(i)) : "missing"));
+        msg.writeBytes(utf8(", expected "));
+        msg.writeBytes(utf8(i < w.size() ? quoted(w.get(i)) : "no line"));
+        return msg.toByteArray();
+    }
+
+    /** The lines of {@code text}, each with its '\n'; the last without one when the text does not end with a newline. */
+    private static List<byte[]> lines(byte[] text) {
+        List<byte[]> out = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < text.length; i++) {
+            if (text[i] == '\n') {
+                out.add(Arrays.copyOfRange(text, start, i + 1));
+                start = i + 1;
+            }
+        }
+        if (start < text.length) out.add(Arrays.copyOfRange(text, start, text.length));
+        return out;
+    }
+
+    /** A line as a str literal would write it: "total: 3\n". */
+    private static String quoted(byte[] line) {
+        StringBuilder sb = new StringBuilder("\"");
+        for (byte b : line) {
+            int c = b & 0xff;
+            switch (c) {
+                case '\n' -> sb.append("\\n");
+                case '\t' -> sb.append("\\t");
+                case '\r' -> sb.append("\\r");
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                default -> {
+                    if (c >= 0x20 && c < 0x7f) sb.append((char) c);
+                    else sb.append(String.format(java.util.Locale.ROOT, "\\x%02x", c));
+                }
+            }
+        }
+        return sb.append('"').toString();
     }
 
     private void fillTrace(Trap t) {
@@ -350,12 +445,38 @@ public final class Interpreter {
         return result;
     }
 
+    /** For each host fn with limits, what this run has asked of it so far: one count per limit, in its order. */
+    private final Map<FnDecl, long[]> spent = new HashMap<>();
+
+    /**
+     * Counts a call of host fn f against its limits (SPEC §10.4), or traps R0017, counting nothing, when it would pass
+     * one. A summed parameter counts as its absolute value, compared as an unsigned number, as the C backend does.
+     */
+    private void spend(FnDecl f, Object[] args, Span site) {
+        long[] used = spent.computeIfAbsent(f, k -> new long[k.hostLimits.size()]);
+        long[] next = used.clone();
+        for (int i = 0; i < used.length; i++) {
+            HostLimit l = f.hostLimits.get(i);
+            long add = 1;
+            if (l.param() >= 0) {
+                long v = (Long) args[l.param()];
+                add = Type.kind(f.paramVars.get(l.param()).type).signed && v < 0 ? -v : v;
+            }
+            if (Long.compareUnsigned(add, l.max() - used[i]) > 0) {
+                throw new Trap(Code.R0017, site, "host fn `" + f.name + "` would pass its limit: " + text(l.span()));
+            }
+            next[i] = used[i] + add;
+        }
+        spent.put(f, next);
+    }
+
     /**
      * A call of host fn f: the function a test binds it to runs, or else the host is asked, with the arguments as a
      * JSON object, and its reply is read as f's result. A call with no reply traps R0015, a reply not of f's type
      * R0016; both, and each reply, are recorded in {@link #hostCalls}.
      */
     private Object hostCall(FnDecl f, Object[] args, Span site) {
+        if (!f.hostLimits.isEmpty()) spend(f, args, site);
         FnDecl impl = bound.get(f);
         if (impl != null) return invoke(impl, args, site);
         step(site);
@@ -377,6 +498,18 @@ public final class Interpreter {
         // A failure of a call that holds a secret quotes nothing the host was sent or answered: either may be the secret.
         boolean secret = Type.holdsSecret(f.ret);
         for (LocalVar p : f.paramVars) secret |= Type.holdsSecret(p.type);
+        if (f.confirm != null) {
+            boolean ok;
+            try {
+                ok = host.approve(f.name, shown);
+            } catch (Host.Failure e) {
+                ok = false;
+            }
+            rec.put("approved", ok);
+            if (!ok) {
+                throw new Trap(Code.R0018, site, "the call of host fn `" + f.name + "` was not approved");
+            }
+        }
         Object reply;
         try {
             reply = host.call(f.name, json, shown, secret);
@@ -695,7 +828,8 @@ public final class Interpreter {
             int i = f.rev ? n - 1 - k : k;
             step(f.span);
             int r = m != null ? iteration(f, slots, m.keys[i], f.indexVar != null ? m.vals[i] : m.keys[i])
-                : iteration(f, slots, (long) i, items != null ? items[i] : (Object) (long) (((StrV) coll).b[i] & 0xFF));
+                : iteration(f, slots, (long) i, items != null ? items[i] : coll instanceof DequeV d ? d.get(i)
+                    : (Object) (long) (((StrV) coll).b[i] & 0xFF));
             if (r != GO) return r;
         }
         return NORMAL;
@@ -716,6 +850,7 @@ public final class Interpreter {
                 case MapV mv -> new SlotRef(mv.vals, i);
                 case ListV l -> new SlotRef(l.items, i);
                 case ArrV a -> new SlotRef(a.items, i);
+                case DequeV d -> new SlotRef(d.items, d.slot(i));
                 default -> new ByteRef((StrV) coll, i);
             };
             int res = iteration(f, slots, m != null ? m.keys[i] : (Object) (long) i, r);
@@ -826,6 +961,7 @@ public final class Interpreter {
         return switch (coll) {
             case ListV l -> l.items[i];
             case ArrV a -> a.items[i];
+            case DequeV d -> d.get(i);
             default -> (long) (((StrV) coll).b[i] & 0xFF);
         };
     }
@@ -891,6 +1027,7 @@ public final class Interpreter {
                 }
                 yield false;
             }
+            case RangePat r when v instanceof java.math.BigInteger x -> x.compareTo(r.lo) >= 0 && x.compareTo(r.hi) <= 0;
             case RangePat r -> {
                 long x = (Long) v;
                 // A u64 above 2^63 is a negative long: its order is the unsigned one.
@@ -898,7 +1035,7 @@ public final class Interpreter {
                     ? Long.compareUnsigned(x, r.lo.longValue()) >= 0 && Long.compareUnsigned(x, r.hi.longValue()) <= 0
                     : x >= r.lo.longValue() && x <= r.hi.longValue();
             }
-            case IntPat ip -> ((Long) v) == ip.value.longValue();
+            case IntPat ip -> v instanceof java.math.BigInteger x ? x.equals(ip.value) : ((Long) v) == ip.value.longValue();
             case StrPat sp -> {
                 StrV s = (StrV) v;
                 if (s.len != sp.value.length) yield false;
@@ -1023,6 +1160,7 @@ public final class Interpreter {
         return switch (container) {
             case ArrV a -> new SlotRef(a.items, (int) i);
             case ListV l -> new SlotRef(l.items, (int) i);
+            case DequeV d -> new SlotRef(d.items, d.slot((int) i));
             default -> new ByteRef((StrV) container, (int) i);
         };
     }
@@ -1082,13 +1220,13 @@ public final class Interpreter {
             case Name n -> {
                 if (n.function != null) yield n.function;
                 if (n.capacity != null) yield n.capacity;
-                if (n.local == null) yield n.constant.value;
+                if (n.local == null) yield constant(n.constant);
                 Object v = slots[n.local.slot];
                 yield n.local.byRef ? ((Ref) v).get() : v;
             }
             // One case for each kind of node, as a guarded case that fails starts the search for a case again.
             case FieldAccess f -> {
-                if (f.constant != null) yield f.constant.value;
+                if (f.constant != null) yield constant(f.constant);
                 if (f.function != null) yield f.function;
                 yield f.variant != null ? new EnumV(f.variant.index, new Object[0])
                     : ((StructV) eval(f.target, slots)).fields[f.fieldIndex];
@@ -1102,13 +1240,13 @@ public final class Interpreter {
                 yield elementRef(container, i, ix).get();
             }
             case Call c -> {
-                if (c.asStruct != null) yield eval(c.asStruct, slots);
+                if (c.asExpr != null) yield eval(c.asExpr, slots);
                 if (c.builtin != null) yield builtin(c, slots);
                 yield c.fn != null ? callUser(c, slots) : callValue((FnDecl) local(c.fnParam, slots), c.args, c.span, slots);
             }
             case CallValue c -> callValue((FnDecl) eval(c.callee, slots), c.args, c.span, slots);
             case VariantCall v -> {
-                if (v.asCall != null) yield callUser(v.asCall, slots);
+                if (v.asCall != null) yield v.asCall.asExpr != null ? eval(v.asCall.asExpr, slots) : callUser(v.asCall, slots);
                 if (v.asValueCall != null) yield eval(v.asValueCall, slots);
                 Object[] payload = new Object[v.args.size()];
                 for (int i = 0; i < payload.length; i++) {
@@ -1133,8 +1271,10 @@ public final class Interpreter {
                     case NOT -> !(Boolean) v;
                     // Explicit boxing: a plain ?: would promote the long branch to double.
                     case NEG -> Type.isFloat(u.type) ? (Object) round(-(Double) v, u.type)
+                        : v instanceof java.math.BigInteger x ? (Object) IntOps.negWide(Type.kind(u.type), x, u.span)
                         : (Object) IntOps.neg(Type.kind(u.type), (Long) v, u.span);
-                    case BNOT -> IntOps.bnot(Type.kind(u.type), (Long) v);
+                    case BNOT -> v instanceof java.math.BigInteger x ? (Object) IntOps.bnotWide(Type.kind(u.type), x)
+                        : (Object) IntOps.bnot(Type.kind(u.type), (Long) v);
                 };
             }
             case Binary b -> binary(b, slots);
@@ -1154,6 +1294,12 @@ public final class Interpreter {
                 ListV s = new ListV(new Object[st.cap()], 0);
                 for (Expr x : a.elems) Stdlib.setInsert(s, Values.coerce(owned(x, slots), st.elem(), meter), st.elem(), a.span, meter);
                 yield s;
+            }
+            case ArrayLit a when a.type instanceof Type.DequeT dq -> {
+                Object[] vals = new Object[dq.cap()];
+                for (int i = 0; i < a.elems.size(); i++) vals[i] = Values.coerce(owned(a.elems.get(i), slots), dq.elem(), meter);
+                meter.slots(dq.cap());
+                yield new DequeV(vals, 0, a.elems.size());
             }
             case ArrayLit a -> {
                 Type elem = Type.elementOf(a.type);
@@ -1321,7 +1467,7 @@ public final class Interpreter {
             };
         }
         // A number by value; a value of any other type in the order of sort.
-        int c = t instanceof Type.Prim p && p.kind() != PrimKind.BOOL ? IntOps.compare(Type.kind(t), (Long) l, (Long) r)
+        int c = t instanceof Type.Prim p && p.kind() != PrimKind.BOOL ? IntOps.compareAny(Type.kind(t), l, r)
             : Stdlib.compare(l, r, t, meter);
         return switch (b.op) {
             case LT -> c < 0;
@@ -1344,6 +1490,23 @@ public final class Interpreter {
                 default -> throw new IllegalStateException(op.name());
             };
             return k == PrimKind.F32 ? (double) (float) v : v;
+        }
+        if (k.wide()) {
+            java.math.BigInteger x = (java.math.BigInteger) l;
+            if ((op == BinOp.DIV || op == BinOp.MOD) && ((java.math.BigInteger) r).signum() == 0) {
+                throw new Trap(Code.R0002, at, op == BinOp.DIV ? "division by zero" : "remainder by zero",
+                    TrapHints.divisionByZero(right == null ? null : text(right.span)));
+            }
+            return IntOps.wide(op, k, rk, x, r, at);
+        }
+        if (r instanceof java.math.BigInteger n) {
+            // A shift of a narrower integer by an i128 or u128 amount: in range, the amount fits a long.
+            if (n.signum() < 0 || n.compareTo(java.math.BigInteger.valueOf(k.bits)) >= 0) {
+                throw new Trap(Code.R0012, at, "shift amount " + n + " is out of range for " + k.name + " (must be 0.."
+                    + (k.bits - 1) + ")");
+            }
+            r = n.longValue();
+            rk = PrimKind.I64;
         }
         long x = (Long) l;
         long y = (Long) r;
@@ -1413,12 +1576,18 @@ public final class Interpreter {
         PrimKind from = Type.kind(c.arg.type);
         PrimKind to = c.target;
         if (from == to) return v;
-        if (from == PrimKind.BOOL) return (Boolean) v ? 1L : 0L;
+        if (from == PrimKind.BOOL) return to.wide() ? (Object) java.math.BigInteger.valueOf((Boolean) v ? 1 : 0) : (Boolean) v ? 1L : 0L;
         if (from.isFloat) {
             double d = (Double) v;
             if (to == PrimKind.F64) return d;
             if (to == PrimKind.F32) return (double) (float) d;
+            if (to.wide()) return IntOps.fromDoubleWide(d, to, c.span);
             return IntOps.fromDouble(d, to, c.span);
+        }
+        if (from.wide() || to.wide()) {
+            if (to == PrimKind.F64) return IntOps.big(from, v).doubleValue();
+            if (to == PrimKind.F32) return (double) IntOps.big(from, v).floatValue();
+            return IntOps.convertAny(from, to, v, c.span);
         }
         long n = (Long) v;
         if (to == PrimKind.F64) return IntOps.toDouble(from, n);
@@ -1475,7 +1644,13 @@ public final class Interpreter {
                 Object container = ref(args.get(0).expr(), slots).get();
                 Type elem = Type.elementOf(args.get(0).expr().type);
                 Object v = Values.coerce(owned(args.get(1).expr(), slots), elem, meter);
-                if (container instanceof ListV l) {
+                if (container instanceof DequeV d) {
+                    if (d.len == d.items.length) {
+                        throw new Trap(Code.R0004, c.span, "push to a full deque (capacity " + d.items.length + ")",
+                            TrapHints.pushFull(text(args.get(0).expr().span)));
+                    }
+                    d.items[d.slot(d.len++)] = v;
+                } else if (container instanceof ListV l) {
                     if (l.len == l.items.length) {
                         throw new Trap(Code.R0004, c.span, "push to a full list (capacity " + l.items.length + ")",
                             TrapHints.pushFull(text(args.get(0).expr().span)));
@@ -1491,8 +1666,30 @@ public final class Interpreter {
                 }
                 return null;
             }
+            case PUSH_FRONT -> {
+                DequeV d = (DequeV) ref(args.get(0).expr(), slots).get();
+                Object v = Values.coerce(owned(args.get(1).expr(), slots), Type.elementOf(args.get(0).expr().type), meter);
+                if (d.len == d.items.length) {
+                    throw new Trap(Code.R0004, c.span, "push_front to a full deque (capacity " + d.items.length + ")",
+                        TrapHints.pushFull(text(args.get(0).expr().span)));
+                }
+                d.head = d.head == 0 ? d.items.length - 1 : d.head - 1;
+                d.items[d.head] = v;
+                d.len++;
+                return null;
+            }
             case POP -> {
                 Object container = ref(args.get(0).expr(), slots).get();
+                if (container instanceof DequeV d) {
+                    if (d.len == 0) {
+                        throw new Trap(Code.R0012, c.span, "pop from an empty deque",
+                            TrapHints.emptyPop("pop", text(args.get(0).expr().span)));
+                    }
+                    int at = d.slot(--d.len);
+                    Object v = d.items[at];
+                    d.items[at] = null;
+                    return v;
+                }
                 if (container instanceof ListV l) {
                     if (l.len == 0) {
                         throw new Trap(Code.R0012, c.span, "pop from an empty list",
@@ -1520,6 +1717,11 @@ public final class Interpreter {
                     meter.slots(l.items.length);
                     Arrays.fill(l.items, null);
                     l.len = 0;
+                } else if (container instanceof DequeV d) {
+                    meter.slots(d.items.length);
+                    Arrays.fill(d.items, null);
+                    d.head = 0;
+                    d.len = 0;
                 } else {
                     ((StrV) container).len = 0;
                 }
@@ -1547,6 +1749,11 @@ public final class Interpreter {
                 Object v = eval(args.get(0).expr(), slots);
                 Type t = c.type;
                 if (Type.isFloat(t)) return Math.abs((Double) v);
+                if (v instanceof java.math.BigInteger x) {
+                    PrimKind k = Type.kind(t);
+                    if (x.equals(k.min()) && k.signed) throw IntOps.overflow(c.span, k, "abs");
+                    return x.abs();
+                }
                 return IntOps.abs(Type.kind(t), (Long) v, c.span);
             }
             case MIN, MAX, MIN_INDEX, MAX_INDEX -> {
@@ -1826,6 +2033,13 @@ public final class Interpreter {
                 Type ct = args.get(0).expr().type;
                 if (ct instanceof Type.MapT mt) return Stdlib.find(((MapV) xs).keys, ((MapV) xs).len, x, mt.key(), meter) >= 0;
                 if (ct instanceof Type.SetT st) return Stdlib.find(((ListV) xs).items, ((ListV) xs).len, x, st.elem(), meter) >= 0;
+                if (xs instanceof DequeV d) {
+                    for (int i = 0; i < d.len; i++) {
+                        meter.elements(1);
+                        if (Values.equal(d.get(i), x, ((Type.DequeT) ct).elem(), meter)) return true;
+                    }
+                    return false;
+                }
                 int from = 0;
                 if (args.size() == 3) {
                     long f = (Long) eval(args.get(2).expr(), slots);
@@ -2260,10 +2474,18 @@ public final class Interpreter {
             }
             case POP_FRONT -> {
                 Object xs = ref(args.get(0).expr(), slots).get();
-                int n = xs instanceof StrV s ? s.len : ((ListV) xs).len;
+                int n = length(xs);
                 if (n == 0) {
-                    throw new Trap(Code.R0012, c.span, "pop_front from an empty " + (xs instanceof StrV ? "str" : "list"),
+                    throw new Trap(Code.R0012, c.span, "pop_front from an empty "
+                            + (xs instanceof StrV ? "str" : xs instanceof DequeV ? "deque" : "list"),
                         TrapHints.emptyPop("pop_front", text(args.get(0).expr().span)));
+                }
+                if (xs instanceof DequeV d) {
+                    Object v = d.items[d.head];
+                    d.items[d.head] = null;
+                    d.head = d.slot(1);
+                    d.len--;
+                    return v;
                 }
                 return Stdlib.remove(xs, 0, PrimKind.I64, c.span, meter);
             }
@@ -2390,6 +2612,44 @@ public final class Interpreter {
                     }
                 };
                 return option(at >= 0 ? Values.copy(keys[at], meter) : null);
+            }
+            case COMPLEMENT -> {
+                Type.SetT st = (Type.SetT) c.type;
+                ListV a = (ListV) eval(args.get(0).expr(), slots);
+                int n = ((Type.EnumT) st.elem()).decl().variants.size();
+                meter.slots(n);
+                Object[] out = new Object[st.cap()];
+                int k = 0;
+                int i = 0;
+                for (int tag = 0; tag < n; tag++) {
+                    if (i < a.len && ((EnumV) a.items[i]).tag == tag) {
+                        i++;
+                        continue;
+                    }
+                    if (k == out.length) throw new Trap(Code.R0004, c.span, "complement exceeds set capacity " + st.cap());
+                    out[k++] = new EnumV(tag, new Object[0]);
+                }
+                return new ListV(out, k);
+            }
+            case TO_BITS -> {
+                ListV a = (ListV) eval(args.get(0).expr(), slots);
+                meter.elements(a.len);
+                long bits = 0;
+                for (int i = 0; i < a.len; i++) bits |= 1L << ((EnumV) a.items[i]).tag;
+                return bits;
+            }
+            case FROM_BITS -> {
+                long bits = (Long) eval(args.get(0).expr(), slots);
+                Type.SetT st = (Type.SetT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+                int n = ((Type.EnumT) st.elem()).decl().variants.size();
+                if (n < 64 && bits >>> n != 0 || Long.bitCount(bits) > st.cap()) return option(null);
+                meter.slots(st.cap());
+                Object[] out = new Object[st.cap()];
+                int k = 0;
+                for (int tag = 0; tag < n; tag++) {
+                    if ((bits >>> tag & 1) != 0) out[k++] = new EnumV(tag, new Object[0]);
+                }
+                return option(new ListV(out, k));
             }
             case IS_SUBSET -> {
                 Type.SetT st = (Type.SetT) args.get(0).expr().type;
@@ -2901,6 +3161,6 @@ public final class Interpreter {
     private static boolean takesSecond(Builtin which, Type t, Object a, Object b) {
         boolean min = which == Builtin.MIN;
         return Type.isFloat(t) ? (min ? (Double) b < (Double) a : (Double) b > (Double) a)
-            : Integer.signum(IntOps.compare(Type.kind(t), (Long) b, (Long) a)) == (min ? -1 : 1);
+            : Integer.signum(IntOps.compareAny(Type.kind(t), b, a)) == (min ? -1 : 1);
     }
 }

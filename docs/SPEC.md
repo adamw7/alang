@@ -22,8 +22,8 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
   block comments.
 - Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`. `_` alone is the wildcard, not a name.
 - Reserved words: `fn let var const struct enum if else while for in match break continue return assert
-  requires ensures mut and or not true false bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 str list`.
-  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `tool`, `import`, `untrusted` and `result`
+  requires ensures mut and or not true false bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 str list`.
+  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `priv`, `distinct`, `deque`, `type`, `untrusted` and `result`
   are contextual and may be used as names.
 - The names of the builtin functions, the standard library included (§9), cannot be redefined (E0108),
   but may be variable names.
@@ -41,7 +41,7 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
 | bool | `true`, `false` | |
 
 An integer literal takes the integer or float type the context expects and is range-checked at compile
-time (`let b: u8 = 300;` is E0202); with no expected type it is `i64` (or `u64` if it only fits there).
+time (`let b: u8 = 300;` is E0202); with no expected type it is `i64` (or the first of `u64`, `i128`, `u128` it fits in).
 In a binary operation a literal takes the other operand's type (`x + 1` with `x: u8` adds two `u8`); when
 both are literals, a float literal makes both floats (`2 + 1.5` is `3.5`). An array literal takes its
 element type from its first element that is not a literal, and `str`/`list` elements widen to the
@@ -53,16 +53,42 @@ nearest-even, directly to `f32` or `f64`; one that would round to `inf` is E0202
 | Type | Meaning | Size |
 |------|---------|------|
 | `bool` | `true` / `false` | 1 |
-| `i8 i16 i32 i64` | signed two's complement integers | 1, 2, 4, 8 |
-| `u8 u16 u32 u64` | unsigned integers | 1, 2, 4, 8 |
+| `i8 i16 i32 i64 i128` | signed two's complement integers | 1, 2, 4, 8, 16 |
+| `u8 u16 u32 u64 u128` | unsigned integers | 1, 2, 4, 8, 16 |
 | `f32 f64` | IEEE 754 binary32 / binary64 | 4, 8 |
 | `str[N]` | text of 0..N bytes (UTF-8), stored inline | 4 + N (aligned) |
 | `[T; N]` | array of exactly N elements | N × size(T) |
 | `list[T; N]` | list of 0..N elements, stored inline | 4 + N × size(T) (aligned) |
 | `(T1, T2, ...)` | a tuple of two or more values, read as `t.0`, `t.1`, ... | as a struct of those fields |
 | `map[K, V; N]` | up to N entries from distinct keys to values, in key order | 4 + N × (size(K) + size(V)) (aligned) |
-| `set[T; N]` | up to N distinct values, in order | as `list[T; N]` |
+| `set[T; N]` | up to N distinct values, in order; `set[E]` of an enum whose variants carry no values holds every variant | as `list[T; N]` |
+| `deque[T; N]` | up to N values in order, added and taken at either end, stored inline as a ring | 8 + N × size(T) (aligned) |
 | `Name` | a declared `struct` or `enum` | sum of fields / tag + largest payload |
+
+**`i128` and `u128`** are for values beyond 64 bits: products of two `u64`, money in tiny units, wide
+hashes and IDs. They have `+ - * / %`, the bit operators and shifts, comparisons, `==`, conversions to and
+from every number type and `str`, `print`, `append`, `str[N](x)`, `to_json` (a JSON number, exact), sorting,
+`min`, `max`, `abs`, and the builtins that only move or compare values (`push`, `contains`, `index_of`, `get`,
+`transform`, `fold`, ...), and they may be map keys, struct fields and tool parameters and results.
+Elsewhere they are E0203: as a range bound, an index, a slice bound or a loop `limit` (convert with `i64(x)`,
+which traps if the value does not fit), with the arithmetic builtins (`sum`, `pow`, `gcd`, `checked_add`, ...),
+in `from_json` and the JSON input of `fn main`, and in a host fn's `limit sum(...)` (E0805). Overflow traps
+(R0001) as for the other integer types. The C backend uses the `__int128` of GCC and Clang; another C compiler
+stops at an `#error` (§12).
+
+A **deque** is a queue that costs the same at either end however full it is, where a list moves its elements
+to take the first: `var q: deque[i64; 64] = [];` then `push(mut q, x)` and `push_front(mut q, x)` add,
+`pop(mut q)` and `pop_front(mut q)` take, and `q[i]` reads or changes the i-th from the front. `len`, `cap`,
+`clear`, `first`, `last`, `contains`, `for x in q` (also `mut`, `rev` and with the index), `==`, `compare`,
+`print` and JSON (an array) work as for a list; other builtins do not take a deque (E0203), and a deque never
+widens or converts to a list: copy it with a loop. A list literal, `[]` or `[a, b]`, makes one where a deque is
+expected.
+
+**Flags** are a set of an enum whose variants carry no values. Its capacity may be left out: `set[Perm]` is
+`set[Perm; K]`, K the number of variants, so it holds any of them (`set[i64]` is E0210). `complement(s)` is every
+variant `s` lacks, `to_bits(s)` the set as a `u64` whose bit i stands for the variant declared i-th (from 0), and
+`from_bits(n)` reads one back as an `Option` (`Option.None` when a bit stands for no variant):
+`let p: Option<set[Perm]> = from_bits(5);`.
 
 `N` is a compile-time integer constant (a literal or a `const`) from 1 to 1 048 576; only in the type of
 a function parameter may it be `_`, any capacity (§5). A function's type parameters (`fn first<T>(...)`) and
@@ -169,19 +195,45 @@ struct Name { field: Type, ... }
 struct Name<T, U> { field: T, ... }
 enum Name { Variant, Variant(Type, ...), ... }
 enum Name<T> { Variant, Variant(T), ... }
+type Name = Type;
+type Name<T> = Type;
+type Name = distinct PrimitiveType;
+priv fn name() { ... }
+interface Name { fn name(x: Self, param: Type) -> ReturnType; ... }
+impl Interface for Type { name = fn_name; ... }
+fn name<T: Interface + Interface>(param: T) { ... }
 fn name(param: Type, param: mut Type, param: Type = constant) -> ReturnType requires cond ensures cond { ... }
 tool fn name(param: Type) -> ReturnType { ... }
 host fn name(param: Type) -> ReturnType requires cond ensures cond;
 host fn name(param: Type, param: untrusted Type) -> untrusted ReturnType;
 test "description" { ... }
 test "description" traps R0006 { ... }
+test "description" prints "expected output\n" { ... }
 test "description" with host_fn = fn_name, ... { ... }
 ```
 
 - **Constants** are evaluated at compile time from literals, other constants, operators, conversions,
   struct, enum and array literals, and the builtins that only compute: all but `print`, `push`, `pop`,
   `clear`, `append`, `panic`, `sort`, `reverse`, `insert` and `remove` (`const MASK: u32 = pow(2, 12) - 1;`).
-  User function calls are not allowed (E0209). There are no global variables.
+  A constant may also call the program's functions, with constant arguments:
+  `const CRC_TABLE: [u32; 256] = crc_table();`. Such a constant is **computed by functions**: it is evaluated
+  once its functions are checked, in this process, within 100 million steps, and the program (and its C) gets
+  the value; the functions are not called again at run time. Constants computed so may use each other in any
+  order, but none may depend on itself (E0209), and a computation that prints, calls a host fn or traps is
+  E0209. Its value is not known while types are checked, so it cannot size an array, str, list, map or set
+  (E0209); default values of parameters and fields cannot call functions. There are no global variables.
+- **`type Name = T;`** gives the type T another name: `type Grid = [[i64; 3]; 3];`, `type Counts = map[str[16],
+  i64; 8];`, `type Pred = fn(i64) -> bool;`. The alias and T are the same type, interchangeable everywhere. An
+  alias may have type parameters, `type Pair<T> = (T, T);`, used as `Pair<str[4]>`; it may not be defined in
+  terms of itself (E0403). An alias that no code uses is still checked.
+- **`type Name = distinct P;`** makes a **distinct type**: a type of its own from the primitive type P (an
+  integer, a float or bool; anything else, and type parameters, are E0220). It has P's values,
+  representation, literals and operations (`a + b`, `a < b`, `sort`, map keys, `print`, JSON), but is equal to
+  no other type, P included: a `UserId` cannot be passed, assigned, returned or combined where an `OrderId` or
+  an `i64` is expected (E0201). `UserId(x)` converts to it, as `i64(x)` would to its base, and `i64(id)`
+  converts back. A literal takes the distinct type its context expects (`let id: UserId = 7;`); a variable
+  never does. A tool's JSON and `print` show the base value.
+- **`priv`** before a declaration keeps it to its file (§3.1).
 - **`fn main()`** returns nothing; `alang run` calls it. It takes no parameters, or one read-only
   `str[N]` (`fn main(input: str[4096])`), which receives all of the program's standard input as bytes:
   `alang run prog.al < data.txt`. Input longer than N bytes traps (R0004) before main runs; no input is
@@ -195,12 +247,16 @@ test "description" with host_fn = fn_name, ... { ... }
 - **`test "..."`** blocks are run by `alang test`, each from a fresh state. A test passes when its body runs
   to its end; one written `test "..." traps R0006 { ... }` passes only when its body stops with that trap,
   and fails with R0005 when it runs to its end or stops with another trap (whose code and message the
-  failure gives). The code is one of R0001 to R0016 (§11); anything else is E0001. In such a test, a call
+  failure gives). The code is one of R0001 to R0018 (§11); anything else is E0001.
+  `test "..." prints "hi\n" { ... }` passes only when what its body prints is exactly that text, byte for byte,
+  every print's newline included (a `"""` literal holds several lines); otherwise it fails with R0005, which names the
+  first line that differs. With `traps` as well (`traps R0006 prints "..."`), the output is compared once the body has
+  stopped with that trap. In such a test, a call
   whose result is not used and a variable changed but never read are not warned about (W0302, W0305): they
   are there to trap. Its calls do not become a tool's `input_examples` (§10).
   `test "..." with price = fixed_price { ... }` runs `fixed_price` for each call of host fn `price` in that
   test, at any depth: a function with a body of exactly the host fn's type (E0604), which may not call back
-  into what calls `price` (E0401 otherwise, as recursion). `traps` comes before `with`. Each test binds its
+  into what calls `price` (E0401 otherwise, as recursion). `traps` comes before `prints`, and `prints` before `with`. Each test binds its
   own host fns; one it does not bind gets no answer (R0015).
 
 Names are unique: two items cannot share a name, and **locals cannot shadow** (E0105): a local may not
@@ -225,7 +281,14 @@ a file, before any declaration (E0001), and:
   the same as the importer's or another library's. Inside geo.al, and in the files it imports plainly, the
   plain names are geo's own. A file shared by files of different scopes is imported with `as` in each, under
   any name; importing it with `as` in one place and plainly in another is E0702, as is giving two imports of
-  one file the same name. There are no private declarations.
+  one file the same name.
+- **`priv` keeps a declaration to its file.** `priv` before a `fn`, `const`, `struct`, `enum` or `type`
+  makes it the file's own: the file's code uses it as any other, a public function or generic function of
+  the file may call it for an importer, but no other file can name it, plainly or as `ns.name`, as a
+  value, a type, a pattern or a test's `with` binding (E0109). Its name still counts toward the names an
+  importer shares with a plainly imported file (E0104). A `tool fn`, a `host fn` and `fn main` are reached
+  from outside the program and cannot be `priv` (E0109). An uncalled private function is W0306 in an
+  imported file too, since nothing else can call it, and `alang doc` leaves private declarations out.
 - **Each file once.** A file reached through several imports is read once; importing the same file twice
   from one file is E0702. Files may not import each other, directly or through others (E0703, the import
   cycle).
@@ -429,8 +492,8 @@ fn total(xs: list[i64; _]) -> i64 {
 
 **Type parameters.** `fn largest<T>(xs: list[T; _]) -> T` takes a list of any element type. Inside, `T` is a type
 of its own, which values can be copied, stored, compared with `==` and `!=`, ordered with `compare(a, b)` (the order
-of `sort`; `<` is only for numbers and strs) and printed; anything else, such as `a + b`, is an error until a call
-says what `T` is. Each type parameter must appear in a parameter's type, and a call fixes it from the arguments:
+of `sort`; `<` is only for numbers and strs), printed and passed to the functions of the interfaces of its bound
+(below); anything else, such as `a + b`, is an error until a call says what `T` is. Each type parameter must appear in a parameter's type, and a call fixes it from the arguments:
 the first argument whose type gives it (arguments with types of their own before literals, so that
 `largest_of(x, 1)` with `x: u8` makes the `1` a `u8`, and literals before `[]` and `Option.None`, which give none,
 so that `first_or([], 5)` makes `T` an `i64`), which the others must then match exactly. Like a `_`, each
@@ -455,6 +518,51 @@ fn first_where<T>(xs: list[T; _], keep: fn(T) -> bool, otherwise: T) -> T {
     return otherwise;
 }
 ```
+
+**Interfaces.** A function can take only the types that have some functions of their own: an `interface` lists them,
+an `impl` names the program's functions that are a type's, and a bound, `<T: Priced>`, limits a type parameter to the
+types with an impl. There are no methods: each function of an interface is called as any other, `cost(x)`, and runs the
+function that the impl for x's type names, chosen while checking (an instance of a generic function calls it directly).
+
+```
+interface Priced {
+    fn cost(x: Self) -> i64;
+    fn label(x: Self) -> str[32];
+}
+
+fn item_cost(x: Item) -> i64 {
+    return x.cents;
+}
+
+fn item_label(x: Item) -> str[32] {
+    return x.name;
+}
+
+impl Priced for Item {
+    cost = item_cost;
+    label = item_label;
+}
+
+fn total<T: Priced>(xs: list[T; _]) -> i64 {
+    var sum: i64 = 0;
+    for x in xs {
+        sum += cost(x);
+    }
+    return sum;
+}
+```
+
+- The first parameter of each function of an interface has the type `Self`, which stands for the type an impl is for
+  and may appear in its other parameters and its result too, `fn merge(a: Self, b: Self) -> Self;`. Its parameters
+  are read-only, of fixed capacities, without defaults or functions (E0222). The functions' names are names of the
+  program, as a function's are.
+- `impl I for T { f = g; }` binds each function of `I` to a function `g` of the program, without type parameters, whose
+  parameters and result have exactly the types of `f`'s with `T` for `Self` (E0222). A type has at most one impl of an
+  interface; any type of fixed capacities can have one: a struct, an enum, `i64`, `str[16]`, `Option<Item>`.
+- `<T: I + J>` bounds a function's type parameter by one or more interfaces; a struct's or enum's has none (E0222). In
+  the function, a value of type `T` has the functions of the interfaces of its bound, and no others; a call fixes `T` to
+  a type that has an impl of each, or to a type parameter of the caller bounded by each (E0221).
+- `cost(item)` outside a generic function works the same way, with an impl for Item's type (E0221 without one).
 
 **Default values.** `fn area(w: f64, h: f64 = 1.0)` gives `h` a default: a constant expression of the parameter's
 type, evaluated once while checking, like a `const`, which a call that leaves the argument out passes in its place:
@@ -514,7 +622,7 @@ while `a & b == 0`, `a < b < c`, `a and b or c` and `x << 2 + 1` are syntax erro
 `str[16](s)`, `list[i64; 8](xs)`.
 
 **Constants of the number types** are written after the type with a dot, and have that type: `i8.MIN` to
-`u64.MAX` for every integer type (`MIN` and `MAX`), and for `f32` and `f64` `PI`, `TAU` (2π), `E`,
+`u128.MAX` for every integer type (`MIN` and `MAX`), and for `f32` and `f64` `PI`, `TAU` (2π), `E`,
 `INFINITY`, `NAN`, `EPSILON` (the gap between 1.0 and the next value), `MAX` (the largest finite value),
 `MIN` (`-MAX`) and `MIN_POSITIVE` (the smallest normal value). `var best: i64 = i64.MAX;` starts a search
 for a smallest value; `i64::MAX` is E0001 with a fix, `Math.PI` an unknown name with a hint.
@@ -665,7 +773,8 @@ them all.
 | `cap(x) -> i64` | Capacity N of a `list[T; N]` or `str[N]`. |
 | `push(mut xs, v)` | Appends an element (a `u8` byte for str). Traps if full (R0004). |
 | `pop(mut xs) -> T` | Removes and returns the last element. Traps if empty (R0012). |
-| `pop_front(mut xs) -> T` | Removes and returns the first element, moving the rest down: a queue with `push` at the back. Traps if empty (R0012). |
+| `pop_front(mut xs) -> T` | Removes and returns the first element, moving the rest down: a queue with `push` at the back. Of a deque, it moves nothing. Traps if empty (R0012). |
+| `push_front(mut q, v)` | Adds an element at the front of a deque, moving no other. Traps if full (R0004). |
 | `clear(mut xs)` | Removes all elements. |
 | `append(mut s, values...)` | Appends the text of each value to a str. Traps if it does not fit (R0004). |
 | `panic(message)` | Stops with trap R0010. |
@@ -938,6 +1047,9 @@ the character classes (`is_alpha`, `to_upper`, ...) stay ASCII.
 | `union(a, b)`, `intersection(a, b)`, `difference(a, b)` | The values in either set, in both, or in `a` but not `b`, as a set of the type of `a`; the sets have one element type, of any capacities. A union that does not fit traps (R0004). |
 | `symmetric_difference(a, b)` | The values in exactly one of the two sets, as a set of the type of `a`, as for `union`; traps (R0004) when it does not fit. |
 | `is_subset(a, b) -> bool` | Whether every value of the set `a` is in the set `b` (one element type, any capacities); true when `a` is empty. |
+| `complement(s)` | Every variant of an enum that the set `s` lacks, as a set of the type of `s`; the enum's variants carry no values. Traps (R0004) when they do not fit. |
+| `to_bits(s) -> u64` | The set `s` of an enum as bit flags: bit i is 1 when `s` holds the variant declared i-th, from 0. The enum's variants carry no values, and there are at most 64. |
+| `from_bits(n) -> Option<set[E; N]>` | The set of an enum whose variants are the 1 bits of the `u64` `n`, of the type of the `Option` it is stored in, as for `from_json`; `Option.None` when a 1 bit stands for no variant or they do not fit. |
 | `get(m, k) -> Option<V>` | `Option.Some` of the value of `k` in the map `m`, or `Option.None` when there is none: unlike `get_or`, it tells a missing key from one holding the default. |
 | `first_key(m) -> Option<K>`, `last_key(m) -> Option<K>` | The smallest (largest) key of the map `m`, or value of the set `m`, or `Option.None` when it is empty. |
 | `floor_key(m, k) -> Option<K>`, `ceil_key(m, k) -> Option<K>` | The largest key (value of a set) `<= k`, or the smallest `>= k`, in the order of `sort`, or `Option.None` when there is none: a lookup between the keys. About log2(len(m)) keys are looked at. |
@@ -1098,12 +1210,17 @@ deterministic cost (§8), reported also for a trap or `bad_result`, not for a ca
 any), then varies one parameter at a time within its bounds: extreme numbers, `0`, `1`, `-1`; empty and
 full strs of many shapes (one long word, distinct words with various separators, "name number" and
 "key: value" lines, rows of 1 to 6 fields, numbers, separators alone); empty, one-element and full
-collections, full ones also of extreme numbers; every enum variant; each struct field. It reports each
-distinct trap (code and place) with the first arguments that hit it, and each place in a tool's result that
-JSON cannot hold (a NaN, an infinity, a str that is not UTF-8, which `call` refuses with `bad_result`) as a
-`bad_result` with the first arguments that gave it (`"bad_results"` beside `"traps"` with `--json`), exiting 1
-if any. A failed `requires` of the tool itself is left out; one of a function it calls is not. At most 200 calls per tool, the same
-on every run, each within `--max-steps`.
+collections, full ones also of extreme numbers; every enum variant; each struct field. Then it is guided by
+coverage: each call that ran a statement no call before it had run is kept, and up to 200 more calls make one to
+three small changes to kept or earlier arguments (a piece inserted into a str, often a str or character literal of
+the program, at a line's start or anywhere; a run deleted, doubled or cut off; a number moved, doubled, halved or
+negated; an element added, removed or changed; another variant). It reports each distinct trap (code and place) with
+the smallest arguments it found that still hit it there (texts and lists cut down, numbers moved toward 0, in up to
+400 more calls), and each place in a tool's result that JSON cannot hold (a NaN, an infinity, a str that is not
+UTF-8, which `call` refuses with `bad_result`) as a `bad_result` with the first arguments that gave it
+(`"bad_results"` beside `"traps"` with `--json`), exiting 1 if any. A failed `requires` of the tool itself is left
+out; one of a function it calls is not. The calls are the same on every run (a seeded generator makes the changes),
+each within `--max-steps`.
 
 | ALang type | JSON |
 |------------|------|
@@ -1485,6 +1602,11 @@ which of its data comes from outside, and the checker follows it:
   the caller, who is the one the tool works for.
 - **Rejected (E0803)**: a value that may come from an untrusted reply as an argument of a parameter that is not
   `untrusted`, also where a function of the program passes it on to one (the message names the path).
+- **Named sources**: outside data need not all be alike. `-> untrusted<web> T` names the one source a reply is
+  from, and `text: untrusted<web, docs> str[1024]` takes outside data from those sources only, so that a channel
+  open to web text takes no email: data from another source, or from a reply that names none, is E0803 there. A
+  plain `untrusted` parameter takes data of every source. Each source a parameter names is that of some host fn's
+  reply, named once, and a reply names one source (E0603).
 
 The checker follows the data, not the control: a value is untrusted if it is computed from an untrusted one by an
 operator, a builtin (`trim`, `split`, `parse_i64`, `len`, ...), a field, an element, a slice, a conversion, a pattern
@@ -1541,9 +1663,75 @@ test "the page picks the verdict" with fetch = page_says, send = accept {
 }
 ```
 
+### 10.4 Capabilities and limits
+
+What a tool may ask of the host is part of its contract. A function with a body may say which host fns a call
+of it may reach, with `uses` among its `requires` and `ensures` clauses; a host fn may bound what one run
+asks of it, with `limit`, and have the person approve each call, with `confirm`:
+
+```alang
+/// Pays an amount to an account.
+host fn pay(to: str[32], cents: i64) -> bool
+    confirm
+    limit calls <= 3
+    limit sum(cents) <= 50000;
+
+/// Pays each bill to the account the caller names.
+tool fn pay_bills(to: str[32], bills: list[i64; 3]) -> i64
+    uses pay
+    requires all(bills, positive)
+{
+    var paid: i64 = 0;
+    for b in bills {
+        if pay(to, b) {
+            paid += 1;
+        }
+    }
+    return paid;
+}
+
+fn positive(cents: i64) -> bool {
+    return cents > 0 and cents <= 50000;
+}
+
+fn approve(to: str[32], cents: i64) -> bool {
+    return true;
+}
+
+test "three bills of 200.00 pass the limit" traps R0017 with pay = approve {
+    pay_bills("acct-1", [20000, 20000, 20000]);
+}
+```
+
+- **`uses h1, h2`** lists host fns (`ns.h` for one of a file imported `as ns`), each once. The function, the
+  functions it calls, those it passes as values, and theirs, may reach those host fns and no other: a call that
+  reaches another is E0804, which names the chain of calls (`summarize -> notify -> send`). A function without
+  `uses` may reach any host fn. A name listed that nothing reaches is warning W0308; a host fn has no `uses`
+  (E0804). A reviewer reads a tool's authority in its signature, and a change that widens it fails to check
+  until the clause says so.
+- **`limit calls <= N`** allows at most N calls of the host fn in one run: a tool call, a run of main or a test,
+  each starting from nothing. **`limit sum(p) <= N`**, p an integer parameter, allows the values of p over one
+  run's calls, each counted as its absolute value, to add up to at most N. N is an integer constant from 0 up
+  (E0805). A call that would pass a limit traps R0017 before the host is asked, and counts toward none; a test
+  that binds the host fn counts the same. Bound the input that drives the calls with `requires`, so that the
+  caller learns the bound from the tool's schema before it calls.
+- **`confirm`** on a host fn makes each call wait for the person to approve it, shown the host fn and its
+  arguments (secrets redacted), after its `requires` and limits and before the host is asked. A call they
+  decline, or that nobody could be asked about, traps R0018 and is not made; the record of the run says
+  `"approved": true` or `false` for each such call, and `--replay` answers as recorded. `run`, `call`,
+  `debug` and `profile` ask on the terminal, if there is one, unless `--approve NAMES` (comma-separated host
+  fns, or `all`) approves those calls beforehand. `serve` asks through the client, with MCP elicitation
+  (`elicitation/create`, approved when the person accepts), when the client says in `initialize` that it can,
+  and otherwise approves only what `--approve` names; the wait counts toward the call's `--timeout`. A test
+  approves the calls of a host fn it binds, `fuzz` approves every call, and the C backend asks `int
+  al_confirm(const char *name, const uint8_t *args, uint32_t args_len)` (§12), which declines every call
+  without `-DAL_HOST`. Only a host fn can be `confirm` (E0603).
+- A tool's description lists the host fns it may reach, whether the person approves their calls, and their limits (`In one call, pay is limited to calls
+  <= 3 and sum(cents) <= 50000.`); `alang doc` shows `uses` and `limit` with each function.
+
 ## 11. Runtime errors (traps)
 
-A trap stops the program (or the current test or tool call) and reports a code `R0001`–`R0016`, a
+A trap stops the program (or the current test or tool call) and reports a code `R0001`–`R0018`, a
 message and the source location; the interpreter also prints the call stack and a hint. Where one fix
 answers the trap, the hint names it with the program's own names (``check `len(seen) < cap(seen)` before
 the push``, `checked_add(a, b) is Option.None on overflow`, `use try_split(...)`); otherwise it is the
@@ -1562,6 +1750,10 @@ code's explanation. The exit code is 1. There are no exceptions: model recoverab
   and `AL_READ(fd, ptr, len)` (bytes read, 0 at the end) for the input of a `fn main(input: str[N])`,
   which is otherwise empty. That input is read into static storage before main runs.
 - A program with imports is still one C file; a trap in an imported file names that file.
+- `i128` and `u128` become the `__int128` of GCC and Clang (`__extension__` keeps `-pedantic` quiet); a
+  program that uses neither compiles with any C99 compiler, and one that does stops at an `#error` elsewhere.
+  Their division, checked multiplication and float conversions are written out from 64-bit operations, so the
+  file needs none of the compiler's runtime helpers (`__udivti3`, ...), which Clang targeting MSVC lacks.
 - Expressions are lowered to statements so the ALang evaluation order is kept exactly, with every check
   (overflow, bounds, contracts, loop limits) and identical trap messages.
 - The runtime prelude formats numbers itself (floats exactly, with big-number arithmetic), so output is
@@ -1570,7 +1762,9 @@ code's explanation. The exit code is 1. There are no exceptions: model recoverab
   *reply, uint32_t reply_cap, uint32_t *reply_len)` with its arguments as JSON (at most 1 MiB, in static
   storage); it writes the JSON of the result to `reply` and its length to `*reply_len` and returns 1, or
   returns 0 when it has no answer (R0015). The program the C file is linked with defines it, with
-  `-DAL_HOST`: `cc -std=c99 -DAL_HOST file.c host.c -lm`. Without `-DAL_HOST` no call gets an answer.
+  `-DAL_HOST`: `cc -std=c99 -DAL_HOST file.c host.c -lm`. Without `-DAL_HOST` no call gets an answer. A
+  program with a host fn declared `confirm` also calls `int al_confirm(const char *name, const uint8_t *args,
+  uint32_t args_len)` before each of its calls, which returns 1 to make the call and 0 to decline it (R0018).
 
 Recommended: `cc -std=c99 -O2 file.c -lm`. The test suite checks gcc and clang at `-O0` to `-O3`.
 

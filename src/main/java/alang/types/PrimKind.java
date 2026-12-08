@@ -9,10 +9,12 @@ public enum PrimKind {
     I16("i16", 16, true, false, 2),
     I32("i32", 32, true, false, 4),
     I64("i64", 64, true, false, 8),
+    I128("i128", 128, true, false, 16),
     U8("u8", 8, false, false, 1),
     U16("u16", 16, false, false, 2),
     U32("u32", 32, false, false, 4),
     U64("u64", 64, false, false, 8),
+    U128("u128", 128, false, false, 16),
     F32("f32", 32, true, true, 4),
     F64("f64", 64, true, true, 8);
 
@@ -32,6 +34,11 @@ public enum PrimKind {
 
     public boolean isInt() {
         return this != BOOL && !isFloat;
+    }
+
+    /** Whether it is i128 or u128, whose values the interpreter carries as BigIntegers rather than longs. */
+    public boolean wide() {
+        return bits == 128;
     }
 
     public boolean isNumeric() {

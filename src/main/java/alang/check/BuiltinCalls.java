@@ -32,16 +32,30 @@ final class BuiltinCalls {
                 Type t = ck.value(a, null);
                 Checker.readInPlace(a.expr());
                 boolean keyed = t instanceof Type.MapT || t instanceof Type.SetT;
-                boolean ok = keyed || (b == Builtin.LEN ? Type.elementOf(t) != null : (t instanceof Type.ListT || t instanceof Type.Str));
+                boolean ok = keyed || (b == Builtin.LEN ? Type.elementOf(t) != null
+                    : (t instanceof Type.ListT || t instanceof Type.Str || t instanceof Type.DequeT));
                 if (!ok && !Type.isError(t)) {
-                    ck.diags.error(Code.E0203, a.span(), b.name + "() needs " + (b == Builtin.LEN ? "an array, list, str, map or set"
-                        : "a list, str, map or set") + ", found " + t);
+                    ck.diags.error(Code.E0203, a.span(), b.name + "() needs " + (b == Builtin.LEN ? "an array, list, str, map, set or deque"
+                        : "a list, str, map, set or deque") + ", found " + t);
                 }
                 return Type.I64;
             }
             case PUSH -> {
                 if (!arity(c, 2)) return Type.VOID;
                 elementArg(args.get(1), collectionArg(c, args.get(0)));
+                return Type.VOID;
+            }
+            case PUSH_FRONT -> {
+                if (!arity(c, 2)) return Type.VOID;
+                Type t = collectionArg(c, args.get(0));
+                if (!(t instanceof Type.DequeT) && !Type.isError(t)) {
+                    ck.diags.error(Code.E0203, args.get(0).span(), "push_front() needs a deque, found " + t,
+                        t instanceof Type.ListT ? "a list adds at the front with insert(mut xs, 0, value), which moves the "
+                            + "others up; a deque[T; N] adds at either end without moving any" : null);
+                    elementArg(args.get(1), Type.ERROR);
+                    return Type.VOID;
+                }
+                elementArg(args.get(1), t);
                 return Type.VOID;
             }
             case POP, POP_FRONT -> {
@@ -244,6 +258,15 @@ final class BuiltinCalls {
                 Type t = readArg(args.get(0));
                 if (b == Builtin.CONTAINS && (t instanceof Type.MapT || t instanceof Type.SetT)) {
                     keyArg(b, args.get(1), t instanceof Type.MapT mt ? mt.key() : ((Type.SetT) t).elem());
+                    return ret;
+                }
+                if (t instanceof Type.DequeT dq) {
+                    if (b != Builtin.CONTAINS) {
+                        for (int i = 1; i < args.size(); i++) ck.expr(args.get(i).expr(), null);
+                        return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t,
+                            "a deque says whether it holds a value, contains(q, x), and is read by position, q[i]");
+                    }
+                    keyArg(b, args.get(1), dq.elem());
                     return ret;
                 }
                 needleArg(b, t, args, "what it looks for", "looks for an element");
@@ -906,6 +929,47 @@ final class BuiltinCalls {
                 if (probe) keyArg(b, args.get(1), kt);
                 return optionOf(kt);
             }
+            case COMPLEMENT, TO_BITS -> {
+                Type ret = b == Builtin.TO_BITS ? Type.U64 : Type.ERROR;
+                if (!arity(c, 1)) return ret;
+                ck.noMut(args.get(0));
+                Type t = ck.expr(args.get(0).expr(), null);
+                Checker.readInPlace(args.get(0).expr());
+                if (Type.isError(t)) return ret;
+                Integer n = t instanceof Type.SetT st ? Checker.flagCount(st.elem()) : null;
+                if (n == null) {
+                    ck.diags.error(Code.E0203, args.get(0).span(), b.name + "() needs a set of an enum whose variants carry no values, found " + t,
+                        t instanceof Type.SetT ? "keep the values in a set and test them with contains(s, x)" : null);
+                    return ret;
+                }
+                if (b == Builtin.TO_BITS && n > 64) {
+                    ck.diags.error(Code.E0203, args.get(0).span(), "to_bits() writes at most 64 flags, and "
+                        + ((Type.SetT) t).elem() + " has " + n + " variants", "keep the set itself, or write to_json(s)");
+                    return ret;
+                }
+                return b == Builtin.TO_BITS ? Type.U64 : t;
+            }
+            case FROM_BITS -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                ck.noMut(args.get(0));
+                Type n = ck.expr(args.get(0).expr(), Type.U64);
+                if (!Type.isError(n) && !Type.U64.equals(n)) {
+                    ck.diags.error(Code.E0201, args.get(0).span(), "from_bits() needs a u64, found " + n,
+                        Type.isInt(n) ? "convert it: from_bits(u64(" + ck.exprText(args.get(0).expr()) + "))" : null);
+                }
+                Type want = ck.successType(expected);
+                Integer count = want instanceof Type.SetT st ? Checker.flagCount(st.elem()) : null;
+                if (ck.fallible(expected) != 1 || count == null) {
+                    return ck.error(Code.E0201, c.span, "from_bits() takes its type from the Option<set[E]> it is stored in, E an "
+                        + "enum whose variants carry no values",
+                        "store it in a variable of that type: let p: Option<set[Perm]> = from_bits(n);");
+                }
+                if (count > 64) {
+                    return ck.error(Code.E0203, c.span, "from_bits() reads at most 64 flags, and " + ((Type.SetT) want).elem()
+                        + " has " + count + " variants");
+                }
+                return expected;
+            }
             case IS_SUBSET, SYMMETRIC_DIFFERENCE -> {
                 Type ret = b == Builtin.IS_SUBSET ? Type.BOOL : Type.ERROR;
                 if (!arity(c, 2)) return ret;
@@ -1174,9 +1238,10 @@ final class BuiltinCalls {
                 if (!arity(c, 1)) return Type.ERROR;
                 Type t = readArg(args.get(0));
                 if (Type.isError(t)) return t;
-                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT || t instanceof Type.Str ? Type.elementOf(t) : null;
+                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT || t instanceof Type.Str || t instanceof Type.DequeT
+                    ? Type.elementOf(t) : null;
                 if (elem == null) {
-                    return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t,
+                    return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list, str or deque, found " + t,
                         t instanceof Type.MapT || t instanceof Type.SetT ? "for the smallest or largest key, use " + b.name + "_key" : null);
                 }
                 return optionOf(elem);
@@ -1498,7 +1563,7 @@ final class BuiltinCalls {
      */
     static boolean takesSecrets(Builtin b, int args) {
         return switch (b) {
-            case LEN, CAP, PUSH, POP, CLEAR, UNWRAP_OR, IS_SOME, IS_NONE, IS_OK, IS_ERR, INSERT, REMOVE, POP_FRONT, SWAP, EXTEND,
+            case LEN, CAP, PUSH, PUSH_FRONT, POP, CLEAR, UNWRAP_OR, IS_SOME, IS_NONE, IS_OK, IS_ERR, INSERT, REMOVE, POP_FRONT, SWAP, EXTEND,
                  FILL, ROTATE, REVERSE, FIRST, LAST, ZIP, GET, GET_OR, KEYS, VALUES, SLICE, SHUFFLE, TRANSFORM, FOLD, ANY, ALL,
                  COUNT_IF, FIND_INDEX, RETAIN, MIN_BY, MAX_BY, SORT_BY, SORT_BY_KEY, WINDOWS, CHUNKS, FIRST_KEY, LAST_KEY,
                  FLOOR_KEY, CEIL_KEY, SEAL, DECLASSIFY, SECRET_EQ, HMAC_SHA256, TRUST -> true;
@@ -1856,6 +1921,11 @@ final class BuiltinCalls {
     }
 
     /** First argument of push/pop/clear: `mut` list or str. */
+    /** The builtins that change a deque: at its ends, or all of it. */
+    private static boolean dequeOp(Builtin b) {
+        return b == Builtin.PUSH || b == Builtin.PUSH_FRONT || b == Builtin.POP || b == Builtin.POP_FRONT || b == Builtin.CLEAR;
+    }
+
     private Type collectionArg(Call c, Arg a) {
         if (!a.mut()) {
             Type t = ck.expr(a.expr(), null);
@@ -1866,10 +1936,14 @@ final class BuiltinCalls {
                     case REMOVE -> ", i)";
                     default -> ")";
                 });
-            return t instanceof Type.ListT || t instanceof Type.Str ? t : Type.ERROR;
+            return t instanceof Type.ListT || t instanceof Type.Str || t instanceof Type.DequeT && dequeOp(c.builtin) ? t : Type.ERROR;
         }
         Type t = ck.mutPlace(a.expr());
-        if (!(t instanceof Type.ListT) && !(t instanceof Type.Str) && !Type.isError(t)) {
+        if (t instanceof Type.DequeT && !dequeOp(c.builtin)) {
+            return ck.error(Code.E0203, a.span(), c.name + "() needs a list or str, found " + t,
+                "a deque changes at its ends only: push, push_front, pop, pop_front and clear, and q[i] = v");
+        }
+        if (!(t instanceof Type.ListT) && !(t instanceof Type.Str) && !(t instanceof Type.DequeT) && !Type.isError(t)) {
             return ck.error(Code.E0203, a.span(), c.name + "() needs a list or str, found " + t,
                 t instanceof Type.ArrayT ? "arrays have a fixed length; use list[T; N] for a growable collection"
                     : t instanceof Type.MapT ? "add to a map with m[key] = value or insert(mut m, key, value)"

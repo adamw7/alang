@@ -7,21 +7,25 @@ rules: [docs/SPEC.md](docs/SPEC.md); every code: [docs/ERRORS.md](docs/ERRORS.md
 
 ```sh
 bin/alang check prog.al --json    # 1. diagnostics: code, line, column, message, hint
-bin/alang test  prog.al --json    # 2. run every `test "..." { }` (`test "..." traps R0006 { }` must trap); --filter X
+bin/alang test  prog.al --json    # 2. run every `test "..." { }` (`traps R0006` must trap, `prints "hi\n"` must print that); --filter X
+bin/alang cover prog.al           #    which lines the tests never run: write a test for each that matters
 bin/alang fuzz  prog.al           # 3. call each tool fn, and a main that reads input, at its limits
 bin/alang run   prog.al < in.txt  # 4. run fn main(); a fn main(input: str[N]) gets all of stdin
 bin/alang fix   prog.al --write   #    apply every `= fix:`: &&, x++, xs.len(), a missing ;, mut or type
 bin/alang fmt   prog.al --write   #    lay the file out the one way
 bin/alang explain E0215           #    explain any code
 bin/alang check prog.al --memory  #    per-function worst-case stack table
+bin/alang profile prog.al --call TOOL '{...}'  # where a run's steps go, per function (also --test NAME, or main)
 bin/alang deps  prog.al --lock    #    pin the packages alang.json declares (import "@name/file.al")
+bin/alang doc   prog.al -o API.md #    the reference of its tools, functions and types, from their `///` comments
 bin/alang build prog.al -o prog.c #    compile to heap-free C99
 bin/alang debug prog.al --break 12 --json < /dev/null  # every stop at line 12, with the variables in scope
 ```
 
 Fix the **first** diagnostic first, using its `hint`, and re-run `check` after every edit. Results are
-deterministic. `fuzz` reports each trap, and each result JSON cannot hold (`bad_result`: a NaN, an infinity, a str
-that is not UTF-8), with its arguments: handle that input, or rule it out with `requires`.
+deterministic. `fuzz` reports each trap, with the smallest arguments it found that still hit it, and each result JSON
+cannot hold (`bad_result`: a NaN, an infinity, a str that is not UTF-8), with its arguments: handle that input, or
+rule it out with `requires`.
 
 To see why a value is wrong, debug instead of adding `print`s: `--break LINE`, `--break fn_name`,
 `--break "12 if i == 3"`, `--test NAME`, `--call TOOL '{...}'`; a trap always stops. Commands on stdin,
@@ -44,12 +48,17 @@ fetched page may turn it against its caller:
 2. **Every reply a third party wrote is `untrusted`** (web pages, emails, documents, search results, another
    user's records): `-> untrusted str[4096]`. Nothing computed from it may reach a host fn parameter not
    marked `untrusted` (E0803). Mark only parameters that may carry such text (a body, a summary), never one
-   that chooses where something goes or what changes: an address, a URL, an id, an amount.
+   that chooses where something goes or what changes: an address, a URL, an id, an amount. Name sources to keep
+   them apart: `-> untrusted<web> str[4096]`, and `text: untrusted<web> str[1024]` takes web text but no email.
 3. **Fix E0801 and E0803 by changing the flow**: check outside text and map it to a value of your own,
    `match trim(page) { "yes" => Answer.Yes, _ => Answer.No }`. The escape hatches `declassify(s)` and
    `trust(x)` go only where meant, with a comment saying why.
 4. **Least authority**: one narrow tool per action, `requires` bounds on every number and length, and the
-   target of a send, delete or payment taken from the caller, never from what was read.
+   target of a send, delete or payment taken from the caller, never from what was read. State each tool's host
+   fns, `tool fn read(url: str[256]) -> str[2048] uses fetch { }` (reaching another is E0804), and bound what a
+   run may ask of a host fn that acts: `host fn pay(to: str[32], cents: i64) -> bool limit calls <= 3 limit
+   sum(cents) <= 50000;` (past it, R0017 before the host is asked). Add `confirm` to one that cannot be undone,
+   so that the person approves each call first (declined: R0018); `--approve pay` approves beforehand.
 5. **Handle every input**: `try_split`, a `len`/`cap` check before `push`, `parse_i64` rather than `i64(s)`;
    then run `bin/alang fuzz`.
 
@@ -160,10 +169,14 @@ test "counts repeated words" {
 ## Rules to remember
 
 1. **Every variable has a type and a value**: `let x: i32 = 0;` (immutable), `var x: i32 = 0;` (mutable).
-   `const` is for the top level of a file only.
+   `const` is for the top level of a file only; it may call your functions (`const TABLE: [u32; 256] =
+   crc_table();`), computed once when the program is checked.
 2. **No implicit conversions**: `i64(x)`, `f64(n)`, `u8(c)`. Integer literals adapt to context and default
-   to `i64`; `len()` returns `i64`. Constants: `i64.MAX`, `u8.MIN` (on every integer type), `f64.PI`,
+   to `i64`; `len()` returns `i64`. `i128`/`u128` hold wider values (arithmetic, comparisons, printing;
+   `i64(x)` for an index or range). Constants: `i64.MAX`, `u8.MIN` (on every integer type), `f64.PI`,
    `f64.E`, `f64.TAU`, `f64.INFINITY`, `f64.NAN`, `f64.EPSILON`, `f64.MAX`, `f64.MIN_POSITIVE`.
+   `type Grid = [[i64; 3]; 3];` names a type; `type UserId = distinct i64;` makes one of its own, which mixes
+   with no other (an `OrderId`, an `i64`) until converted: `UserId(n)`, `i64(id)`.
 3. **No heap, no null, no pointers.** Fixed capacities: `str[64]`, `list[T; 16]`, `[T; 4]`, `map[K, V; 16]`,
    `set[T; 16]`; overflow traps. A smaller capacity widens on its own; narrow with `str[16](s)`,
    `list[T; 8](xs)` (traps if it does not fit, so check `len` first). A parameter takes any capacity with
@@ -199,7 +212,9 @@ test "counts repeated words" {
 15. **Functions with a return type return on every path.** Add a final `return` after loops.
 16. **No methods, classes or closures.** `len(xs)`, `push(mut xs, v)`, `trim(s)`, not `xs.len()`. A `struct` and
     functions that take it replace a class. Generics: `fn biggest<T>(xs: list[T; _]) -> T`, ordering with
-    `compare(a, b) < 0`, not `<`; `struct Pair<A, B> { first: A, second: B }`. A function value is a
+    `compare(a, b) < 0`, not `<`; `struct Pair<A, B> { first: A, second: B }`. To need more of `T`, declare an
+    `interface Priced { fn cost(x: Self) -> i64; }`, bind a function to it per type, `impl Priced for Item { cost =
+    item_cost; }`, and bound the parameter: `fn total<T: Priced>(xs: list[T; _])` may call `cost(x)`. A function value is a
     parameter `f: fn(T) -> U`, passed by name, and must have exactly that type. Parameters may have a
     constant default after the others: `fn f(x: i64, y: i64 = 2)`. Tuples: `-> (i64, i64)`,
     `return (a, b);`, `let (q, r): (i64, i64) = divmod(a, b);`, `p.0`.
@@ -218,7 +233,8 @@ test "counts repeated words" {
 20. **`import "lib/text.al";` at the top** adds that file's declarations by their plain names (path relative
     to the importing file; names must be unique). `import "lib/text.al" as text;` keeps them apart:
     `text.pad(s)`, `text.WIDTH`. Its `fn main`, tests and tools stay its own. Every top-level declaration is
-    visible to importers.
+    visible to importers but those marked `priv` (`priv fn helper()`, `priv const`, `priv struct`), which
+    are the file's own (E0109).
 
 ## Translating habits
 
@@ -243,7 +259,9 @@ Most library names are the familiar ones, called as functions (table below). The
 | `sorted(set(xs))`, `list(dict.fromkeys(xs))` | `sort(mut xs); dedup(mut xs);`, `unique(mut xs);` |
 | `heapq.heappush(h, x)`, `heapq.heappop(h)` | `heap_push(mut h, x);`, `let x: T = heap_pop(mut h);` |
 | `xs.pop(0)`, `xs.pop(i)`, `xs + ys` | `pop_front(mut xs)`, `remove(mut xs, i)`, `extend(mut xs, ys);` |
+| `collections.deque(maxlen=64)`, `appendleft`, `popleft` | `var q: deque[T; 64] = [];`, `push_front(mut q, x);`, `pop_front(mut q)`: both ends cost the same |
 | `a \| b`, `a & b`, `a - b`, `a <= b` on sets | `union(a, b)`, `intersection(a, b)`, `difference(a, b)`, `is_subset(a, b)` |
+| `enum.Flag`, `Perm.READ \| Perm.EXEC`, `~flags`, `int(flags)` | `var p: set[Perm] = [Perm.Read, Perm.Exec];` (room for every variant), `complement(p)`, `to_bits(p)`, `from_bits(n)` |
 | `json.dumps(x)`, `json.loads(s)` | `to_json(x)`, `let cfg: Option<Config> = from_json(s);` |
 | `Color.Red.name`, `Color[s]`, `list(Color)` | `variant_name(c)`, `parse_variant(s)` (an `Option`), `variants(Color)` |
 | `Decimal("19.99")`, money as a float | `parse_decimal(s, 2)` (cents, an `Option`), `format_decimal(c, 2)`, `div_round(a, b)`, `allocate(total, weights)` |
@@ -253,6 +271,7 @@ Most library names are the familiar ones, called as functions (table below). The
 | `textwrap.shorten(s, n)`, `" ".join(s.split())` | `truncate(s, n, "...")`, `collapse_space(s)` |
 | `date.fromisoformat(s)`, `(d2 - d1).days` | `parse_date(s)`: days since 1970-01-01, so subtract them |
 | `os.environ["API_KEY"]`, `requests.get(url)` | `host fn api_key() -> Secret<str[64]>;`, `host fn fetch(url: str[256]) -> untrusted str[4096];` |
+| `trait Priced`, `impl Priced for Item { fn cost(&self) }`, `x.cost()` | `interface Priced { fn cost(x: Self) -> i64; }`, `impl Priced for Item { cost = item_cost; }`, `cost(x)` with `fn f<T: Priced>` |
 | `x?` in Rust, `if err != nil { return err }` | `let v: i64 = f(x)?;` |
 | `assert_eq!(a, b)` | `assert_eq(a, b);` or `assert a == b;` (both show the values) |
 
@@ -282,7 +301,7 @@ adds tested helpers (an insertion-ordered map, ...).
 | Ordering | `sort(mut xs)` (numbers, strs by bytes, structs field by field, enums by variant) `sort_by(mut xs, before)` `sort_by_key(mut xs, key)` (both stable) `is_sorted` `compare(a, b)` (-1, 0, 1) `binary_search(xs, x)` (-1 if absent) `lower_bound(xs, x)` `upper_bound(xs, x)` `heap_push(mut h, x)` `heap_pop(mut h)` (smallest first; or `heap_push(mut h, x, before)`) `next_permutation(mut xs)` `next_combination(mut idx, n)` |
 | Reading a list | `len` `cap` `first(xs)` `last(xs)` (an `Option`) `zip(a, b)` (pairs, as long as the shorter) `frequencies(xs)` (a map, keys in order) `min_by(xs, before)` `max_by(xs, before)`; in a `for` only: `windows(xs, k)` `chunks(xs, k)` |
 | With a function | `any(xs, f)` `all(xs, f)` `count_if(xs, f)` `find_index(xs, f)` (-1 if none) `transform(xs, f)` (of the capacity of `xs`; an array for an array) `fold(xs, init, f)` with `fn f(acc: A, x: T) -> A` |
-| Maps, sets | `var m: map[str[8], i64; 16] = [];` `m[k] = v;` `m[k]` `get(m, k)` (an `Option`) `get_or(m, k, d)` `keys(m)` `values(m)` (in key order) `first_key` `last_key` `floor_key(m, k)` `ceil_key(m, k)` (an `Option`) `insert(mut s, x)` `remove(mut m, k)` `contains` `len` `clear` `union` `intersection` `difference` `symmetric_difference` `is_subset(a, b)` |
+| Maps, sets | `var m: map[str[8], i64; 16] = [];` `m[k] = v;` `m[k]` `get(m, k)` (an `Option`) `get_or(m, k, d)` `keys(m)` `values(m)` (in key order) `first_key` `last_key` `floor_key(m, k)` `ceil_key(m, k)` (an `Option`) `insert(mut s, x)` `remove(mut m, k)` `contains` `len` `clear` `union` `intersection` `difference` `symmetric_difference` `is_subset(a, b)`; flags, a `set[E]` of an enum: `complement(s)` `to_bits(s)` `from_bits(n)` (an `Option`) |
 
 - `split`, `words`, `join`, `replace`, `split_csv`, `re_replace`, `re_split`, `frequencies` take their type
   from the typed `let`/`var`/assignment/`return` they are the whole right side of. Pieces that do not fit
@@ -544,7 +563,9 @@ test "keeps what is in stock" with stock = some_stock {
   `{"fn": "stock", "args": {"sku": "tea"}}` on stdin; it prints the JSON result (`{"Ok": [4]}`) and exits 0.
   A non-zero exit, a timeout or text that is not JSON traps R0015; JSON of another type traps R0016.
 - **Every call is recorded**: `call` and `run --json` add `"host_calls": [{"fn", "args", "result"}]`, and
-  `--replay report.json` answers the same calls again.
+  `--replay report.json` answers the same calls again. A host fn declared `confirm` waits for the person to
+  approve each call: on the terminal, through the MCP client (elicitation) under `serve`, or beforehand with
+  `--approve NAME`; a test approves the calls of a host fn it binds.
 - **`fuzz`** answers host fns with values at their limits, leaving out replies that break the host fn's
   `ensures`, so state there what the host promises.
 - Secrets go to the host as their real value but show as `{"secret": "redacted"}` or `<secret>` in records,
