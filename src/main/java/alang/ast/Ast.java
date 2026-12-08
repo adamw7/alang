@@ -55,16 +55,12 @@ public final class Ast {
 
         public <T extends Item> List<T> itemsOf(Class<T> cls) {
             List<T> out = new ArrayList<>();
-            for (Item i : items) {
-                if (cls.isInstance(i)) out.add(cls.cast(i));
-            }
+            for (Item i : items) if (cls.isInstance(i)) out.add(cls.cast(i));
             return out;
         }
 
         public FnDecl function(String name) {
-            for (FnDecl f : itemsOf(FnDecl.class)) {
-                if (f.name.equals(name)) return f;
-            }
+            for (FnDecl f : itemsOf(FnDecl.class)) if (f.name.equals(name)) return f;
             return null;
         }
     }
@@ -245,9 +241,7 @@ public final class Ast {
         }
 
         public Variant variant(String name) {
-            for (Variant v : variants) {
-                if (v.name.equals(name)) return v;
-            }
+            for (Variant v : variants) if (v.name.equals(name)) return v;
             return null;
         }
     }
@@ -426,9 +420,7 @@ public final class Ast {
         }
 
         public FnDecl op(String name) {
-            for (FnDecl op : ops) {
-                if (op.name.equals(name)) return op;
-            }
+            for (FnDecl op : ops) if (op.name.equals(name)) return op;
             return null;
         }
     }

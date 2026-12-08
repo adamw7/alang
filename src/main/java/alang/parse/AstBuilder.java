@@ -151,18 +151,12 @@ final class AstBuilder {
 
     /** The trap code of `test "..." traps R0006`, or null after reporting that the text names none. */
     private Code trapCode(String text, Span at) {
-        for (Code c : Code.values()) {
-            if (c.isRuntime() && c.name().equals(text)) return c;
-        }
+        for (Code c : Code.values()) if (c.isRuntime() && c.name().equals(text)) return c;
         String upper = text.toUpperCase(java.util.Locale.ROOT);
         Code last = Code.R0001;
-        for (Code c : Code.values()) {
-            if (c.isRuntime()) last = c;
-        }
+        for (Code c : Code.values()) if (c.isRuntime()) last = c;
         String hint = "the trap codes are R0001 to " + last.name() + "; `alang explain --all` lists them";
-        for (Code c : Code.values()) {
-            if (c.isRuntime() && c.name().equals(upper)) hint = "write " + c.name() + " (" + c.title + ")";
-        }
+        for (Code c : Code.values()) if (c.isRuntime() && c.name().equals(upper)) hint = "write " + c.name() + " (" + c.title + ")";
         diags.error(Code.E0001, at, "`" + text + "` is not a trap code", hint);
         return null;
     }
@@ -714,9 +708,7 @@ final class AstBuilder {
         if (ctx instanceof BitAndExprContext b) return chain(sp, BinOp.BAND, b.unary());
         if (ctx instanceof BitOrExprContext b) return chain(sp, BinOp.BOR, b.unary());
         if (ctx instanceof BitXorExprContext b) return chain(sp, BinOp.BXOR, b.unary());
-        if (ctx instanceof IfExprContext i) {
-            return new IfExpr(sp, expr(i.expression(0)), expr(i.expression(1)), expr(i.expression(2)));
-        }
+        if (ctx instanceof IfExprContext i) return new IfExpr(sp, expr(i.expression(0)), expr(i.expression(1)), expr(i.expression(2)));
         if (ctx instanceof ShiftExprContext s) {
             BinOp op = s.op.getType() == ALangLexer.SHL ? BinOp.SHL : BinOp.SHR;
             return new Binary(sp, op, unary(s.unary(0)), unary(s.unary(1)));
@@ -1148,9 +1140,7 @@ final class AstBuilder {
             if (b.length == 0) return 0;
             return new String(b, StandardCharsets.UTF_8).codePointAt(0);
         }
-        if (!body.startsWith("\\") && body.codePointCount(0, body.length()) == 1 && body.codePointAt(0) > 0x7F) {
-            return body.codePointAt(0);
-        }
+        if (!body.startsWith("\\") && body.codePointCount(0, body.length()) == 1 && body.codePointAt(0) > 0x7F) return body.codePointAt(0);
         byte[] b = literalBytes(t);
         if (b.length != 1) {
             // 'abc' is the text "abc", in the quotes text takes; one with a `"` in it would need escapes.

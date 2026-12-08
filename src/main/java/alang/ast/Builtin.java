@@ -763,9 +763,7 @@ public enum Builtin {
     }
 
     public static Builtin byName(String name) {
-        for (Builtin b : values()) {
-            if (b.name.equals(name)) return b;
-        }
+        for (Builtin b : values()) if (b.name.equals(name)) return b;
         return null;
     }
 

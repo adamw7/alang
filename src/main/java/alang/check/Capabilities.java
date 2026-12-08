@@ -65,9 +65,7 @@ public final class Capabilities {
                 FnDecl h = f.usesFns.get(i);
                 if (found.contains(h)) continue;
                 UsedFn u = null;
-                for (UsedFn x : f.uses) {
-                    if (x.name().equals(h.name)) u = x;
-                }
+                for (UsedFn x : f.uses) if (x.name().equals(h.name)) u = x;
                 diags.warning(Code.W0308, u == null ? f.nameSpan : u.span(), "`" + f.name + "` lists host fn `" + h.name
                     + "` in `uses`, but never reaches it", "remove it from `uses`: the clause grants what it lists");
             }

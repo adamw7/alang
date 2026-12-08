@@ -594,9 +594,7 @@ final class Debug implements Debugger {
             String path = loc.substring(0, colon);
             lineText = loc.substring(colon + 1);
             file = null;
-            for (Source f : program.files) {
-                if (f.path.equals(path) || f.path.endsWith("/" + path) || f.path.endsWith("\\" + path)) file = f;
-            }
+            for (Source f : program.files) if (f.path.equals(path) || f.path.endsWith("/" + path) || f.path.endsWith("\\" + path)) file = f;
             if (file == null) {
                 List<String> paths = new ArrayList<>();
                 for (Source f : program.files) paths.add(f.path);
@@ -637,9 +635,7 @@ final class Debug implements Debugger {
             return false;
         }
         TreeMap<String, FnDecl> fns = new TreeMap<>();
-        for (FnDecl f : program.itemsOf(FnDecl.class)) {
-            if (!f.builtin) fns.put(f.name, f);
-        }
+        for (FnDecl f : program.itemsOf(FnDecl.class)) if (!f.builtin) fns.put(f.name, f);
         if (!fns.containsKey(loc)) {
             error("no function `" + loc + "`", "the functions are: " + String.join(", ", fns.keySet()));
             return false;

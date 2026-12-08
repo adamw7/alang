@@ -264,9 +264,7 @@ public sealed interface Type {
             }
             return exact ? bound.equals(arg) : assignable(arg, bound);
         }
-        if (!hasAnyCapacity(param) && (types == null || !hasTypeVar(param))) {
-            return exact ? param.equals(arg) : assignable(arg, param);
-        }
+        if (!hasAnyCapacity(param) && (types == null || !hasTypeVar(param))) return exact ? param.equals(arg) : assignable(arg, param);
         return switch (param) {
             case Str p when arg instanceof Str a -> {
                 if (p.cap() >= 0) yield exact ? p.cap() == a.cap() : a.cap() >= 0 && a.cap() <= p.cap();
@@ -294,9 +292,7 @@ public sealed interface Type {
 
     private static boolean bindAll(List<Type> params, List<Type> args, Map<Integer, Integer> caps, Object owner, Map<Integer, Type> types) {
         if (params.size() != args.size()) return false;
-        for (int i = 0; i < params.size(); i++) {
-            if (!bind(params.get(i), args.get(i), true, caps, owner, types)) return false;
-        }
+        for (int i = 0; i < params.size(); i++) if (!bind(params.get(i), args.get(i), true, caps, owner, types)) return false;
         return true;
     }
 

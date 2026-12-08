@@ -209,40 +209,30 @@ public final class Regex {
         int atom() {
             int at = pos;
             int c = p[pos++] & 0xFF;
-            switch (c) {
+            return switch (c) {
                 case '(' -> {
                     if (++depth > MAX_DEPTH) throw new BadPattern("groups nested more than " + MAX_DEPTH + " deep", at);
                     int inner = alt();
                     if (pos >= len || p[pos] != ')') throw new BadPattern("missing )", at);
                     pos++;
                     depth--;
-                    return inner;
+                    yield inner;
                 }
                 case ')' -> throw new BadPattern("unmatched )", at);
                 case '*', '+', '?', '{' -> throw new BadPattern("nothing to repeat", at);
-                case '.' -> {
-                    return node(N_ANY, 0, 0);
-                }
-                case '^' -> {
-                    return node(N_BOL, 0, 0);
-                }
-                case '$' -> {
-                    return node(N_EOL, 0, 0);
-                }
-                case '[' -> {
-                    return node(N_CLASS, bracket(at), 0);
-                }
+                case '.' -> node(N_ANY, 0, 0);
+                case '^' -> node(N_BOL, 0, 0);
+                case '$' -> node(N_EOL, 0, 0);
+                case '[' -> node(N_CLASS, bracket(at), 0);
                 case '\\' -> {
                     if (pos >= len) throw new BadPattern("escape at the end of the pattern", at);
                     int e = p[pos++] & 0xFF;
                     int cls = shorthand(e, at);
-                    if (cls >= 0) return node(N_CLASS, cls, 0);
-                    return node(N_LIT, escaped(e, at), 0);
+                    if (cls >= 0) yield node(N_CLASS, cls, 0);
+                    yield node(N_LIT, escaped(e, at), 0);
                 }
-                default -> {
-                    return node(N_LIT, c, 0);
-                }
-            }
+                default -> node(N_LIT, c, 0);
+            };
         }
 
         /** The class of `\d \w \s \D \W \S`, made now; -1 for any other escape. */

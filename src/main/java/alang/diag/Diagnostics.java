@@ -56,9 +56,7 @@ public final class Diagnostics {
 
     public void add(Code code, Span span, String message, String hint, List<Edit> fixes) {
         // Suppress exact duplicates (same code at same place), which can come from error recovery.
-        for (Diagnostic d : list) {
-            if (d.code() == code && d.span().equals(span) && d.message().equals(message)) return;
-        }
+        for (Diagnostic d : list) if (d.code() == code && d.span().equals(span) && d.message().equals(message)) return;
         list.add(new Diagnostic(code, message, span, hint, List.copyOf(fixes)));
     }
 
@@ -69,16 +67,12 @@ public final class Diagnostics {
 
     /** Drops the diagnostics with {@code code} added since {@code mark}: ones another diagnostic says more about. */
     public void dropSince(int mark, Code code) {
-        for (int i = list.size() - 1; i >= mark; i--) {
-            if (list.get(i).code() == code) list.remove(i);
-        }
+        for (int i = list.size() - 1; i >= mark; i--) if (list.get(i).code() == code) list.remove(i);
     }
 
     /** As {@link #dropSince(int, Code)}, only those at {@code span}. */
     public void dropSince(int mark, Code code, Span span) {
-        for (int i = list.size() - 1; i >= mark; i--) {
-            if (list.get(i).code() == code && list.get(i).span().equals(span)) list.remove(i);
-        }
+        for (int i = list.size() - 1; i >= mark; i--) if (list.get(i).code() == code && list.get(i).span().equals(span)) list.remove(i);
     }
 
     /** How many diagnostics have fixes that `alang fix` can apply. */

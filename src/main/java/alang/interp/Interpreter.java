@@ -506,9 +506,7 @@ public final class Interpreter {
                 ok = false;
             }
             rec.put("approved", ok);
-            if (!ok) {
-                throw new Trap(Code.R0018, site, "the call of host fn `" + f.name + "` was not approved");
-            }
+            if (!ok) throw new Trap(Code.R0018, site, "the call of host fn `" + f.name + "` was not approved");
         }
         Object reply;
         try {
@@ -666,9 +664,7 @@ public final class Interpreter {
                 yield r;
             }
             case If i -> {
-                for (int k = 0; k < i.conds.size(); k++) {
-                    if ((Boolean) eval(i.conds.get(k), slots)) yield execBlock(i.blocks.get(k), slots);
-                }
+                for (int k = 0; k < i.conds.size(); k++) if ((Boolean) eval(i.conds.get(k), slots)) yield execBlock(i.blocks.get(k), slots);
                 yield i.elseBlock != null ? execBlock(i.elseBlock, slots) : NORMAL;
             }
             case While w -> whileLoop(w, slots);
@@ -990,25 +986,19 @@ public final class Interpreter {
                 EnumV e = (EnumV) v;
                 if (e.tag != vp.variant.index) yield false;
                 if (vp.args != null) {
-                    for (int i = 0; i < vp.args.size(); i++) {
-                        if (!matches(vp.args.get(i), e.payload[i], slots)) yield false;
-                    }
+                    for (int i = 0; i < vp.args.size(); i++) if (!matches(vp.args.get(i), e.payload[i], slots)) yield false;
                 }
                 yield true;
             }
             case TuplePat tp -> {
                 StructV t = (StructV) v;
-                for (int i = 0; i < tp.elems.size(); i++) {
-                    if (!matches(tp.elems.get(i), t.fields[i], slots)) yield false;
-                }
+                for (int i = 0; i < tp.elems.size(); i++) if (!matches(tp.elems.get(i), t.fields[i], slots)) yield false;
                 yield true;
             }
             case ListPat lp -> {
                 int n = length(v);
                 if (lp.rest ? n < lp.named() : n != lp.named()) yield false;
-                for (int i = 0; i < lp.prefix.size(); i++) {
-                    if (!matches(lp.prefix.get(i), element(v, i), slots)) yield false;
-                }
+                for (int i = 0; i < lp.prefix.size(); i++) if (!matches(lp.prefix.get(i), element(v, i), slots)) yield false;
                 for (int i = 0; i < lp.suffix.size(); i++) {
                     if (!matches(lp.suffix.get(i), element(v, n - lp.suffix.size() + i), slots)) yield false;
                 }
@@ -1016,15 +1006,11 @@ public final class Interpreter {
             }
             case StructPat sp -> {
                 StructV t = (StructV) v;
-                for (int i = 0; i < sp.fields.size(); i++) {
-                    if (!matches(sp.fields.get(i), t.fields[sp.fieldIndexes[i]], slots)) yield false;
-                }
+                for (int i = 0; i < sp.fields.size(); i++) if (!matches(sp.fields.get(i), t.fields[sp.fieldIndexes[i]], slots)) yield false;
                 yield true;
             }
             case OrPat o -> {
-                for (Pattern alt : o.alts) {
-                    if (matches(alt, v, slots)) yield true;
-                }
+                for (Pattern alt : o.alts) if (matches(alt, v, slots)) yield true;
                 yield false;
             }
             case RangePat r when v instanceof java.math.BigInteger x -> x.compareTo(r.lo) >= 0 && x.compareTo(r.hi) <= 0;
@@ -1109,14 +1095,14 @@ public final class Interpreter {
     }
 
     private Ref ref(Expr place, Object[] slots) {
-        switch (place) {
+        return switch (place) {
             case Name n -> {
-                if (n.local.byRef) return (Ref) slots[n.local.slot];
-                return new SlotRef(slots, n.local.slot);
+                if (n.local.byRef) yield (Ref) slots[n.local.slot];
+                yield new SlotRef(slots, n.local.slot);
             }
             case FieldAccess f -> {
                 StructV sv = (StructV) ref(f.target, slots).get();
-                return new SlotRef(sv.fields, f.fieldIndex);
+                yield new SlotRef(sv.fields, f.fieldIndex);
             }
             case Index ix -> {
                 Object container = ref(ix.target, slots).get();
@@ -1125,13 +1111,13 @@ public final class Interpreter {
                     // now, where the place is evaluated. Only `m[k] = v` adds a key (see assign). Nothing can add or remove
                     // a key while the place is in use: a `mut` argument's map is in no other argument (E0208).
                     MapV m = (MapV) container;
-                    return new SlotRef(m.vals, Stdlib.mapIndex(m, eval(ix.index, slots), mt.key(), ix.span, meter));
+                    yield new SlotRef(m.vals, Stdlib.mapIndex(m, eval(ix.index, slots), mt.key(), ix.span, meter));
                 }
                 long i = (Long) eval(ix.index, slots);
-                return elementRef(container, i, ix);
+                yield elementRef(container, i, ix);
             }
             default -> throw new IllegalStateException("not a place");
-        }
+        };
     }
 
     /** z, a number of days that date_from_days, format_date or add_months (the builtin c) takes, or a trap (R0013). */
@@ -1258,9 +1244,7 @@ public final class Interpreter {
                 Object[] given = new Object[s.fields.size()];
                 for (int i = 0; i < given.length; i++) given[i] = owned(s.fields.get(i).value(), slots);
                 Object[] fields = new Object[s.decl.fields.size()];
-                for (int i = 0; i < fields.length; i++) {
-                    fields[i] = Values.coerce(given[s.order[i]], s.decl.fields.get(i).type, meter);
-                }
+                for (int i = 0; i < fields.length; i++) fields[i] = Values.coerce(given[s.order[i]], s.decl.fields.get(i).type, meter);
                 yield new StructV(fields);
             }
             case Convert c -> convert(c, eval(c.arg, slots));
@@ -1618,7 +1602,7 @@ public final class Interpreter {
      */
     private Object runBuiltin(Call c, Object[] slots) {
         List<Arg> args = c.args;
-        switch (c.builtin) {
+        return switch (c.builtin) {
             case PRINT -> {
                 // Every argument is evaluated before anything is written, so a trap prints nothing; and the line is
                 // written whole before the budget applies to its cost.
@@ -1629,16 +1613,14 @@ public final class Interpreter {
                 printSink.write('\n');
                 printSink.drain();
                 meter.release();
-                return null;
+                yield null;
             }
-            case LEN -> {
-                return (long) length(eval(args.get(0).expr(), slots));
-            }
+            case LEN -> (long) length(eval(args.get(0).expr(), slots));
             case CAP -> {
                 // The capacity is the type's, but the argument is evaluated all the same, as every argument is: cap(xs[9])
                 // traps on a bad index, and cap(m[k]) on a missing key, in both backends.
                 eval(args.get(0).expr(), slots);
-                return (long) Type.capacity(args.get(0).expr().type);
+                yield (long) Type.capacity(args.get(0).expr().type);
             }
             case PUSH -> {
                 Object container = ref(args.get(0).expr(), slots).get();
@@ -1664,7 +1646,7 @@ public final class Interpreter {
                     }
                     s.b[s.len++] = (byte) (long) (Long) v;
                 }
-                return null;
+                yield null;
             }
             case PUSH_FRONT -> {
                 DequeV d = (DequeV) ref(args.get(0).expr(), slots).get();
@@ -1676,7 +1658,7 @@ public final class Interpreter {
                 d.head = d.head == 0 ? d.items.length - 1 : d.head - 1;
                 d.items[d.head] = v;
                 d.len++;
-                return null;
+                yield null;
             }
             case POP -> {
                 Object container = ref(args.get(0).expr(), slots).get();
@@ -1688,7 +1670,7 @@ public final class Interpreter {
                     int at = d.slot(--d.len);
                     Object v = d.items[at];
                     d.items[at] = null;
-                    return v;
+                    yield v;
                 }
                 if (container instanceof ListV l) {
                     if (l.len == 0) {
@@ -1697,14 +1679,14 @@ public final class Interpreter {
                     }
                     Object v = l.items[--l.len];
                     l.items[l.len] = null;
-                    return v;
+                    yield v;
                 }
                 StrV s = (StrV) container;
                 if (s.len == 0) {
                     throw new Trap(Code.R0012, c.span, "pop from an empty str",
                         TrapHints.emptyPop("pop", text(args.get(0).expr().span)));
                 }
-                return (long) (s.b[--s.len] & 0xFF);
+                yield (long) (s.b[--s.len] & 0xFF);
             }
             case CLEAR -> {
                 Object container = ref(args.get(0).expr(), slots).get();
@@ -1725,7 +1707,7 @@ public final class Interpreter {
                 } else {
                     ((StrV) container).len = 0;
                 }
-                return null;
+                yield null;
             }
             case APPEND -> {
                 Ref target = ref(args.get(0).expr(), slots);
@@ -1743,24 +1725,24 @@ public final class Interpreter {
                     }
                     s.len += (int) part.count;
                 }
-                return null;
+                yield null;
             }
             case ABS -> {
                 Object v = eval(args.get(0).expr(), slots);
                 Type t = c.type;
-                if (Type.isFloat(t)) return Math.abs((Double) v);
+                if (Type.isFloat(t)) yield Math.abs((Double) v);
                 if (v instanceof java.math.BigInteger x) {
                     PrimKind k = Type.kind(t);
                     if (x.equals(k.min()) && k.signed) throw IntOps.overflow(c.span, k, "abs");
-                    return x.abs();
+                    yield x.abs();
                 }
-                return IntOps.abs(Type.kind(t), (Long) v, c.span);
+                yield IntOps.abs(Type.kind(t), (Long) v, c.span);
             }
             case MIN, MAX, MIN_INDEX, MAX_INDEX -> {
                 if (args.size() == 2) {
                     Object a = eval(args.get(0).expr(), slots);
                     Object b = eval(args.get(1).expr(), slots);
-                    return takesSecond(c.builtin, c.type, a, b) ? b : a;
+                    yield takesSecond(c.builtin, c.type, a, b) ? b : a;
                 }
                 Object xs = eval(args.get(0).expr(), slots);
                 Object[] items = items(xs);
@@ -1773,7 +1755,7 @@ public final class Interpreter {
                     meter.elements(1);
                     if (takesSecond(which, elem, items[best], items[i])) best = i;
                 }
-                return index ? (Object) (long) best : items[best];
+                yield index ? (Object) (long) best : items[best];
             }
             case SUM, PRODUCT, PREFIX_SUMS -> {
                 Object xs = eval(args.get(0).expr(), slots);
@@ -1789,8 +1771,8 @@ public final class Interpreter {
                     total = arith(sum ? BinOp.ADD : BinOp.MUL, k, k, total, items[i], c.span, null);
                     if (out != null) out[i] = total;
                 }
-                if (out == null) return total;
-                return xs instanceof ListV ? new ListV(out, n) : new ArrV(out);
+                if (out == null) yield total;
+                yield xs instanceof ListV ? new ListV(out, n) : new ArrV(out);
             }
             case SQRT, FLOOR, CEIL, ROUND, TRUNC, EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN -> {
                 double d = (Double) eval(args.get(0).expr(), slots);
@@ -1812,79 +1794,68 @@ public final class Interpreter {
                     case ATAN -> FloatMath.atan(d);
                     default -> Stdlib.trunc(d);
                 };
-                return round(r, c.type);
+                yield round(r, c.type);
             }
             case ATAN2 -> {
                 double y = (Double) eval(args.get(0).expr(), slots);
                 double x = (Double) eval(args.get(1).expr(), slots);
                 meter.units(Meter.FLOAT_MATH);
-                return round(FloatMath.atan2(y, x), c.type);
+                yield round(FloatMath.atan2(y, x), c.type);
             }
             case IS_NAN, IS_FINITE -> {
                 double d = (Double) eval(args.get(0).expr(), slots);
-                return c.builtin == Builtin.IS_NAN ? Double.isNaN(d) : Double.isFinite(d);
+                yield c.builtin == Builtin.IS_NAN ? Double.isNaN(d) : Double.isFinite(d);
             }
-            case CLAMP -> {
-                return Stdlib.clamp(c.type, arg(c, 0, slots), arg(c, 1, slots), arg(c, 2, slots), c.span);
-            }
+            case CLAMP -> Stdlib.clamp(c.type, arg(c, 0, slots), arg(c, 1, slots), arg(c, 2, slots), c.span);
             case POW -> {
                 if (Type.isFloat(c.type)) {
                     double x = (Double) eval(args.get(0).expr(), slots);
                     double n = (Double) eval(args.get(1).expr(), slots);
                     meter.units(Meter.FLOAT_MATH);
-                    return round(FloatMath.pow(x, n), c.type);
+                    yield round(FloatMath.pow(x, n), c.type);
                 }
-                return Stdlib.pow(Type.kind(c.type), num(c, 0, slots), Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
+                yield Stdlib.pow(Type.kind(c.type), num(c, 0, slots), Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
             }
             case GCD, LCM -> {
                 long a = (Long) eval(args.get(0).expr(), slots);
                 long b = (Long) eval(args.get(1).expr(), slots);
                 PrimKind k = Type.kind(c.type);
-                return c.builtin == Builtin.GCD ? Stdlib.gcd(k, a, b, c.span) : Stdlib.lcm(k, a, b, c.span);
+                yield c.builtin == Builtin.GCD ? Stdlib.gcd(k, a, b, c.span) : Stdlib.lcm(k, a, b, c.span);
             }
-            case WRAPPING_ADD, WRAPPING_SUB, WRAPPING_MUL, SATURATING_ADD, SATURATING_SUB, SATURATING_MUL -> {
-                return Stdlib.wrapOrSaturate(c.builtin, Type.kind(c.type), num(c, 0, slots), num(c, 1, slots));
-            }
+            case WRAPPING_ADD, WRAPPING_SUB, WRAPPING_MUL, SATURATING_ADD, SATURATING_SUB, SATURATING_MUL ->
+                Stdlib.wrapOrSaturate(c.builtin, Type.kind(c.type), num(c, 0, slots), num(c, 1, slots));
             case ISQRT -> {
                 long a = (Long) eval(args.get(0).expr(), slots);
                 PrimKind k = Type.kind(c.type);
-                if (k.signed && a < 0) {
-                    throw new Trap(Code.R0013, c.span, "isqrt() needs a number >= 0, found " + IntOps.toString(k, a));
-                }
-                return Stdlib.isqrt(a);
+                if (k.signed && a < 0) throw new Trap(Code.R0013, c.span, "isqrt() needs a number >= 0, found " + IntOps.toString(k, a));
+                yield Stdlib.isqrt(a);
             }
-            case COUNT_ONES, LEADING_ZEROS, TRAILING_ZEROS -> {
-                return Stdlib.bits(c.builtin, Type.kind(args.get(0).expr().type), num(c, 0, slots));
-            }
+            case COUNT_ONES, LEADING_ZEROS, TRAILING_ZEROS -> Stdlib.bits(c.builtin, Type.kind(args.get(0).expr().type), num(c, 0, slots));
             case ROTL, ROTR -> {
-                return Stdlib.rotate(c.builtin == Builtin.ROTL, Type.kind(c.type), num(c, 0, slots), Type.kind(args.get(1).expr().type),
+                yield Stdlib.rotate(c.builtin == Builtin.ROTL, Type.kind(c.type), num(c, 0, slots), Type.kind(args.get(1).expr().type),
                     num(c, 1, slots));
             }
             case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL -> {
                 long a = (Long) eval(args.get(0).expr(), slots);
                 long b = (Long) eval(args.get(1).expr(), slots);
                 Long r = Stdlib.checked(c.builtin, Type.kind(args.get(0).expr().type), a, b);
-                return option(r);
+                yield option(r);
             }
             case REM_EUCLID, DIV_EUCLID -> {
                 long a = (Long) eval(args.get(0).expr(), slots);
                 long m = (Long) eval(args.get(1).expr(), slots);
                 PrimKind k = Type.kind(c.type);
-                return c.builtin == Builtin.REM_EUCLID ? Stdlib.remEuclid(k, a, m, c.span) : Stdlib.divEuclid(k, a, m, c.span);
+                yield c.builtin == Builtin.REM_EUCLID ? Stdlib.remEuclid(k, a, m, c.span) : Stdlib.divEuclid(k, a, m, c.span);
             }
-            case MUL_MOD -> {
-                return Stdlib.mulMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span);
-            }
+            case MUL_MOD -> Stdlib.mulMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span);
             case PARSE_I64 -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
-                if (args.size() == 1) return option(Stdlib.parseIntOrNull(s, meter));
+                if (args.size() == 1) yield option(Stdlib.parseIntOrNull(s, meter));
                 long base = (Long) eval(args.get(1).expr(), slots);
                 int radix = radix(c, args.get(1).expr().type, base);
-                return option(Stdlib.parseIntOrNull(s, radix, meter));
+                yield option(Stdlib.parseIntOrNull(s, radix, meter));
             }
-            case PARSE_F64 -> {
-                return option(Stdlib.parseFloatOrNull((StrV) eval(args.get(0).expr(), slots), meter));
-            }
+            case PARSE_F64 -> option(Stdlib.parseFloatOrNull((StrV) eval(args.get(0).expr(), slots), meter));
             case ANY, ALL, COUNT_IF, FIND_INDEX -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 Object[] items = items(xs);
@@ -1895,20 +1866,20 @@ public final class Interpreter {
                     boolean yes = test(c, items[i]);
                     switch (c.builtin) {
                         case ANY -> {
-                            if (yes) return true;
+                            if (yes) yield true;
                         }
                         case ALL -> {
-                            if (!yes) return false;
+                            if (!yes) yield false;
                         }
                         case FIND_INDEX -> {
-                            if (yes) return (long) i;
+                            if (yes) yield (long) i;
                         }
                         default -> {
                             if (yes) count++;
                         }
                     }
                 }
-                return switch (c.builtin) {
+                yield switch (c.builtin) {
                     case ANY -> false;
                     case ALL -> true;
                     case FIND_INDEX -> -1L;
@@ -1924,7 +1895,7 @@ public final class Interpreter {
                 }
                 Arrays.fill(l.items, w, l.len, null);
                 l.len = w;
-                return null;
+                yield null;
             }
             case SORT_BY, SORT_BY_KEY -> {
                 Object xs = ref(args.get(0).expr(), slots).get();
@@ -1951,7 +1922,7 @@ public final class Interpreter {
                         items[lo] = x;
                     }
                 }
-                return null;
+                yield null;
             }
             case HEAP_PUSH -> {
                 ListV l = (ListV) ref(args.get(0).expr(), slots).get();
@@ -1969,7 +1940,7 @@ public final class Interpreter {
                     Stdlib.exchange(l, i, parent);
                     i = parent;
                 }
-                return null;
+                yield null;
             }
             case HEAP_POP -> {
                 ListV l = (ListV) ref(args.get(0).expr(), slots).get();
@@ -1991,20 +1962,18 @@ public final class Interpreter {
                     Stdlib.exchange(l, i, child);
                     i = child;
                 }
-                return top;
+                yield top;
             }
-            default -> {
-                return runBuiltin2(c, slots);
-            }
-        }
+            default -> runBuiltin2(c, slots);
+        };
     }
 
     private Object runBuiltin2(Call c, Object[] slots) {
         List<Arg> args = c.args;
-        switch (c.builtin) {
+        return switch (c.builtin) {
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
                 long ch = (Long) eval(args.get(0).expr(), slots);
-                return switch (c.builtin) {
+                yield switch (c.builtin) {
                     case IS_DIGIT -> Stdlib.isDigit(ch);
                     case IS_ALPHA -> Stdlib.isAlpha(ch);
                     case IS_ALNUM -> Stdlib.isAlpha(ch) || Stdlib.isDigit(ch);
@@ -2018,27 +1987,27 @@ public final class Interpreter {
             case TO_UPPER, TO_LOWER -> {
                 Object v = eval(args.get(0).expr(), slots);
                 boolean upper = c.builtin == Builtin.TO_UPPER;
-                if (v instanceof StrV s) return Stdlib.mapCase(s, upper, meter);
-                return upper ? Stdlib.toUpper((Long) v) : Stdlib.toLower((Long) v);
+                if (v instanceof StrV s) yield Stdlib.mapCase(s, upper, meter);
+                yield upper ? Stdlib.toUpper((Long) v) : Stdlib.toLower((Long) v);
             }
             case LAST_INDEX_OF -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 Object x = eval(args.get(1).expr(), slots);
-                return xs instanceof StrV s ? (long) Stdlib.findLast(s.b, s.len, Stdlib.pattern(x, meter), meter)
+                yield xs instanceof StrV s ? (long) Stdlib.findLast(s.b, s.len, Stdlib.pattern(x, meter), meter)
                     : Stdlib.lastIndexOf(xs, x, Type.elementOf(args.get(0).expr().type), meter);
             }
             case CONTAINS, INDEX_OF -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 Object x = eval(args.get(1).expr(), slots);
                 Type ct = args.get(0).expr().type;
-                if (ct instanceof Type.MapT mt) return Stdlib.find(((MapV) xs).keys, ((MapV) xs).len, x, mt.key(), meter) >= 0;
-                if (ct instanceof Type.SetT st) return Stdlib.find(((ListV) xs).items, ((ListV) xs).len, x, st.elem(), meter) >= 0;
+                if (ct instanceof Type.MapT mt) yield Stdlib.find(((MapV) xs).keys, ((MapV) xs).len, x, mt.key(), meter) >= 0;
+                if (ct instanceof Type.SetT st) yield Stdlib.find(((ListV) xs).items, ((ListV) xs).len, x, st.elem(), meter) >= 0;
                 if (xs instanceof DequeV d) {
                     for (int i = 0; i < d.len; i++) {
                         meter.elements(1);
-                        if (Values.equal(d.get(i), x, ((Type.DequeT) ct).elem(), meter)) return true;
+                        if (Values.equal(d.get(i), x, ((Type.DequeT) ct).elem(), meter)) yield true;
                     }
-                    return false;
+                    yield false;
                 }
                 int from = 0;
                 if (args.size() == 3) {
@@ -2052,50 +2021,44 @@ public final class Interpreter {
                 }
                 long at = xs instanceof StrV s ? Stdlib.find(s.b, s.len, Stdlib.pattern(x, meter), from, meter)
                     : Stdlib.indexOf(xs, x, Type.elementOf(args.get(0).expr().type), from, meter);
-                return c.builtin == Builtin.CONTAINS ? (Object) (at >= 0) : (Object) at;
+                yield c.builtin == Builtin.CONTAINS ? (Object) (at >= 0) : (Object) at;
             }
             case COUNT -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 Object x = eval(args.get(1).expr(), slots);
-                return xs instanceof StrV s ? Stdlib.count(s, Stdlib.pattern(x, meter), c.span, meter)
+                yield xs instanceof StrV s ? Stdlib.count(s, Stdlib.pattern(x, meter), c.span, meter)
                     : Stdlib.count(xs, x, Type.elementOf(args.get(0).expr().type), meter);
             }
             case STARTS_WITH, ENDS_WITH -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
                 byte[] p = Stdlib.pattern(eval(args.get(1).expr(), slots), meter);
-                return c.builtin == Builtin.STARTS_WITH ? Stdlib.startsWith(s, p, meter) : Stdlib.endsWith(s, p, meter);
+                yield c.builtin == Builtin.STARTS_WITH ? Stdlib.startsWith(s, p, meter) : Stdlib.endsWith(s, p, meter);
             }
             case SLICE -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 long from = (Long) eval(args.get(1).expr(), slots);
                 long to = (Long) eval(args.get(2).expr(), slots);
-                return Stdlib.slice(xs, c.type, from, Type.kind(args.get(1).expr().type), to,
+                yield Stdlib.slice(xs, c.type, from, Type.kind(args.get(1).expr().type), to,
                     Type.kind(args.get(2).expr().type), c.span, meter);
             }
             case TRIM, TRIM_START, TRIM_END -> {
-                return Stdlib.trim((StrV) eval(args.get(0).expr(), slots), c.builtin != Builtin.TRIM_END,
+                yield Stdlib.trim((StrV) eval(args.get(0).expr(), slots), c.builtin != Builtin.TRIM_END,
                     c.builtin != Builtin.TRIM_START, meter);
             }
-            case IS_UTF8 -> {
-                return Stdlib.isUtf8((StrV) eval(args.get(0).expr(), slots), meter);
-            }
-            case CHAR_COUNT -> {
-                return Stdlib.charCount((StrV) eval(args.get(0).expr(), slots), meter);
-            }
-            case CHARS -> {
-                return Stdlib.chars((StrV) eval(args.get(0).expr(), slots), (Type.ListT) c.type, c.span, meter);
-            }
+            case IS_UTF8 -> Stdlib.isUtf8((StrV) eval(args.get(0).expr(), slots), meter);
+            case CHAR_COUNT -> Stdlib.charCount((StrV) eval(args.get(0).expr(), slots), meter);
+            case CHARS -> Stdlib.chars((StrV) eval(args.get(0).expr(), slots), (Type.ListT) c.type, c.span, meter);
             case PUSH_CHAR -> {
                 Ref target = ref(args.get(0).expr(), slots);
                 long cp = (Long) eval(args.get(1).expr(), slots);
                 Stdlib.pushChar((StrV) target.get(), cp, Type.kind(args.get(1).expr().type), c.span);
-                return null;
+                yield null;
             }
             case SLICE_CHARS -> {
                 StrV xs = (StrV) eval(args.get(0).expr(), slots);
                 long from = (Long) eval(args.get(1).expr(), slots);
                 long to = (Long) eval(args.get(2).expr(), slots);
-                return Stdlib.sliceChars(xs, from, Type.kind(args.get(1).expr().type), to, Type.kind(args.get(2).expr().type),
+                yield Stdlib.sliceChars(xs, from, Type.kind(args.get(1).expr().type), to, Type.kind(args.get(2).expr().type),
                     c.span, meter);
             }
             case SPLIT_CSV -> {
@@ -2105,19 +2068,19 @@ public final class Interpreter {
                 meter.slots(lt.cap());
                 ListV r = new ListV(new Object[lt.cap()], 0);
                 Stdlib.csv("split_csv", r, s, sep, lt, false, c.span, meter);
-                return r;
+                yield r;
             }
             case TRY_SPLIT_CSV -> {
                 ListV parts = (ListV) ref(args.get(0).expr(), slots).get();
                 StrV s = (StrV) eval(args.get(1).expr(), slots);
                 byte sep = args.size() > 2 ? (byte) (long) (Long) eval(args.get(2).expr(), slots) : (byte) ',';
-                return Stdlib.csv("split_csv", parts, s, sep, (Type.ListT) args.get(0).expr().type, true, c.span, meter);
+                yield Stdlib.csv("split_csv", parts, s, sep, (Type.ListT) args.get(0).expr().type, true, c.span, meter);
             }
             case TRY_SPLIT, TRY_WORDS -> {
                 ListV parts = (ListV) ref(args.get(0).expr(), slots).get();
                 StrV s = (StrV) eval(args.get(1).expr(), slots);
                 byte[] sep = c.builtin == Builtin.TRY_SPLIT ? Stdlib.pattern(eval(args.get(2).expr(), slots), meter) : null;
-                return Stdlib.trySplit(parts, s, sep, (Type.ListT) args.get(0).expr().type, c.span, meter);
+                yield Stdlib.trySplit(parts, s, sep, (Type.ListT) args.get(0).expr().type, c.span, meter);
             }
             case FIXED -> {
                 double x = (Double) eval(args.get(0).expr(), slots);
@@ -2128,14 +2091,14 @@ public final class Interpreter {
                         + IntOps.toString(k, d));
                 }
                 meter.units(Meter.floatText(x));
-                return text(c, Format.formatFixed(x, (int) d).getBytes(StandardCharsets.US_ASCII));
+                yield text(c, Format.formatFixed(x, (int) d).getBytes(StandardCharsets.US_ASCII));
             }
             case TO_BASE -> {
                 long n = (Long) eval(args.get(0).expr(), slots);
                 long base = (Long) eval(args.get(1).expr(), slots);
                 int radix = radix(c, args.get(1).expr().type, base);
                 String t = IntOps.toBig(Type.kind(args.get(0).expr().type), n).toString(radix);
-                return text(c, t.getBytes(StandardCharsets.US_ASCII));
+                yield text(c, t.getBytes(StandardCharsets.US_ASCII));
             }
             case PAD_LEFT, PAD_RIGHT, PAD_CENTER -> {
                 Expr value = args.get(0).expr();
@@ -2159,39 +2122,35 @@ public final class Interpreter {
                     out[0] = '-';
                     out[pad] = '0';
                 }
-                return text(c, out);
+                yield text(c, out);
             }
-            case IS_FLOAT -> {
-                return Stdlib.isFloat((StrV) eval(args.get(0).expr(), slots), meter);
-            }
-            case IS_INT -> {
-                return Stdlib.isInt((StrV) eval(args.get(0).expr(), slots), meter);
-            }
+            case IS_FLOAT -> Stdlib.isFloat((StrV) eval(args.get(0).expr(), slots), meter);
+            case IS_INT -> Stdlib.isInt((StrV) eval(args.get(0).expr(), slots), meter);
             case SPLIT, WORDS -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
                 byte[] sep = c.builtin == Builtin.SPLIT ? Stdlib.pattern(eval(args.get(1).expr(), slots), meter) : null;
-                return Stdlib.split(c.name, s, sep, (Type.ListT) c.type, c.span, meter);
+                yield Stdlib.split(c.name, s, sep, (Type.ListT) c.type, c.span, meter);
             }
             case JOIN -> {
                 Object parts = eval(args.get(0).expr(), slots);
                 byte[] sep = Stdlib.pattern(eval(args.get(1).expr(), slots), meter);
-                return Stdlib.join(parts, sep, (Type.Str) c.type, c.span, meter);
+                yield Stdlib.join(parts, sep, (Type.Str) c.type, c.span, meter);
             }
             case REPLACE -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
                 byte[] from = Stdlib.pattern(eval(args.get(1).expr(), slots), meter);
                 byte[] to = Stdlib.pattern(eval(args.get(2).expr(), slots), meter);
-                return Stdlib.replace(s, from, to, (Type.Str) c.type, c.span, meter);
+                yield Stdlib.replace(s, from, to, (Type.Str) c.type, c.span, meter);
             }
             case SORT, REVERSE -> {
                 Object xs = ref(args.get(0).expr(), slots).get();
                 if (c.builtin == Builtin.SORT) Stdlib.sort(xs, args.get(0).expr().type, meter);
                 else Stdlib.reverse(xs, meter);
-                return null;
+                yield null;
             }
             case DEDUP -> {
                 Stdlib.dedup(ref(args.get(0).expr(), slots).get(), args.get(0).expr().type, meter);
-                return null;
+                yield null;
             }
             case BINARY_SEARCH, LOWER_BOUND, UPPER_BOUND -> {
                 Object xs = eval(args.get(0).expr(), slots);
@@ -2199,8 +2158,8 @@ public final class Interpreter {
                 Object x = eval(args.get(1).expr(), slots);
                 // A str is compared as it is, whatever its capacity: copying it to the element's could cut it short.
                 if (!(elem instanceof Type.Str)) x = Values.coerce(x, elem, meter);
-                if (c.builtin == Builtin.BINARY_SEARCH) return Stdlib.binarySearch(items(xs), length(xs), x, elem, meter);
-                return (long) Stdlib.bound(items(xs), length(xs), x, elem, c.builtin == Builtin.UPPER_BOUND, meter);
+                if (c.builtin == Builtin.BINARY_SEARCH) yield Stdlib.binarySearch(items(xs), length(xs), x, elem, meter);
+                yield (long) Stdlib.bound(items(xs), length(xs), x, elem, c.builtin == Builtin.UPPER_BOUND, meter);
             }
             case INSERT -> {
                 if (args.get(0).expr().type instanceof Type.MapT mt) {
@@ -2208,35 +2167,33 @@ public final class Interpreter {
                     Object k = Values.coerce(owned(args.get(1).expr(), slots), mt.key(), meter);
                     Object v = Values.coerce(owned(args.get(2).expr(), slots), mt.value(), meter);
                     Stdlib.mapPut(m, k, v, mt.key(), c.span, meter);
-                    return null;
+                    yield null;
                 }
                 if (args.get(0).expr().type instanceof Type.SetT st) {
                     ListV s = (ListV) ref(args.get(0).expr(), slots).get();
                     Stdlib.setInsert(s, Values.coerce(owned(args.get(1).expr(), slots), st.elem(), meter), st.elem(), c.span, meter);
-                    return null;
+                    yield null;
                 }
                 Object xs = ref(args.get(0).expr(), slots).get();
                 long i = (Long) eval(args.get(1).expr(), slots);
                 Type elem = Type.elementOf(args.get(0).expr().type);
                 Object v = Values.coerce(owned(args.get(2).expr(), slots), elem, meter);
                 Stdlib.insert(xs, i, Type.kind(args.get(1).expr().type), v, c.span, meter);
-                return null;
+                yield null;
             }
             case REMOVE -> {
                 if (args.get(0).expr().type instanceof Type.MapT mt) {
                     MapV m = (MapV) ref(args.get(0).expr(), slots).get();
-                    return Stdlib.mapRemove(m, eval(args.get(1).expr(), slots), mt.key(), meter);
+                    yield Stdlib.mapRemove(m, eval(args.get(1).expr(), slots), mt.key(), meter);
                 }
                 if (args.get(0).expr().type instanceof Type.SetT st) {
                     ListV s = (ListV) ref(args.get(0).expr(), slots).get();
-                    return Stdlib.setRemove(s, eval(args.get(1).expr(), slots), st.elem(), meter);
+                    yield Stdlib.setRemove(s, eval(args.get(1).expr(), slots), st.elem(), meter);
                 }
                 Object xs = ref(args.get(0).expr(), slots).get();
-                return Stdlib.remove(xs, num(c, 1, slots), Type.kind(args.get(1).expr().type), c.span, meter);
+                yield Stdlib.remove(xs, num(c, 1, slots), Type.kind(args.get(1).expr().type), c.span, meter);
             }
-            case COMPARE -> {
-                return (long) Integer.signum(Stdlib.compare(arg(c, 0, slots), arg(c, 1, slots), args.get(0).expr().type, meter));
-            }
+            case COMPARE -> (long) Integer.signum(Stdlib.compare(arg(c, 0, slots), arg(c, 1, slots), args.get(0).expr().type, meter));
             case KEYS, VALUES -> {
                 Type.MapT mt = (Type.MapT) args.get(0).expr().type;
                 MapV m = (MapV) eval(args.get(0).expr(), slots);
@@ -2245,7 +2202,7 @@ public final class Interpreter {
                 meter.elements(m.len);
                 Object[] out = new Object[mt.cap()];
                 for (int i = 0; i < m.len; i++) out[i] = Values.copy(from[i], meter);
-                return new ListV(out, m.len);
+                yield new ListV(out, m.len);
             }
             case DAYS_FROM_DATE -> {
                 long y = (Long) eval(args.get(0).expr(), slots);
@@ -2255,22 +2212,20 @@ public final class Interpreter {
                     throw new Trap(Code.R0013, c.span, "days_from_date() needs a date that exists, in the years 1 to 9999, "
                         + "found year " + y + ", month " + m + ", day " + d);
                 }
-                return Stdlib.daysFromDate(y, m, d);
+                yield Stdlib.daysFromDate(y, m, d);
             }
             case DATE_FROM_DAYS -> {
                 long z = days(c, (Long) eval(args.get(0).expr(), slots));
                 meter.elements(1);
                 long[] ymd = Stdlib.dateFromDays(z);
-                return new StructV(new Object[] {ymd[0], ymd[1], ymd[2]});
+                yield new StructV(new Object[] {ymd[0], ymd[1], ymd[2]});
             }
-            case WEEKDAY -> {
-                return (Math.floorMod(num(c, 0, slots), 7L) + 3) % 7 + 1;
-            }
+            case WEEKDAY -> (Math.floorMod(num(c, 0, slots), 7L) + 3) % 7 + 1;
             case PARSE_DATE -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
                 meter.bytes(Math.min(s.len, 10));
                 long d = Stdlib.parseDate(s);
-                return option(d == Long.MIN_VALUE ? null : d);
+                yield option(d == Long.MIN_VALUE ? null : d);
             }
             case HASH -> {
                 Object v = eval(args.get(0).expr(), slots);
@@ -2284,23 +2239,21 @@ public final class Interpreter {
                     meter.bytesOneByOne(n);
                     for (int i = 0; i < n; i++) h = (h ^ ((Long) items[i] & 0xff)) * 0x100000001b3L;
                 }
-                return h;
+                yield h;
             }
             case VARIANTS -> {
                 Object[] vals = new Object[args.size()];
                 for (int i = 0; i < vals.length; i++) vals[i] = eval(args.get(i).expr(), slots);
                 meter.slots(vals.length);
-                return new ArrV(vals);
+                yield new ArrV(vals);
             }
-            default -> {
-                return runBuiltin3(c, slots);
-            }
-        }
+            default -> runBuiltin3(c, slots);
+        };
     }
 
     private Object runBuiltin3(Call c, Object[] slots) {
         List<Arg> args = c.args;
-        switch (c.builtin) {
+        return switch (c.builtin) {
             case GET_OR -> {
                 Type.MapT mt = (Type.MapT) args.get(0).expr().type;
                 MapV m = (MapV) eval(args.get(0).expr(), slots);
@@ -2311,7 +2264,7 @@ public final class Interpreter {
                 // a copy of either, as the C backend makes, so that storing it and changing it changes neither.
                 Object v = i >= 0 ? m.vals[i] : d;
                 if (i >= 0 || stored(args.get(2).expr())) v = Values.copy(v, meter);
-                return Values.coerce(v, mt.value(), meter);
+                yield Values.coerce(v, mt.value(), meter);
             }
             case UNWRAP_OR -> {
                 Expr o = args.get(0).expr();
@@ -2322,12 +2275,12 @@ public final class Interpreter {
                 // As get_or: the value is the variable's or the default's own, so the result is a copy of either.
                 Object v = ok ? e.payload[0] : dv;
                 if (stored(ok ? o : d)) v = Values.copy(v, meter);
-                return Values.coerce(v, c.type, meter);
+                yield Values.coerce(v, c.type, meter);
             }
             case IS_SOME, IS_NONE, IS_OK, IS_ERR -> {
                 Expr o = args.get(0).expr();
                 boolean ok = succeeded(o.type, (EnumV) eval(o, slots));
-                return c.builtin == Builtin.IS_SOME || c.builtin == Builtin.IS_OK ? ok : !ok;
+                yield c.builtin == Builtin.IS_SOME || c.builtin == Builtin.IS_OK ? ok : !ok;
             }
             case STRIP_PREFIX, STRIP_SUFFIX -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
@@ -2339,18 +2292,18 @@ public final class Interpreter {
                 meter.bytes(s.b.length);
                 byte[] b = new byte[s.b.length];
                 System.arraycopy(s.b, from, b, 0, to - from);
-                return new StrV(b, to - from);
+                yield new StrV(b, to - from);
             }
             case TO_JSON -> {
                 Expr e = args.get(0).expr();
                 ByteArrayOutputStream out = new Bytes();
                 JsonText.write(out, eval(e, slots), e.type, c.span, meter);
-                return text(c, out.toByteArray());
+                yield text(c, out.toByteArray());
             }
             case VARIANT_NAME -> {
                 Expr e = args.get(0).expr();
                 EnumV ev = (EnumV) eval(e, slots);
-                return text(c, ((Type.EnumT) e.type).decl().variants.get(ev.tag).name.getBytes(StandardCharsets.UTF_8));
+                yield text(c, ((Type.EnumT) e.type).decl().variants.get(ev.tag).name.getBytes(StandardCharsets.UTF_8));
             }
             case PARSE_VARIANT -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
@@ -2358,17 +2311,17 @@ public final class Interpreter {
                 List<Variant> vs = ((Type.EnumT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)).decl().variants;
                 for (Variant v : vs) {
                     byte[] name = v.name.getBytes(StandardCharsets.UTF_8);
-                    if (Arrays.equals(s.b, 0, s.len, name, 0, name.length)) return option(new EnumV(v.index, new Object[0]));
+                    if (Arrays.equals(s.b, 0, s.len, name, 0, name.length)) yield option(new EnumV(v.index, new Object[0]));
                 }
-                return option(null);
+                yield option(null);
             }
             case FROM_JSON -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
                 meter.bytes(s.len);
                 Object v = JsonValues.decodeText(s.b, s.len, ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0), meter);
-                if (v == null) return option(null);
+                if (v == null) yield option(null);
                 meter.elements(1);
-                return option(v);
+                yield option(v);
             }
             case RE_REPLACE, RE_SPLIT -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
@@ -2399,29 +2352,29 @@ public final class Interpreter {
                     noEmpty = from == end ? end : -1;
                     pos = end;
                 }
-                if (parts != null) return parts;
+                if (parts != null) yield parts;
                 if (need > cap) {
                     throw new Trap(Code.R0004, c.span, "re_replace needs " + need + " bytes, more than str capacity " + cap,
                         TrapHints.resultText("re_replace"));
                 }
                 meter.bytes(cap + need);
-                return new StrV(out, (int) need);
+                yield new StrV(out, (int) need);
             }
             case RE_MATCH, RE_FIND -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
                 Regex.Program prog = regex(c, (StrV) eval(args.get(1).expr(), slots));
                 long r = Regex.run(prog, s.b, s.len, c.builtin == Builtin.RE_MATCH, meter);
-                if (c.builtin == Builtin.RE_MATCH) return r >= 0;
-                if (r < 0) return option(null);
+                if (c.builtin == Builtin.RE_MATCH) yield r >= 0;
+                if (r < 0) yield option(null);
                 meter.elements(1);
-                return option(new StructV(new Object[] {r >>> 32, r & 0xFFFFFFFFL}));
+                yield option(new StructV(new Object[] {r >>> 32, r & 0xFFFFFFFFL}));
             }
             case SPLIT_ONCE -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
                 byte[] sep = Stdlib.pattern(eval(args.get(1).expr(), slots), meter);
                 if (sep.length == 0) throw new Trap(Code.R0013, c.span, "split_once separator is empty");
                 int at = Stdlib.find(s.b, s.len, sep, 0, meter);
-                if (at < 0) return option(null);
+                if (at < 0) yield option(null);
                 // Each piece has the capacity of its element of the result, at least that of s.
                 List<Type> caps = ((Type.TupleT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)).elems();
                 int cap0 = ((Type.Str) caps.get(0)).cap();
@@ -2433,7 +2386,7 @@ public final class Interpreter {
                 int rest = s.len - at - sep.length;
                 System.arraycopy(s.b, at + sep.length, after, 0, rest);
                 meter.elements(1);
-                return option(new StructV(new Object[] {new StrV(before, at), new StrV(after, rest)}));
+                yield option(new StructV(new Object[] {new StrV(before, at), new StrV(after, rest)}));
             }
             case REPEAT -> {
                 byte[] p = Stdlib.pattern(eval(args.get(0).expr(), slots), meter);
@@ -2455,7 +2408,7 @@ public final class Interpreter {
                         System.arraycopy(out, 0, out, done, (int) Math.min(done, total - done));
                     }
                 }
-                return text(c, out);
+                yield text(c, out);
             }
             case MIN_BY, MAX_BY -> {
                 Expr xs = args.get(0).expr();
@@ -2470,7 +2423,7 @@ public final class Interpreter {
                     // before x.
                     if (min ? test(c, items[i], best) : test(c, best, items[i])) best = items[i];
                 }
-                return stored(xs) ? Values.copy(best, meter) : best;
+                yield stored(xs) ? Values.copy(best, meter) : best;
             }
             case POP_FRONT -> {
                 Object xs = ref(args.get(0).expr(), slots).get();
@@ -2485,9 +2438,9 @@ public final class Interpreter {
                     d.items[d.head] = null;
                     d.head = d.slot(1);
                     d.len--;
-                    return v;
+                    yield v;
                 }
-                return Stdlib.remove(xs, 0, PrimKind.I64, c.span, meter);
+                yield Stdlib.remove(xs, 0, PrimKind.I64, c.span, meter);
             }
             case SWAP -> {
                 if (args.size() == 2) {
@@ -2496,37 +2449,35 @@ public final class Interpreter {
                     Object x = a.get();
                     a.set(b.get());
                     b.set(x);
-                    return null;
+                    yield null;
                 }
                 Object xs = ref(args.get(0).expr(), slots).get();
                 long i = (Long) eval(args.get(1).expr(), slots);
                 long j = (Long) eval(args.get(2).expr(), slots);
                 Stdlib.swap(xs, i, Type.kind(args.get(1).expr().type), j, Type.kind(args.get(2).expr().type), c.span, meter);
-                return null;
+                yield null;
             }
             case UNION, INTERSECTION, DIFFERENCE, SYMMETRIC_DIFFERENCE -> {
                 Type.SetT st = (Type.SetT) c.type;
                 ListV a = (ListV) eval(args.get(0).expr(), slots);
                 ListV b = (ListV) eval(args.get(1).expr(), slots);
-                return Stdlib.setOp(c.builtin, a, b, st, c.span, meter);
+                yield Stdlib.setOp(c.builtin, a, b, st, c.span, meter);
             }
             case IS_SORTED -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 if (xs instanceof StrV str) {
                     meter.bytes(str.len);
-                    for (int i = 1; i < str.len; i++) {
-                        if ((str.b[i - 1] & 0xFF) > (str.b[i] & 0xFF)) return false;
-                    }
-                    return true;
+                    for (int i = 1; i < str.len; i++) if ((str.b[i - 1] & 0xFF) > (str.b[i] & 0xFF)) yield false;
+                    yield true;
                 }
                 Object[] items = items(xs);
                 int n = length(xs);
                 Type elem = Type.elementOf(args.get(0).expr().type);
                 for (int i = 1; i < n; i++) {
                     meter.elements(1);
-                    if (Stdlib.compare(items[i - 1], items[i], elem, meter) > 0) return false;
+                    if (Stdlib.compare(items[i - 1], items[i], elem, meter) > 0) yield false;
                 }
-                return true;
+                yield true;
             }
             case EXTEND -> {
                 ListV l = (ListV) ref(args.get(0).expr(), slots).get();
@@ -2545,7 +2496,7 @@ public final class Interpreter {
                     Object x = copy ? Values.copy(items[i], meter) : items[i];
                     l.items[l.len++] = Values.coerce(x, elem, meter);
                 }
-                return null;
+                yield null;
             }
             case FILL -> {
                 Object xs = ref(args.get(0).expr(), slots).get();
@@ -2554,7 +2505,7 @@ public final class Interpreter {
                 if (xs instanceof StrV str) {
                     meter.bytes(str.len);
                     Arrays.fill(str.b, 0, str.len, (byte) (long) (Long) v);
-                    return null;
+                    yield null;
                 }
                 Object[] items = items(xs);
                 int n = length(xs);
@@ -2562,36 +2513,36 @@ public final class Interpreter {
                     meter.elements(1);
                     items[i] = i == 0 ? v : Values.copy(v, meter);
                 }
-                return null;
+                yield null;
             }
             case ROTATE -> {
                 Object xs = ref(args.get(0).expr(), slots).get();
                 long k = (Long) eval(args.get(1).expr(), slots);
                 PrimKind kk = Type.kind(args.get(1).expr().type);
                 int n = length(xs);
-                if (n == 0) return null;
+                if (n == 0) yield null;
                 int r = (int) (kk.signed ? Math.floorMod(k, (long) n) : Long.remainderUnsigned(k, n));
-                if (r == 0) return null;
+                if (r == 0) yield null;
                 if (xs instanceof StrV str) {
                     meter.bytes(n);
                     byte[] head = Arrays.copyOfRange(str.b, 0, r);
                     System.arraycopy(str.b, r, str.b, 0, n - r);
                     System.arraycopy(head, 0, str.b, n - r, r);
-                    return null;
+                    yield null;
                 }
                 Object[] items = items(xs);
                 meter.elements(n);
                 Object[] head = Arrays.copyOfRange(items, 0, r);
                 System.arraycopy(items, r, items, 0, n - r);
                 System.arraycopy(head, 0, items, n - r, r);
-                return null;
+                yield null;
             }
             case GET -> {
                 Type.MapT mt = (Type.MapT) args.get(0).expr().type;
                 MapV m = (MapV) eval(args.get(0).expr(), slots);
                 Object k = eval(args.get(1).expr(), slots);
                 int i = Stdlib.find(m.keys, m.len, k, mt.key(), meter);
-                return option(i >= 0 ? Values.copy(m.vals[i], meter) : null);
+                yield option(i >= 0 ? Values.copy(m.vals[i], meter) : null);
             }
             case FIRST_KEY, LAST_KEY, FLOOR_KEY, CEIL_KEY -> {
                 Object v = eval(args.get(0).expr(), slots);
@@ -2611,7 +2562,7 @@ public final class Interpreter {
                         yield c.builtin == Builtin.FLOOR_KEY ? pos - 1 : pos < n ? pos : -1;
                     }
                 };
-                return option(at >= 0 ? Values.copy(keys[at], meter) : null);
+                yield option(at >= 0 ? Values.copy(keys[at], meter) : null);
             }
             case COMPLEMENT -> {
                 Type.SetT st = (Type.SetT) c.type;
@@ -2629,27 +2580,25 @@ public final class Interpreter {
                     if (k == out.length) throw new Trap(Code.R0004, c.span, "complement exceeds set capacity " + st.cap());
                     out[k++] = new EnumV(tag, new Object[0]);
                 }
-                return new ListV(out, k);
+                yield new ListV(out, k);
             }
             case TO_BITS -> {
                 ListV a = (ListV) eval(args.get(0).expr(), slots);
                 meter.elements(a.len);
                 long bits = 0;
                 for (int i = 0; i < a.len; i++) bits |= 1L << ((EnumV) a.items[i]).tag;
-                return bits;
+                yield bits;
             }
             case FROM_BITS -> {
                 long bits = (Long) eval(args.get(0).expr(), slots);
                 Type.SetT st = (Type.SetT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
                 int n = ((Type.EnumT) st.elem()).decl().variants.size();
-                if (n < 64 && bits >>> n != 0 || Long.bitCount(bits) > st.cap()) return option(null);
+                if (n < 64 && bits >>> n != 0 || Long.bitCount(bits) > st.cap()) yield option(null);
                 meter.slots(st.cap());
                 Object[] out = new Object[st.cap()];
                 int k = 0;
-                for (int tag = 0; tag < n; tag++) {
-                    if ((bits >>> tag & 1) != 0) out[k++] = new EnumV(tag, new Object[0]);
-                }
-                return option(new ListV(out, k));
+                for (int tag = 0; tag < n; tag++) if ((bits >>> tag & 1) != 0) out[k++] = new EnumV(tag, new Object[0]);
+                yield option(new ListV(out, k));
             }
             case IS_SUBSET -> {
                 Type.SetT st = (Type.SetT) args.get(0).expr().type;
@@ -2664,10 +2613,10 @@ public final class Interpreter {
                         if (cmp >= 0) break;
                         j++;
                     }
-                    if (cmp != 0) return false;
+                    if (cmp != 0) yield false;
                     j++;
                 }
-                return true;
+                yield true;
             }
             case FOLD -> {
                 Object xs = eval(args.get(0).expr(), slots);
@@ -2678,7 +2627,7 @@ public final class Interpreter {
                     meter.elements(1);
                     acc = apply(c, acc, items[i]);
                 }
-                return acc;
+                yield acc;
             }
             case TRANSFORM -> {
                 Object xs = eval(args.get(0).expr(), slots);
@@ -2690,7 +2639,7 @@ public final class Interpreter {
                     meter.elements(1);
                     out[i] = apply(c, items[i]);
                 }
-                return xs instanceof ListV ? new ListV(out, n) : new ArrV(out);
+                yield xs instanceof ListV ? new ListV(out, n) : new ArrV(out);
             }
             case ZIP -> {
                 Object a = eval(args.get(0).expr(), slots);
@@ -2705,38 +2654,34 @@ public final class Interpreter {
                     meter.elements(1);
                     out[i] = new StructV(new Object[] {Values.copy(xa[i], meter), Values.copy(xb[i], meter)});
                 }
-                return new ListV(out, n);
+                yield new ListV(out, n);
             }
             case ABS_DIFF -> {
                 Object a = eval(args.get(0).expr(), slots);
                 Object b = eval(args.get(1).expr(), slots);
-                if (Type.isFloat(c.type)) return round(Math.abs((Double) a - (Double) b), c.type);
+                if (Type.isFloat(c.type)) yield round(Math.abs((Double) a - (Double) b), c.type);
                 PrimKind k = Type.kind(c.type);
                 java.math.BigInteger d = IntOps.toBig(k, (Long) a).subtract(IntOps.toBig(k, (Long) b)).abs();
                 if (k.signed && d.bitLength() > k.bits - 1) throw IntOps.overflow(c.span, k, "abs_diff");
-                return d.longValue();
+                yield d.longValue();
             }
             case SIGN -> {
                 Object v = eval(args.get(0).expr(), slots);
                 if (Type.isFloat(c.type)) {
                     double d = (Double) v;
-                    return d > 0 ? 1.0 : d < 0 ? -1.0 : d;
+                    yield d > 0 ? 1.0 : d < 0 ? -1.0 : d;
                 }
                 long x = (Long) v;
-                return x == 0 ? 0L : Type.kind(c.type).signed && x < 0 ? -1L : 1L;
+                yield x == 0 ? 0L : Type.kind(c.type).signed && x < 0 ? -1L : 1L;
             }
-            case POW_MOD -> {
-                return Stdlib.powMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span, meter);
-            }
-            default -> {
-                return runBuiltin4(c, slots);
-            }
-        }
+            case POW_MOD -> Stdlib.powMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span, meter);
+            default -> runBuiltin4(c, slots);
+        };
     }
 
     private Object runBuiltin4(Call c, Object[] slots) {
         List<Arg> args = c.args;
-        switch (c.builtin) {
+        return switch (c.builtin) {
             case MEAN, MEDIAN, VARIANCE, STDDEV -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 Object[] items = items(xs);
@@ -2747,13 +2692,13 @@ public final class Interpreter {
                 meter.elements(n);
                 if (c.builtin == Builtin.MEDIAN) {
                     meter.elements((long) n * (64 - Long.numberOfLeadingZeros(n)));
-                    return Stdlib.median(d);
+                    yield Stdlib.median(d);
                 }
                 double mean = Stdlib.mean(d);
-                if (c.builtin == Builtin.MEAN) return mean;
+                if (c.builtin == Builtin.MEAN) yield mean;
                 meter.elements(n);
                 double v = Stdlib.variance(d, mean);
-                return c.builtin == Builtin.VARIANCE ? v : Math.sqrt(v);
+                yield c.builtin == Builtin.VARIANCE ? v : Math.sqrt(v);
             }
             case RANDOM_U64, RANDOM_INT, RANDOM_F64 -> {
                 Ref rng = ref(args.get(0).expr(), slots);
@@ -2762,16 +2707,14 @@ public final class Interpreter {
                 if (c.builtin == Builtin.RANDOM_INT) {
                     long lo = (Long) eval(args.get(1).expr(), slots);
                     long hi = (Long) eval(args.get(2).expr(), slots);
-                    if (lo > hi) {
-                        throw new Trap(Code.R0013, c.span, "random_int() needs lo <= hi, found lo " + lo + " and hi " + hi);
-                    }
+                    if (lo > hi) throw new Trap(Code.R0013, c.span, "random_int() needs lo <= hi, found lo " + lo + " and hi " + hi);
                     r = Stdlib.randomInt(state, lo, hi);
                 } else {
                     long x = Stdlib.nextRandom(state);
                     r = c.builtin == Builtin.RANDOM_U64 ? (Object) x : (Object) ((x >>> 11) * 0x1.0p-53);
                 }
                 rng.set(state[0]);
-                return r;
+                yield r;
             }
             case SHUFFLE -> {
                 Object xs = ref(args.get(0).expr(), slots).get();
@@ -2779,45 +2722,45 @@ public final class Interpreter {
                 long[] state = {(Long) rng.get()};
                 Stdlib.shuffle(xs, state, meter);
                 rng.set(state[0]);
-                return null;
+                yield null;
             }
             case GROUP_DIGITS -> {
                 long n = (Long) eval(args.get(0).expr(), slots);
                 byte[] sep = Stdlib.pattern(eval(args.get(1).expr(), slots), meter);
-                return text(c, Codecs.groupDigits(IntOps.toString(Type.kind(args.get(0).expr().type), n), sep));
+                yield text(c, Codecs.groupDigits(IntOps.toString(Type.kind(args.get(0).expr().type), n), sep));
             }
             case SEAL -> {
                 Object v = owned(args.get(0).expr(), slots);
-                return new StructV(new Object[] {Values.coerce(v, ((Type.StructT) c.type).decl().fields.get(0).type, meter)});
+                yield new StructV(new Object[] {Values.coerce(v, ((Type.StructT) c.type).decl().fields.get(0).type, meter)});
             }
             case TRUST -> {
                 Expr x = args.get(0).expr();
                 Object v = eval(x, slots);
-                return stored(x) ? Values.copy(v, meter) : v;
+                yield stored(x) ? Values.copy(v, meter) : v;
             }
             case DECLASSIFY -> {
                 Expr s = args.get(0).expr();
                 Object v = ((StructV) eval(s, slots)).fields[0];
-                return stored(s) ? Values.copy(v, meter) : v;
+                yield stored(s) ? Values.copy(v, meter) : v;
             }
             case SECRET_EQ -> {
                 StrV a = secretText(eval(args.get(0).expr(), slots));
                 StrV b = secretText(eval(args.get(1).expr(), slots));
                 // Charged by capacity, not length: the steps a call reports must not tell how long a secret is.
                 meter.bytes(Math.max(a.b.length, b.b.length));
-                return Codecs.constantTimeEquals(Arrays.copyOf(a.b, a.len), Arrays.copyOf(b.b, b.len));
+                yield Codecs.constantTimeEquals(Arrays.copyOf(a.b, a.len), Arrays.copyOf(b.b, b.len));
             }
             case HMAC_SHA256 -> {
                 StrV key = secretText(eval(args.get(0).expr(), slots));
                 byte[] in = Codecs.bytesOf(eval(args.get(1).expr(), slots));
                 meter.bytes(key.b.length + in.length + 192);
-                return new StrV(Codecs.hmacSha256(Arrays.copyOf(key.b, key.len), in), 64);
+                yield new StrV(Codecs.hmacSha256(Arrays.copyOf(key.b, key.len), in), 64);
             }
             case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE, SHA256, CRC32 -> {
                 Object v = eval(args.get(0).expr(), slots);
                 byte[] in = Codecs.bytesOf(v);
                 meter.bytes(in.length);
-                return switch (c.builtin) {
+                yield switch (c.builtin) {
                     case BASE64_ENCODE -> text(c, Codecs.base64Encode(in));
                     case HEX_ENCODE -> text(c, Codecs.hexEncode(in));
                     case URL_ENCODE -> text(c, Codecs.urlEncode((StrV) v));
@@ -2833,32 +2776,28 @@ public final class Interpreter {
                     case HEX_DECODE -> Codecs.hexDecode(s);
                     default -> Codecs.urlDecode(s);
                 };
-                if (out == null) return option(null);
+                if (out == null) yield option(null);
                 int cap = ((Type.Str) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)).cap();
-                return option(new StrV(Arrays.copyOf(out, cap), out.length));
+                yield option(new StrV(Arrays.copyOf(out, cap), out.length));
             }
-            case IS_LEAP_YEAR -> {
-                return Codecs.isLeapYear((Long) eval(args.get(0).expr(), slots));
-            }
+            case IS_LEAP_YEAR -> Codecs.isLeapYear((Long) eval(args.get(0).expr(), slots));
             case DAYS_IN_MONTH -> {
                 long y = (Long) eval(args.get(0).expr(), slots);
                 long m = (Long) eval(args.get(1).expr(), slots);
                 if (m < 1 || m > 12) throw new Trap(Code.R0013, c.span, "days_in_month() needs a month from 1 to 12, found " + m);
-                return Codecs.daysInMonth(y, m);
+                yield Codecs.daysInMonth(y, m);
             }
             case ADD_MONTHS -> {
                 long z = (Long) eval(args.get(0).expr(), slots);
                 long n = (Long) eval(args.get(1).expr(), slots);
                 long r = Codecs.addMonths(days(c, z), n);
-                if (r == Long.MIN_VALUE) {
-                    throw new Trap(Code.R0013, c.span, "add_months() of " + n + " months leaves the years 1 to 9999");
-                }
-                return r;
+                if (r == Long.MIN_VALUE) throw new Trap(Code.R0013, c.span, "add_months() of " + n + " months leaves the years 1 to 9999");
+                yield r;
             }
             case FORMAT_DATE -> {
                 long z = days(c, (Long) eval(args.get(0).expr(), slots));
                 meter.bytes(10);
-                return new StrV(Codecs.formatDate(z), 10);
+                yield new StrV(Codecs.formatDate(z), 10);
             }
             case FORMAT_DATETIME -> {
                 long t = (Long) eval(args.get(0).expr(), slots);
@@ -2867,17 +2806,17 @@ public final class Interpreter {
                         + " seconds, the years 1 to 9999, found " + t);
                 }
                 meter.bytes(20);
-                return new StrV(Codecs.formatDateTime(t), 20);
+                yield new StrV(Codecs.formatDateTime(t), 20);
             }
             case PARSE_DATETIME -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
                 meter.bytes(Math.min(s.len, 64));
                 long t = Codecs.parseDateTime(s);
-                return option(t == Long.MIN_VALUE ? null : t);
+                yield option(t == Long.MIN_VALUE ? null : t);
             }
             case NEXT_PERMUTATION -> {
                 Object xs = ref(args.get(0).expr(), slots).get();
-                return Stdlib.nextPermutation(xs, args.get(0).expr().type, meter);
+                yield Stdlib.nextPermutation(xs, args.get(0).expr().type, meter);
             }
             case NEXT_COMBINATION -> {
                 Object idx = ref(args.get(0).expr(), slots).get();
@@ -2892,45 +2831,43 @@ public final class Interpreter {
                     if ((Long) items[i] < n - k + i) {
                         items[i] = (Long) items[i] + 1;
                         for (int j = i + 1; j < k; j++) items[j] = (Long) items[j - 1] + 1;
-                        return true;
+                        yield true;
                     }
                 }
                 for (int j = 0; j < k; j++) items[j] = (long) j;
-                return false;
+                yield false;
             }
             case UNIQUE -> {
                 Stdlib.unique(ref(args.get(0).expr(), slots).get(), args.get(0).expr().type, meter);
-                return null;
+                yield null;
             }
             case FREQUENCIES -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 Type.MapT mt = (Type.MapT) c.type;
-                return Stdlib.frequencies(xs, mt, c.span, meter);
+                yield Stdlib.frequencies(xs, mt, c.span, meter);
             }
             case FIRST, LAST -> {
                 Object xs = eval(args.get(0).expr(), slots);
                 int n = length(xs);
-                if (n == 0) return option(null);
-                return option(Values.copy(element(xs, c.builtin == Builtin.FIRST ? 0 : n - 1), meter));
+                if (n == 0) yield option(null);
+                yield option(Values.copy(element(xs, c.builtin == Builtin.FIRST ? 0 : n - 1), meter));
             }
             case IS_ASCII -> {
                 Object v = eval(args.get(0).expr(), slots);
                 if (v instanceof StrV str) {
                     meter.bytes(str.len);
-                    for (int i = 0; i < str.len; i++) if (str.b[i] < 0) return false;
-                    return true;
+                    for (int i = 0; i < str.len; i++) if (str.b[i] < 0) yield false;
+                    yield true;
                 }
-                return (Long) v < 128;
+                yield (Long) v < 128;
             }
             case EQ_IGNORE_CASE -> {
                 StrV a = (StrV) eval(args.get(0).expr(), slots);
                 StrV b = (StrV) eval(args.get(1).expr(), slots);
-                if (a.len != b.len) return false;
+                if (a.len != b.len) yield false;
                 meter.bytesOneByOne(a.len);
-                for (int i = 0; i < a.len; i++) {
-                    if (Stdlib.toLower(a.b[i] & 0xFF) != Stdlib.toLower(b.b[i] & 0xFF)) return false;
-                }
-                return true;
+                for (int i = 0; i < a.len; i++) if (Stdlib.toLower(a.b[i] & 0xFF) != Stdlib.toLower(b.b[i] & 0xFF)) yield false;
+                yield true;
             }
             case CAPITALIZE -> {
                 StrV s = (StrV) eval(args.get(0).expr(), slots);
@@ -2940,7 +2877,7 @@ public final class Interpreter {
                     int ch = s.b[i] & 0xFF;
                     out[i] = (byte) (i == 0 ? Stdlib.toUpper(ch) : Stdlib.toLower(ch));
                 }
-                return new StrV(out, s.len);
+                yield new StrV(out, s.len);
             }
             case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
             case PANIC -> {
@@ -2950,10 +2887,8 @@ public final class Interpreter {
                 msg.write(s.b, 0, s.len);
                 throw new Trap(Code.R0010, c.span, msg.toByteArray());
             }
-            default -> {
-                return runBuiltin5(c, slots);
-            }
-        }
+            default -> runBuiltin5(c, slots);
+        };
     }
 
     /** The builtins for money, the web, fitting text, statistics, dates and the rest of the math. */

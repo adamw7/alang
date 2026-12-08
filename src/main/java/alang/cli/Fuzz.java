@@ -51,9 +51,7 @@ final class Fuzz {
     static List<Entry> run(Program program, Source src, long maxSteps) {
         List<Entry> out = new ArrayList<>();
         List<String> words = FuzzInputs.dictionary(program.files);
-        for (FnDecl f : program.itemsOf(FnDecl.class)) {
-            if (f.tool) out.add(tool(f, program, src, maxSteps, words));
-        }
+        for (FnDecl f : program.itemsOf(FnDecl.class)) if (f.tool) out.add(tool(f, program, src, maxSteps, words));
         FnDecl main = program.function("main");
         if (main != null && !main.paramVars.isEmpty()) out.add(main(main, src, maxSteps, words));
         return out;
@@ -208,9 +206,7 @@ final class Fuzz {
         if (t.code == Code.R0016) return true;
         if (t.code != Code.R0007) return false;
         for (FnDecl h : ToolDefinitions.hostFns(tool)) {
-            for (Expr e : h.ensures) {
-                if (e.span.equals(t.span)) return true;
-            }
+            for (Expr e : h.ensures) if (e.span.equals(t.span)) return true;
         }
         return false;
     }
@@ -618,9 +614,7 @@ final class Fuzz {
         out.add(" ".repeat(max));
         out.add(fill(max, i -> word(i).toUpperCase(Locale.ROOT) + " " + word(i), " "));
         List<String> list = new ArrayList<>();
-        for (String s : out) {
-            if (s.length() >= min && s.length() <= max) list.add(s);
-        }
+        for (String s : out) if (s.length() >= min && s.length() <= max) list.add(s);
         if (list.isEmpty()) list.add("a".repeat(min));
         return list;
     }
@@ -655,11 +649,11 @@ final class Fuzz {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> map(Object o) {
+    static Map<String, Object> map(Object o) {
         return o instanceof Map<?, ?> ? (Map<String, Object>) o : Map.of();
     }
 
-    private static BigInteger integer(Object bound, BigInteger otherwise) {
+    static BigInteger integer(Object bound, BigInteger otherwise) {
         if (bound instanceof BigInteger b) return b;
         if (bound instanceof Number n) return new BigDecimal(n.toString()).toBigInteger();
         return otherwise;
@@ -670,7 +664,7 @@ final class Fuzz {
         return b == null ? null : new BigDecimal(b.toString());
     }
 
-    private static int intOf(Object bound, int otherwise) {
+    static int intOf(Object bound, int otherwise) {
         return bound instanceof Number n ? (int) Math.max(0, Math.min(Integer.MAX_VALUE, n.longValue())) : otherwise;
     }
 }

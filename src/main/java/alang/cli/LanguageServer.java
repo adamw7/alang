@@ -367,9 +367,7 @@ final class LanguageServer {
 
     /** The LSP range of a span: 0-based lines, characters in UTF-16 units. A span with no place is the file's start. */
     static Map<String, Object> range(Source src, Span s) {
-        if (src == null || s == null || s.line() < 1) {
-            return Json.obj("start", pos(0, 0), "end", pos(0, 0));
-        }
+        if (src == null || s == null || s.line() < 1) return Json.obj("start", pos(0, 0), "end", pos(0, 0));
         String line = src.line(s.line());
         int cps = line.codePointCount(0, line.length());
         int startCol = Math.min(Math.max(0, s.col() - 1), cps);

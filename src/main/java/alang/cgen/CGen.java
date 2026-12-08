@@ -72,9 +72,7 @@ public final class CGen {
 
     private String run() {
         for (FnDecl f : functions()) prototype(f);
-        for (Item item : program.items) {
-            if (item instanceof ConstDecl c) constant(c);
-        }
+        for (Item item : program.items) if (item instanceof ConstDecl c) constant(c);
         for (FnDecl f : functions()) function(f);
         FnDecl entry = program.function("main");
         // The reader of a JSON input, made now, while helpers and types are still being collected.
@@ -2389,9 +2387,7 @@ public final class CGen {
             return dispatcher(ft) + "(" + String.join(", ", args) + ")";
         }
         List<String> args = new ArrayList<>();
-        for (int i = 0; i < values.length; i++) {
-            args.add(Type.isAggregate(f.paramVars.get(i).type) ? "&(" + values[i] + ")" : values[i]);
-        }
+        for (int i = 0; i < values.length; i++) args.add(Type.isAggregate(f.paramVars.get(i).type) ? "&(" + values[i] + ")" : values[i]);
         if (takesSite(f)) args.add(loc(c.span));
         return fnName(f) + "(" + String.join(", ", args) + ")";
     }
@@ -2721,9 +2717,7 @@ public final class CGen {
 
     /** The variant of an Option or Result type that holds a value: Option.Some or Result.Ok. */
     private static Variant success(Type t) {
-        for (Variant v : ((Type.EnumT) t).decl().variants) {
-            if (v.name.equals("Some") || v.name.equals("Ok")) return v;
-        }
+        for (Variant v : ((Type.EnumT) t).decl().variants) if (v.name.equals("Some") || v.name.equals("Ok")) return v;
         throw new IllegalStateException(t.toString());
     }
 
@@ -2810,9 +2804,7 @@ public final class CGen {
             List<Variant> vs = ((Type.EnumT) e.type).decl().variants;
             return sink -> {
                 open("switch ((" + v + ").tag) {");
-                for (Variant var : vs) {
-                    emit("case " + var.index + "u: AL_PUTS(" + sink + ", " + cString(utf8(var.name)) + "); break;");
-                }
+                for (Variant var : vs) emit("case " + var.index + "u: AL_PUTS(" + sink + ", " + cString(utf8(var.name)) + "); break;");
                 emit("default: break;");
                 close("}");
             };
@@ -3439,7 +3431,7 @@ public final class CGen {
                 String name = c.builtin.name + (k == PrimKind.F32 ? "f" : "");
                 return "((" + cPrim(k) + ")" + name + "(" + v + "))";
             }
-            case EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN -> {
+            case EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN, CBRT, TANH -> {
                 PrimKind k = Type.kind(c.type);
                 String v = lower(args.get(0).expr());
                 return tmp(c.type, "(" + cPrim(k) + ")al_m_" + c.builtin.name + "((double)(" + v + "))");
@@ -4324,13 +4316,9 @@ public final class CGen {
                 String m = lowerLvalue(args.get(0).expr());
                 String keys = "(" + m + ")." + (t instanceof Type.MapT ? "k" : "v");
                 String len = "(" + m + ").len";
-                switch (c.builtin) {
-                    case FIRST_KEY -> {
-                        return optionValue(c.type, len + " > 0u", keys + "[0]");
-                    }
-                    case LAST_KEY -> {
-                        return optionValue(c.type, len + " > 0u", keys + "[" + len + " - 1u]");
-                    }
+                return switch (c.builtin) {
+                    case FIRST_KEY -> optionValue(c.type, len + " > 0u", keys + "[0]");
+                    case LAST_KEY -> optionValue(c.type, len + " > 0u", keys + "[" + len + " - 1u]");
                     default -> {
                         Type kt = t instanceof Type.MapT mt ? mt.key() : ((Type.SetT) t).elem();
                         String key = keyLvalue(args.get(1).expr(), kt);
@@ -4339,11 +4327,11 @@ public final class CGen {
                         emit("uint32_t " + i + " = al_find_" + keyedFns(t) + "(&(" + m + "), &" + key + ", &" + found + ");");
                         // Not found, i is where the key would go: after the keys before it, before those after it.
                         if (c.builtin == Builtin.FLOOR_KEY) {
-                            return optionValue(c.type, found + " || " + i + " > 0u", keys + "[" + found + " ? " + i + " : " + i + " - 1u]");
+                            yield optionValue(c.type, found + " || " + i + " > 0u", keys + "[" + found + " ? " + i + " : " + i + " - 1u]");
                         }
-                        return optionValue(c.type, i + " < " + len, keys + "[" + i + "]");
+                        yield optionValue(c.type, i + " < " + len, keys + "[" + i + "]");
                     }
-                }
+                };
             }
             case IS_SUBSET -> {
                 Type.SetT st = (Type.SetT) args.get(0).expr().type;
@@ -4664,7 +4652,7 @@ public final class CGen {
     private String builtinMore(Call c) {
         List<Arg> args = c.args;
         String at = loc(c.span);
-        switch (c.builtin) {
+        return switch (c.builtin) {
             case DIV_ROUND -> {
                 PrimKind k = Type.kind(c.type);
                 String a = tmp(c.type, lower(args.get(0).expr()));
@@ -4678,7 +4666,7 @@ public final class CGen {
                 } else {
                     emit("if (" + r + " != 0 && " + r + " >= " + b + " - " + r + ") " + q + " = (" + cPrim(k) + ")(" + q + " + 1u);");
                 }
-                return q;
+                yield q;
             }
             case ALLOCATE -> {
                 String total = tmp(Type.I64, lower(args.get(0).expr()));
@@ -4692,7 +4680,7 @@ public final class CGen {
                 emit("al_allocate(" + r + ".v, al_rem, (" + h + ").v, " + n + ", " + total + ", " + at + ");");
                 close("}");
                 emit(r + ".len = " + n + ";");
-                return r;
+                yield r;
             }
             case PERCENTILE, MODE -> {
                 Expr xs = args.get(0).expr();
@@ -4735,18 +4723,13 @@ public final class CGen {
                     close(2);
                 }
                 close("}");
-                return r;
+                yield r;
             }
             case HYPOT -> {
                 PrimKind k = Type.kind(c.type);
                 String x = tmp(c.type, lower(args.get(0).expr()));
                 String y = tmp(c.type, lower(args.get(1).expr()));
-                return tmp(c.type, "(" + cPrim(k) + ")al_m_hypot((double)" + x + ", (double)" + y + ")");
-            }
-            case CBRT, TANH -> {
-                PrimKind k = Type.kind(c.type);
-                String v = lower(args.get(0).expr());
-                return tmp(c.type, "(" + cPrim(k) + ")al_m_" + c.builtin.name + "((double)(" + v + "))");
+                yield tmp(c.type, "(" + cPrim(k) + ")al_m_hypot((double)" + x + ", (double)" + y + ")");
             }
             case PARSE_DECIMAL -> {
                 String v = lowerLvalue(args.get(0).expr());
@@ -4754,7 +4737,7 @@ public final class CGen {
                 String out = fresh();
                 emit("int64_t " + out + " = 0;");
                 String ok = tmp(Type.BOOL, "al_parse_decimal((" + v + ").b, (" + v + ").len, " + d + ", &" + out + ") != 0");
-                return optionValue(c.type, ok, out);
+                yield optionValue(c.type, ok, out);
             }
             case URL_SCHEME, URL_HOST, URL_PATH, QUERY_GET, JSON_GET, BASE64URL_DECODE -> {
                 String v = lowerLvalue(args.get(0).expr());
@@ -4769,7 +4752,7 @@ public final class CGen {
                     default -> "al_b64url_decode(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len)";
                 };
                 String ok = tmp(Type.BOOL, call + " != 0");
-                return optionValue(c.type, ok, r);
+                yield optionValue(c.type, ok, r);
             }
             case URL_PORT, PARSE_TIME -> {
                 String v = lowerLvalue(args.get(0).expr());
@@ -4777,7 +4760,7 @@ public final class CGen {
                 emit("int64_t " + out + " = 0;");
                 String fn = c.builtin == Builtin.URL_PORT ? "al_url_port" : "al_parse_time";
                 String ok = tmp(Type.BOOL, fn + "((" + v + ").b, (" + v + ").len, &" + out + ") != 0");
-                return optionValue(c.type, ok, out);
+                yield optionValue(c.type, ok, out);
             }
             case TRUNCATE -> {
                 String v = lowerLvalue(args.get(0).expr());
@@ -4807,25 +4790,23 @@ public final class CGen {
                 emit("(void)al_copy_bytes(" + r + ".b, (" + v + ").b, " + r + ".len);");
                 emit(r + ".len += al_copy_bytes(" + r + ".b + " + r + ".len, " + suffix[0] + ", " + suffix[1] + ");");
                 close("}");
-                return r;
+                yield r;
             }
             case COLLAPSE_SPACE -> {
                 String v = lowerLvalue(args.get(0).expr());
                 String r = tmp(c.type, "{0}");
                 emit(r + ".len = al_collapse_space(" + r + ".b, (" + v + ").b, (" + v + ").len);");
-                return r;
+                yield r;
             }
-            case DAY_OF_YEAR -> {
-                return tmp(Type.I64, "al_day_of_year(" + lower(args.get(0).expr()) + ", " + at + ")");
-            }
+            case DAY_OF_YEAR -> tmp(Type.I64, "al_day_of_year(" + lower(args.get(0).expr()) + ", " + at + ")");
             case ISO_WEEK -> {
                 String z = tmp(Type.I64, lower(args.get(0).expr()));
                 String r = tmp(c.type, "{0}");
                 emit("al_iso_week(" + z + ", &" + r + ".e0, &" + r + ".e1, " + at + ");");
-                return r;
+                yield r;
             }
             default -> throw new IllegalStateException(c.builtin.name);
-        }
+        };
     }
 
     // =================================================================== standard library helpers

@@ -65,9 +65,7 @@ final class Tasks {
 
     /** Whether a task is still running. */
     synchronized boolean running() {
-        for (Task t : tasks.values()) {
-            if (t.working()) return true;
-        }
+        for (Task t : tasks.values()) if (t.working()) return true;
         return false;
     }
 
@@ -81,9 +79,7 @@ final class Tasks {
         long now = clock.getAsLong();
         tasks.values().removeIf(t -> t.expired(now));
         int finished = 0;
-        for (Task t : tasks.values()) {
-            if (!t.working()) finished++;
-        }
+        for (Task t : tasks.values()) if (!t.working()) finished++;
         for (Iterator<Task> it = tasks.values().iterator(); finished > MAX_FINISHED && it.hasNext(); ) {
             if (!it.next().working()) {
                 it.remove();

@@ -348,9 +348,7 @@ final class SymbolIndex {
 
         private EnumDecl enumOf(Variant v) {
             for (List<Item> items : types.values()) {
-                for (Item i : items) {
-                    if (i instanceof EnumDecl e && e.variants.contains(v)) return e;
-                }
+                for (Item i : items) if (i instanceof EnumDecl e && e.variants.contains(v)) return e;
             }
             return null;
         }
@@ -363,9 +361,7 @@ final class SymbolIndex {
                     List<Item> found = types.get(n.name());
                     Item pick = null;
                     if (found != null) {
-                        for (Item i : found) {
-                            if (n.qualifier() == null && i.span.file() == n.span().file()) pick = i;
-                        }
+                        for (Item i : found) if (n.qualifier() == null && i.span.file() == n.span().file()) pick = i;
                         if (pick == null && found.size() == 1) pick = found.get(0);
                     }
                     if (pick != null) use(pick, word(n.span(), n.name(), n.qualifier() == null ? 0 : n.qualifier().length() + 1));
@@ -442,9 +438,7 @@ final class SymbolIndex {
                         use(canonical(c.variantsOf), a instanceof FieldAccess fa ? fa.nameSpan : a.span);
                         return;
                     }
-                    if (c.asExpr != null && !(c.asExpr instanceof StructLit)) {
-                        expr(c.asExpr);
-                    }
+                    if (c.asExpr != null && !(c.asExpr instanceof StructLit)) expr(c.asExpr);
                     if (c.asExpr instanceof StructLit s) {
                         expr(s);
                         return;

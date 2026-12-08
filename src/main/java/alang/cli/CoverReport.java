@@ -65,17 +65,11 @@ final class CoverReport implements Debugger {
                     ranOn.add(s.line());
                 }
             }
-            for (int line : lines) {
-                if (!ranOn.contains(line)) fc.missedLines.add(line);
-            }
-            for (Span b : fc.blocks) {
-                if (run.contains(b)) fc.blocksRun++;
-            }
+            for (int line : lines) if (!ranOn.contains(line)) fc.missedLines.add(line);
+            for (Span b : fc.blocks) if (run.contains(b)) fc.blocksRun++;
         }
         List<FileCover> out = new ArrayList<>();
-        for (FileCover fc : byFile.values()) {
-            if (!fc.statements.isEmpty() || fc.file == main) out.add(fc);
-        }
+        for (FileCover fc : byFile.values()) if (!fc.statements.isEmpty() || fc.file == main) out.add(fc);
         return out;
     }
 

@@ -411,9 +411,7 @@ final class Skills {
     /** Whether {@code other} serves the same files with the same bytes. */
     boolean sameAs(Skills other) {
         if (!files.keySet().equals(other.files.keySet())) return false;
-        for (Resource r : files.values()) {
-            if (!r.digest().equals(other.files.get(r.uri()).digest())) return false;
-        }
+        for (Resource r : files.values()) if (!r.digest().equals(other.files.get(r.uri()).digest())) return false;
         return true;
     }
 

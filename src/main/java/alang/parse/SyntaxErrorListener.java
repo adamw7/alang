@@ -668,9 +668,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
         // `1 | 2 =>`) it is not about precedence. A shift does not chain (`x << 2 + 1`) and an assert's expression is
         // followed only by `,` or `;` (`assert x & 1 == 1;`), so there the operator before is what tells.
         if (isBinaryOperator(t) && prev != null && (expectsOperator(expected) || operatorBefore(ts, tok))) {
-            if (t == ALangLexer.AND || t == ALangLexer.OR) {
-                return "`and` and `or` cannot be mixed without parentheses: (a and b) or c";
-            }
+            if (t == ALangLexer.AND || t == ALangLexer.OR) return "`and` and `or` cannot be mixed without parentheses: (a and b) or c";
             if (t == ALangLexer.EQ || t == ALangLexer.NEQ || t == ALangLexer.LT || t == ALangLexer.LE
                 || t == ALangLexer.GT || t == ALangLexer.GE) {
                 return "comparisons do not chain and bitwise expressions must be parenthesized before comparing: "
@@ -928,9 +926,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
 
     private static boolean expectsOperator(IntervalSet expected) {
         if (expected == null) return false;
-        for (int t : expected.toList()) {
-            if (isBinaryOperator(t)) return true;
-        }
+        for (int t : expected.toList()) if (isBinaryOperator(t)) return true;
         return false;
     }
 

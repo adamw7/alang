@@ -598,9 +598,7 @@ final class McpServer {
                 for (Session s : listeners) {
                     if (s.initialized) s.notify.accept(Json.obj("jsonrpc", "2.0", "method", "notifications/tools/list_changed"));
                 }
-                for (Subscription s : subscriptions) {
-                    if (s.tools) s.send("notifications/tools/list_changed", Json.obj());
-                }
+                for (Subscription s : subscriptions) if (s.tools) s.send("notifications/tools/list_changed", Json.obj());
             }
             // Last, so that whoever reads it can count on the new program and its notification.
             Map<String, Object> event = Json.obj("event", "reloaded", "file", p.source.path, "tools", after.size(),
@@ -624,9 +622,7 @@ final class McpServer {
             for (Session s : listeners) {
                 if (s.initialized) s.notify.accept(Json.obj("jsonrpc", "2.0", "method", "notifications/resources/list_changed"));
             }
-            for (Subscription s : subscriptions) {
-                if (s.resources) s.send("notifications/resources/list_changed", Json.obj());
-            }
+            for (Subscription s : subscriptions) if (s.resources) s.send("notifications/resources/list_changed", Json.obj());
             log.log(Json.obj("event", "skills_reloaded", "skills", now.count()),
                 "alang: reloaded the skills: " + now.count() + " skill(s)\n");
         } catch (RuntimeException e) {

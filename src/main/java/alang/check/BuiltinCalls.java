@@ -105,7 +105,7 @@ final class BuiltinCalls {
                 if (!arity(c, 1)) return Type.ERROR;
                 return numbersArg(b, args.get(0));
             }
-            case SQRT, FLOOR, CEIL, ROUND, TRUNC, EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN -> {
+            case SQRT, FLOOR, CEIL, ROUND, TRUNC, EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN, CBRT, TANH -> {
                 if (!arity(c, 1)) return Type.ERROR;
                 Type t = ck.value(args.get(0), Type.F64);
                 if (Type.isError(t)) return t;
@@ -115,10 +115,10 @@ final class BuiltinCalls {
                 }
                 return t;
             }
-            case ATAN2 -> {
+            case ATAN2, HYPOT -> {
                 if (!arity(c, 2)) return Type.ERROR;
                 return ck.sameTwo(c, b, Type.isFloat(expected) ? expected : Type.F64, Type::isFloat, "floats",
-                    "convert them: atan2(f64(y), f64(x))");
+                    b == Builtin.ATAN2 ? "convert them: atan2(f64(y), f64(x))" : "convert them: hypot(f64(x), f64(y))");
             }
             case IS_NAN, IS_FINITE -> {
                 if (!arity(c, 1)) return Type.BOOL;
@@ -181,9 +181,7 @@ final class BuiltinCalls {
                 }
                 Type n = ck.expr(power, Type.I64);
                 if (Type.isError(x) || Type.isError(n)) return Type.ERROR;
-                if (!Type.isInt(x)) {
-                    return ck.error(Code.E0203, args.get(0).span(), "pow() needs an integer or float base, found " + x);
-                }
+                if (!Type.isInt(x)) return ck.error(Code.E0203, args.get(0).span(), "pow() needs an integer or float base, found " + x);
                 if (!Type.isInt(n)) {
                     return ck.error(Code.E0203, args.get(1).span(), "pow() of an integer needs an integer exponent, found " + n,
                         Type.isFloat(n) ? "for a float result, make the base a float: pow(f64(" + ck.exprText(base) + "), "
@@ -222,9 +220,7 @@ final class BuiltinCalls {
                 Type t = ck.expr(args.get(0).expr(), Type.isInt(expected) ? expected : null);
                 Type n = ck.expr(args.get(1).expr(), Type.I64);
                 if (Type.isError(t) || Type.isError(n)) return Type.ERROR;
-                if (!Type.isInt(t)) {
-                    return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an integer to rotate, found " + t);
-                }
+                if (!Type.isInt(t)) return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an integer to rotate, found " + t);
                 if (!Type.isInt(n)) {
                     return ck.error(Code.E0203, args.get(1).span(), b.name + "() needs an integer number of bits, found " + n);
                 }
@@ -1082,14 +1078,7 @@ final class BuiltinCalls {
                 return x;
             }
             case MEAN, MEDIAN, VARIANCE, STDDEV -> {
-                if (!arity(c, 1)) return Type.F64;
-                Arg a = args.get(0);
-                Type t = ck.value(a, null);
-                Checker.readInPlace(a.expr());
-                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
-                if ((elem == null || !Type.isNumeric(elem)) && !Type.isError(t)) {
-                    ck.diags.error(Code.E0203, a.span(), b.name + "() needs an array or list of numbers, found " + t);
-                }
+                if (arity(c, 1)) statsArg(b, args.get(0));
                 return Type.F64;
             }
             case RANDOM_U64, RANDOM_F64, RANDOM_INT -> {
@@ -1192,9 +1181,7 @@ final class BuiltinCalls {
                 intArg(b, args.get(1), "the size");
                 if (Type.isError(t)) return t;
                 Type piece = t instanceof Type.ArrayT a ? new Type.ListT(a.elem(), a.len()) : t instanceof Type.ListT || t instanceof Type.Str ? t : null;
-                if (piece == null) {
-                    return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t);
-                }
+                if (piece == null) return ck.error(Code.E0203, args.get(0).span(), b.name + "() needs an array, list or str, found " + t);
                 if (ck.ctx.pieces != c) {
                     return ck.error(Code.E0216, c.span, b.name + "() goes through its pieces in a for loop, and builds no list of them",
                         "write for w in " + ck.exprText(c) + " { }, and store what you need from each piece");
@@ -1282,13 +1269,7 @@ final class BuiltinCalls {
             }
             case PERCENTILE -> {
                 if (!arity(c, 2)) return Type.F64;
-                Arg a = args.get(0);
-                Type t = ck.value(a, null);
-                Checker.readInPlace(a.expr());
-                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
-                if ((elem == null || !Type.isNumeric(elem)) && !Type.isError(t)) {
-                    ck.diags.error(Code.E0203, a.span(), "percentile() needs an array or list of numbers, found " + t);
-                }
+                statsArg(b, args.get(0));
                 Type p = ck.value(args.get(1), Type.F64);
                 if (!Type.isError(p) && !p.equals(Type.F64)) {
                     ck.diags.error(Code.E0201, args.get(1).span(), "percentile() needs the percentile as an f64 from 0.0 to 100.0, found " + p,
@@ -1308,21 +1289,6 @@ final class BuiltinCalls {
                         "for other values, count them with frequencies(xs) and take the largest count");
                 }
                 return elem;
-            }
-            case HYPOT -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                return ck.sameTwo(c, b, Type.isFloat(expected) ? expected : Type.F64, Type::isFloat, "floats",
-                    "convert them: hypot(f64(x), f64(y))");
-            }
-            case CBRT, TANH -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = ck.value(args.get(0), Type.F64);
-                if (Type.isError(t)) return t;
-                if (!Type.isFloat(t)) {
-                    return ck.error(Code.E0201, args.get(0).span(), b.name + "() needs f32 or f64, found " + t,
-                        "convert first: " + b.name + "(f64(x))");
-                }
-                return t;
             }
             case PARSE_DECIMAL -> {
                 Type ret = optionOf(Type.I64);
@@ -1741,12 +1707,8 @@ final class BuiltinCalls {
         Type t = ck.expr(args.get(anchor).expr(), hint);
         Type[] ts = new Type[args.size()];
         ts[anchor] = t;
-        for (int i = 0; i < args.size(); i++) {
-            if (i != anchor) ts[i] = ck.expr(args.get(i).expr(), Type.isError(t) ? hint : t);
-        }
-        for (Type x : ts) {
-            if (Type.isError(x)) return Type.ERROR;
-        }
+        for (int i = 0; i < args.size(); i++) if (i != anchor) ts[i] = ck.expr(args.get(i).expr(), Type.isError(t) ? hint : t);
+        for (Type x : ts) if (Type.isError(x)) return Type.ERROR;
         for (Type x : ts) {
             if (!x.equals(t)) {
                 return ck.error(Code.E0201, c.span, c.name + "() needs operands of the same type, found " + joinArgTypes(args),
@@ -1781,9 +1743,7 @@ final class BuiltinCalls {
     /** A position: an integer of any type, like an index. */
     private void indexArg(Builtin b, Arg a) {
         Type t = ck.value(a, Type.I64);
-        if (!Type.isInt(t) && !Type.isError(t)) {
-            ck.diags.error(Code.E0212, a.span(), b.name + "() needs an integer position, found " + t);
-        }
+        if (!Type.isInt(t) && !Type.isError(t)) ck.diags.error(Code.E0212, a.span(), b.name + "() needs an integer position, found " + t);
     }
 
     /**
@@ -1850,6 +1810,16 @@ final class BuiltinCalls {
             "to handle any text, use try_" + b.name + ", which returns false instead of trapping: var " + target + ": " + list
                 + " = []; let ok: bool = try_" + b.name + "(mut " + target + ", " + ck.exprText(source) + rest
                 + "); or go through the pieces one at a time: for p in " + ck.exprText(c) + " { }");
+    }
+
+    /** The numbers of mean, median, variance, stddev and percentile: an array or list of them. */
+    private void statsArg(Builtin b, Arg a) {
+        Type t = ck.value(a, null);
+        Checker.readInPlace(a.expr());
+        Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
+        if ((elem == null || !Type.isNumeric(elem)) && !Type.isError(t)) {
+            ck.diags.error(Code.E0203, a.span(), b.name + "() needs an array or list of numbers, found " + t);
+        }
     }
 
     /** The one argument of sum, min and max over a collection: an array or list of numbers, whose element type is the result. */

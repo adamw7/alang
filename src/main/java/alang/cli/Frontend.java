@@ -334,9 +334,7 @@ public final class Frontend {
     }
 
     private static Pending onPath(Deque<Pending> path, String key) {
-        for (Pending p : path) {
-            if (p.key.equals(key)) return p;
-        }
+        for (Pending p : path) if (p.key.equals(key)) return p;
         return null;
     }
 

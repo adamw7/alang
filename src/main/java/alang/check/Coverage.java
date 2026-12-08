@@ -75,9 +75,7 @@ final class Coverage {
         Pattern q0 = q.get(0);
         List<Pattern> qRest = q.subList(1, q.size());
         if (q0 instanceof OrPat o) {
-            for (Pattern alt : o.alts) {
-                if (useful(rows, prepend(List.of(alt), qRest), types)) return true;
-            }
+            for (Pattern alt : o.alts) if (useful(rows, prepend(List.of(alt), qRest), types)) return true;
             return false;
         }
         rows = expand(rows);
@@ -100,9 +98,7 @@ final class Coverage {
         List<Object> ctors = byLength(rows, t) ? lengths(rows, null, t) : complete(sigma, t) ? allCtors(t) : null;
         if (ctors != null) {
             for (Object c : ctors) {
-                if (useful(specialize(rows, c, t), prepend(wilds(arity(c, t)), qRest), prepend(subTypes(c, t), tRest))) {
-                    return true;
-                }
+                if (useful(specialize(rows, c, t), prepend(wilds(arity(c, t)), qRest), prepend(subTypes(c, t), tRest))) return true;
             }
             return false;
         }
@@ -178,9 +174,7 @@ final class Coverage {
     /** The rows whose head takes every value, without it. */
     private static List<List<Pattern>> defaults(List<List<Pattern>> rows) {
         List<List<Pattern>> out = new ArrayList<>();
-        for (List<Pattern> r : rows) {
-            if (takesAll(r.get(0))) out.add(r.subList(1, r.size()));
-        }
+        for (List<Pattern> r : rows) if (takesAll(r.get(0))) out.add(r.subList(1, r.size()));
         return out;
     }
 
@@ -231,9 +225,7 @@ final class Coverage {
         }
         int most = Type.capacity(t);
         int k = 0;
-        for (Pattern h : heads) {
-            if (h instanceof ListPat l) k = Math.max(k, l.rest ? l.named() : l.named() + 1);
-        }
+        for (Pattern h : heads) if (h instanceof ListPat l) k = Math.max(k, l.rest ? l.named() : l.named() + 1);
         List<Object> out = new ArrayList<>();
         for (int n = 0; n < k && n <= most; n++) out.add(new Len(n, false));
         if (k <= most) out.add(new Len(k, true));

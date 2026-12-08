@@ -664,9 +664,7 @@ final class Frontmatter {
                 }
                 while (true) {
                     spaces();
-                    if (s.startsWith("<<", i) && (i + 2 == s.length() || " :".indexOf(s.charAt(i + 2)) >= 0)) {
-                        throw error(MERGE_KEY);
-                    }
+                    if (s.startsWith("<<", i) && (i + 2 == s.length() || " :".indexOf(s.charAt(i + 2)) >= 0)) throw error(MERGE_KEY);
                     Object k = value(true);
                     spaces();
                     if (i >= s.length() || s.charAt(i) != ':') throw error("expected `:` after a key in a flow mapping");

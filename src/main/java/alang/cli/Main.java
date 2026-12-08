@@ -534,16 +534,7 @@ public final class Main {
             String msg = "no `fn main()` in " + src.path + "; use `alang test` for tests or `alang call` for tools";
             return fail(j, msg);
         }
-        // A main that takes a str gets the standard input, all of it, as bytes. One byte past its capacity is enough
-        // to know the input does not fit, which traps; reading on would hold an input of any size in memory first.
-        byte[] input = new byte[0];
-        if (!main.paramVars.isEmpty()) {
-            try {
-                input = in.readNBytes(Interpreter.inputCapacity(main.paramVars.get(0)) + 1);
-            } catch (IOException e) {
-                throw new UsageException("cannot read stdin: " + e.getMessage());
-            }
-        }
+        byte[] input = mainInput(main, in);
         CappedOutput captured = json ? new CappedOutput(MAX_CAPTURED_OUTPUT) : null;
         OutputStream sink = json ? captured : out;
         Interpreter interp = new Interpreter(src, sink, maxSteps);
@@ -725,15 +716,7 @@ public final class Main {
         Runnable target;
         if (debugTest != null && debugTool != null) throw new UsageException("give --test or --call, not both");
         if (debugTest != null) {
-            List<TestDecl> found = new ArrayList<>();
-            for (TestDecl t : p.itemsOf(TestDecl.class)) {
-                if (t.name.equals(debugTest)) {
-                    found.clear();
-                    found.add(t);
-                    break;
-                }
-                if (t.name.contains(debugTest)) found.add(t);
-            }
+            List<TestDecl> found = testsNamed(p, debugTest);
             if (found.size() != 1) {
                 return fail(j, found.isEmpty() ? "no test name contains \"" + debugTest + "\""
                     : "--test \"" + debugTest + "\" matches " + found.size() + " tests; give one's whole name");
@@ -758,15 +741,7 @@ public final class Main {
             FnDecl main = p.function("main");
             if (main == null) return fail(j, "no `fn main()` in " + src.path + "; profile a test with --test, or a tool with --call");
             if (positional.size() > 1) throw new UsageException("JSON arguments go with --call");
-            byte[] input = new byte[0];
-            if (!main.paramVars.isEmpty()) {
-                try {
-                    input = in.readNBytes(Interpreter.inputCapacity(main.paramVars.get(0)) + 1);
-                } catch (IOException e) {
-                    throw new UsageException("cannot read stdin: " + e.getMessage());
-                }
-            }
-            byte[] stdin = input;
+            byte[] stdin = mainInput(main, in);
             what = "fn main";
             target = () -> interp.runMain(main, stdin);
         }
@@ -954,9 +929,7 @@ public final class Main {
         FnDecl f = r.program().function(name);
         if (f == null || !f.tool) {
             List<String> tools = new ArrayList<>();
-            for (FnDecl fd : r.program().itemsOf(FnDecl.class)) {
-                if (fd.tool) tools.add(fd.name);
-            }
+            for (FnDecl fd : r.program().itemsOf(FnDecl.class)) if (fd.tool) tools.add(fd.name);
             String msg = f == null ? "no function `" + name + "`" : "`" + name + "` is not declared as `tool fn`";
             return callError(j, "bad_tool", msg + "; available tools: " + tools);
         }
@@ -1007,18 +980,10 @@ public final class Main {
         Program p = r.program();
         Debug.Target target;
         if (debugTest != null) {
-            List<TestDecl> found = new ArrayList<>();
-            List<String> names = new ArrayList<>();
-            for (TestDecl t : p.itemsOf(TestDecl.class)) {
-                names.add("\"" + t.name + "\"");
-                if (t.name.equals(debugTest)) {
-                    found.clear();
-                    found.add(t);
-                    break;
-                }
-                if (t.name.contains(debugTest)) found.add(t);
-            }
+            List<TestDecl> found = testsNamed(p, debugTest);
             if (found.size() != 1) {
+                List<String> names = new ArrayList<>();
+                for (TestDecl t : p.itemsOf(TestDecl.class)) names.add("\"" + t.name + "\"");
                 List<String> hits = new ArrayList<>();
                 for (TestDecl t : found) hits.add("\"" + t.name + "\"");
                 return fail(j, found.isEmpty()
@@ -1036,9 +1001,7 @@ public final class Main {
             FnDecl f = p.function(debugTool);
             if (f == null || !f.tool) {
                 List<String> tools = new ArrayList<>();
-                for (FnDecl fd : p.itemsOf(FnDecl.class)) {
-                    if (fd.tool) tools.add(fd.name);
-                }
+                for (FnDecl fd : p.itemsOf(FnDecl.class)) if (fd.tool) tools.add(fd.name);
                 return fail(j, (f == null ? "no function `" + debugTool + "`" : "`" + debugTool + "` is not declared as `tool fn`")
                     + "; available tools: " + tools);
             }
@@ -1067,9 +1030,7 @@ public final class Main {
             };
         } else {
             FnDecl main = p.function("main");
-            if (main == null) {
-                return fail(j, "no `fn main()` in " + src.path + "; debug a test with --test or a tool with --call");
-            }
+            if (main == null) return fail(j, "no `fn main()` in " + src.path + "; debug a test with --test or a tool with --call");
             byte[] input = new byte[0];
             if (!main.paramVars.isEmpty() && inputFile != null) {
                 try (InputStream f = Files.newInputStream(Path.of(inputFile))) {
@@ -1097,6 +1058,29 @@ public final class Main {
         int code = d.session(interp, target, breaks);
         out.flush();
         return code;
+    }
+
+    /**
+     * What a main that takes a str gets: the standard input, all of it, as bytes. One byte past its capacity is enough
+     * to know the input does not fit, which traps; reading on would hold an input of any size in memory first.
+     */
+    private static byte[] mainInput(FnDecl main, InputStream in) {
+        if (main.paramVars.isEmpty()) return new byte[0];
+        try {
+            return in.readNBytes(Interpreter.inputCapacity(main.paramVars.get(0)) + 1);
+        } catch (IOException e) {
+            throw new UsageException("cannot read stdin: " + e.getMessage());
+        }
+    }
+
+    /** The test named exactly {@code name}, else every test whose name contains it. */
+    private static List<TestDecl> testsNamed(Program p, String name) {
+        List<TestDecl> found = new ArrayList<>();
+        for (TestDecl t : p.itemsOf(TestDecl.class)) {
+            if (t.name.equals(name)) return List.of(t);
+            if (t.name.contains(name)) found.add(t);
+        }
+        return found;
     }
 
     /** Reports {@code msg} as the "error" of {@code j} with --json, or as text on stderr: exit status 1. */
@@ -1781,9 +1765,7 @@ public final class Main {
             line(out, "Builtin functions and the standard library:");
             for (Builtin.Group g : Builtin.Group.values()) {
                 line(out, "  " + g.title + ":");
-                for (Builtin b : Builtin.values()) {
-                    if (b.group == g) line(out, "    " + b.signature + "  -- " + b.doc);
-                }
+                for (Builtin b : Builtin.values()) if (b.group == g) line(out, "    " + b.signature + "  -- " + b.doc);
             }
             return 0;
         }
