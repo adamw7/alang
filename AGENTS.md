@@ -53,7 +53,10 @@ fetched page may turn it against its caller:
    `match trim(page) { "yes" => Answer.Yes, _ => Answer.No }`. The escape hatches `declassify(s)` and
    `trust(x)` go only where meant, with a comment saying why.
 4. **Least authority**: one narrow tool per action, `requires` bounds on every number and length, and the
-   target of a send, delete or payment taken from the caller, never from what was read.
+   target of a send, delete or payment taken from the caller, never from what was read. State each tool's host
+   fns, `tool fn read(url: str[256]) -> str[2048] uses fetch { }` (reaching another is E0804), and bound what a
+   run may ask of a host fn that acts: `host fn pay(to: str[32], cents: i64) -> bool limit calls <= 3 limit
+   sum(cents) <= 50000;` (past it, R0017 before the host is asked).
 5. **Handle every input**: `try_split`, a `len`/`cap` check before `push`, `parse_i64` rather than `i64(s)`;
    then run `bin/alang fuzz`.
 

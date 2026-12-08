@@ -111,8 +111,16 @@ param
     : identifier COLON MUT? UNTRUSTED? type (ASSIGN expression)?
     ;
 
+// uses fetch, send: the host fns a call may reach, and no others (SPEC §10.4)
+// limit calls <= 3, limit sum(cents) <= 10000: on a host fn, what one run may ask of it
 contract
     : kind=(REQUIRES | ENSURES) expression
+    | USES usedFn (COMMA usedFn)*
+    | LIMIT expression
+    ;
+
+usedFn
+    : (qual=identifier DOT)? identifier
     ;
 
 // test "sum of empty list is zero" { assert sum([]) == 0; }
@@ -430,7 +438,7 @@ literal
     | FALSE
     ;
 
-// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `priv`, `distinct`, `deque`, `type` and
+// `limit`, `test`, `tool`, `host`, `with`, `import`, `step`, `rev`, `then`, `map`, `set`, `as`, `traps`, `prints`, `priv`, `distinct`, `deque`, `uses`, `type` and
 // `untrusted` are contextual keywords and remain usable as names.
 identifier
     : IDENT
@@ -452,6 +460,7 @@ identifier
     | PRIV
     | DISTINCT
     | DEQUE
+    | USES
     | UNTRUSTED
     ;
 
@@ -497,6 +506,7 @@ PRINTS    : 'prints' ;
 PRIV      : 'priv' ;
 DISTINCT  : 'distinct' ;
 DEQUE     : 'deque' ;
+USES      : 'uses' ;
 MUT       : 'mut' ;
 AND       : 'and' ;
 OR        : 'or' ;

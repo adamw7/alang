@@ -185,6 +185,7 @@ public final class Checker {
         if (!diags.hasErrors() && !recursiveTypes && !recursion) {
             // Only on a program without recursion, whose every call and name the checker has resolved (SPEC §10.3).
             Taint.check(program, diags);
+            Capabilities.check(program, diags);
             // Only now: in a program with errors, a name can look unused because the code using it failed to check.
             Uses.warnUnused(program, diags, this::exprText);
             memory = MemoryReport.compute(program);
@@ -1149,6 +1150,10 @@ public final class Checker {
             }
         }
         defaults(f);
+        if (f.origin == null) {
+            usesClause(f);
+            limitClauses(f);
+        }
         if (f.origin == null && f.paramVars.stream().noneMatch(v -> Type.isError(v.type))) {
             // A call fixes each type parameter from the arguments, so each must appear in a parameter's type.
             for (int i = 0; i < f.typeParams.size(); i++) {
@@ -1290,6 +1295,123 @@ public final class Checker {
                 ? "a tool is for the agent that calls it, which no file's privacy limits; remove `priv`"
                 : f.host ? "the host answers it for every file; remove `priv`" : "`main` is where a run starts; remove `priv`");
         }
+    }
+
+    /** `uses fetch, ns.send`: each name a host fn, listed once; a host fn itself has no such clause (SPEC §10.4). */
+    private void usesClause(FnDecl f) {
+        if (f.uses == null) return;
+        if (f.host) {
+            diags.error(Code.E0804, f.uses.get(0).span(), "a host fn has no `uses` clause: it is what the program's functions use",
+                "remove it, and list host fn " + f.name + " in the `uses` of the tools that may call it");
+            return;
+        }
+        for (UsedFn u : f.uses) {
+            FnDecl h;
+            if (u.qualifier() == null) {
+                h = fns.get(u.name());
+            } else {
+                Integer sc = qualifierScope(u.qualifier(), u.span());
+                if (sc == null) continue;
+                h = fns.in(sc, u.name());
+            }
+            String written = u.qualifier() == null ? u.name() : u.qualifier() + "." + u.name();
+            if (h == null) {
+                List<String> hosts = new ArrayList<>();
+                for (FnDecl g : fns.values()) {
+                    if (g.host && (g.scope == ctx.scope || u.qualifier() != null)) hosts.add(g.name);
+                }
+                String near = didYouMean(u.name(), hosts);
+                diags.error(Code.E0804, u.span(), "`uses` names `" + written + "`, which is no host fn here",
+                    near != null ? near : "list host fns, each declared as host fn " + u.name() + "(...) -> T;");
+            } else if (!h.host) {
+                diags.error(Code.E0804, u.span(), "`" + written + "` is a function of the program, not a host fn",
+                    "`uses` lists only host fns: what the functions it calls reach counts, and they need no listing");
+            } else if (f.usesFns.contains(h)) {
+                diags.error(Code.E0804, u.span(), "`uses` names `" + written + "` twice", "list it once");
+            } else {
+                visible(h, u.span());
+                f.usesFns.add(h);
+            }
+        }
+    }
+
+    /**
+     * `limit calls <= 3` and `limit sum(cents) <= 10000` on a host fn: the most calls one run may make of it, and the most
+     * that the values of an integer parameter, each counted as its absolute value, may add up to over one run.
+     */
+    private void limitClauses(FnDecl f) {
+        boolean calls = false;
+        Set<Integer> summed = new HashSet<>();
+        for (Expr e : f.limits) {
+            if (!f.host) {
+                diags.error(Code.E0805, e.span, "only a host fn has limits: they bound what one run asks of the host",
+                    "put the limit on the host fn this function calls; bound this function's own work with requires");
+                return;
+            }
+            String hint = "write limit calls <= N, or limit sum(p) <= N for an integer parameter p, N a constant";
+            if (!(e instanceof Binary b) || b.op != BinOp.LE) {
+                diags.error(Code.E0805, e.span, "a limit is `calls <= N` or `sum(p) <= N`", hint);
+                continue;
+            }
+            int param;
+            if (b.left instanceof Name n && n.name.equals("calls")) {
+                if (calls) {
+                    diags.error(Code.E0805, e.span, "host fn `" + f.name + "` has two limits on its calls", "keep the smaller one");
+                    continue;
+                }
+                calls = true;
+                param = -1;
+            } else if (b.left instanceof Call c && c.name.equals("sum") && c.args.size() == 1 && c.args.get(0).expr() instanceof Name n
+                && !c.args.get(0).mut()) {
+                param = -1;
+                for (int i = 0; i < f.paramVars.size(); i++) {
+                    if (f.paramVars.get(i).name.equals(n.name)) param = i;
+                }
+                if (param < 0) {
+                    diags.error(Code.E0805, n.span, "host fn `" + f.name + "` has no parameter `" + n.name + "`", hint);
+                    continue;
+                }
+                Type pt = f.paramVars.get(param).type;
+                if (!Type.isInt(pt) || Type.holdsSecret(pt)) {
+                    if (!Type.isError(pt)) {
+                        diags.error(Code.E0805, n.span, "sum(" + n.name + ") adds up an integer parameter, and `" + n.name + "` is "
+                            + pt, "limit the number of calls instead: limit calls <= N");
+                    }
+                    continue;
+                }
+                if (!summed.add(param)) {
+                    diags.error(Code.E0805, e.span, "host fn `" + f.name + "` has two limits on sum(" + n.name + ")",
+                        "keep the smaller one");
+                    continue;
+                }
+            } else {
+                diags.error(Code.E0805, b.left.span, "a limit bounds `calls` or `sum(p)`, p an integer parameter", hint);
+                continue;
+            }
+            long max = limitValue(b.right);
+            if (max >= 0) f.hostLimits.add(new HostLimit(param, max, e.span));
+        }
+    }
+
+    /** The value of the constant on the right of a limit, from 0 up; -1 after reporting why it is none. */
+    private long limitValue(Expr e) {
+        int before = diags.errorCount();
+        Type t = expr(e, Type.I64);
+        if (diags.errorCount() != before || Type.isError(t)) return -1;
+        if (!Type.isInt(t) || !isConst(e)) {
+            diags.error(Code.E0805, e.span, "a limit is an integer constant, found " + (Type.isInt(t) ? "a value computed when the program runs" : t),
+                "use an integer literal or a `const`, e.g. const MAX_CALLS: i64 = 3;");
+            return -1;
+        }
+        Object v = evalConst(e);
+        if (v == null) return -1;
+        long n = (Long) v;
+        if (n < 0) {
+            diags.error(Code.E0805, e.span, "a limit is 0 or more, found " + (Type.kind(t) == PrimKind.U64 ? Long.toUnsignedString(n) : n),
+                "write the most the run may ask for");
+            return -1;
+        }
+        return n;
     }
 
     /** A host fn's parameter is sent to the host as JSON: read-only, of a type with fixed capacities and no functions. */

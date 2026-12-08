@@ -86,6 +86,12 @@ final class ApiDocs {
         List<String> notes = new ArrayList<>();
         for (String r : f.requiresText) notes.add("requires " + r);
         for (String e : f.ensuresText) notes.add("ensures " + e);
+        if (f.uses != null) {
+            List<String> listed = new ArrayList<>();
+            for (UsedFn u : f.uses) listed.add(u.qualifier() == null ? u.name() : u.qualifier() + "." + u.name());
+            notes.add("uses " + String.join(", ", listed));
+        }
+        for (Expr l : f.limits) notes.add("limit " + text(src, l.span));
         if (f.tool) {
             List<String> hosts = ToolDefinitions.hostFns(f).stream().map(h -> h.name).toList();
             if (!hosts.isEmpty()) notes.add("asks the host: " + String.join(", ", hosts));

@@ -1,0 +1,28 @@
+error[E0804]: a host fn has no `uses` clause: it is what the program's functions use
+ --> tests/errors/E0804_uses_names.al:4:57
+  |
+4 | host fn send(to: str[64], body: str[1024]) -> bool uses fetch;
+  |                                                         ^^^^^
+  = hint: remove it, and list host fn send in the `uses` of the tools that may call it
+
+error[E0804]: `uses` names `fetc`, which is no host fn here
+  --> tests/errors/E0804_uses_names.al:10:59
+   |
+10 | tool fn read_page(url: str[256]) -> str[1024] uses fetch, fetc, helper, fetch {
+   |                                                           ^^^^
+  = hint: did you mean `fetch`?
+
+error[E0804]: `helper` is a function of the program, not a host fn
+  --> tests/errors/E0804_uses_names.al:10:65
+   |
+10 | tool fn read_page(url: str[256]) -> str[1024] uses fetch, fetc, helper, fetch {
+   |                                                                 ^^^^^^
+  = hint: `uses` lists only host fns: what the functions it calls reach counts, and they need no listing
+
+error[E0804]: `uses` names `fetch` twice
+  --> tests/errors/E0804_uses_names.al:10:73
+   |
+10 | tool fn read_page(url: str[256]) -> str[1024] uses fetch, fetc, helper, fetch {
+   |                                                                         ^^^^^
+  = hint: list it once
+

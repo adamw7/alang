@@ -278,6 +278,7 @@ public final class Interpreter {
             Object[] slots = new Object[t.locals.size()];
             callStack.push(new Frame(entry, t.span, t, slots));
             bound = t.hosts;
+            spent.clear();
             execBlock(t.body, slots);
             callStack.pop();
         } catch (Trap trap) {
@@ -444,12 +445,38 @@ public final class Interpreter {
         return result;
     }
 
+    /** For each host fn with limits, what this run has asked of it so far: one count per limit, in its order. */
+    private final Map<FnDecl, long[]> spent = new HashMap<>();
+
+    /**
+     * Counts a call of host fn f against its limits (SPEC §10.4), or traps R0017, counting nothing, when it would pass
+     * one. A summed parameter counts as its absolute value, compared as an unsigned number, as the C backend does.
+     */
+    private void spend(FnDecl f, Object[] args, Span site) {
+        long[] used = spent.computeIfAbsent(f, k -> new long[k.hostLimits.size()]);
+        long[] next = used.clone();
+        for (int i = 0; i < used.length; i++) {
+            HostLimit l = f.hostLimits.get(i);
+            long add = 1;
+            if (l.param() >= 0) {
+                long v = (Long) args[l.param()];
+                add = Type.kind(f.paramVars.get(l.param()).type).signed && v < 0 ? -v : v;
+            }
+            if (Long.compareUnsigned(add, l.max() - used[i]) > 0) {
+                throw new Trap(Code.R0017, site, "host fn `" + f.name + "` would pass its limit: " + text(l.span()));
+            }
+            next[i] = used[i] + add;
+        }
+        spent.put(f, next);
+    }
+
     /**
      * A call of host fn f: the function a test binds it to runs, or else the host is asked, with the arguments as a
      * JSON object, and its reply is read as f's result. A call with no reply traps R0015, a reply not of f's type
      * R0016; both, and each reply, are recorded in {@link #hostCalls}.
      */
     private Object hostCall(FnDecl f, Object[] args, Span site) {
+        if (!f.hostLimits.isEmpty()) spend(f, args, site);
         FnDecl impl = bound.get(f);
         if (impl != null) return invoke(impl, args, site);
         step(site);

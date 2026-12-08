@@ -1,0 +1,49 @@
+error[E0805]: a limit bounds `calls` or `sum(p)`, p an integer parameter
+ --> tests/errors/E0805_limit.al:4:35
+  |
+4 | host fn note(line: str[80]) limit size <= 4 limit calls < 3 limit sum(line) <= 3;
+  |                                   ^^^^
+  = hint: write limit calls <= N, or limit sum(p) <= N for an integer parameter p, N a constant
+
+error[E0805]: a limit is `calls <= N` or `sum(p) <= N`
+ --> tests/errors/E0805_limit.al:4:51
+  |
+4 | host fn note(line: str[80]) limit size <= 4 limit calls < 3 limit sum(line) <= 3;
+  |                                                   ^^^^^^^^^
+  = hint: write limit calls <= N, or limit sum(p) <= N for an integer parameter p, N a constant
+
+error[E0805]: sum(line) adds up an integer parameter, and `line` is str[80]
+ --> tests/errors/E0805_limit.al:4:71
+  |
+4 | host fn note(line: str[80]) limit size <= 4 limit calls < 3 limit sum(line) <= 3;
+  |                                                                       ^^^^
+  = hint: limit the number of calls instead: limit calls <= N
+
+error[E0805]: host fn `tick` has two limits on its calls
+ --> tests/errors/E0805_limit.al:5:48
+  |
+5 | host fn tick(n: i64) limit calls <= MOST limit calls <= 2 limit sum(nope) <= 1 limit sum(n) <= -1;
+  |                                                ^^^^^^^^^^
+  = hint: keep the smaller one
+
+error[E0805]: host fn `tick` has no parameter `nope`
+ --> tests/errors/E0805_limit.al:5:69
+  |
+5 | host fn tick(n: i64) limit calls <= MOST limit calls <= 2 limit sum(nope) <= 1 limit sum(n) <= -1;
+  |                                                                     ^^^^
+  = hint: write limit calls <= N, or limit sum(p) <= N for an integer parameter p, N a constant
+
+error[E0805]: a limit is 0 or more, found -1
+ --> tests/errors/E0805_limit.al:5:96
+  |
+5 | host fn tick(n: i64) limit calls <= MOST limit calls <= 2 limit sum(nope) <= 1 limit sum(n) <= -1;
+  |                                                                                                ^^
+  = hint: write the most the run may ask for
+
+error[E0805]: only a host fn has limits: they bound what one run asks of the host
+ --> tests/errors/E0805_limit.al:7:18
+  |
+7 | fn twice() limit calls <= 1 {
+  |                  ^^^^^^^^^^
+  = hint: put the limit on the host fn this function calls; bound this function's own work with requires
+

@@ -24,10 +24,15 @@ public final class ToolDefinitions {
         for (String clause : f.requiresText) sb.append("\nRequires: ").append(clause);
         if (!(f.ret instanceof Type.Void)) sb.append("\nReturns ").append(f.ret).append('.');
         for (String clause : f.ensuresText) sb.append("\nEnsures: ").append(clause);
-        List<String> hosts = hostFns(f).stream().map(h -> h.name).toList();
-        if (!hosts.isEmpty()) {
-            sb.append("\nAsks the host (").append(String.join(", ", hosts))
+        List<FnDecl> reached = hostFns(f);
+        if (!reached.isEmpty()) {
+            sb.append("\nAsks the host (").append(String.join(", ", reached.stream().map(h -> h.name).toList()))
                 .append("), so it may reach outside data, and a repeated call may differ.");
+            // The limits tell the calling model what one call can do at most, before it tries more.
+            for (FnDecl h : reached) {
+                if (h.limitsText.isEmpty()) continue;
+                sb.append("\nIn one call, ").append(h.name).append(" is limited to ").append(String.join(" and ", h.limitsText)).append('.');
+            }
         }
         if (f.untrustedResultFrom != null) {
             // What a third party wrote goes back to the calling model: say so, where the model reads it (SPEC §10.3).
@@ -42,17 +47,9 @@ public final class ToolDefinitions {
      * and theirs. A tool that reaches none is a pure function of its arguments.
      */
     public static List<FnDecl> hostFns(FnDecl f) {
-        Set<Routine> seen = new HashSet<>();
-        Deque<Routine> work = new ArrayDeque<>(List.of(f));
-        TreeMap<String, FnDecl> hosts = new TreeMap<>();
-        while (!work.isEmpty()) {
-            Routine r = work.pop();
-            if (!seen.add(r)) continue;
-            if (r instanceof FnDecl fd && fd.host) hosts.put(fd.name, fd);
-            work.addAll(r.callees);
-            work.addAll(r.fnValues);
-        }
-        return List.copyOf(hosts.values());
+        List<FnDecl> hosts = new ArrayList<>();
+        for (List<FnDecl> chain : alang.check.Capabilities.reach(f).values()) hosts.add(chain.get(chain.size() - 1));
+        return hosts;
     }
 
     /**

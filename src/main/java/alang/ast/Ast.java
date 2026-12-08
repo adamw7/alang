@@ -363,6 +363,19 @@ public final class Ast {
             return copy != null && origin == null;
         }
 
+        /**
+         * `uses fetch, send`: the host fns a call of the function may reach, as written; null for a function without the
+         * clause, which may reach any. The checker resolves them into {@link #usesFns}.
+         */
+        public List<UsedFn> uses;
+        public final List<FnDecl> usesFns = new ArrayList<>();
+        /** `limit calls <= 3`, `limit sum(cents) <= 10000` on a host fn, as written: what one run may ask of it. */
+        public final List<Expr> limits = new ArrayList<>();
+        /** The source text of each limit on one line, for a tool's description. */
+        public final List<String> limitsText = new ArrayList<>();
+        /** The limits, as the checker reads them: each the parameter it sums (-1 for the number of calls) and its most. */
+        public final List<HostLimit> hostLimits = new ArrayList<>();
+
         public FnDecl(Span span, Span nameSpan, String name, boolean tool, List<String> typeParams, List<Span> typeParamSpans,
                       List<Param> params, TypeRef retRef, List<Expr> requires, List<Expr> ensures, List<String> requiresText,
                       List<String> ensuresText, Block body) {
@@ -379,6 +392,15 @@ public final class Ast {
             this.ensuresText = ensuresText;
         }
     }
+
+    /** A name in `uses fetch, ns.send`: a host fn, perhaps of a file imported `as ns`. */
+    public record UsedFn(Span span, String qualifier, String name) {}
+
+    /**
+     * A limit of a host fn: at most {@code max} calls in one run when {@code param} is -1, else the sum of that parameter's
+     * values (each counted as its absolute value) over one run's calls at most {@code max}.
+     */
+    public record HostLimit(int param, long max, Span span) {}
 
     /** `price = fixed_price` in `test "..." with price = fixed_price { }`: a host fn, and the function a test runs for it. */
     public record HostBinding(String host, Span hostSpan, String fn, Span fnSpan) {}

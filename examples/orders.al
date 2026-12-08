@@ -6,8 +6,10 @@
 // prints the quote and every question the host was asked ("host_calls"); --replay with that report asks none.
 
 /// The price of one item in cents, or Option.None when the shop does not sell it.
+/// One order asks at most once per line: a run that asks more is a bug, which `limit` stops (R0017).
 host fn price(sku: str[16]) -> Option<i64>
-    ensures unwrap_or(result, 0) >= 0 and unwrap_or(result, 0) <= 100000000;
+    ensures unwrap_or(result, 0) >= 0 and unwrap_or(result, 0) <= 100000000
+    limit calls <= 16;
 
 struct Line {
     /// What to buy.
@@ -27,6 +29,7 @@ struct Quote {
 
 /// Prices an order: each line's price times its quantity, and the items the shop does not sell.
 tool fn quote(lines: list[Line; 16]) -> Quote
+    uses price
     requires all(lines, sensible)
 {
     var q: Quote = Quote(total_cents: 0, unknown: [], note: Option.None);

@@ -233,7 +233,7 @@ test "description" with host_fn = fn_name, ... { ... }
 - **`test "..."`** blocks are run by `alang test`, each from a fresh state. A test passes when its body runs
   to its end; one written `test "..." traps R0006 { ... }` passes only when its body stops with that trap,
   and fails with R0005 when it runs to its end or stops with another trap (whose code and message the
-  failure gives). The code is one of R0001 to R0016 (§11); anything else is E0001.
+  failure gives). The code is one of R0001 to R0017 (§11); anything else is E0001.
   `test "..." prints "hi\n" { ... }` passes only when what its body prints is exactly that text, byte for byte,
   every print's newline included (a `"""` literal holds several lines); otherwise it fails with R0005, which names the
   first line that differs. With `traps` as well (`traps R0006 prints "..."`), the output is compared once the body has
@@ -1599,9 +1599,63 @@ test "the page picks the verdict" with fetch = page_says, send = accept {
 }
 ```
 
+### 10.4 Capabilities and limits
+
+What a tool may ask of the host is part of its contract. A function with a body may say which host fns a call
+of it may reach, with `uses` among its `requires` and `ensures` clauses, and a host fn may bound what one run
+asks of it, with `limit`:
+
+```alang
+/// Pays an amount to an account.
+host fn pay(to: str[32], cents: i64) -> bool
+    limit calls <= 3
+    limit sum(cents) <= 50000;
+
+/// Pays each bill to the account the caller names.
+tool fn pay_bills(to: str[32], bills: list[i64; 3]) -> i64
+    uses pay
+    requires all(bills, positive)
+{
+    var paid: i64 = 0;
+    for b in bills {
+        if pay(to, b) {
+            paid += 1;
+        }
+    }
+    return paid;
+}
+
+fn positive(cents: i64) -> bool {
+    return cents > 0 and cents <= 50000;
+}
+
+fn approve(to: str[32], cents: i64) -> bool {
+    return true;
+}
+
+test "three bills of 200.00 pass the limit" traps R0017 with pay = approve {
+    pay_bills("acct-1", [20000, 20000, 20000]);
+}
+```
+
+- **`uses h1, h2`** lists host fns (`ns.h` for one of a file imported `as ns`), each once. The function, the
+  functions it calls, those it passes as values, and theirs, may reach those host fns and no other: a call that
+  reaches another is E0804, which names the chain of calls (`summarize -> notify -> send`). A function without
+  `uses` may reach any host fn. A name listed that nothing reaches is warning W0308; a host fn has no `uses`
+  (E0804). A reviewer reads a tool's authority in its signature, and a change that widens it fails to check
+  until the clause says so.
+- **`limit calls <= N`** allows at most N calls of the host fn in one run: a tool call, a run of main or a test,
+  each starting from nothing. **`limit sum(p) <= N`**, p an integer parameter, allows the values of p over one
+  run's calls, each counted as its absolute value, to add up to at most N. N is an integer constant from 0 up
+  (E0805). A call that would pass a limit traps R0017 before the host is asked, and counts toward none; a test
+  that binds the host fn counts the same. Bound the input that drives the calls with `requires`, so that the
+  caller learns the bound from the tool's schema before it calls.
+- A tool's description lists the host fns it may reach and their limits (`In one call, pay is limited to calls
+  <= 3 and sum(cents) <= 50000.`); `alang doc` shows `uses` and `limit` with each function.
+
 ## 11. Runtime errors (traps)
 
-A trap stops the program (or the current test or tool call) and reports a code `R0001`–`R0016`, a
+A trap stops the program (or the current test or tool call) and reports a code `R0001`–`R0017`, a
 message and the source location; the interpreter also prints the call stack and a hint. Where one fix
 answers the trap, the hint names it with the program's own names (``check `len(seen) < cap(seen)` before
 the push``, `checked_add(a, b) is Option.None on overflow`, `use try_split(...)`); otherwise it is the

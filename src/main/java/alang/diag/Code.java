@@ -289,6 +289,21 @@ public enum Code {
             + "    send(trim(page), \"hi\");    // error: the page would pick the address\n}"),
 
     // ---- warnings ----
+    E0804("host fn not in uses",
+        "A function declared with `uses h1, h2` may reach only those host fns: through the functions it calls, the "
+            + "functions it passes as values and theirs. The clause states a tool's authority where a reviewer reads it, and "
+            + "keeps it from growing unseen: a change that makes a read-only tool reach `send` fails to check. Each name "
+            + "listed is a host fn, once; a host fn has no `uses` of its own. A host fn listed but never reached is W0308.",
+        "host fn fetch(url: str[256]) -> str[1024];\nhost fn send(to: str[64], body: str[1024]) -> bool;\n"
+            + "tool fn read_page(url: str[256]) -> str[1024] uses fetch {\n    send(\"a@b.c\", \"x\");  // error\n"
+            + "    return fetch(url);\n}"),
+    E0805("invalid host fn limit",
+        "A host fn may bound what one run (a tool call, a run of main, a test) asks of it: `limit calls <= N`, at most N "
+            + "calls, and `limit sum(p) <= N`, the values of the integer parameter p, each counted as its absolute value, "
+            + "adding up to at most N. N is an integer constant from 0 up. A call past a limit traps (R0017) before the host "
+            + "is asked. Only host fns have limits.",
+        "host fn pay(to: str[64], cents: i64) -> bool limit calls <= 3 limit sum(cents) <= 10000;\n"
+            + "host fn log(line: str[80]) limit size <= 4;  // error: calls or sum(p)"),
     W0301("unreachable code",
         "The statement can never run because every path before it returns, breaks, continues or panics.",
         "return 1;\nprint(\"never\");  // warning"),
@@ -319,6 +334,11 @@ public enum Code {
             + "number or size. Text that is a constant, and test blocks, are left alone.",
         "let parts: list[str[16]; 3] = split(line, ',');  // warning when line is a str[4096]\n"
             + "var parts: list[str[16]; 3] = [];\nlet ok: bool = try_split(mut parts, line, ',');  // false if it does not fit"),
+    W0308("host fn in uses never reached",
+        "A function's `uses` clause lists a host fn that nothing it calls reaches. The clause states the most authority "
+            + "the function has; a name it does not need grants authority for nothing, which a reviewer must still weigh. "
+            + "Remove it, or keep it while the code that will call it is written.",
+        "tool fn price(sku: str[16]) -> i64 uses stock, send {  // warning when it never reaches send"),
 
     // ---- runtime traps ----
     R0001("integer overflow",
@@ -397,7 +417,13 @@ public enum Code {
         "The host answered a call of a host fn with JSON that is not of the host fn's result type, mapped as a tool's "
             + "arguments are: a string longer than its str, too many items for a list, a missing field, a number out of "
             + "range. The reply is not used.",
-        "host fn price(sku: str[16]) -> u8;  // a reply of 300, or of \"cheap\": trap");
+        "host fn price(sku: str[16]) -> u8;  // a reply of 300, or of \"cheap\": trap"),
+    R0017("host fn limit reached",
+        "A call of a host fn would pass one of its limits: more calls in this run than `limit calls <= N` allows, or a "
+            + "parameter's values adding up past `limit sum(p) <= N`. The host is not asked. A run is a tool call, a run of "
+            + "main or a test, and each starts from nothing. Bound the input that drives the calls with requires, such as "
+            + "requires len(items) <= 3, so that the caller learns the bound before calling.",
+        "host fn pay(cents: i64) -> bool limit sum(cents) <= 1000;\n// pay(600) then pay(600) in one run: trap on the second");
 
     public final String title;
     public final String explanation;

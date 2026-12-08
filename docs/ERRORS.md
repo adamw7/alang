@@ -70,6 +70,8 @@ Codes are never reused for a different meaning.
 | [E0801](#e0801) | secret could be revealed |
 | [E0802](#e0802) | secret opened directly |
 | [E0803](#e0803) | untrusted data reaches a host fn |
+| [E0804](#e0804) | host fn not in uses |
+| [E0805](#e0805) | invalid host fn limit |
 | [W0301](#w0301) | unreachable code |
 | [W0302](#w0302) | unused result |
 | [W0303](#w0303) | character literal printed as a number |
@@ -77,6 +79,7 @@ Codes are never reused for a different meaning.
 | [W0305](#w0305) | variable changed but never read |
 | [W0306](#w0306) | unused function |
 | [W0307](#w0307) | split or words may trap |
+| [W0308](#w0308) | host fn in uses never reached |
 | [R0001](#r0001) | integer overflow |
 | [R0002](#r0002) | division by zero |
 | [R0003](#r0003) | index out of bounds |
@@ -93,6 +96,7 @@ Codes are never reused for a different meaning.
 | [R0014](#r0014) | input is not JSON of its type |
 | [R0015](#r0015) | host call failed |
 | [R0016](#r0016) | host reply does not fit |
+| [R0017](#r0017) | host fn limit reached |
 
 ## E0001
 
@@ -630,6 +634,28 @@ tool fn forward(url: str[256], to: str[64]) {
 }
 ```
 
+## E0804
+
+**host fn not in uses**: A function declared with `uses h1, h2` may reach only those host fns: through the functions it calls, the functions it passes as values and theirs. The clause states a tool's authority where a reviewer reads it, and keeps it from growing unseen: a change that makes a read-only tool reach `send` fails to check. Each name listed is a host fn, once; a host fn has no `uses` of its own. A host fn listed but never reached is W0308.
+
+```
+host fn fetch(url: str[256]) -> str[1024];
+host fn send(to: str[64], body: str[1024]) -> bool;
+tool fn read_page(url: str[256]) -> str[1024] uses fetch {
+    send("a@b.c", "x");  // error
+    return fetch(url);
+}
+```
+
+## E0805
+
+**invalid host fn limit**: A host fn may bound what one run (a tool call, a run of main, a test) asks of it: `limit calls <= N`, at most N calls, and `limit sum(p) <= N`, the values of the integer parameter p, each counted as its absolute value, adding up to at most N. N is an integer constant from 0 up. A call past a limit traps (R0017) before the host is asked. Only host fns have limits.
+
+```
+host fn pay(to: str[64], cents: i64) -> bool limit calls <= 3 limit sum(cents) <= 10000;
+host fn log(line: str[80]) limit size <= 4;  // error: calls or sum(p)
+```
+
 ## W0301
 
 **unreachable code**: The statement can never run because every path before it returns, breaks, continues or panics.
@@ -689,6 +715,14 @@ fn helper() -> i64 { return 1; }  // warning: never called
 let parts: list[str[16]; 3] = split(line, ',');  // warning when line is a str[4096]
 var parts: list[str[16]; 3] = [];
 let ok: bool = try_split(mut parts, line, ',');  // false if it does not fit
+```
+
+## W0308
+
+**host fn in uses never reached**: A function's `uses` clause lists a host fn that nothing it calls reaches. The clause states the most authority the function has; a name it does not need grants authority for nothing, which a reviewer must still weigh. Remove it, or keep it while the code that will call it is written.
+
+```
+tool fn price(sku: str[16]) -> i64 uses stock, send {  // warning when it never reaches send
 ```
 
 ## R0001
@@ -825,6 +859,15 @@ test "no host" traps R0015 { let p: i64 = price("a"); }
 
 ```
 host fn price(sku: str[16]) -> u8;  // a reply of 300, or of "cheap": trap
+```
+
+## R0017
+
+**host fn limit reached**: A call of a host fn would pass one of its limits: more calls in this run than `limit calls <= N` allows, or a parameter's values adding up past `limit sum(p) <= N`. The host is not asked. A run is a tool call, a run of main or a test, and each starts from nothing. Bound the input that drives the calls with requires, such as requires len(items) <= 3, so that the caller learns the bound before calling.
+
+```
+host fn pay(cents: i64) -> bool limit sum(cents) <= 1000;
+// pay(600) then pay(600) in one run: trap on the second
 ```
 
 ## Builtin functions and the standard library

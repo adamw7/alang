@@ -102,7 +102,7 @@
     "keywords": {
       "patterns": [
         { "name": "keyword.control.alang", "match": "\\b(?:if|then|else|for|in|while|limit|step|rev|match|return|break|continue)\\b" },
-        { "name": "keyword.other.contract.alang", "match": "\\b(?:requires|ensures|assert)\\b" },
+        { "name": "keyword.other.contract.alang", "match": "\\b(?:requires|ensures|uses|assert)\\b" },
         { "name": "keyword.operator.logical.alang", "match": "\\b(?:and|or|not)\\b" },
         { "name": "storage.type.binding.alang", "match": "\\b(?:let|var)\\b" },
         { "name": "storage.modifier.mut.alang", "match": "\\bmut\\b" },

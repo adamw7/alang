@@ -191,7 +191,23 @@ final class AstBuilder {
         List<Expr> ensures = new ArrayList<>();
         List<String> requiresText = new ArrayList<>();
         List<String> ensuresText = new ArrayList<>();
+        List<UsedFn> uses = null;
+        List<Expr> limits = new ArrayList<>();
+        List<String> limitsText = new ArrayList<>();
         for (ContractContext c : f.contract()) {
+            if (c.USES() != null) {
+                if (uses == null) uses = new ArrayList<>();
+                for (UsedFnContext u : c.usedFn()) {
+                    IdentifierContext id = u.identifier(u.identifier().size() - 1);
+                    uses.add(new UsedFn(span(u), u.qual == null ? null : u.qual.getText(), id.getText()));
+                }
+                continue;
+            }
+            if (c.LIMIT() != null) {
+                limits.add(expr(c.expression()));
+                limitsText.add(oneLine(c.expression()));
+                continue;
+            }
             boolean pre = c.kind.getType() == ALangLexer.REQUIRES;
             (pre ? requires : ensures).add(expr(c.expression()));
             (pre ? requiresText : ensuresText).add(oneLine(c.expression()));
@@ -210,6 +226,9 @@ final class AstBuilder {
         FnDecl fn = new FnDecl(span(f), span(f.identifier()), f.identifier().getText(), f.TOOL() != null && !imported,
             typeParams, typeParamSpans, params, ret, requires, ensures, requiresText, ensuresText, body);
         fn.host = f.HOST() != null;
+        fn.uses = uses;
+        fn.limits.addAll(limits);
+        fn.limitsText.addAll(limitsText);
         if (f.UNTRUSTED() != null) fn.untrustedReply = span(f.UNTRUSTED().getSymbol());
         if (!typeParams.isEmpty() || params.stream().anyMatch(p -> anyCapacity(p.typeRef()) || p.typeRef() instanceof FnRef)) {
             // A function that takes any capacity is checked once as written, then once more for each set of

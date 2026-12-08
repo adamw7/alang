@@ -1069,6 +1069,33 @@ public final class CGen {
         """;
 
     /**
+     * The limits of host fn f (SPEC §10.4): what the run has asked of it so far is a static count per limit; a call that
+     * would pass one traps R0017 and counts nothing. A summed parameter counts as its absolute value, as an unsigned number.
+     */
+    private void hostLimits(FnDecl f, String site) {
+        if (f.hostLimits.isEmpty()) return;
+        List<String[]> counts = new ArrayList<>();
+        for (HostLimit l : f.hostLimits) {
+            String spent = "al_spent" + (spentCount++);
+            statics.append("static uint64_t ").append(spent).append(" = 0;\n");
+            String add = "1u";
+            if (l.param() >= 0) {
+                LocalVar p = f.paramVars.get(l.param());
+                String v = cName(p);
+                add = fresh();
+                emit("uint64_t " + add + " = " + (Type.kind(p.type).signed ? v + " < 0 ? (uint64_t)0 - (uint64_t)" + v + " : (uint64_t)" + v
+                    : "(uint64_t)" + v) + ";");
+            }
+            String text = "host fn `" + f.name + "` would pass its limit: " + text(l.span());
+            emit("if (" + add + " > UINT64_C(" + l.max() + ") - " + spent + ") AL_TRAP(\"R0017\", " + cString(utf8(text)) + ", " + site + ");");
+            counts.add(new String[] {spent, add});
+        }
+        for (String[] c : counts) emit(c[0] + " += " + c[1] + ";");
+    }
+
+    private int spentCount;
+
+    /**
      * The body of host fn f: its arguments, written as a JSON object as to_json writes them, go to al_host, and its
      * reply is read as the result. No reply traps R0015, a reply not of the result's type R0016, as in the interpreter.
      * The buffers are static: one call runs at a time.
@@ -1080,6 +1107,7 @@ public final class CGen {
         }
         String site = "al_call_line, al_call_col";
         open("{");
+        hostLimits(f, site);
         emit("al_out al_a;");
         emit("uint32_t al_n = 0;");
         emit("al_a.kind = 0;");
