@@ -3900,7 +3900,15 @@ public final class Checker {
         }
         n.type = given;
         a.expr().type = given;
-        return bindFn(a, n.name, want, given, owner, caps, types) ? fn : null;
+        if (!bindFn(a, n.name, want, given, owner, caps, types)) return null;
+        if (lv == null && owner != null && !owner.generic()) {
+            // A parameter whose type is an alias of a function type, `fn apply(f: Op, x: i64)` with `type Op =
+            // fn(i64) -> i64;`: the parser makes no copy of `apply` for each function it is given, so the function
+            // goes to it as a value, as it would through a variable.
+            n.function = fn;
+            escape(fn);
+        }
+        return fn;
     }
 
     /** Whether the function `name` of type given, passed as a, fits want, binding its type parameters; else E0201. */

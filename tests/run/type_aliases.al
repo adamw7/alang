@@ -28,6 +28,11 @@ fn count_where(xs: list[i64; _], keep: Pred) -> i64 {
     return count_if(xs, keep);
 }
 
+// Takes no capacity or type: `keep` is a function value, not a function each call makes a copy for.
+fn holds(keep: Pred, x: i64) -> bool {
+    return keep(x);
+}
+
 fn main() {
     var g: Grid = [[0; 3]; 3];
     for i in 0..3 {
@@ -46,4 +51,5 @@ fn main() {
     let pt: geo.Point = geo.origin();
     let path: geo.Path = [pt, geo.Point(x: 2, y: 3)];
     print(geo.length(path));
+    print(holds(is_odd, 7), " ", holds(is_odd, 8));
 }

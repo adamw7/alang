@@ -1,0 +1,13 @@
+ 1. Outcome.Done
+ 2. Outcome.Done
+ 3. Outcome.Done
+ 4. Outcome.Done
+ 5. Outcome.Done
+ 6. Outcome.Done
+ 7. Outcome.Insufficient("cy")
+ 8. Outcome.UnknownAccount("dan")
+ 9. Outcome.BadAmount("0.001")
+10. Outcome.AlreadyOpen("ann")
+ann 93.34
+bob 1.83
+cy  4.83

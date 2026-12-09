@@ -29,6 +29,46 @@ agent can call with JSON. CI type-checks every example, runs its tests, compares
 | [webhook.al](webhook.al) | A key the caller must never see: a `Secret<str[64]>` from the host, a signature checked with `hmac_sha256` and `secret_eq` in constant time, and the verdict as an enum |
 | [skills/](skills) | [Agent Skills](https://agentskills.io) that tell an agent how to use a program's tools, each served beside its program and the built-in `skill://alang/SKILL.md`: [summarizing-expenses](skills/summarizing-expenses/SKILL.md) for expenses.al's `summarize` (`alang serve examples/expenses.al --skills examples/skills/summarizing-expenses`), [verifying-webhooks](skills/verifying-webhooks/SKILL.md) for webhook.al's `verify`, [ordering-tasks](skills/ordering-tasks/SKILL.md) for task_scheduler.al's `schedule`, and [quoting-orders](skills/quoting-orders/SKILL.md) for orders.al's `quote`. What each one's `examples/request.md` says a request gives is checked against the tool |
 | [scoreboard.al](scoreboard.al) | The collection builtins: a `map` with `get_or` and `values`, `transform`, `retain`, `fold`, `extend`, `zip`, and `floor_key` on a `set`, with functions passed by name |
+| [nbody.al](nbody.al) | The n-body benchmark: floats that are bit-for-bit the same in the interpreter and in C, so a test can match the published figures to nine decimals; constants that call each other |
+| [nqueens.al](nqueens.al) | Fast bitmask backtracking on `u32`s, with no recursion and a loop limit worked out from the search; every answer checked again by a slow `ensures` |
+| [shortest_path.al](shortest_path.al) | Dijkstra's algorithm on `heap_push`/`heap_pop` over a compact adjacency array, held to a slow search between every two places; bad requests come back as values |
+| [checksums.al](checksums.al) | A CRC-32 table computed once by a `const` when the program is checked, tested against the bit-by-bit CRC and the built-in `crc32`; Luhn, ISBN-13 and IBAN checks that say what is wrong and where |
+| [ledger.al](ledger.al) | Money that never goes missing: amounts parsed to exact cents, a `distinct` `Cents` type, `checked_add` instead of wrapping, all-or-nothing operations, and an `ensures` that 1000 random runs cannot break |
+| [log_report.al](log_report.al) | A one-pass access-log summary over the standard input ([log_report.in](log_report.in)): percentiles, busiest paths, and every bad line (too long, a 30 February, a status of 999) counted with its line number instead of stopping the report |
+| [retries.al](retries.al) | Retrying a flaky `host fn` safely: busy and timeout are retried, a refusal is not, `uses` states the tool's authority, and `limit calls <= 4` stops even a runaway retry loop (R0017) |
+
+## Fast and reliable
+
+The last seven programs above show both at once. Every one of them, as CI checks for each example:
+
+- **checks with no warnings**, and its worst-case memory is known before it runs
+  (`bin/alang check examples/shortest_path.al --memory`): no heap, no allocation that can fail;
+- **passes its tests**, which hold each fast answer to a slow, obviously correct one: the n-body
+  energies to the published figures, the bitmask N-Queens to a pairwise check, Dijkstra to Bellman-Ford,
+  the CRC table to the bit-by-bit CRC and the built-in `crc32`, the ledger to its conservation law over
+  1000 seeded random runs;
+- **prints the same bytes** from the interpreter and from the C that `bin/alang build` writes, floats
+  included;
+- **survives `bin/alang fuzz`**: no argument at the tools' limits, and no standard input to
+  `log_report.al`'s main, makes them trap. While these examples were written, fuzzing found that a
+  connection from a place to itself overflowed `shortest_path.al`'s adjacency lists, and the tests caught
+  a Luhn check that doubled the wrong digits.
+
+Each run costs a number of steps, about one per statement, which `alang call` reports and which is the
+same on every machine, every time. Steps, not seconds, are what a host budgets (100 million by default):
+
+```sh
+bin/alang call examples/nbody.al energy_after '{"steps": 1000}'
+# {"ok": true, "result": -0.16908760523460614, "stdout": "", "steps": 185139}
+bin/alang call examples/nqueens.al count_solutions '{"n": 8}'
+# {"ok": true, "result": 92, "stdout": "", "steps": 34143}
+bin/alang call examples/shortest_path.al fastest '{"edges": [{"from": "A", "to": "B", "minutes": 5}, {"from": "B", "to": "C", "minutes": 7}, {"from": "A", "to": "C", "minutes": 15}], "from": "A", "to": "C"}'
+# {"ok": true, "result": {"Found": [{"minutes": 12, "stops": ["A", "B", "C"]}]}, "stdout": "", "steps": 419}
+bin/alang call examples/ledger.al apply '{"ops": [{"Open": ["ann"]}, {"Deposit": ["ann", "0.10"]}, {"Deposit": ["ann", "0.20"]}, {"Withdraw": ["ann", "1"]}]}'
+# {"ok": true, "result": {"balances": {"ann": 30}, "outcomes": ["Done", "Done", "Done", {"Insufficient": ["ann"]}]}, "stdout": "", "steps": 85}
+bin/alang run examples/log_report.al < examples/log_report.in
+bin/alang build examples/nbody.al -o nbody.c && cc -std=c99 -O2 nbody.c -o nbody -lm && ./nbody
+```
 
 ## Try them
 
