@@ -4756,8 +4756,11 @@ static int al_jkey_is(const uint8_t *b, uint32_t bn, uint32_t i, const uint8_t *
     return o == n;
 }
 
-/* json_get(): 1 and the value in out (which holds n bytes), or 0. */
-static int al_json_get(uint8_t *out, uint32_t *olen, const uint8_t *b, uint32_t n, const uint8_t *ptr, uint32_t pn) {
+/*
+ * Where the value at the pointer ptr starts in the JSON text b, as json_get finds it: 1 and its position in *where, or 0.
+ * out, which holds n bytes, is where the tokens of the pointer are unescaped.
+ */
+static int al_json_at(uint8_t *out, const uint8_t *b, uint32_t n, const uint8_t *ptr, uint32_t pn, uint32_t *where) {
     uint32_t at, p = 0, i, len, tlen;
     int64_t r;
     if (!al_is_utf8(b, n) || (pn > 0 && ptr[0] != '/')) return 0;
@@ -4814,6 +4817,15 @@ static int al_json_get(uint8_t *out, uint32_t *olen, const uint8_t *b, uint32_t 
             return 0;
         }
     }
+    *where = at;
+    return 1;
+}
+
+/* json_get(): 1 and the value in out (which holds n bytes), or 0. */
+static int al_json_get(uint8_t *out, uint32_t *olen, const uint8_t *b, uint32_t n, const uint8_t *ptr, uint32_t pn) {
+    uint32_t at, i;
+    int64_t r;
+    if (!al_json_at(out, b, n, ptr, pn, &at)) return 0;
     if (b[at] == '"') {
         (void)al_jstring(b, n, at, out, olen);
         return 1;
@@ -4926,4 +4938,1070 @@ static uint32_t al_collapse_space(uint8_t *out, const uint8_t *s, uint32_t n) {
         }
     }
     return w;
+}
+
+/* ---------------------------------------------------------------- the toolkit: as the interpreter's Toolkit */
+
+/* ---- IP addresses */
+
+/* The IPv4 address in b[from..to] into out[0..4]: 1, or 0. */
+static int al_ipv4(const uint8_t *b, uint32_t from, uint32_t to, uint8_t *out) {
+    uint32_t i = from, start, v;
+    int part;
+    for (part = 0; part < 4; part++) {
+        if (part > 0) {
+            if (i >= to || b[i] != '.') return 0;
+            i++;
+        }
+        start = i;
+        v = 0;
+        while (i < to && al_digit(b[i]) && i - start < 3) v = v * 10u + (uint32_t)(b[i++] - '0');
+        if (i == start || v > 255u || (i - start > 1 && b[start] == '0')) return 0;
+        out[part] = (uint8_t)v;
+    }
+    return i == to;
+}
+
+static int al_hexval(uint8_t c) {
+    return al_hexd(c) ? (int)al_hexv(c) : -1;
+}
+
+/* The IPv6 address in b[from..to] into out[0..16]: 1, or 0. */
+static int al_ipv6(const uint8_t *b, uint32_t from, uint32_t to, uint8_t *out) {
+    uint32_t k = 0, i = from, start, v, tail, j;
+    int64_t gap = -1;
+    for (j = 0; j < 16; j++) out[j] = 0;
+    if (i == to) return 0;
+    if (b[i] == ':') {
+        if (to - i < 2 || b[i + 1] != ':') return 0;
+        gap = 0;
+        i += 2;
+    }
+    while (i < to) {
+        if (k == 16) return 0;
+        start = i;
+        v = 0;
+        while (i < to && al_hexval(b[i]) >= 0 && i - start < 5) v = v * 16u + (uint32_t)al_hexval(b[i++]);
+        if (i < to && b[i] == '.') {
+            if (k > 12 || !al_ipv4(b, start, to, out + k)) return 0;
+            k += 4;
+            break;
+        }
+        if (i == start || i - start > 4) return 0;
+        out[k++] = (uint8_t)(v >> 8);
+        out[k++] = (uint8_t)v;
+        if (i == to) break;
+        if (b[i] != ':') return 0;
+        i++;
+        if (i < to && b[i] == ':') {
+            if (gap >= 0) return 0;
+            gap = (int64_t)k;
+            i++;
+        } else if (i == to) {
+            return 0;
+        }
+    }
+    if (gap < 0) return k == 16;
+    if (k == 16) return 0;
+    tail = k - (uint32_t)gap;
+    for (j = 0; j < tail; j++) out[15 - j] = out[k - 1 - j];
+    for (j = (uint32_t)gap; j < 16 - tail; j++) out[j] = 0;
+    return 1;
+}
+
+/* is_ip(): 4 or 16 with the address in out, or 0. */
+static int al_ip_parse(const uint8_t *b, uint32_t n, uint8_t *out) {
+    uint32_t i;
+    if (n >= 2 && b[0] == '[' && b[n - 1] == ']') return al_ipv6(b, 1, n - 1, out) ? 16 : 0;
+    for (i = 0; i < n; i++) {
+        if (b[i] == ':') return al_ipv6(b, 0, n, out) ? 16 : 0;
+    }
+    return al_ipv4(b, 0, n, out) ? 4 : 0;
+}
+
+static int al_public_v4(const uint8_t *a) {
+    uint32_t a0 = a[0], a1 = a[1], a2 = a[2];
+    return !(a0 == 0 || a0 == 10 || a0 == 127 || a0 >= 224
+        || (a0 == 100 && (a1 & 0xc0u) == 64)
+        || (a0 == 169 && a1 == 254)
+        || (a0 == 172 && (a1 & 0xf0u) == 16)
+        || (a0 == 192 && a1 == 0 && (a2 == 0 || a2 == 2))
+        || (a0 == 192 && a1 == 88 && a2 == 99)
+        || (a0 == 192 && a1 == 168)
+        || (a0 == 198 && (a1 & 0xfeu) == 18)
+        || (a0 == 198 && a1 == 51 && a2 == 100)
+        || (a0 == 203 && a1 == 0 && a2 == 113));
+}
+
+static int al_zeros(const uint8_t *a, uint32_t from, uint32_t to) {
+    uint32_t i;
+    for (i = from; i < to; i++) {
+        if (a[i] != 0) return 0;
+    }
+    return 1;
+}
+
+static bool al_is_public_ip(const uint8_t *b, uint32_t n) {
+    uint8_t a[16];
+    int kind = al_ip_parse(b, n, a);
+    if (kind == 0) return false;
+    if (kind == 4) return al_public_v4(a) != 0;
+    if (al_zeros(a, 0, 10) && a[10] == 0xff && a[11] == 0xff) return al_public_v4(a + 12) != 0;
+    if (a[0] == 0 && a[1] == 0x64 && a[2] == 0xff && a[3] == 0x9b && al_zeros(a, 4, 12)) return al_public_v4(a + 12) != 0;
+    if ((a[0] & 0xe0u) != 0x20) return false;
+    if (a[0] == 0x20 && a[1] == 0x01 && (a[2] & 0xfeu) == 0) return false;
+    if (a[0] == 0x20 && a[1] == 0x01 && a[2] == 0x0d && a[3] == 0xb8) return false;
+    if (a[0] == 0x20 && a[1] == 0x02) return false;
+    return !(a[0] == 0x3f && a[1] == 0xff && (a[2] & 0xf0u) == 0);
+}
+
+/* An address of kind 4 or 16 in a as 16 bytes, an IPv4 one as ::ffff:a.b.c.d. */
+static void al_as16(uint8_t *a, int kind) {
+    int i;
+    if (kind == 16) return;
+    for (i = 3; i >= 0; i--) a[12 + i] = a[i];
+    for (i = 0; i < 10; i++) a[i] = 0;
+    a[10] = 0xff;
+    a[11] = 0xff;
+}
+
+/* The network in b: 1 with its address as 16 bytes in net and its prefix length among them in net[16], or 0. */
+static int al_cidr_parse(const uint8_t *b, uint32_t n, uint8_t *net) {
+    int64_t slash = -1;
+    uint32_t i, len = 0;
+    int kind;
+    for (i = 0; i < n; i++) {
+        if (b[i] == '/') slash = (int64_t)i;
+    }
+    if (slash < 0 || (uint32_t)slash == n - 1 || n - (uint32_t)slash - 1 > 3 || (n - (uint32_t)slash - 1 > 1 && b[slash + 1] == '0')) {
+        return 0;
+    }
+    for (i = (uint32_t)slash + 1; i < n; i++) {
+        if (!al_digit(b[i])) return 0;
+        len = len * 10u + (uint32_t)(b[i] - '0');
+    }
+    if (slash > 0 && b[0] == '[') return 0;
+    kind = al_ip_parse(b, (uint32_t)slash, net);
+    if (kind == 0 || len > (uint32_t)kind * 8u) return 0;
+    al_as16(net, kind);
+    net[16] = (uint8_t)(kind == 4 ? 96u + len : len);
+    return 1;
+}
+
+static bool al_cidr_contains(const uint8_t *net, const uint8_t *b, uint32_t n) {
+    uint8_t x[16];
+    int kind = al_ip_parse(b, n, x), bits = net[16], i;
+    if (kind == 0) return false;
+    al_as16(x, kind);
+    for (i = 0; i < 16 && bits > 0; i++, bits -= 8) {
+        uint32_t mask = bits >= 8 ? 0xffu : (0xffu << (8 - bits)) & 0xffu;
+        if (((uint32_t)(x[i] ^ net[i]) & mask) != 0) return false;
+    }
+    return true;
+}
+
+/* ---- SHA-1 and SHA-512, as running digests */
+
+typedef struct {
+    uint32_t h[5];
+    uint8_t buf[64];
+    uint32_t used;
+    uint64_t total;
+} al_sha1_ctx;
+
+static uint32_t al_rol32(uint32_t x, int n) {
+    return x << n | x >> (32 - n);
+}
+
+static void al_sha1_block(uint32_t *h, const uint8_t *p) {
+    uint32_t w[80], a, b, c, d, e, f, k, t;
+    int i;
+    for (i = 0; i < 16; i++) {
+        w[i] = (uint32_t)p[4 * i] << 24 | (uint32_t)p[4 * i + 1] << 16 | (uint32_t)p[4 * i + 2] << 8 | (uint32_t)p[4 * i + 3];
+    }
+    for (i = 16; i < 80; i++) w[i] = al_rol32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+    a = h[0]; b = h[1]; c = h[2]; d = h[3]; e = h[4];
+    for (i = 0; i < 80; i++) {
+        if (i < 20) {
+            f = (b & c) | (~b & d);
+            k = 0x5a827999u;
+        } else if (i < 40) {
+            f = b ^ c ^ d;
+            k = 0x6ed9eba1u;
+        } else if (i < 60) {
+            f = (b & c) | (b & d) | (c & d);
+            k = 0x8f1bbcdcu;
+        } else {
+            f = b ^ c ^ d;
+            k = 0xca62c1d6u;
+        }
+        t = al_rol32(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = al_rol32(b, 30); b = a; a = t;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+}
+
+static void al_sha1_init(al_sha1_ctx *x) {
+    x->h[0] = 0x67452301u;
+    x->h[1] = 0xefcdab89u;
+    x->h[2] = 0x98badcfeu;
+    x->h[3] = 0x10325476u;
+    x->h[4] = 0xc3d2e1f0u;
+    x->used = 0;
+    x->total = 0;
+}
+
+static void al_sha1_add(al_sha1_ctx *x, const uint8_t *d, uint32_t n) {
+    uint32_t i;
+    x->total += n;
+    for (i = 0; i < n; i++) {
+        x->buf[x->used++] = d[i];
+        if (x->used == 64) {
+            al_sha1_block(x->h, x->buf);
+            x->used = 0;
+        }
+    }
+}
+
+/* The digest, 20 bytes, into out. */
+static void al_sha1_end(al_sha1_ctx *x, uint8_t *out) {
+    uint64_t bits = x->total * 8u;
+    uint8_t one = 0x80, zero = 0, len[8];
+    int i;
+    al_sha1_add(x, &one, 1);
+    while (x->used != 56) al_sha1_add(x, &zero, 1);
+    for (i = 0; i < 8; i++) len[i] = (uint8_t)(bits >> (56 - 8 * i));
+    al_sha1_add(x, len, 8);
+    for (i = 0; i < 20; i++) out[i] = (uint8_t)(x->h[i / 4] >> (24 - 8 * (i % 4)));
+}
+
+typedef struct {
+    uint64_t h[8];
+    uint8_t buf[128];
+    uint32_t used;
+    uint64_t total;
+} al_sha512_ctx;
+
+static uint64_t al_ror64(uint64_t x, int n) {
+    return x >> n | x << (64 - n);
+}
+
+static void al_sha512_block(uint64_t *h, const uint8_t *p) {
+    static const uint64_t k[80] = {
+        UINT64_C(0x428a2f98d728ae22), UINT64_C(0x7137449123ef65cd), UINT64_C(0xb5c0fbcfec4d3b2f), UINT64_C(0xe9b5dba58189dbbc),
+        UINT64_C(0x3956c25bf348b538), UINT64_C(0x59f111f1b605d019), UINT64_C(0x923f82a4af194f9b), UINT64_C(0xab1c5ed5da6d8118),
+        UINT64_C(0xd807aa98a3030242), UINT64_C(0x12835b0145706fbe), UINT64_C(0x243185be4ee4b28c), UINT64_C(0x550c7dc3d5ffb4e2),
+        UINT64_C(0x72be5d74f27b896f), UINT64_C(0x80deb1fe3b1696b1), UINT64_C(0x9bdc06a725c71235), UINT64_C(0xc19bf174cf692694),
+        UINT64_C(0xe49b69c19ef14ad2), UINT64_C(0xefbe4786384f25e3), UINT64_C(0x0fc19dc68b8cd5b5), UINT64_C(0x240ca1cc77ac9c65),
+        UINT64_C(0x2de92c6f592b0275), UINT64_C(0x4a7484aa6ea6e483), UINT64_C(0x5cb0a9dcbd41fbd4), UINT64_C(0x76f988da831153b5),
+        UINT64_C(0x983e5152ee66dfab), UINT64_C(0xa831c66d2db43210), UINT64_C(0xb00327c898fb213f), UINT64_C(0xbf597fc7beef0ee4),
+        UINT64_C(0xc6e00bf33da88fc2), UINT64_C(0xd5a79147930aa725), UINT64_C(0x06ca6351e003826f), UINT64_C(0x142929670a0e6e70),
+        UINT64_C(0x27b70a8546d22ffc), UINT64_C(0x2e1b21385c26c926), UINT64_C(0x4d2c6dfc5ac42aed), UINT64_C(0x53380d139d95b3df),
+        UINT64_C(0x650a73548baf63de), UINT64_C(0x766a0abb3c77b2a8), UINT64_C(0x81c2c92e47edaee6), UINT64_C(0x92722c851482353b),
+        UINT64_C(0xa2bfe8a14cf10364), UINT64_C(0xa81a664bbc423001), UINT64_C(0xc24b8b70d0f89791), UINT64_C(0xc76c51a30654be30),
+        UINT64_C(0xd192e819d6ef5218), UINT64_C(0xd69906245565a910), UINT64_C(0xf40e35855771202a), UINT64_C(0x106aa07032bbd1b8),
+        UINT64_C(0x19a4c116b8d2d0c8), UINT64_C(0x1e376c085141ab53), UINT64_C(0x2748774cdf8eeb99), UINT64_C(0x34b0bcb5e19b48a8),
+        UINT64_C(0x391c0cb3c5c95a63), UINT64_C(0x4ed8aa4ae3418acb), UINT64_C(0x5b9cca4f7763e373), UINT64_C(0x682e6ff3d6b2b8a3),
+        UINT64_C(0x748f82ee5defb2fc), UINT64_C(0x78a5636f43172f60), UINT64_C(0x84c87814a1f0ab72), UINT64_C(0x8cc702081a6439ec),
+        UINT64_C(0x90befffa23631e28), UINT64_C(0xa4506cebde82bde9), UINT64_C(0xbef9a3f7b2c67915), UINT64_C(0xc67178f2e372532b),
+        UINT64_C(0xca273eceea26619c), UINT64_C(0xd186b8c721c0c207), UINT64_C(0xeada7dd6cde0eb1e), UINT64_C(0xf57d4f7fee6ed178),
+        UINT64_C(0x06f067aa72176fba), UINT64_C(0x0a637dc5a2c898a6), UINT64_C(0x113f9804bef90dae), UINT64_C(0x1b710b35131c471b),
+        UINT64_C(0x28db77f523047d84), UINT64_C(0x32caab7b40c72493), UINT64_C(0x3c9ebe0a15c9bebc), UINT64_C(0x431d67c49c100d4c),
+        UINT64_C(0x4cc5d4becb3e42b6), UINT64_C(0x597f299cfc657e2a), UINT64_C(0x5fcb6fab3ad6faec), UINT64_C(0x6c44198c4a475817)};
+    uint64_t w[80], a, b, c, d, e, f, g, hh;
+    int i, j;
+    for (i = 0; i < 16; i++) {
+        w[i] = 0;
+        for (j = 0; j < 8; j++) w[i] = w[i] << 8 | p[8 * i + j];
+    }
+    for (i = 16; i < 80; i++) {
+        uint64_t s0 = al_ror64(w[i - 15], 1) ^ al_ror64(w[i - 15], 8) ^ (w[i - 15] >> 7);
+        uint64_t s1 = al_ror64(w[i - 2], 19) ^ al_ror64(w[i - 2], 61) ^ (w[i - 2] >> 6);
+        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+    }
+    a = h[0]; b = h[1]; c = h[2]; d = h[3]; e = h[4]; f = h[5]; g = h[6]; hh = h[7];
+    for (i = 0; i < 80; i++) {
+        uint64_t t1 = hh + (al_ror64(e, 14) ^ al_ror64(e, 18) ^ al_ror64(e, 41)) + ((e & f) ^ (~e & g)) + k[i] + w[i];
+        uint64_t t2 = (al_ror64(a, 28) ^ al_ror64(a, 34) ^ al_ror64(a, 39)) + ((a & b) ^ (a & c) ^ (b & c));
+        hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+}
+
+static void al_sha512_init(al_sha512_ctx *x) {
+    x->h[0] = UINT64_C(0x6a09e667f3bcc908);
+    x->h[1] = UINT64_C(0xbb67ae8584caa73b);
+    x->h[2] = UINT64_C(0x3c6ef372fe94f82b);
+    x->h[3] = UINT64_C(0xa54ff53a5f1d36f1);
+    x->h[4] = UINT64_C(0x510e527fade682d1);
+    x->h[5] = UINT64_C(0x9b05688c2b3e6c1f);
+    x->h[6] = UINT64_C(0x1f83d9abfb41bd6b);
+    x->h[7] = UINT64_C(0x5be0cd19137e2179);
+    x->used = 0;
+    x->total = 0;
+}
+
+static void al_sha512_add(al_sha512_ctx *x, const uint8_t *d, uint32_t n) {
+    uint32_t i;
+    x->total += n;
+    for (i = 0; i < n; i++) {
+        x->buf[x->used++] = d[i];
+        if (x->used == 128) {
+            al_sha512_block(x->h, x->buf);
+            x->used = 0;
+        }
+    }
+}
+
+/* The digest, 64 bytes, into out. The length is below 2^64 bits, so its upper 64 bits are 0. */
+static void al_sha512_end(al_sha512_ctx *x, uint8_t *out) {
+    uint64_t bits = x->total * 8u;
+    uint8_t one = 0x80, zero = 0, len[16];
+    int i;
+    al_sha512_add(x, &one, 1);
+    while (x->used != 112) al_sha512_add(x, &zero, 1);
+    for (i = 0; i < 8; i++) len[i] = 0;
+    for (i = 0; i < 8; i++) len[8 + i] = (uint8_t)(bits >> (56 - 8 * i));
+    al_sha512_add(x, len, 16);
+    for (i = 0; i < 64; i++) out[i] = (uint8_t)(x->h[i / 8] >> (56 - 8 * (i % 8)));
+}
+
+/* The n bytes of d as 2n lowercase hexadecimal digits in out. */
+static void al_hex_into(uint8_t *out, const uint8_t *d, uint32_t n) {
+    static const char hex[] = "0123456789abcdef";
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        out[2 * i] = (uint8_t)hex[d[i] >> 4];
+        out[2 * i + 1] = (uint8_t)hex[d[i] & 15u];
+    }
+}
+
+/* sha1() (wide 0) or sha512() (wide 1) of n bytes, as hexadecimal digits in out. */
+static void al_sha_hex(uint8_t *out, const uint8_t *d, uint32_t n, int wide) {
+    uint8_t raw[64];
+    if (wide) {
+        al_sha512_ctx x;
+        al_sha512_init(&x);
+        al_sha512_add(&x, d, n);
+        al_sha512_end(&x, raw);
+        al_hex_into(out, raw, 64);
+    } else {
+        al_sha1_ctx x;
+        al_sha1_init(&x);
+        al_sha1_add(&x, d, n);
+        al_sha1_end(&x, raw);
+        al_hex_into(out, raw, 20);
+    }
+}
+
+/* HMAC-SHA1 of n bytes under a key whose bk bytes are in k (at most 64, the rest 0), as 20 bytes in out. */
+static void al_hmac_sha1_block(uint8_t *out, const uint8_t *k, const uint8_t *d, uint32_t n) {
+    uint8_t pad[64], inner[20];
+    al_sha1_ctx x;
+    int i;
+    for (i = 0; i < 64; i++) pad[i] = (uint8_t)(k[i] ^ 0x36u);
+    al_sha1_init(&x);
+    al_sha1_add(&x, pad, 64);
+    al_sha1_add(&x, d, n);
+    al_sha1_end(&x, inner);
+    for (i = 0; i < 64; i++) pad[i] = (uint8_t)(k[i] ^ 0x5cu);
+    al_sha1_init(&x);
+    al_sha1_add(&x, pad, 64);
+    al_sha1_add(&x, inner, 20);
+    al_sha1_end(&x, out);
+}
+
+/* hmac_sha1() (wide 0) or hmac_sha512() (wide 1) of n bytes under a key of kn bytes, as hexadecimal digits in out. */
+static void al_hmac_hex(uint8_t *out, const uint8_t *key, uint32_t kn, const uint8_t *d, uint32_t n, int wide) {
+    uint8_t k[128], mac[64];
+    uint32_t i;
+    for (i = 0; i < 128; i++) k[i] = 0;
+    if (wide) {
+        uint8_t pad[128], inner[64];
+        al_sha512_ctx x;
+        if (kn > 128) {
+            al_sha512_init(&x);
+            al_sha512_add(&x, key, kn);
+            al_sha512_end(&x, k);
+        } else {
+            for (i = 0; i < kn; i++) k[i] = key[i];
+        }
+        for (i = 0; i < 128; i++) pad[i] = (uint8_t)(k[i] ^ 0x36u);
+        al_sha512_init(&x);
+        al_sha512_add(&x, pad, 128);
+        al_sha512_add(&x, d, n);
+        al_sha512_end(&x, inner);
+        for (i = 0; i < 128; i++) pad[i] = (uint8_t)(k[i] ^ 0x5cu);
+        al_sha512_init(&x);
+        al_sha512_add(&x, pad, 128);
+        al_sha512_add(&x, inner, 64);
+        al_sha512_end(&x, mac);
+        al_hex_into(out, mac, 64);
+    } else {
+        if (kn > 64) {
+            al_sha1_ctx x;
+            al_sha1_init(&x);
+            al_sha1_add(&x, key, kn);
+            al_sha1_end(&x, k);
+        } else {
+            for (i = 0; i < kn; i++) k[i] = key[i];
+        }
+        al_hmac_sha1_block(mac, k, d, n);
+        al_hex_into(out, mac, 20);
+    }
+}
+
+/* ---- Base32 */
+
+static void al_fmt_base32(al_out *o, const uint8_t *d, uint32_t n) {
+    static const char chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    uint32_t i, k, j, nc;
+    for (i = 0; i < n; i += 5) {
+        uint64_t v = 0;
+        uint8_t q[8];
+        k = n - i < 5 ? n - i : 5;
+        for (j = 0; j < 5; j++) v = v << 8 | (j < k ? (uint64_t)d[i + j] : 0u);
+        nc = (8 * k + 4) / 5;
+        for (j = 0; j < 8; j++) q[j] = j < nc ? (uint8_t)chars[(v >> (35 - 5 * j)) & 31u] : (uint8_t)'=';
+        al_put(o, q, 8);
+    }
+}
+
+static int al_b32v(uint8_t c) {
+    return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' : c >= '2' && c <= '7' ? c - '2' + 26 : -1;
+}
+
+/*
+ * The Base32 text s: its bytes without padding in *data and the number of bytes it encodes, or -1 if it is not
+ * Base32 text.
+ */
+static int64_t al_b32_check(const uint8_t *s, uint32_t n, uint32_t *data) {
+    uint32_t d = n, rem, i;
+    while (d > 0 && s[d - 1] == '=') d--;
+    rem = d % 8u;
+    if (rem == 1 || rem == 3 || rem == 6) return -1;
+    if (d < n && (n % 8u != 0 || n - d != (8u - rem) % 8u)) return -1;
+    for (i = 0; i < d; i++) {
+        if (al_b32v(s[i]) < 0) return -1;
+    }
+    *data = d;
+    return (int64_t)((uint64_t)d * 5u / 8u);
+}
+
+/* Decodes the first d bytes of the Base32 text s, which al_b32_check accepted, into out. */
+static void al_b32_into(uint8_t *out, const uint8_t *s, uint32_t d) {
+    uint32_t i, w = 0;
+    uint64_t acc = 0;
+    int bits = 0;
+    for (i = 0; i < d; i++) {
+        acc = acc << 5 | (uint64_t)al_b32v(s[i]);
+        bits += 5;
+        if (bits >= 8) {
+            bits -= 8;
+            out[w++] = (uint8_t)(acc >> bits);
+        }
+    }
+}
+
+/* base32_decode(): 1 and the bytes in out, or 0. */
+static int al_b32_decode(uint8_t *out, uint32_t *len, const uint8_t *s, uint32_t n) {
+    uint32_t d;
+    int64_t m = al_b32_check(s, n, &d);
+    if (m < 0) return 0;
+    al_b32_into(out, s, d);
+    *len = (uint32_t)m;
+    return 1;
+}
+
+/*
+ * totp(): the six digits of the one-time password of the Base32 key at the time t >= 0 into out: 1, or 0 if the key is
+ * not Base32 text of a byte or more. A key longer than 64 bytes is hashed as it is decoded, a block at a time.
+ */
+static int al_totp(uint8_t *out, const uint8_t *key, uint32_t kn, int64_t t) {
+    uint8_t k[64], msg[8], mac[20], chunk[5];
+    uint32_t d, i, j;
+    uint64_t counter = (uint64_t)(t / 30), bin;
+    int64_t m = al_b32_check(key, kn, &d);
+    int o;
+    if (m <= 0) return 0;
+    for (i = 0; i < 64; i++) k[i] = 0;
+    if (m <= 64) {
+        al_b32_into(k, key, d);
+    } else {
+        al_sha1_ctx x;
+        al_sha1_init(&x);
+        for (i = 0; i < d; i += 8) {
+            uint32_t take = d - i < 8 ? d - i : 8;
+            uint32_t got = take * 5u / 8u;
+            al_b32_into(chunk, key + i, take);
+            al_sha1_add(&x, chunk, got);
+        }
+        al_sha1_end(&x, k);
+    }
+    for (j = 0; j < 8; j++) msg[j] = (uint8_t)(counter >> (56 - 8 * j));
+    al_hmac_sha1_block(mac, k, msg, 8);
+    o = mac[19] & 15;
+    bin = ((uint64_t)(mac[o] & 0x7fu) << 24 | (uint64_t)mac[o + 1] << 16 | (uint64_t)mac[o + 2] << 8 | (uint64_t)mac[o + 3]) % 1000000u;
+    for (i = 6; i > 0; i--) {
+        out[i - 1] = (uint8_t)('0' + bin % 10u);
+        bin /= 10u;
+    }
+    return 1;
+}
+
+/* ---- UUIDs */
+
+static bool al_is_uuid(const uint8_t *b, uint32_t n) {
+    uint32_t i;
+    if (n != 36) return false;
+    for (i = 0; i < 36; i++) {
+        int dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? b[i] != '-' : !al_hexd(b[i])) return false;
+    }
+    return true;
+}
+
+/* uuid_v5() of the namespace ns, a UUID, and the name: 36 bytes into out. */
+static void al_uuid_v5(uint8_t *out, const uint8_t *ns, const uint8_t *name, uint32_t nn) {
+    static const char hex[] = "0123456789abcdef";
+    uint8_t raw[16], h[20];
+    uint32_t i, k = 0;
+    al_sha1_ctx x;
+    for (i = 0; i < 16; i++) raw[i] = 0;
+    for (i = 0; i < 36; i++) {
+        if (ns[i] == '-') continue;
+        raw[k / 2] |= (uint8_t)(al_hexv(ns[i]) << (k % 2 == 0 ? 4 : 0));
+        k++;
+    }
+    al_sha1_init(&x);
+    al_sha1_add(&x, raw, 16);
+    al_sha1_add(&x, name, nn);
+    al_sha1_end(&x, h);
+    h[6] = (uint8_t)((h[6] & 0x0fu) | 0x50u);
+    h[8] = (uint8_t)((h[8] & 0x3fu) | 0x80u);
+    k = 0;
+    for (i = 0; i < 36; i++) {
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            out[i] = '-';
+        } else {
+            out[i] = (uint8_t)hex[(h[k / 2] >> (k % 2 == 0 ? 4 : 0)) & 15u];
+            k++;
+        }
+    }
+}
+
+/* ---- glob patterns */
+
+typedef struct {
+    uint32_t m;
+    uint8_t kind[256];
+    uint8_t lit[256];
+    uint8_t cls[256][32];
+    uint8_t on[257];
+    uint8_t next[257];
+} al_glob;
+
+/* Compiles the glob pattern p into g: 0, or why it is not valid. Kinds: 0 a byte, 1 ?, 2 a class, 3 *, 4 **, 5 **slash. */
+static const char *al_glob_compile(al_glob *g, const uint8_t *p, uint32_t n) {
+    uint32_t i = 0, j, x;
+    g->m = 0;
+    if (n > 256) return "it is longer than 256 bytes";
+    while (i < n) {
+        uint8_t c = p[i];
+        if (c == '*') {
+            j = i;
+            while (j < n && p[j] == '*') j++;
+            if (j - i == 1) {
+                g->kind[g->m++] = 3;
+            } else if (j < n && p[j] == '/') {
+                g->kind[g->m++] = 5;
+                j++;
+            } else {
+                g->kind[g->m++] = 4;
+            }
+            i = j;
+        } else if (c == '?') {
+            g->kind[g->m++] = 1;
+            i++;
+        } else if (c == '[') {
+            uint8_t *set = g->cls[g->m];
+            int negate, first = 1;
+            for (x = 0; x < 32; x++) set[x] = 0;
+            i++;
+            negate = i < n && (p[i] == '!' || p[i] == '^');
+            if (negate) i++;
+            while (i < n && (p[i] != ']' || first)) {
+                uint32_t lo, hi;
+                first = 0;
+                lo = p[i];
+                if (lo == '\\') {
+                    if (++i >= n) return "a \\ ends it";
+                    lo = p[i];
+                }
+                i++;
+                hi = lo;
+                if (i + 1 < n && p[i] == '-' && p[i + 1] != ']') {
+                    i++;
+                    hi = p[i];
+                    if (hi == '\\') {
+                        if (++i >= n) return "a \\ ends it";
+                        hi = p[i];
+                    }
+                    i++;
+                    if (hi < lo) return "a range goes down";
+                }
+                for (x = lo; x <= hi; x++) set[x >> 3] |= (uint8_t)(1u << (x & 7u));
+            }
+            if (i >= n) return "a [ has no ]";
+            i++;
+            if (negate) {
+                for (x = 0; x < 32; x++) set[x] = (uint8_t)~set[x];
+            }
+            g->kind[g->m++] = 2;
+        } else if (c == '\\') {
+            if (++i >= n) return "a \\ ends it";
+            g->kind[g->m] = 0;
+            g->lit[g->m++] = p[i++];
+        } else {
+            g->kind[g->m] = 0;
+            g->lit[g->m++] = c;
+            i++;
+        }
+    }
+    return 0;
+}
+
+static void al_glob_close(const al_glob *g, uint8_t *on) {
+    uint32_t i;
+    for (i = 0; i < g->m; i++) {
+        if (on[i] && g->kind[i] >= 3) on[i + 1] = 1;
+    }
+}
+
+static bool al_glob_match(al_glob *g, const uint8_t *s, uint32_t n) {
+    uint32_t k, i, m = g->m;
+    for (i = 0; i <= m; i++) g->on[i] = 0;
+    g->on[0] = 1;
+    al_glob_close(g, g->on);
+    for (k = 0; k < n; k++) {
+        uint8_t c = s[k];
+        int any = 0;
+        for (i = 0; i <= m; i++) g->next[i] = 0;
+        for (i = 0; i < m; i++) {
+            if (!g->on[i]) continue;
+            switch (g->kind[i]) {
+            case 0: if (c == g->lit[i]) g->next[i + 1] = 1; break;
+            case 1: if (c != '/') g->next[i + 1] = 1; break;
+            case 2: if (c != '/' && (g->cls[i][c >> 3] >> (c & 7u) & 1u)) g->next[i + 1] = 1; break;
+            case 3: if (c != '/') g->next[i] = 1; break;
+            case 4: g->next[i] = 1; break;
+            default:
+                g->next[i] = 1;
+                if (c == '/') g->next[i + 1] = 1;
+                break;
+            }
+        }
+        al_glob_close(g, g->next);
+        for (i = 0; i <= m; i++) {
+            g->on[i] = g->next[i];
+            any |= g->on[i];
+        }
+        if (!any) return false;
+    }
+    return g->on[m] != 0;
+}
+
+/* ---- edit distance */
+
+/* The Levenshtein distance of a and b, with row[0..bn] to work in. */
+static int64_t al_edit_distance(const uint8_t *a, uint32_t an, const uint8_t *b, uint32_t bn, uint32_t *row) {
+    uint32_t i, j, diag, up, best;
+    for (j = 0; j <= bn; j++) row[j] = j;
+    for (i = 1; i <= an; i++) {
+        diag = row[0];
+        row[0] = i;
+        for (j = 1; j <= bn; j++) {
+            up = row[j];
+            best = a[i - 1] == b[j - 1] ? diag : diag + 1;
+            if (up + 1 < best) best = up + 1;
+            if (row[j - 1] + 1 < best) best = row[j - 1] + 1;
+            row[j] = best;
+            diag = up;
+        }
+    }
+    return (int64_t)row[bn];
+}
+
+/* ---- durations */
+
+static const uint64_t al_dur_unit[5] = {604800u, 86400u, 3600u, 60u, 1u};
+
+static int al_dur_add(uint64_t *acc, uint64_t v, uint64_t u, uint64_t limit) {
+    if (v > limit / u) return 0;
+    if (v * u > limit - *acc) return 0;
+    *acc += v * u;
+    return 1;
+}
+
+/* The digits at b[i..] as a number into *out, with their end; or -1 if there are none, or the number passes limit. */
+static int64_t al_dur_number(const uint8_t *b, uint32_t n, uint32_t i, uint64_t limit, uint64_t *out) {
+    uint32_t start = i;
+    uint64_t v = 0;
+    while (i < n && al_digit(b[i])) {
+        uint64_t d = (uint64_t)(b[i] - '0');
+        if (v > (limit - d) / 10u) return -1;
+        v = v * 10u + d;
+        i++;
+    }
+    *out = v;
+    return i == start ? -1 : (int64_t)i;
+}
+
+/* parse_duration(): 1 and the seconds in *out, or 0. */
+static int al_parse_duration(const uint8_t *b, uint32_t n, int64_t *out) {
+    uint32_t i = 0;
+    int neg = n > 0 && b[0] == '-', rank = -1, u;
+    uint64_t limit, acc = 0, v = 0;
+    int64_t r;
+    if (neg) i = 1;
+    if (i == n) return 0;
+    limit = neg ? (uint64_t)1 << 63 : ((uint64_t)1 << 63) - 1u;
+    if (b[i] == 'P') {
+        int time = 0, any = 0, time_any = 0;
+        i++;
+        while (i < n) {
+            if (b[i] == 'T') {
+                if (time) return 0;
+                time = 1;
+                i++;
+                continue;
+            }
+            r = al_dur_number(b, n, i, limit, &v);
+            if (r < 0 || (uint32_t)r >= n) return 0;
+            i = (uint32_t)r;
+            switch (b[i]) {
+            case 'W': u = time ? -1 : 0; break;
+            case 'D': u = time ? -1 : 1; break;
+            case 'H': u = time ? 2 : -1; break;
+            case 'M': u = time ? 3 : -1; break;
+            case 'S': u = time ? 4 : -1; break;
+            default: u = -1; break;
+            }
+            if (u <= rank || !al_dur_add(&acc, v, al_dur_unit[u], limit)) return 0;
+            rank = u;
+            any = 1;
+            if (time) time_any = 1;
+            i++;
+        }
+        if (!any || (time && !time_any)) return 0;
+    } else {
+        for (;;) {
+            r = al_dur_number(b, n, i, limit, &v);
+            if (r < 0 || (uint32_t)r >= n) return 0;
+            i = (uint32_t)r;
+            switch (b[i]) {
+            case 'w': u = 0; break;
+            case 'd': u = 1; break;
+            case 'h': u = 2; break;
+            case 'm': u = 3; break;
+            case 's': u = 4; break;
+            default: u = -1; break;
+            }
+            if (u <= rank || !al_dur_add(&acc, v, al_dur_unit[u], limit)) return 0;
+            rank = u;
+            i++;
+            if (i == n) break;
+            if (b[i] == ' ') i++;
+        }
+    }
+    *out = neg ? (int64_t)(0u - acc) : (int64_t)acc;
+    return 1;
+}
+
+static void al_fmt_duration(al_out *o, int64_t s) {
+    static const uint64_t units[4] = {86400u, 3600u, 60u, 1u};
+    static const char names[] = "dhms";
+    uint64_t mag = s < 0 ? 0u - (uint64_t)s : (uint64_t)s;
+    int k;
+    if (s < 0) AL_PUTS(o, "-");
+    if (mag == 0) {
+        AL_PUTS(o, "0s");
+        return;
+    }
+    for (k = 0; k < 4; k++) {
+        uint64_t q = mag / units[k];
+        mag %= units[k];
+        if (q != 0) {
+            al_fmt_u64(o, q);
+            al_put(o, names + k, 1);
+        }
+    }
+}
+
+/* format_time() of 0 <= s < 86400: HH:MM:SS into out. */
+static void al_format_time(uint8_t *out, int64_t s) {
+    int64_t parts[3];
+    int k;
+    parts[0] = s / 3600;
+    parts[1] = s / 60 % 60;
+    parts[2] = s % 60;
+    for (k = 0; k < 3; k++) {
+        out[3 * k] = (uint8_t)('0' + parts[k] / 10);
+        out[3 * k + 1] = (uint8_t)('0' + parts[k] % 10);
+        if (k < 2) out[3 * k + 2] = ':';
+    }
+}
+
+/* ---- json_len and json_keys */
+
+/* json_len(): 1 and the number of elements or members in *count, or 0. tok holds n bytes, for the pointer's tokens. */
+static int al_json_len(uint8_t *tok, const uint8_t *b, uint32_t n, const uint8_t *ptr, uint32_t pn, int64_t *count) {
+    uint32_t at, i, len;
+    int object;
+    int64_t c = 0;
+    if (!al_json_at(tok, b, n, ptr, pn, &at) || (b[at] != '[' && b[at] != '{')) return 0;
+    object = b[at] == '{';
+    i = al_jws(b, n, at + 1);
+    while (b[i] != (object ? '}' : ']')) {
+        if (object) i = al_jws(b, n, al_jws(b, n, (uint32_t)al_jstring(b, n, i, 0, &len)) + 1);
+        i = al_jws(b, n, (uint32_t)al_jskip(b, n, i));
+        c++;
+        if (b[i] == ',') i = al_jws(b, n, i + 1);
+    }
+    *count = c;
+    return 1;
+}
+
+/*
+ * The member of an object whose key is at b[*i] (well-formed JSON): 1 with the key unescaped into out, if it has at most
+ * cap bytes, and *i moved to the next key or the closing }; 0 at the }; -1 for a key longer than cap.
+ */
+static int al_json_next_key(const uint8_t *b, uint32_t n, uint32_t *i, uint8_t *out, uint32_t *olen, uint32_t cap) {
+    uint32_t len = 0, k = *i;
+    int64_t r;
+    if (b[k] == '}') return 0;
+    r = al_jstring(b, n, k, 0, &len);
+    if (len > cap) return -1;
+    (void)al_jstring(b, n, k, out, olen);
+    k = al_jws(b, n, al_jws(b, n, (uint32_t)r) + 1);
+    k = al_jws(b, n, (uint32_t)al_jskip(b, n, k));
+    if (b[k] == ',') k = al_jws(b, n, k + 1);
+    *i = k;
+    return 1;
+}
+
+/* ---- query_set and url_join */
+
+static int al_is_url(const uint8_t *b, uint32_t n) {
+    uint32_t p[9];
+    return al_url_parse(b, n, p);
+}
+
+/* Whether b[from..to], with + as a space and %XX as its byte, is the n bytes of key. */
+static int al_form_key_is(const uint8_t *b, uint32_t from, uint32_t to, const uint8_t *key, uint32_t n) {
+    uint32_t i, o = 0;
+    for (i = from; i < to; i++) {
+        uint8_t c;
+        if (b[i] == '%') {
+            if (i + 2 >= to || !al_hexd(b[i + 1]) || !al_hexd(b[i + 2])) return 0;
+            c = (uint8_t)(al_hexv(b[i + 1]) * 16u + al_hexv(b[i + 2]));
+            i += 2;
+        } else {
+            c = b[i] == '+' ? (uint8_t)' ' : b[i];
+        }
+        if (o >= n || key[o] != c) return 0;
+        o++;
+    }
+    return o == n;
+}
+
+/* query_set() of a URL (al_is_url holds) into o. */
+static void al_fmt_query_set(al_out *o, const uint8_t *b, uint32_t n, const uint8_t *key, uint32_t kn, const uint8_t *val,
+                             uint32_t vn) {
+    uint32_t p[9], i, end, eq;
+    int placed = 0, first = 1;
+    (void)al_url_parse(b, n, p);
+    if (p[7] > n) {
+        al_put(o, b, p[6]);
+        AL_PUTS(o, "?");
+        al_fmt_url(o, key, kn);
+        AL_PUTS(o, "=");
+        al_fmt_url(o, val, vn);
+        al_put(o, b + p[6], n - p[6]);
+        return;
+    }
+    al_put(o, b, p[7]);
+    if (p[8] == p[7]) {
+        al_fmt_url(o, key, kn);
+        AL_PUTS(o, "=");
+        al_fmt_url(o, val, vn);
+    } else {
+        i = p[7];
+        while (i <= p[8]) {
+            int match = 0;
+            end = i;
+            while (end < p[8] && b[end] != '&') end++;
+            eq = i;
+            while (eq < end && b[eq] != '=') eq++;
+            if (end > i) match = al_form_key_is(b, i, eq, key, kn);
+            if (!match || !placed) {
+                if (!first) AL_PUTS(o, "&");
+                first = 0;
+                if (match) {
+                    al_fmt_url(o, key, kn);
+                    AL_PUTS(o, "=");
+                    al_fmt_url(o, val, vn);
+                    placed = 1;
+                } else {
+                    al_put(o, b + i, end - i);
+                }
+            }
+            i = end + 1;
+        }
+        if (!placed) {
+            AL_PUTS(o, "&");
+            al_fmt_url(o, key, kn);
+            AL_PUTS(o, "=");
+            al_fmt_url(o, val, vn);
+        }
+    }
+    al_put(o, b + p[8], n - p[8]);
+}
+
+/* Appends in[from..to] to out at w with its . and .. segments taken out (RFC 3986 remove_dot_segments); the new end. */
+static uint32_t al_remove_dots(uint8_t *out, uint32_t w, const uint8_t *in, uint32_t from, uint32_t to) {
+    uint32_t w0 = w, i = from, left;
+    while (i < to) {
+        left = to - i;
+        if (left >= 3 && in[i] == '.' && in[i + 1] == '.' && in[i + 2] == '/') {
+            i += 3;
+        } else if (left >= 2 && in[i] == '.' && in[i + 1] == '/') {
+            i += 2;
+        } else if (left >= 3 && in[i] == '/' && in[i + 1] == '.' && in[i + 2] == '/') {
+            i += 2;
+        } else if (left == 2 && in[i] == '/' && in[i + 1] == '.') {
+            out[w++] = '/';
+            i = to;
+        } else if (left >= 4 && in[i] == '/' && in[i + 1] == '.' && in[i + 2] == '.' && in[i + 3] == '/') {
+            while (w > w0 && out[w - 1] != '/') w--;
+            if (w > w0) w--;
+            i += 3;
+        } else if (left == 3 && in[i] == '/' && in[i + 1] == '.' && in[i + 2] == '.') {
+            while (w > w0 && out[w - 1] != '/') w--;
+            if (w > w0) w--;
+            out[w++] = '/';
+            i = to;
+        } else if ((left == 1 && in[i] == '.') || (left == 2 && in[i] == '.' && in[i + 1] == '.')) {
+            i = to;
+        } else {
+            out[w++] = in[i++];
+            while (i < to && in[i] != '/') out[w++] = in[i++];
+        }
+    }
+    return w;
+}
+
+/* url_join(): 1 and the URL in out, or 0. out and tmp each hold bn + rn + 1 bytes. */
+static int al_url_join(uint8_t *out, uint32_t *olen, uint8_t *tmp, const uint8_t *b, uint32_t bn, const uint8_t *r, uint32_t rn) {
+    uint32_t bp[9], rp[9], k = 0, w = 0, end, path_to, i;
+    if (!al_url_parse(b, bn, bp)) return 0;
+    if (rn > 0 && al_alpha(r[0])) {
+        k = 1;
+        while (k < rn && (al_alpha(r[k]) || al_digit(r[k]) || r[k] == '+' || r[k] == '-' || r[k] == '.')) k++;
+    }
+    if (k > 0 && k < rn && r[k] == ':') {
+        if (!al_url_parse(r, rn, rp)) return 0;
+        w = al_copy_bytes(out, r, rp[5]);
+        w = al_remove_dots(out, w, r, rp[5], rp[6]);
+        w += al_copy_bytes(out + w, r + rp[6], rn - rp[6]);
+    } else if (rn >= 2 && r[0] == '/' && r[1] == '/') {
+        w = al_copy_bytes(out, b, bp[0] + 1);
+        end = 2;
+        while (end < rn && r[end] != '/' && r[end] != '?' && r[end] != '#') end++;
+        path_to = end;
+        while (path_to < rn && r[path_to] != '?' && r[path_to] != '#') path_to++;
+        w += al_copy_bytes(out + w, r, end);
+        w = al_remove_dots(out, w, r, end, path_to);
+        w += al_copy_bytes(out + w, r + path_to, rn - path_to);
+    } else {
+        path_to = 0;
+        while (path_to < rn && r[path_to] != '?' && r[path_to] != '#') path_to++;
+        w = al_copy_bytes(out, b, bp[5]);
+        if (path_to == 0) {
+            w += al_copy_bytes(out + w, b + bp[5], bp[6] - bp[5]);
+            if (!(rn > 0 && r[0] == '?')) {
+                uint32_t query_to = bp[7] > bn ? bp[6] : bp[8];
+                w += al_copy_bytes(out + w, b + bp[6], query_to - bp[6]);
+            }
+            w += al_copy_bytes(out + w, r, rn);
+        } else {
+            if (r[0] == '/') {
+                w = al_remove_dots(out, w, r, 0, path_to);
+            } else {
+                uint32_t mn = 0, keep = 0;
+                int64_t slash = (int64_t)bp[6] - 1;
+                while (slash >= (int64_t)bp[5] && b[slash] != '/') slash--;
+                if (bp[6] == bp[5]) tmp[mn++] = '/';
+                else keep = (uint32_t)(slash + 1) - bp[5];
+                for (i = 0; i < keep; i++) tmp[mn++] = b[bp[5] + i];
+                for (i = 0; i < path_to; i++) tmp[mn++] = r[i];
+                w = al_remove_dots(out, w, tmp, 0, mn);
+            }
+            w += al_copy_bytes(out + w, r + path_to, rn - path_to);
+        }
+    }
+    if (!al_url_parse(out, w, bp)) return 0;
+    *olen = w;
+    return 1;
+}
+
+/* ---- try_convert, and the bytes of integers */
+
+/* try_convert() of a double to an integer type whose doubles are [lo, hi_excl): 1 and the value truncated in *t, or 0. */
+static int al_f2i_try(double d, double lo, double hi_excl, double *t) {
+    double x;
+    if (isnan(d)) return 0;
+    x = d < 0 ? ceil(d) : floor(d);
+    if (!(x >= lo && x < hi_excl)) return 0;
+    *t = x;
+    return 1;
+}
+
+/* try_convert() of text to a signed type whose largest value is max: 1 and the value in *out, or 0. */
+static int al_try_str_s(const uint8_t *b, uint32_t n, uint64_t max, int64_t *out) {
+    int neg, big;
+    uint64_t mag;
+    if (!al_parse_dec(b, n, &neg, &mag, &big) || big || mag > (neg ? max + 1 : max)) return 0;
+    *out = !neg || mag == 0 ? (int64_t)mag : -(int64_t)(mag - 1) - 1;
+    return 1;
+}
+
+static int al_try_str_u(const uint8_t *b, uint32_t n, uint64_t max, uint64_t *out) {
+    int neg, big;
+    uint64_t mag;
+    if (!al_parse_dec(b, n, &neg, &mag, &big) || big || (neg && mag != 0) || mag > max) return 0;
+    *out = mag;
+    return 1;
+}
+
+/* The low size bytes of x in the other order. */
+static uint64_t al_bswap(uint64_t x, int size) {
+    uint64_t r = 0;
+    int j;
+    for (j = 0; j < size; j++) r = r << 8 | (x >> (8 * j) & 0xffu);
+    return r;
+}
+
+/* The size bytes at d as an integer, least significant first if le. */
+static uint64_t al_read_bytes(const uint8_t *d, int size, int le) {
+    uint64_t v = 0;
+    int j;
+    for (j = 0; j < size; j++) v = v << 8 | d[le ? size - 1 - j : j];
+    return v;
+}
+
+/* Writes the low size bytes of x at d, least significant first if le. */
+static void al_write_bytes(uint8_t *d, uint64_t x, int size, int le) {
+    int j;
+    for (j = 0; j < size; j++) d[j] = (uint8_t)(x >> (8 * (le ? j : size - 1 - j)));
 }

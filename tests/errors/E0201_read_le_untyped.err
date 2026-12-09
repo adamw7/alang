@@ -1,0 +1,7 @@
+error[E0201]: read_le() takes its integer type, and so how many bytes it reads, from where it is used
+ --> tests/errors/E0201_read_le_untyped.al:4:11
+  |
+4 |     print(read_le(data, 0));
+  |           ^^^^^^^^^^^^^^^^
+  = hint: store it in a typed variable: let n: u32 = read_le(data, 0);
+

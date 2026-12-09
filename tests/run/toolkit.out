@@ -1,0 +1,33 @@
+a9993e364706816aba3e25717850c26c9cd0d89d
+ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+de7c9b85b8b78aa6bc8a7a36f70a90701c9db4d9
+b42af09057bac1e2d41708e48a902e09b5ff7f12ab428a4fe86653c73dd248fb82f948a549f7b791a5b41915ee4d1ec3935357e4e2317250d0372afa2ebeeb3a
+NBUQ==== MZXW6YTBOI====== 
+Option.Some("foobar") Option.Some("foobar") Option.None
+287082 081804 353130
+truefalsefalsetruetruefalsetruefalse
+truefalsefalsefalsetruetruefalsefalse
+truefalsetruetruetruetrue
+truefalse
+886313e1-3b8a-5372-9b90-0c9aee199e5d
+truetruefalsetruetruetruetruetrue
+3 3 2
+Option.Some(5400)Option.Some(187200)Option.Some(5400)Option.Some(187200)Option.Some(-90)Option.NoneOption.NoneOption.NoneOption.None
+1h30m 1d1h1m1s 0s -1m30s -106751991167300d15h30m8s
+09:30:00 23:59:59
+Option.Some(3)Option.Some(2)Option.Some(2)Option.None
+Option.Some(["x", "y\n"])
+Option.None
+https://a.com/s?q=x&page=2
+https://a.com/s?page=a%20b%26c&q=x#f
+https://a.com?k=v https://a.com/?k=v
+Option.Some("https://a.com/z?q=1")Option.Some("https://b.com/p")Option.Some("https://a.com/x/y?q#f")Option.Some("https://a.com/b")Option.NoneOption.Some("https://a.com/g")
+Option.NoneOption.Some(200)Option.Some(-12)Option.Some(-1)Option.NoneOption.Some("abcd")
+true 256
+[68, 51, 34, 17, 171, 205, 254, 255]
+287454020 43981 -2
+Option.NoneOption.Some(18446744073709551615)Option.NoneOption.NoneOption.Some(255)Option.NoneOption.Some(65535)Option.Some(9223372036854775807)Option.None
+Option.NoneOption.Some([1, 2, 3])
+ABC true 7
+4702394921427289928 -1
+Option.None Option.Some(0) Option.Some(0)

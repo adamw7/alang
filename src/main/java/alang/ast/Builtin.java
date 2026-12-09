@@ -176,6 +176,15 @@ public enum Builtin {
     CBRT(Group.MATH, true, "cbrt", "cbrt(x) -> f",
         "The cube root of an f32/f64, negative for a negative x: cbrt(27.0) is 3.0, cbrt(-8.0) is -2.0."),
     TANH(Group.MATH, true, "tanh", "tanh(x) -> f", "Hyperbolic tangent of x (f32/f64), from -1.0 to 1.0."),
+    TRY_CONVERT(Group.MATH, true, "try_convert", "try_convert(x) -> Option<T>",
+        "The conversion T(x) as an Option, Option.None where it would trap, T being the type of the Option<T> that the "
+            + "result is stored in: let b: Option<u8> = try_convert(n); is Option.Some(u8(n)) when n is 0 to 255. T is an "
+            + "integer type, for x an integer, a float (truncated toward zero; Option.None for NaN, an infinity or a value "
+            + "out of range) or a str (decimal text, as i64(s) reads it); or a str or list type, for x a str or a list of "
+            + "the same elements, that holds it (Option.None when it is longer than the capacity). Never traps."),
+    SWAP_BYTES(Group.MATH, true, "swap_bytes", "swap_bytes(x) -> T",
+        "The integer x with the order of its bytes reversed, of its type: swap_bytes(u32(0x11223344)) is 0x44332211. "
+            + "It turns a number read in one byte order into the other."),
     IS_NAN(Group.MATH, true, "is_nan", "is_nan(x) -> bool", "Whether an f32/f64 is NaN."),
     IS_FINITE(Group.MATH, true, "is_finite", "is_finite(x) -> bool", "Whether an f32/f64 is neither NaN nor infinite."),
 
@@ -488,6 +497,19 @@ public enum Builtin {
         "The ISO 8601 week of the date days (since 1970-01-01), as (year, week): weeks run Monday to Sunday, and week 1 "
             + "is the one with the year's first Thursday, so the year can differ from the date's: iso_week(days_from_date"
             + "(2027, 1, 1)) is (2026, 53). Traps (R0013) unless it is in the years 1 to 9999."),
+    PARSE_DURATION(Group.DATES, true, "parse_duration", "parse_duration(s) -> Option<i64>",
+        "The number of seconds of a duration written as whole numbers with units w, d, h, m and s, each at most once, "
+            + "largest first, with or without one space between them (90s, 1h30m, 2d 4h), or in ISO 8601 as "
+            + "P[nW][nD][T[nH][nM][nS]] (PT1H30M, P2DT4H): parse_duration(\"1h30m\") is Option.Some(5400). A - in front "
+            + "makes it negative, as format_duration writes one. Option.None for any other text, for months and years "
+            + "(which have no fixed length), and for a value that does not fit an i64. Strict: trim(s) first."),
+    FORMAT_DURATION(Group.DATES, true, "format_duration", "format_duration(seconds) -> str[N]",
+        "The i64 seconds as a duration in days, hours, minutes and seconds, the units that are not 0, largest first, "
+            + "as parse_duration reads it: format_duration(5400) is \"1h30m\", format_duration(90061) is \"1d1h1m1s\", "
+            + "format_duration(0) is \"0s\", format_duration(-90) is \"-1m30s\". " + Builtin.TEXT_USE),
+    FORMAT_TIME(Group.DATES, true, "format_time", "format_time(seconds) -> str[8]",
+        "The time of day seconds after midnight as HH:MM:SS, on the 24-hour clock, as parse_time reads it: "
+            + "format_time(34200) is \"09:30:00\". Traps (R0013) unless 0 <= seconds < 86400."),
 
     HASH(Group.TEXT, true, "hash", "hash(s) -> u64",
         "The 64-bit FNV-1a hash of the bytes of a str, or of an array or list of u8: the same number on every run and "
@@ -516,6 +538,85 @@ public enum Builtin {
     COLLAPSE_SPACE(Group.TEXT, true, "collapse_space", "collapse_space(s) -> str[N]",
         "s without the ASCII whitespace at its start and end, and with each run of it inside replaced by one space: "
             + "collapse_space(\"  a \\n\\t b \") is \"a b\". A str of the capacity of s."),
+    SHA1(Group.TEXT, true, "sha1", "sha1(data) -> str[40]",
+        "The SHA-1 digest (FIPS 180-4) of the bytes of a str, or of an array or list of u8, as 40 lowercase hexadecimal "
+            + "digits: sha1(\"abc\") is \"a9993e364706816aba3e25717850c26c9cd0d89d\". For formats that name it, such as "
+            + "older webhook signatures and Git; it is broken for new security uses, where sha256 serves."),
+    SHA512(Group.TEXT, true, "sha512", "sha512(data) -> str[128]",
+        "The SHA-512 digest (FIPS 180-4) of the bytes of a str, or of an array or list of u8, as 128 lowercase "
+            + "hexadecimal digits."),
+    BASE32_ENCODE(Group.TEXT, true, "base32_encode", "base32_encode(data) -> str[N]",
+        "The Base32 text (RFC 4648: A-Z and 2-7, padded with = to a multiple of 8) of the bytes of a str, or of an array "
+            + "or list of u8: base32_encode(\"hi\") is \"NBUQ====\". " + Builtin.TEXT_USE),
+    BASE32_DECODE(Group.TEXT, true, "base32_decode", "base32_decode(s) -> Option<str[N]>",
+        "The bytes that the Base32 text s (RFC 4648: A-Z and 2-7, either case, with or without its = padding) encodes, "
+            + "as Option.Some of a str of the capacity of s, or Option.None if s is not such text (no spaces). The secrets "
+            + "of authenticator apps are written this way."),
+    IS_IP(Group.TEXT, true, "is_ip", "is_ip(s) -> bool",
+        "Whether the str s is an IP address in its usual form: IPv4 as four decimal numbers 0 to 255 joined by dots, "
+            + "with no 0 in front of another digit (192.168.0.1), or IPv6 as RFC 4291 writes it (2001:db8::1, "
+            + "::ffff:10.0.0.1), with or without the [ ] that url_host keeps, and without a zone (%eth0). False for "
+            + "the other forms some programs read as an address, such as 127.1, 0x7f.0.0.1, 2130706433 and 010.0.0.1: "
+            + "check a host with is_public_ip, which is false for them too."),
+    IS_PUBLIC_IP(Group.TEXT, true, "is_public_ip", "is_public_ip(s) -> bool",
+        "Whether the str s is an IP address (see is_ip) that is reachable on the public internet: false for any other "
+            + "text, and for the addresses of this machine and private networks, so that a tool that fetches a URL it was "
+            + "given can refuse one aimed inside: requires is_public_ip(unwrap_or(url_host(url), \"\")). For IPv4, "
+            + "false in 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, "
+            + "192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24 and from "
+            + "224.0.0.0 on; for IPv6, true only in 2000::/3 outside 2001::/23, 2001:db8::/32, 2002::/16 and 3fff::/20, "
+            + "or for an IPv4 address in ::ffff:0:0/96 or 64:ff9b::/96 that is public. A host name is not an address: "
+            + "the host fn that fetches must check the address it connects to."),
+    CIDR_CONTAINS(Group.TEXT, true, "cidr_contains", "cidr_contains(cidr, ip) -> bool",
+        "Whether the IP address ip (see is_ip; false for other text) is in the network cidr, an address and a prefix "
+            + "length: cidr_contains(\"10.0.0.0/8\", \"10.1.2.3\") is true, cidr_contains(\"fd00::/8\", \"fd12::1\") "
+            + "is true. The bits of the address past the prefix are ignored. An IPv4 address a.b.c.d and its IPv6 "
+            + "form ::ffff:a.b.c.d are the same address, in either argument. Traps (R0013) unless cidr is an IPv4 address with /0 to /32 or an "
+            + "IPv6 address with /0 to /128, written as is_ip takes them (no [ ])."),
+    IS_UUID(Group.TEXT, true, "is_uuid", "is_uuid(s) -> bool",
+        "Whether the str s is a UUID as RFC 9562 writes it: 36 bytes, hexadecimal digits of either case in groups of "
+            + "8, 4, 4, 4 and 12 joined by -: is_uuid(\"123e4567-e89b-12d3-a456-426614174000\") is true. Any version."),
+    UUID_V5(Group.TEXT, true, "uuid_v5", "uuid_v5(namespace, name) -> str[36]",
+        "The UUID of version 5 (RFC 9562) of name, a str or an array or list of u8, in the namespace given as a UUID "
+            + "(see is_uuid): the same name in the same namespace gives the same UUID on every run, so it names a thing "
+            + "without a random number. In lowercase: uuid_v5(\"6ba7b810-9dad-11d1-80b4-00c04fd430c8\", \"python.org\") "
+            + "is \"886313e1-3b8a-5372-9b90-0c9aee199e5d\" (that namespace is the one of DNS names). Traps (R0013) "
+            + "unless namespace is a UUID."),
+    GLOB_MATCH(Group.TEXT, true, "glob_match", "glob_match(s, pattern) -> bool",
+        "Whether the glob pattern matches all of the str s, a path or a name: ? is one byte other than /, * any run "
+            + "of bytes without a /, ** any run of bytes with or without /, **/ any number of whole directories, none "
+            + "too; [abc], [a-z] and [!...] (or [^...]) one byte of a class, never a /; \\ before a byte that byte. "
+            + "glob_match(\"src/a/b.al\", \"src/**/*.al\") and glob_match(\"src/b.al\", \"src/**/*.al\") are true, "
+            + "glob_match(\"a/b.al\", \"*.al\") is false. Runs in time linear in the length of s. Traps (R0013) if the "
+            + "pattern is not valid (a [ without its ], a \\ at the end, a range such as z-a) or longer than 256 bytes."),
+    EDIT_DISTANCE(Group.TEXT, true, "edit_distance", "edit_distance(a, b) -> i64",
+        "The Levenshtein distance between the strs a and b: the fewest bytes to insert, delete or replace to turn one "
+            + "into the other. edit_distance(\"kitten\", \"sitting\") is 3. For a name that is nearly right: find "
+            + "the known one at the smallest distance, and accept it if that is 1 or 2. Takes len(a) * len(b) steps."),
+    JSON_LEN(Group.TEXT, true, "json_len", "json_len(s, pointer) -> Option<i64>",
+        "The number of elements of the array, or of members of the object, at pointer in the JSON text s, pointer and "
+            + "s read as json_get reads them: json_len(\"{\\\"a\\\": [1, 2, 3]}\", \"/a\") is Option.Some(3). With "
+            + "json_get and a pointer made by append, \"/a/\" then i, it goes through an array. Option.None where json_get is, and for a value that "
+            + "is neither an array nor an object."),
+    JSON_KEYS(Group.TEXT, true, "json_keys", "json_keys(s, pointer) -> Option<list[str[K]; M]>",
+        "The keys of the object at pointer in the JSON text s (as json_get reads them), unescaped, in the order they are "
+            + "written, as Option.Some of the list type of the Option it is stored in: let ks: Option<list[str[32]; 16]> "
+            + "= json_keys(body, \"\");. Option.None where json_get is, for a value that is not an object, and when a key "
+            + "or their number does not fit the list: never a trap."),
+    QUERY_SET(Group.TEXT, true, "query_set", "query_set(url, key, value) -> str[N]",
+        "The URL url (see url_scheme) with key=value in its query, both written as url_encode writes them: the first "
+            + "pair whose key, read as query_get reads it, is key takes its place, and any later ones are left out; "
+            + "without one it is added at the end of the query, before the #fragment: query_set(\"https://a.com/s?q=x\", "
+            + "\"page\", \"2\") is \"https://a.com/s?q=x&page=2\". For building a request from the caller's values, "
+            + "which can then add no pairs of their own. Traps (R0013) if url is not a URL. " + Builtin.TEXT_USE),
+    URL_JOIN(Group.TEXT, true, "url_join", "url_join(base, ref) -> Option<str[N]>",
+        "The URL that the reference ref, such as the href of a link, names on the page at the URL base, resolved as "
+            + "RFC 3986 section 5 resolves it, with its . and .. segments taken out: url_join(\"https://a.com/x/y\", "
+            + "\"../z?q=1\") is Option.Some(\"https://a.com/z?q=1\"), url_join(base, \"//b.com/\") keeps the scheme of base. "
+            + "A str of the capacity of base and ref together and one more (for the / that url_join(\"https://a.com\", \"b\") "
+            + "adds). Option.None if base is not a URL (see url_scheme), or if "
+            + "the result is not one: so a ref with another kind of scheme, such as javascript: or mailto:, gives "
+            + "Option.None, and the host to check is url_host of the result."),
 
     // ---- collections
     SORT(Group.COLLECTIONS, false, "sort", "sort(mut xs)",
@@ -699,6 +800,20 @@ public enum Builtin {
     ZIP(Group.COLLECTIONS, true, "zip", "zip(a, b) -> list[(A, B); N]",
         "The pairs (a[i], b[i]) of two arrays or lists, as far as the shorter goes, as a list whose capacity N is the "
             + "smaller of theirs: for (x, y) in zip(xs, ys) { }."),
+    READ_LE(Group.COLLECTIONS, true, "read_le", "read_le(data, i) -> T",
+        "The integer whose bytes, least significant first (little-endian), are those of data, a str or an array or list "
+            + "of u8, from position i on, T being the integer type wanted there, as many bytes as it has: let n: u32 = "
+            + "read_le(header, 4); reads header[4] to header[7]. For the fields of a binary format. T is i8 to i64 or "
+            + "u8 to u64. Traps (R0003) unless 0 <= i and i + the size <= len(data)."),
+    READ_BE(Group.COLLECTIONS, true, "read_be", "read_be(data, i) -> T",
+        "As read_le, with the most significant byte first (big-endian, the network order): let port: u16 = "
+            + "read_be(packet, 2);"),
+    PUSH_LE(Group.COLLECTIONS, false, "push_le", "push_le(mut data, x)",
+        "Appends the bytes of the integer x, least significant first, to data, a list of u8 or a str: as many as its type "
+            + "has, so give it one: push_le(mut out, u32(n)) adds 4. read_le reads them back. Traps (R0004), adding "
+            + "nothing, if they do not all fit."),
+    PUSH_BE(Group.COLLECTIONS, false, "push_be", "push_be(mut data, x)",
+        "As push_le, with the most significant byte first (big-endian, the network order)."),
 
     // ---- secrets
     SEAL(Group.SECRETS, true, "seal", "seal(x) -> Secret<T>",
@@ -717,6 +832,18 @@ public enum Builtin {
             + "Secret<str[N]>, as 64 lowercase hexadecimal digits: hmac_sha256(seal(\"key\"), \"The quick brown fox jumps "
             + "over the lazy dog\") is \"f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8\". The key "
             + "stays secret: the digest does not reveal it. Check a signature with secret_eq(hmac_sha256(key, body), sig)."),
+    HMAC_SHA1(Group.SECRETS, true, "hmac_sha1", "hmac_sha1(key, data) -> str[40]",
+        "As hmac_sha256, with SHA-1: 40 lowercase hexadecimal digits. For services that sign with it, such as older "
+            + "webhooks."),
+    HMAC_SHA512(Group.SECRETS, true, "hmac_sha512", "hmac_sha512(key, data) -> str[128]",
+        "As hmac_sha256, with SHA-512: 128 lowercase hexadecimal digits."),
+    TOTP(Group.SECRETS, true, "totp", "totp(key, time) -> str[6]",
+        "The one-time password (RFC 6238) of the shared secret key at the i64 time (seconds since "
+            + "1970-01-01T00:00:00Z), as authenticator apps show it: six digits, from HMAC-SHA1 of the number of 30-second "
+            + "steps since then. key is the secret as Base32 text (see base32_decode), a str or a Secret<str[N]>. The "
+            + "program has no clock: the time comes from the caller or a host fn. Check a code with secret_eq(totp(key, "
+            + "t), code), and also t - 30 for a code typed a moment ago. Traps (R0013) if time is negative or key is not "
+            + "Base32 text of at least one byte."),
     TRUST(Group.SECRETS, true, "trust", "trust(x) -> T",
         "x itself, no longer counted as untrusted: what comes from the untrusted reply of a host fn (host fn f() -> "
             + "untrusted T) may then reach a host fn parameter not marked untrusted (E0803). The one way to vouch for outside "
@@ -784,7 +911,8 @@ public enum Builtin {
     public boolean formats() {
         return this == FIXED || this == PAD_LEFT || this == PAD_RIGHT || this == PAD_CENTER || this == TO_BASE || this == REPEAT || this == VARIANT_NAME
             || this == TO_JSON || this == GROUP_DIGITS || this == BASE64_ENCODE || this == HEX_ENCODE || this == URL_ENCODE
-            || this == BASE64URL_ENCODE || this == FORMAT_DECIMAL || this == HTML_ESCAPE || this == CSV_FIELD;
+            || this == BASE64URL_ENCODE || this == FORMAT_DECIMAL || this == HTML_ESCAPE || this == CSV_FIELD
+            || this == BASE32_ENCODE || this == FORMAT_DURATION || this == QUERY_SET;
     }
 
     /**
@@ -802,7 +930,7 @@ public enum Builtin {
         return switch (this) {
             case PUSH, POP, POP_FRONT, PUSH_FRONT, CLEAR, APPEND, PUSH_CHAR, SORT, SORT_BY, SORT_BY_KEY, HEAP_PUSH, HEAP_POP, RETAIN,
                  REVERSE, DEDUP, INSERT, REMOVE, SWAP, TRY_SPLIT, TRY_WORDS, TRY_SPLIT_CSV, EXTEND, FILL, ROTATE, RANDOM_U64, RANDOM_INT,
-                 RANDOM_F64, SHUFFLE, NEXT_PERMUTATION, NEXT_COMBINATION, UNIQUE -> true;
+                 RANDOM_F64, SHUFFLE, NEXT_PERMUTATION, NEXT_COMBINATION, UNIQUE, PUSH_LE, PUSH_BE -> true;
             default -> false;
         };
     }

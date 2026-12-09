@@ -1,0 +1,7 @@
+error[E0202]: this network is not valid: it is not an IPv4 address with /0 to /32 or an IPv6 address with /0 to /128
+ --> tests/errors/E0202_cidr_network.al:3:25
+  |
+3 |     print(cidr_contains("10.0.0.0/40", "10.0.0.1"));
+  |                         ^^^^^^^^^^^^^
+  = hint: write it as 10.0.0.0/8 or fd00::/8
+

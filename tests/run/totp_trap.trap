@@ -1,0 +1,2 @@
+R0013 3:11
+totp() needs the key as Base32 text of at least one byte

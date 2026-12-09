@@ -4209,6 +4209,30 @@ public final class Checker {
             case "ellipsize", "shorten", "abbreviate", "truncate_bytes" -> "use truncate(s, max, \"...\"), which never splits a character";
             case "urlsafe_b64encode", "base64_url_encode", "b64url_encode" -> "use base64url_encode(data)";
             case "urlsafe_b64decode", "base64_url_decode", "b64url_decode" -> "use base64url_decode(s), an Option";
+            case "levenshtein", "levenshtein_distance", "lev_distance", "string_distance" -> "use edit_distance(a, b)";
+            case "fnmatch", "glob", "wildcard_match", "match_glob", "globmatch" -> "use glob_match(s, \"src/**/*.al\")";
+            case "uuid5", "uuid_from_name", "name_uuid" -> "use uuid_v5(namespace, name); is_uuid(s) checks one";
+            case "uuid4", "uuid_v4", "random_uuid", "new_uuid" -> "there is no randomness: use uuid_v5(namespace, name), the same for the same name";
+            case "ip_address", "is_ip_address", "is_valid_ip", "parse_ip", "inet_pton" -> "use is_ip(s), or is_public_ip(s) to refuse private ones";
+            case "is_private_ip", "is_private", "is_loopback", "is_internal_ip", "is_global" -> "use is_public_ip(s), false for private and local addresses";
+            case "ip_in_network", "ip_network", "in_cidr", "cidr_match", "subnet_contains" -> "use cidr_contains(\"10.0.0.0/8\", ip)";
+            case "sha1sum", "sha1_hex", "sha512sum", "sha512_hex" -> "use sha1(data) or sha512(data): lowercase hex";
+            case "b32encode", "base32encode" -> "use base32_encode(data)";
+            case "b32decode", "base32decode" -> "use base32_decode(s), an Option";
+            case "otp", "hotp", "totp_now", "one_time_password" -> "use totp(key, time): six digits, the key in Base32";
+            case "timedelta", "parse_timedelta", "duration", "duration_from_str" -> "use parse_duration(\"1h30m\"): seconds, an Option";
+            case "humanize_duration", "duration_str", "fmt_duration" -> "use format_duration(seconds): 5400 is \"1h30m\"";
+            case "strftime_time", "format_hms", "seconds_to_time", "time_str" -> "use format_time(seconds): HH:MM:SS";
+            case "json_array_len", "json_length", "json_count" -> "use json_len(s, \"/items\"), an Option";
+            case "json_object_keys", "json_members" -> "use json_keys(s, \"\") stored in an Option<list[str[K]; M]>";
+            case "urljoin", "url_resolve", "resolve_url", "join_url" -> "use url_join(base, href), an Option";
+            case "urlencode", "add_query", "set_query", "with_query", "query_add" -> "use query_set(url, key, value), which encodes both";
+            case "try_from", "try_into", "checked_cast", "try_cast", "narrow" -> "use try_convert(x) stored in an Option<T>";
+            case "bswap", "byteswap", "swap_endian", "reverse_bytes", "htonl", "ntohl", "htons", "ntohs" ->
+                "use swap_bytes(x), or read_be and push_be for the network order";
+            case "unpack", "from_le_bytes", "from_be_bytes", "read_u32", "read_u16", "get_u32" ->
+                "use read_le(data, i) or read_be(data, i), stored in a typed variable: let n: u32 = read_le(data, i);";
+            case "pack", "to_le_bytes", "to_be_bytes", "write_u32", "put_u32" -> "use push_le(mut data, u32(n)) or push_be";
             case "fabs" -> "use abs(x)";
             case "fmin", "fmax" -> "use " + name.substring(1) + "(a, b)";
             case "isdigit", "isDigit" -> "use is_digit(c) on a u8 byte";

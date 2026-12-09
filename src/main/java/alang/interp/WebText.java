@@ -374,21 +374,41 @@ final class WebText {
 
     /** json_get(s, pointer), or null. */
     static StrV jsonGet(StrV s, StrV pointer, Meter cost) {
+        int at = jsonAt(s, pointer, cost);
+        if (at < 0) return null;
+        byte[] b = s.b;
+        int n = s.len;
+        int[] len = new int[1];
+        byte[] out = new byte[b.length];
+        if (b[at] == '"') {
+            string(b, n, at, out, len);
+            return new StrV(out, len[0]);
+        }
+        int to = skipValue(b, n, at);
+        System.arraycopy(b, at, out, 0, to - at);
+        return new StrV(out, to - at);
+    }
+
+    /**
+     * Where the value at pointer starts in the JSON text s, as json_get finds it: its position, or -1 where json_get gives
+     * Option.None. The text is then one well-formed JSON value.
+     */
+    static int jsonAt(StrV s, StrV pointer, Meter cost) {
         cost.bytes(3L * s.len + pointer.len);
         cost.bytesOneByOne(s.len);
         byte[] b = s.b;
         int n = s.len;
-        if (!Stdlib.isUtf8(s, new Meter(0)) || pointer.len > 0 && pointer.b[0] != '/') return null;
+        if (!Stdlib.isUtf8(s, new Meter(0)) || pointer.len > 0 && pointer.b[0] != '/') return -1;
         int start = ws(b, n, 0);
         int end = skipValue(b, n, start);
-        if (end < 0 || ws(b, n, end) != n) return null;
+        if (end < 0 || ws(b, n, end) != n) return -1;
         byte[] tok = new byte[pointer.len];
         byte[] key = new byte[n];
         int[] len = new int[1];
         int at = start;
         for (int p = 0; p < pointer.len; ) {
             p = token(pointer.b, pointer.len, p, tok, len);
-            if (p < 0) return null;
+            if (p < 0) return -1;
             int tlen = len[0];
             if (b[at] == '{') {
                 int found = -1;
@@ -398,7 +418,7 @@ final class WebText {
                     boolean match = len[0] == tlen && Arrays.equals(key, 0, tlen, tok, 0, tlen);
                     i = ws(b, n, ws(b, n, i) + 1);
                     if (match) {
-                        if (found >= 0) return null;
+                        if (found >= 0) return -1;
                         found = i;
                     }
                     i = ws(b, n, skipValue(b, n, i));
@@ -406,38 +426,250 @@ final class WebText {
                 }
                 // Each token scans the members of its object again, the matched one's subtree included.
                 cost.bytes(3L * (i - at));
-                if (found < 0) return null;
+                if (found < 0) return -1;
                 at = found;
             } else if (b[at] == '[') {
                 long index = 0;
-                if (tlen == 0 || tlen > 1 && tok[0] == '0') return null;
+                if (tlen == 0 || tlen > 1 && tok[0] == '0') return -1;
                 for (int k = 0; k < tlen; k++) {
-                    if (!digit(tok[k]) || index > Integer.MAX_VALUE) return null;
+                    if (!digit(tok[k]) || index > Integer.MAX_VALUE) return -1;
                     index = index * 10 + (tok[k] - '0');
                 }
                 int i = ws(b, n, at + 1);
-                if (b[i] == ']') return null;
+                if (b[i] == ']') return -1;
                 for (long k = 0; k < index; k++) {
                     int from = i;
                     i = ws(b, n, skipValue(b, n, i));
                     // Each token scans the elements before the one it names again.
                     cost.bytes(3L * (i - from));
-                    if (b[i] == ']') return null;
+                    if (b[i] == ']') return -1;
                     i = ws(b, n, i + 1);
                 }
                 at = i;
             } else {
-                return null;
+                return -1;
             }
         }
-        byte[] out = new byte[b.length];
-        if (b[at] == '"') {
-            string(b, n, at, out, len);
-            return new StrV(out, len[0]);
+        return at;
+    }
+
+    /** json_len(s, pointer), or -1. */
+    static long jsonLen(StrV s, StrV pointer, Meter cost) {
+        int at = jsonAt(s, pointer, cost);
+        if (at < 0) return -1;
+        byte[] b = s.b;
+        int n = s.len;
+        if (b[at] != '[' && b[at] != '{') return -1;
+        boolean object = b[at] == '{';
+        int[] len = new int[1];
+        int i = ws(b, n, at + 1);
+        long count = 0;
+        while (b[i] != (object ? '}' : ']')) {
+            if (object) i = ws(b, n, ws(b, n, string(b, n, i, null, len)) + 1);
+            i = ws(b, n, skipValue(b, n, i));
+            count++;
+            if (b[i] == ',') i = ws(b, n, i + 1);
         }
-        int to = skipValue(b, n, at);
-        System.arraycopy(b, at, out, 0, to - at);
-        return new StrV(out, to - at);
+        cost.bytes(i - at);
+        return count;
+    }
+
+    /**
+     * json_keys(s, pointer) with keys of at most keyCap bytes and at most listCap of them, or null: the keys, each
+     * unescaped.
+     */
+    static java.util.List<byte[]> jsonKeys(StrV s, StrV pointer, int keyCap, int listCap, Meter cost) {
+        int at = jsonAt(s, pointer, cost);
+        if (at < 0) return null;
+        byte[] b = s.b;
+        int n = s.len;
+        if (b[at] != '{') return null;
+        int[] len = new int[1];
+        byte[] key = new byte[n];
+        java.util.List<byte[]> keys = new java.util.ArrayList<>();
+        int i = ws(b, n, at + 1);
+        while (b[i] != '}') {
+            i = string(b, n, i, key, len);
+            if (len[0] > keyCap || keys.size() == listCap) return null;
+            byte[] k = Arrays.copyOf(key, len[0]);
+            for (byte[] other : keys) {
+                cost.elements(1);
+                if (Arrays.equals(other, k)) return null;
+            }
+            keys.add(k);
+            i = ws(b, n, ws(b, n, i) + 1);
+            i = ws(b, n, skipValue(b, n, i));
+            if (b[i] == ',') i = ws(b, n, i + 1);
+        }
+        cost.bytes(i - at);
+        return keys;
+    }
+
+    // ------------------------------------------------------------------------------------------------- building URLs
+
+    /** query_set(url, key, value), or null if url is not a URL. */
+    static byte[] querySet(StrV url, StrV key, StrV value, Meter cost) {
+        cost.bytes(url.len + 3L * (key.len + value.len));
+        byte[] b = url.b;
+        int n = url.len;
+        Url u = parseUrl(b, n);
+        if (u == null) return null;
+        ByteArrayOutputStream pair = new ByteArrayOutputStream();
+        pair.writeBytes(Codecs.urlEncode(key));
+        pair.write('=');
+        pair.writeBytes(Codecs.urlEncode(value));
+        byte[] kv = pair.toByteArray();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        if (u.queryFrom < 0) {
+            out.write(b, 0, u.pathTo);
+            out.write('?');
+            out.writeBytes(kv);
+            out.write(b, u.pathTo, n - u.pathTo);
+            return out.toByteArray();
+        }
+        out.write(b, 0, u.queryFrom);
+        if (u.queryTo == u.queryFrom) {
+            out.writeBytes(kv);
+        } else {
+            byte[] dec = new byte[n];
+            boolean placed = false;
+            boolean first = true;
+            for (int i = u.queryFrom; i <= u.queryTo; ) {
+                int end = i;
+                while (end < u.queryTo && b[end] != '&') end++;
+                int eq = i;
+                while (eq < end && b[eq] != '=') eq++;
+                boolean match = false;
+                if (end > i) {
+                    int m = formDecode(b, i, eq, dec);
+                    match = m == key.len && Arrays.equals(dec, 0, m, key.b, 0, m);
+                }
+                if (!match || !placed) {
+                    if (!first) out.write('&');
+                    first = false;
+                    if (match) {
+                        out.writeBytes(kv);
+                        placed = true;
+                    } else {
+                        out.write(b, i, end - i);
+                    }
+                }
+                i = end + 1;
+            }
+            if (!placed) {
+                out.write('&');
+                out.writeBytes(kv);
+            }
+        }
+        out.write(b, u.queryTo, n - u.queryTo);
+        return out.toByteArray();
+    }
+
+    /**
+     * Appends the path in[from..to] to out with its . and .. segments taken out (RFC 3986 section 5.2.4, remove_dot_segments).
+     */
+    private static void removeDots(byte[] in, int from, int to, ByteArrayOutputStream out) {
+        byte[] o = new byte[to - from + 1];
+        int w = 0;
+        int i = from;
+        while (i < to) {
+            int left = to - i;
+            if (left >= 3 && in[i] == '.' && in[i + 1] == '.' && in[i + 2] == '/') {
+                i += 3;
+            } else if (left >= 2 && in[i] == '.' && in[i + 1] == '/') {
+                i += 2;
+            } else if (left >= 3 && in[i] == '/' && in[i + 1] == '.' && in[i + 2] == '/') {
+                i += 2;
+            } else if (left == 2 && in[i] == '/' && in[i + 1] == '.') {
+                o[w++] = '/';
+                i = to;
+            } else if (left >= 4 && in[i] == '/' && in[i + 1] == '.' && in[i + 2] == '.' && in[i + 3] == '/') {
+                while (w > 0 && o[w - 1] != '/') w--;
+                if (w > 0) w--;
+                i += 3;
+            } else if (left == 3 && in[i] == '/' && in[i + 1] == '.' && in[i + 2] == '.') {
+                while (w > 0 && o[w - 1] != '/') w--;
+                if (w > 0) w--;
+                o[w++] = '/';
+                i = to;
+            } else if (left == 1 && in[i] == '.' || left == 2 && in[i] == '.' && in[i + 1] == '.') {
+                i = to;
+            } else {
+                o[w++] = in[i++];
+                while (i < to && in[i] != '/') o[w++] = in[i++];
+            }
+        }
+        out.write(o, 0, w);
+    }
+
+    /** url_join(base, ref), or null. */
+    static byte[] urlJoin(StrV base, StrV ref, Meter cost) {
+        cost.bytes(3L * (base.len + ref.len));
+        byte[] b = base.b;
+        byte[] r = ref.b;
+        int rn = ref.len;
+        Url bu = parseUrl(b, base.len);
+        if (bu == null) return null;
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        int k = 0;
+        if (rn > 0 && alpha(r[0])) {
+            k = 1;
+            while (k < rn && (alpha(r[k]) || digit(r[k]) || r[k] == '+' || r[k] == '-' || r[k] == '.')) k++;
+        }
+        if (k > 0 && k < rn && r[k] == ':') {
+            // A reference with a scheme of its own: a URL, its path's dot segments taken out.
+            Url ru = parseUrl(r, rn);
+            if (ru == null) return null;
+            out.write(r, 0, ru.pathFrom);
+            removeDots(r, ru.pathFrom, ru.pathTo, out);
+            out.write(r, ru.pathTo, rn - ru.pathTo);
+        } else if (rn >= 2 && r[0] == '/' && r[1] == '/') {
+            out.write(b, 0, bu.schemeEnd + 1);
+            int end = 2;
+            while (end < rn && r[end] != '/' && r[end] != '?' && r[end] != '#') end++;
+            int pathTo = end;
+            while (pathTo < rn && r[pathTo] != '?' && r[pathTo] != '#') pathTo++;
+            out.write(r, 0, end);
+            removeDots(r, end, pathTo, out);
+            out.write(r, pathTo, rn - pathTo);
+        } else {
+            int pathTo = 0;
+            while (pathTo < rn && r[pathTo] != '?' && r[pathTo] != '#') pathTo++;
+            out.write(b, 0, bu.pathFrom);
+            if (pathTo == 0) {
+                // The base's path, and its query unless the reference has one.
+                out.write(b, bu.pathFrom, bu.pathTo - bu.pathFrom);
+                if (rn > 0 && r[0] == '?') {
+                    out.write(r, 0, rn);
+                } else {
+                    int baseQueryTo = bu.queryFrom < 0 ? bu.pathTo : bu.queryTo;
+                    out.write(b, bu.pathTo, baseQueryTo - bu.pathTo);
+                    out.write(r, 0, rn);
+                }
+            } else {
+                byte[] merged;
+                int mn;
+                if (r[0] == '/') {
+                    merged = r;
+                    mn = pathTo;
+                } else {
+                    int slash = bu.pathTo - 1;
+                    while (slash >= bu.pathFrom && b[slash] != '/') slash--;
+                    int keep = bu.pathTo == bu.pathFrom ? 0 : slash + 1 - bu.pathFrom;
+                    merged = new byte[keep + 1 + pathTo];
+                    mn = 0;
+                    if (bu.pathTo == bu.pathFrom) merged[mn++] = '/';
+                    System.arraycopy(b, bu.pathFrom, merged, mn, keep);
+                    mn += keep;
+                    System.arraycopy(r, 0, merged, mn, pathTo);
+                    mn += pathTo;
+                }
+                removeDots(merged, 0, mn, out);
+                out.write(r, pathTo, rn - pathTo);
+            }
+        }
+        byte[] t = out.toByteArray();
+        return parseUrl(t, t.length) == null ? null : t;
     }
 
     // ------------------------------------------------------------------------------------------------- escaping

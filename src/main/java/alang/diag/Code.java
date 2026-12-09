@@ -370,7 +370,7 @@ public enum Code {
         "let z: i32 = 1 / n;  // trap when n == 0"),
     R0003("index out of bounds",
         "An index is negative or not smaller than the length of the array, list or string; or a position given to "
-            + "slice, insert or index_of is outside 0 to the length.",
+            + "slice, insert or index_of is outside 0 to the length; or read_le or read_be reads past the end of the bytes.",
         "let a: [i32; 3] = [1, 2, 3];\nlet x: i32 = a[3];  // trap"),
     R0004("capacity exceeded",
         "A push/append does not fit in the list or string capacity, a union of sets does not fit in the capacity of the "
@@ -419,8 +419,10 @@ public enum Code {
             + "to 18 for parse_decimal or format_decimal, a negative weight or none above 0 for allocate, a max below the "
             + "length of the suffix for truncate, a size below 1 for windows or chunks, more positions than n for "
             + "next_combination, a month outside 1 to 12 for days_in_month, a date or time outside the years 1 to 9999 for "
-            + "date_from_days, add_months, format_date, format_datetime, day_of_year or iso_week, or a step of a range that "
-            + "is not positive.",
+            + "date_from_days, add_months, format_date, format_datetime, day_of_year or iso_week, seconds outside 0 to 86399 "
+            + "for format_time, a time below 0 or a key that is not Base32 for totp, a network that is not one for "
+            + "cidr_contains, a pattern that is not valid for glob_match, a namespace that is not a UUID for uuid_v5, text that is "
+            + "not a URL for query_set, or a step of a range that is not positive.",
         "let p: i64 = pow(2, -1);  // trap\nlet c: i64 = clamp(x, 10, 0);  // trap"),
     R0014("input is not JSON of its type",
         "A fn main whose parameter is not a str, fn main(input: Config), receives its standard input as JSON for that type, "
