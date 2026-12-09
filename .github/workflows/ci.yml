@@ -20,6 +20,10 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # What `mvn verify` and the packaged jar's checks used to do in one job per OS, in three that run side by side:
+  # `test` (the unit and integration tests), `c-backend` (CBackendTest, which alone took as long as all the
+  # other tests) and `package` (the jar through bin/alang, the release archives and the wheel). One job did
+  # them one after another in 5 to 7.5 minutes on Linux and Windows; each of these takes about 3.
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -27,7 +31,76 @@ jobs:
     # Inside the tests, each test fails after 10 s, and Surefire kills the test JVM if the whole run
     # takes longer than 360 s; Failsafe, which then runs the integration tests on the packaged jar, after
     # 180 s (see pom.xml).
-    timeout-minutes: 17
+    timeout-minutes: 13
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        # Git Bash on Windows, so every OS runs the same scripts.
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Require gcc
+        # WorkflowIntegrationTest compiles the C it builds, and skips that (instead of failing) without a compiler.
+        run: gcc --version
+
+      - name: Build and test
+        # The unit tests, then the integration tests (src/test/java/alang/it) on target/alang.jar; all but
+        # CBackendTest, which the c-backend job runs.
+        timeout-minutes: 10
+        run: mvn -B -ntp verify -DexcludedGroups=c-backend
+
+  c-backend:
+    name: C backend (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # CBackendTest: every program in tests/run and examples built by gcc and clang and run beside the
+    # interpreter, 1 to 3 minutes. Surefire kills the test JVM after 360 s (pom.xml).
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Require gcc and clang
+        # CBackendTest skips (instead of failing) when no C compiler is on PATH.
+        run: |
+          gcc --version
+          clang --version
+
+      - name: Test the C backend
+        timeout-minutes: 8
+        run: mvn -B -ntp test -Dtest=CBackendTest
+
+  package:
+    name: Packaged jar (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # The jar and the release archives as a user gets them, through bin/alang, the archives' launchers and
+    # the Python wheel. About 3 minutes.
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
@@ -50,16 +123,10 @@ jobs:
           java-version: '25'
           cache: maven
 
-      - name: Require gcc and clang
-        # CBackendTest skips (instead of failing) when no C compiler is on PATH.
-        run: |
-          gcc --version
-          clang --version
-
-      - name: Build and test
-        # The unit tests, then the integration tests (src/test/java/alang/it) on target/alang.jar.
-        timeout-minutes: 10
-        run: mvn -B -ntp verify
+      - name: Build the jar and the release archives
+        # The test job runs the tests; this one checks what `package` makes.
+        timeout-minutes: 5
+        run: mvn -B -ntp -DskipTests package
 
       - name: CLI smoke test
         # Exercises the packaged jar through bin/alang, which the unit tests do not.

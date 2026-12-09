@@ -20,8 +20,15 @@ import org.junit.jupiter.api.*;
  * Differential test: the generated C must behave exactly like the reference interpreter
  * (same stdout bytes, same trap code, message and location) under every available C
  * compiler, and the object code must not reference any allocation or stdio function.
+ *
+ * <p>Tagged {@value #TAG}: CI runs this class in a job of its own, beside the other tests
+ * ({@code mvn test -Dtest=CBackendTest}), and leaves it out of theirs ({@code -DexcludedGroups=c-backend}),
+ * because it takes as long as all of them together. {@code mvn verify} runs it with the rest.
  */
+@Tag(CBackendTest.TAG)
 class CBackendTest {
+    static final String TAG = "c-backend";
+
     private static final List<String> FORBIDDEN = List.of(
         "malloc", "calloc", "realloc", "free", "aligned_alloc", "posix_memalign", "alloca",
         "printf", "fprintf", "sprintf", "snprintf", "puts", "fwrite", "fputs", "putchar",
