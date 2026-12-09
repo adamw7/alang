@@ -1,0 +1,7 @@
+crc32("The quick brown fox jumps over the lazy dog") = 414fa339
+card 4111 1111 1111 1111: Check.Valid
+card 4111 1111 1111 1112: Check.WrongCheckDigit
+ISBN 978-0-306-40615-7:   Check.Valid
+IBAN GB82 WEST 1234 5698 7654 32: Check.Valid
+IBAN GB82 WEST 1234 5698 7654 23: Check.WrongCheckDigit
+IBAN GB82-WEST: Check.BadChar(4)

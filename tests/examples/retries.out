@@ -1,0 +1,3 @@
+busy twice:    Placed.Confirmed("WH-A-17", 3)
+never answers: Placed.GaveUp(Failure.Timeout)
+sold out:      Placed.Refused("gold is sold out")

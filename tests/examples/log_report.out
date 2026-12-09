@@ -1,0 +1,17 @@
+requests: 60 in 599 s
+  2xx: 51
+  4xx: 5
+  5xx: 4
+latency: p50 9.5 ms, p95 40.1 ms, max 51 ms
+busiest:
+  /health         20
+  /api/users      11
+  /static/app.js  11
+skipped 7 line(s):
+  line 8: BadTime
+  line 20: WrongFields
+  line 27: BadMethod
+  line 34: BadStatus
+  line 41: BadLatency
+  line 49: TooLong
+  line 53: WrongFields
