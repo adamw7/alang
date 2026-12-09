@@ -1,7 +1,7 @@
 UNITS = {"h": (0, 3600), "m": (1, 60), "s": (2, 1)}
 
 
-def parse_duration(text: str) -> int:
+def duration_seconds(text: str) -> int:
     if not text:
         return -1
     total = 0

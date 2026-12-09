@@ -44,7 +44,7 @@ def load_py(task):
 
 def run_al(task, args):
     env = dict(os.environ, JAVA_TOOL_OPTIONS="")
-    p = subprocess.run(["java", "-jar", str(JAR), "call", str(TASKS / task / "reference.al"), task],
+    p = subprocess.run(["java", "-jar", str(JAR), "call", str(TASKS / task / "reference.al"), task, "-"],
                        input=json.dumps(args).encode(), capture_output=True, env=env, timeout=60)
     return json.loads(p.stdout)
 
@@ -259,7 +259,7 @@ INPUTS = {
         ],
         gen=lambda r: (lambda m: {"a": r.randrange(m), "b": r.randrange(m), "m": m})(
             r.choice([r.randint(1, 1000), r.randint(1, 2**31), r.randint(1, 2**62)]))),
-    "parse_duration": dict(
+    "duration_seconds": dict(
         examples=[{"text": "1h30m"}, {"text": "45s"}, {"text": "1h1h"}],
         hidden=[{"text": t} for t in [
             "2h", "90m", "1h2m3s", "0s", "000001s", "999999h", "1234567s", "", "h", "10", "1H", "1h 30m",
