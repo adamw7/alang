@@ -12,9 +12,11 @@ import java.util.List;
  *
  * <p>Every aggregate value an expression builds counts: literals, call results, copies of variables that
  * are stored somewhere, and widened copies (a {@code str[8]} stored as a {@code str[16]}); so does the
- * snapshot a {@code for x in xs} loop takes of a variable its body may change. Two values are built where
- * they are kept, and so are counted once: what split, words, join and replace build for the variable a
- * let/var declares, and the pieces of {@code for x in split(s, sep)}, made one at a time in the loop
+ * snapshot a {@code for x in xs} loop takes of a variable its body may change. Some values are built where
+ * they are kept, and so are counted once: the value of a let/var made anew (a literal, a call, what split,
+ * words, join and replace build; see {@link Expr#builtInPlace}) or copied or widened into the variable it
+ * declares; a field, element or payload of a struct, tuple, list or variant literal, made or widened in its
+ * place in the value; and the pieces of {@code for x in split(s, sep)}, made one at a time in the loop
  * variable. The temporaries of all statements are added up, not just those
  * of the largest one: the C backend gives each temporary its own variable, and a C compiler need not
  * reuse a variable's stack slot for another once it is dead (clang -O0 never does), so they can all be
@@ -42,7 +44,9 @@ final class Temporaries {
 
     private static long stmt(Stmt s, Routine r) {
         return switch (s) {
-            case Let l -> l.builtInPlace() ? inner(l.init) : Layout.add(value(l.init, r), stored(l.init, l.var.type));
+            // The value is built in the variable, or copied or widened straight into it: only a value made apart
+            // from it, such as a loop's or an element's of a list a function returns, counts besides it.
+            case Let l -> l.builtInPlace() ? inner(l.init) : value(l.init, r);
             // The tuple is taken apart where it is: each variable copies its element.
             case Destructure d -> Layout.add(value(d.init, r), d.elseBlock == null ? 0 : block(d.elseBlock, r));
             case Assign a -> {
@@ -141,18 +145,12 @@ final class Temporaries {
             }
             case VariantCall v -> {
                 long t = 0;
-                for (int i = 0; i < v.args.size(); i++) {
-                    Expr a = v.args.get(i).expr();
-                    t = Layout.add(t, Layout.add(expr(a), stored(a, v.variant.payload.get(i))));
-                }
+                for (int i = 0; i < v.args.size(); i++) t = Layout.add(t, part(v.args.get(i).expr(), v.variant.payload.get(i)));
                 yield t;
             }
             case StructLit s -> {
                 long t = 0;
-                for (FieldInit f : s.fields) {
-                    Type to = s.decl.fields.get(s.decl.fieldIndex(f.name())).type;
-                    t = Layout.add(t, Layout.add(expr(f.value()), stored(f.value(), to)));
-                }
+                for (FieldInit f : s.fields) t = Layout.add(t, part(f.value(), s.decl.fields.get(s.decl.fieldIndex(f.name())).type));
                 yield t;
             }
             case Convert c -> expr(c.arg);
@@ -162,11 +160,14 @@ final class Temporaries {
             // The Option.None or Result.Err it may return is built as the function's return type.
             case Try t -> Layout.add(expr(t.inner), t.ret == null ? 0 : Layout.size(t.ret));
             case ArrayLit a -> {
-                // A map literal's entries are (key, value) tuples.
-                Type elem = a.type instanceof Type.MapT mt ? new Type.TupleT(List.of(mt.key(), mt.value()))
-                    : a.type instanceof Type.SetT st ? st.elem() : Type.elementOf(a.type);
                 long t = 0;
-                for (Expr x : a.elems) t = Layout.add(t, Layout.add(expr(x), stored(x, elem)));
+                if (a.type instanceof Type.MapT || a.type instanceof Type.SetT) {
+                    // A map literal's entries are (key, value) tuples.
+                    Type elem = a.type instanceof Type.MapT mt ? new Type.TupleT(List.of(mt.key(), mt.value())) : ((Type.SetT) a.type).elem();
+                    for (Expr x : a.elems) t = Layout.add(t, Layout.add(expr(x), stored(x, elem)));
+                } else {
+                    for (Expr x : a.elems) t = Layout.add(t, part(x, Type.elementOf(a.type)));
+                }
                 yield t;
             }
             case Repeat r -> Layout.add(expr(r.value), stored(r.value, Type.elementOf(r.type)));
@@ -187,10 +188,7 @@ final class Temporaries {
             case TupleLit t -> {
                 List<Type> elems = ((Type.TupleT) t.type).elems();
                 long sum = 0;
-                for (int i = 0; i < t.elems.size(); i++) {
-                    Expr x = t.elems.get(i);
-                    sum = Layout.add(sum, Layout.add(expr(x), stored(x, elems.get(i))));
-                }
+                for (int i = 0; i < t.elems.size(); i++) sum = Layout.add(sum, part(t.elems.get(i), elems.get(i)));
                 yield sum;
             }
         };
@@ -283,6 +281,15 @@ final class Temporaries {
             }
             default -> 0;
         };
+    }
+
+    /**
+     * What a field, element or payload {@code e} of type {@code to} of a struct, tuple, list or variant literal builds:
+     * the value is built or widened in its place in the one being made, or copied there from where it is, so only what
+     * its parts build, and a value made apart from it, count.
+     */
+    private static long part(Expr e, Type to) {
+        return e.builtInPlace(to) ? inner(e) : expr(e);
     }
 
     /**
