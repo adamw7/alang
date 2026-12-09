@@ -332,6 +332,7 @@ public final class Toolkit {
     private static final int CLASS = 2;
     private static final int STAR = 3;
     private static final int DSTAR = 4;
+    /** The start of **slash, compiled as DIRS, DSTAR, LIT '/': it skips to after the slash, or goes on to the DSTAR. */
     private static final int DIRS = 5;
 
     /** A compiled glob pattern: the kind of each token, its byte (LIT) and its class (CLASS). */
@@ -353,7 +354,12 @@ public final class Toolkit {
                 if (j - i == 1) {
                     kind[m++] = STAR;
                 } else if (j < n && p[j] == '/') {
+                    // Any number of whole directories, none too: (**slash) or nothing. One state for it would
+                    // leave it in the middle of a name, so that a/**slash/b matched a/xb.
                     kind[m++] = DIRS;
+                    kind[m++] = DSTAR;
+                    kind[m] = LIT;
+                    lit[m++] = '/';
                     j++;
                 } else {
                     kind[m++] = DSTAR;
@@ -416,6 +422,7 @@ public final class Toolkit {
         int m = g.kind.length;
         for (int i = 0; i < m; i++) {
             if (on[i] && g.kind[i] >= STAR) on[i + 1] = true;
+            if (on[i] && g.kind[i] == DIRS) on[i + 3] = true;
         }
     }
 
@@ -438,10 +445,7 @@ public final class Toolkit {
                     case CLASS -> next[i + 1] |= c != '/' && g.cls[i][c];
                     case STAR -> next[i] |= c != '/';
                     case DSTAR -> next[i] = true;
-                    default -> {
-                        next[i] = true;
-                        if (c == '/') next[i + 1] = true;
-                    }
+                    default -> { } // DIRS takes no byte itself
                 }
             }
             globClose(g, next);
