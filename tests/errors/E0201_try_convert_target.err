@@ -1,0 +1,7 @@
+error[E0201]: try_convert() has no conversion from i64 to f64
+ --> tests/errors/E0201_try_convert_target.al:3:26
+  |
+3 |     let x: Option<f64> = try_convert(3);
+  |                          ^^^^^^^^^^^^^^
+  = hint: f64(x) converts a number without failing, and parse_f64(s) reads text
+

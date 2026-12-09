@@ -1,5 +1,5 @@
 {
-  "tool": "parse_duration",
+  "tool": "duration_seconds",
   "examples": [
     {"args": {"text": "1h30m"}, "expect": 5400},
     {"args": {"text": "45s"}, "expect": 45},

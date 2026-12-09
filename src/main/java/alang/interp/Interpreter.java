@@ -3166,8 +3166,238 @@ public final class Interpreter {
                 meter.elements(1);
                 return new StructV(new Object[] {yw[0], yw[1]});
             }
+            default -> {
+                return runBuiltin6(c, slots);
+            }
         }
-        throw new IllegalStateException();
+    }
+
+    /** The payload type of the Option that a call returns. */
+    private static Type optionPayload(Call c) {
+        return ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+    }
+
+    /** The integer of kind k whose bytes are data[i..i+size], little-endian if le, as read_le and read_be read it. */
+    private Object readBytes(Call c, boolean le, Object[] slots) {
+        Object data = eval(c.args.get(0).expr(), slots);
+        long i = num(c, 1, slots);
+        PrimKind ik = Type.kind(c.args.get(1).expr().type);
+        PrimKind k = Type.kind(c.type);
+        int size = k.bits / 8;
+        int len = length(data);
+        // A u64 position past i64.MAX is negative here, and as far out of range.
+        if (i < 0 || i > len - size) {
+            throw new Trap(Code.R0003, c.span, c.name + "() reads " + size + " bytes from position " + IntOps.toString(ik, i)
+                + ", but the data has " + len);
+        }
+        meter.bytes(size);
+        long v = 0;
+        for (int j = 0; j < size; j++) {
+            long b = byteAt(data, (int) i + (le ? size - 1 - j : j));
+            v = v << 8 | b;
+        }
+        return IntOps.truncate(k, v);
+    }
+
+    /** The byte at position i of a str, or of an array or list of u8. */
+    private static long byteAt(Object data, int i) {
+        if (data instanceof StrV s) return s.b[i] & 0xff;
+        Object[] items = data instanceof ListV l ? l.items : ((ArrV) data).items;
+        return (Long) items[i] & 0xff;
+    }
+
+    private Object runBuiltin6(Call c, Object[] slots) {
+        List<Arg> args = c.args;
+        switch (c.builtin) {
+            case SHA1, SHA512 -> {
+                byte[] in = Codecs.bytesOf(eval(args.get(0).expr(), slots));
+                meter.bytes(in.length + 128);
+                byte[] hex = Toolkit.hex(Toolkit.sha(c.builtin == Builtin.SHA1 ? "SHA-1" : "SHA-512", in));
+                return new StrV(hex, hex.length);
+            }
+            case HMAC_SHA1, HMAC_SHA512 -> {
+                StrV key = secretText(eval(args.get(0).expr(), slots));
+                byte[] in = Codecs.bytesOf(eval(args.get(1).expr(), slots));
+                meter.bytes(key.b.length + in.length + 384);
+                byte[] hex = Toolkit.hex(Toolkit.hmac(c.builtin == Builtin.HMAC_SHA1 ? "SHA-1" : "SHA-512",
+                    Arrays.copyOf(key.b, key.len), in));
+                return new StrV(hex, hex.length);
+            }
+            case TOTP -> {
+                StrV key = secretText(eval(args.get(0).expr(), slots));
+                long t = num(c, 1, slots);
+                // Charged by capacity, not length, as secret_eq is: the steps must not tell how long the key is.
+                meter.bytes(key.b.length + 192);
+                if (t < 0) throw new Trap(Code.R0013, c.span, "totp() needs a time of 0 or more, found " + t);
+                byte[] code = Toolkit.totp(key.b, key.len, t);
+                if (code == null) throw new Trap(Code.R0013, c.span, "totp() needs the key as Base32 text of at least one byte");
+                return new StrV(code, 6);
+            }
+            case BASE32_ENCODE -> {
+                byte[] in = Codecs.bytesOf(eval(args.get(0).expr(), slots));
+                meter.bytes(in.length);
+                return text(c, Toolkit.base32Encode(in));
+            }
+            case BASE32_DECODE -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                meter.bytesOneByOne(s.len);
+                byte[] out = Toolkit.base32Decode(s.b, s.len);
+                if (out == null) return option(null);
+                return option(new StrV(Arrays.copyOf(out, s.b.length), out.length));
+            }
+            case IS_IP, IS_PUBLIC_IP, IS_UUID -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                meter.bytes(Math.min(s.len, 64));
+                return switch (c.builtin) {
+                    case IS_IP -> Toolkit.parseIp(s.b, s.len) != null;
+                    case IS_PUBLIC_IP -> Toolkit.isPublicIp(s.b, s.len);
+                    default -> Toolkit.isUuid(s.b, s.len);
+                };
+            }
+            case CIDR_CONTAINS -> {
+                StrV net = (StrV) eval(args.get(0).expr(), slots);
+                StrV ip = (StrV) eval(args.get(1).expr(), slots);
+                meter.bytes(Math.min(net.len, 64) + Math.min(ip.len, 64));
+                byte[] parsed = Toolkit.parseCidr(net.b, net.len);
+                if (parsed == null) {
+                    throw new Trap(Code.R0013, c.span, "cidr_contains() needs a network such as 10.0.0.0/8 or fd00::/8");
+                }
+                return Toolkit.cidrContains(parsed, ip.b, ip.len);
+            }
+            case GLOB_MATCH -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                StrV p = (StrV) eval(args.get(1).expr(), slots);
+                meter.bytes(Math.min(p.len, Toolkit.GLOB_MAX + 1));
+                Toolkit.Glob g = Toolkit.compileGlob(p.b, p.len);
+                if (g.problem() != null) throw new Trap(Code.R0013, c.span, "glob_match() pattern is not valid: " + g.problem());
+                meter.units(8L * s.len * (g.kind().length + 1));
+                return Toolkit.globMatch(g, s.b, s.len);
+            }
+            case EDIT_DISTANCE -> {
+                StrV a = (StrV) eval(args.get(0).expr(), slots);
+                StrV b = (StrV) eval(args.get(1).expr(), slots);
+                meter.units(8L * (a.len + 1) * (b.len + 1));
+                return Toolkit.editDistance(a.b, a.len, b.b, b.len);
+            }
+            case UUID_V5 -> {
+                StrV ns = (StrV) eval(args.get(0).expr(), slots);
+                byte[] name = Codecs.bytesOf(eval(args.get(1).expr(), slots));
+                meter.bytes(name.length + 128);
+                if (!Toolkit.isUuid(ns.b, ns.len)) throw new Trap(Code.R0013, c.span, "uuid_v5() needs a UUID as its namespace");
+                return new StrV(Toolkit.uuidV5(ns.b, name), 36);
+            }
+            case JSON_LEN -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                StrV p = (StrV) eval(args.get(1).expr(), slots);
+                long n = WebText.jsonLen(s, p, meter);
+                return option(n < 0 ? null : n);
+            }
+            case JSON_KEYS -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                StrV p = (StrV) eval(args.get(1).expr(), slots);
+                Type.ListT lt = (Type.ListT) optionPayload(c);
+                int kcap = ((Type.Str) lt.elem()).cap();
+                List<byte[]> keys = WebText.jsonKeys(s, p, kcap, lt.cap(), meter);
+                if (keys == null) return option(null);
+                meter.slots(lt.cap());
+                Object[] items = new Object[lt.cap()];
+                for (int i = 0; i < keys.size(); i++) {
+                    meter.bytes(kcap);
+                    items[i] = new StrV(Arrays.copyOf(keys.get(i), kcap), keys.get(i).length);
+                }
+                return option(new ListV(items, keys.size()));
+            }
+            case QUERY_SET -> {
+                StrV url = (StrV) eval(args.get(0).expr(), slots);
+                StrV key = (StrV) eval(args.get(1).expr(), slots);
+                StrV value = (StrV) eval(args.get(2).expr(), slots);
+                byte[] out = WebText.querySet(url, key, value, meter);
+                if (out == null) throw new Trap(Code.R0013, c.span, "query_set() needs a URL, as url_scheme reads one");
+                return text(c, out);
+            }
+            case URL_JOIN -> {
+                StrV base = (StrV) eval(args.get(0).expr(), slots);
+                StrV ref = (StrV) eval(args.get(1).expr(), slots);
+                byte[] out = WebText.urlJoin(base, ref, meter);
+                if (out == null) return option(null);
+                return option(new StrV(Arrays.copyOf(out, ((Type.Str) optionPayload(c)).cap()), out.length));
+            }
+            case PARSE_DURATION -> {
+                StrV s = (StrV) eval(args.get(0).expr(), slots);
+                meter.bytes(s.len);
+                long[] out = new long[1];
+                return option(Toolkit.parseDuration(s.b, s.len, out) ? (Object) out[0] : null);
+            }
+            case FORMAT_DURATION -> {
+                return text(c, Toolkit.formatDuration(num(c, 0, slots)));
+            }
+            case FORMAT_TIME -> {
+                long t = num(c, 0, slots);
+                if (t < 0 || t >= 86400) throw new Trap(Code.R0013, c.span, "format_time() needs 0 to 86399 seconds, found " + t);
+                return new StrV(Toolkit.formatTime(t), 8);
+            }
+            case TRY_CONVERT -> {
+                Expr x = args.get(0).expr();
+                Object v = eval(x, slots);
+                Type to = optionPayload(c);
+                if (to instanceof Type.Str st) {
+                    StrV s = (StrV) v;
+                    if (s.len > st.cap()) return option(null);
+                    meter.bytes(st.cap());
+                    return option(new StrV(Arrays.copyOf(s.b, st.cap()), s.len));
+                }
+                if (to instanceof Type.ListT lt) {
+                    ListV l = (ListV) v;
+                    if (l.len > lt.cap()) return option(null);
+                    meter.slots(lt.cap());
+                    meter.elements(l.len);
+                    Object[] items = new Object[lt.cap()];
+                    for (int i = 0; i < l.len; i++) items[i] = Values.copy(l.items[i], meter);
+                    return option(new ListV(items, l.len));
+                }
+                try {
+                    return option(convert(new Convert(c.span, Type.kind(to), x), v));
+                } catch (Trap t) {
+                    if (t.code != Code.R0009) throw t;
+                    return option(null);
+                }
+            }
+            case SWAP_BYTES -> {
+                PrimKind k = Type.kind(c.type);
+                long v = num(c, 0, slots);
+                long r = 0;
+                for (int j = 0; j < k.bits / 8; j++) r = r << 8 | (v >>> (8 * j) & 0xff);
+                return IntOps.truncate(k, r);
+            }
+            case READ_LE, READ_BE -> {
+                return readBytes(c, c.builtin == Builtin.READ_LE, slots);
+            }
+            case PUSH_LE, PUSH_BE -> {
+                Object container = ref(args.get(0).expr(), slots).get();
+                Expr x = args.get(1).expr();
+                long v = (Long) eval(x, slots);
+                int size = Type.kind(x.type).bits / 8;
+                boolean le = c.builtin == Builtin.PUSH_LE;
+                int len = length(container);
+                int cap = container instanceof StrV s ? s.b.length : ((ListV) container).items.length;
+                if (size > cap - len) {
+                    throw new Trap(Code.R0004, c.span, c.name + "() adds " + size + " bytes to " + len + " of capacity " + cap,
+                        TrapHints.extendFull(text(args.get(0).expr().span)));
+                }
+                meter.bytes(size);
+                for (int j = 0; j < size; j++) {
+                    long b = v >>> (8 * (le ? j : size - 1 - j)) & 0xff;
+                    if (container instanceof StrV s) {
+                        s.b[s.len++] = (byte) b;
+                    } else {
+                        ListV l = (ListV) container;
+                        l.items[l.len++] = b;
+                    }
+                }
+                return null;
+            }
+            default -> throw new IllegalStateException(c.builtin.name);
+        }
     }
 
     /**

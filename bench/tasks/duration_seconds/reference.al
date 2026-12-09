@@ -1,4 +1,4 @@
-tool fn parse_duration(text: str[32]) -> i64 {
+tool fn duration_seconds(text: str[32]) -> i64 {
     let n: i64 = len(text);
     if n == 0 {
         return -1;

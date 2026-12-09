@@ -2895,6 +2895,23 @@ public final class CGen {
             String sep = args.size() > 1 ? tmp(Type.U8, lower(args.get(1).expr())) : "(uint8_t)','";
             return sink -> emit("al_fmt_csv(" + sink + ", " + d[0] + ", " + d[1] + ", " + sep + ");");
         }
+        if (c.builtin == Builtin.BASE32_ENCODE) {
+            String[] d = bytesOf(args.get(0).expr());
+            return sink -> emit("al_fmt_base32(" + sink + ", " + d[0] + ", " + d[1] + ");");
+        }
+        if (c.builtin == Builtin.FORMAT_DURATION) {
+            String n = tmp(Type.I64, lower(args.get(0).expr()));
+            return sink -> emit("al_fmt_duration(" + sink + ", " + n + ");");
+        }
+        if (c.builtin == Builtin.QUERY_SET) {
+            String[] u = strPattern(lowerLvalue(args.get(0).expr()));
+            String[] k = strPattern(lowerLvalue(args.get(1).expr()));
+            String[] v = strPattern(lowerLvalue(args.get(2).expr()));
+            emit("if (!al_is_url(" + u[0] + ", " + u[1] + ")) AL_TRAP(\"R0013\", \"query_set() needs a URL, as url_scheme reads one\", " + at
+                + ");");
+            return sink -> emit("al_fmt_query_set(" + sink + ", " + u[0] + ", " + u[1] + ", " + k[0] + ", " + k[1] + ", " + v[0] + ", "
+                + v[1] + ");");
+        }
         if (c.builtin == Builtin.FORMAT_DECIMAL) {
             Type nt = args.get(0).expr().type;
             String n = tmp(nt, lower(args.get(0).expr()));
@@ -3734,7 +3751,7 @@ public final class CGen {
                 return r;
             }
             case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, TO_JSON, GROUP_DIGITS, BASE64_ENCODE, HEX_ENCODE,
-                 URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD -> {
+                 URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD, BASE32_ENCODE, FORMAT_DURATION, QUERY_SET -> {
                 // Stored in a str: the text is written into it, and must fit.
                 Into target = takeInto();
                 Consumer<String> w = format(c);
@@ -4854,8 +4871,295 @@ public final class CGen {
                 emit("al_iso_week(" + z + ", &" + r + ".e0, &" + r + ".e1, " + at + ");");
                 yield r;
             }
+            default -> toolkit(c);
+        };
+    }
+
+    /** Traps (R0013) with the message, a constant, when the C condition cond holds. */
+    private void trapIf(String cond, String message, String at) {
+        emit("if (" + cond + ") AL_TRAP(\"R0013\", " + cString(utf8(message)) + ", " + at + ");");
+    }
+
+    /**
+     * The condition under which an integer v of kind from fits the integer kind to, as a C expression, written so that
+     * no comparison in it is always true or false, which C compilers reject.
+     */
+    private static String intFits(PrimKind from, PrimKind to, String v) {
+        String max = (to.signed ? "INT" : "UINT") + to.bits + "_MAX";
+        if (from.signed && to.signed) {
+            return to.bits < from.bits ? "(int64_t)(" + v + ") >= INT" + to.bits + "_MIN && (int64_t)(" + v + ") <= " + max : "1";
+        }
+        if (from.signed) {
+            String pos = "(int64_t)(" + v + ") >= 0";
+            return to.bits < from.bits ? pos + " && (uint64_t)(int64_t)(" + v + ") <= " + max : pos;
+        }
+        if (to.signed) return to.bits <= from.bits ? "(uint64_t)(" + v + ") <= (uint64_t)" + max : "1";
+        return to.bits < from.bits ? "(uint64_t)(" + v + ") <= " + max : "1";
+    }
+
+    /** The builtins of the toolkit: addresses, hashes, Base32, UUIDs, globs, durations, JSON, URLs and bytes. */
+    private String toolkit(Call c) {
+        List<Arg> args = c.args;
+        String at = loc(c.span);
+        return switch (c.builtin) {
+            case SHA1, SHA512 -> {
+                String[] d = bytesOf(args.get(0).expr());
+                int n = c.builtin == Builtin.SHA1 ? 40 : 128;
+                String r = tmp(c.type, "{0}");
+                emit("al_sha_hex(" + r + ".b, " + d[0] + ", " + d[1] + ", " + (n == 40 ? 0 : 1) + ");");
+                emit(r + ".len = " + n + "u;");
+                yield r;
+            }
+            case HMAC_SHA1, HMAC_SHA512 -> {
+                String[] k = secretBytes(args.get(0).expr());
+                String[] d = bytesOf(args.get(1).expr());
+                int n = c.builtin == Builtin.HMAC_SHA1 ? 40 : 128;
+                String r = tmp(c.type, "{0}");
+                emit("al_hmac_hex(" + r + ".b, " + k[0] + ", " + k[1] + ", " + d[0] + ", " + d[1] + ", " + (n == 40 ? 0 : 1) + ");");
+                emit(r + ".len = " + n + "u;");
+                yield r;
+            }
+            case TOTP -> {
+                String[] k = secretBytes(args.get(0).expr());
+                String t = tmp(Type.I64, lower(args.get(1).expr()));
+                rangeTrap(t + " < 0", "totp() needs a time of 0 or more, found ", Type.I64, t, at);
+                String r = tmp(c.type, "{0}");
+                trapIf("!al_totp(" + r + ".b, " + k[0] + ", " + k[1] + ", " + t + ")",
+                    "totp() needs the key as Base32 text of at least one byte", at);
+                emit(r + ".len = 6u;");
+                yield r;
+            }
+            case BASE32_DECODE, URL_JOIN -> {
+                String v = lowerLvalue(args.get(0).expr());
+                String w = args.size() > 1 ? lowerLvalue(args.get(1).expr()) : null;
+                Type st = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+                String r = tmp(st, "{0}");
+                String call;
+                if (c.builtin == Builtin.BASE32_DECODE) {
+                    call = "al_b32_decode(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len)";
+                } else {
+                    String scratch = tmp(st, "{0}");
+                    call = "al_url_join(" + r + ".b, &" + r + ".len, " + scratch + ".b, (" + v + ").b, (" + v + ").len, (" + w + ").b, ("
+                        + w + ").len)";
+                }
+                String ok = tmp(Type.BOOL, call + " != 0");
+                yield optionValue(c.type, ok, r);
+            }
+            case IS_IP, IS_PUBLIC_IP, IS_UUID -> {
+                String v = lowerLvalue(args.get(0).expr());
+                if (c.builtin == Builtin.IS_IP) {
+                    String a = fresh();
+                    emit("uint8_t " + a + "[16];");
+                    yield tmp(Type.BOOL, "al_ip_parse((" + v + ").b, (" + v + ").len, " + a + ") != 0");
+                }
+                yield tmp(Type.BOOL, (c.builtin == Builtin.IS_PUBLIC_IP ? "al_is_public_ip((" : "al_is_uuid((") + v + ").b, (" + v + ").len)");
+            }
+            case CIDR_CONTAINS -> {
+                String net = lowerLvalue(args.get(0).expr());
+                String ip = lowerLvalue(args.get(1).expr());
+                String a = fresh();
+                emit("uint8_t " + a + "[17];");
+                trapIf("!al_cidr_parse((" + net + ").b, (" + net + ").len, " + a + ")",
+                    "cidr_contains() needs a network such as 10.0.0.0/8 or fd00::/8", at);
+                yield tmp(Type.BOOL, "al_cidr_contains(" + a + ", (" + ip + ").b, (" + ip + ").len)");
+            }
+            case GLOB_MATCH -> {
+                String s = lowerLvalue(args.get(0).expr());
+                String p = lowerLvalue(args.get(1).expr());
+                String r = tmp(Type.BOOL, "0");
+                open("{");
+                emit("al_glob al_g;");
+                emit("const char *al_why = al_glob_compile(&al_g, (" + p + ").b, (" + p + ").len);");
+                open("if (al_why != 0) {");
+                emit("al_out al_e = al_trap_begin(\"R0013\");");
+                emit("AL_PUTS(&al_e, \"glob_match() pattern is not valid: \");");
+                emit("al_puts_c(&al_e, al_why);");
+                emit("al_trap_end(&al_e, " + at + ");");
+                close("}");
+                emit(r + " = al_glob_match(&al_g, (" + s + ").b, (" + s + ").len);");
+                close("}");
+                yield r;
+            }
+            case EDIT_DISTANCE -> {
+                Expr x = args.get(0).expr();
+                Expr y = args.get(1).expr();
+                String a = lowerLvalue(x);
+                String b = lowerLvalue(y);
+                int ca = Type.capacity(x.type);
+                int cb = Type.capacity(y.type);
+                // The row of the table runs along the text of the smaller capacity: the distance is the same either way.
+                if (ca < cb) {
+                    String t = a;
+                    a = b;
+                    b = t;
+                }
+                String r = tmp(Type.I64, "0");
+                open("{");
+                emit("uint32_t al_row[" + (Math.min(ca, cb) + 1) + "];");
+                emit(r + " = al_edit_distance((" + a + ").b, (" + a + ").len, (" + b + ").b, (" + b + ").len, al_row);");
+                close("}");
+                yield r;
+            }
+            case UUID_V5 -> {
+                String ns = lowerLvalue(args.get(0).expr());
+                String[] d = bytesOf(args.get(1).expr());
+                trapIf("!al_is_uuid((" + ns + ").b, (" + ns + ").len)", "uuid_v5() needs a UUID as its namespace", at);
+                String r = tmp(c.type, "{0}");
+                emit("al_uuid_v5(" + r + ".b, (" + ns + ").b, " + d[0] + ", " + d[1] + ");");
+                emit(r + ".len = 36u;");
+                yield r;
+            }
+            case JSON_LEN -> {
+                Expr text = args.get(0).expr();
+                String v = lowerLvalue(text);
+                String k = lowerLvalue(args.get(1).expr());
+                String tok = tmp(text.type, "{0}");
+                String out = fresh();
+                emit("int64_t " + out + " = 0;");
+                String ok = tmp(Type.BOOL, "al_json_len(" + tok + ".b, (" + v + ").b, (" + v + ").len, (" + k + ").b, (" + k + ").len, &"
+                    + out + ") != 0");
+                yield optionValue(c.type, ok, out);
+            }
+            case JSON_KEYS -> {
+                Expr text = args.get(0).expr();
+                String v = lowerLvalue(text);
+                String k = lowerLvalue(args.get(1).expr());
+                Type.ListT lt = (Type.ListT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+                int kcap = ((Type.Str) lt.elem()).cap();
+                String tok = tmp(text.type, "{0}");
+                String r = tmp(lt, "{0}");
+                String where = fresh();
+                emit("uint32_t " + where + " = 0;");
+                String ok = tmp(Type.BOOL, "al_json_at(" + tok + ".b, (" + v + ").b, (" + v + ").len, (" + k + ").b, (" + k + ").len, &"
+                    + where + ") != 0 && (" + v + ").b[" + where + "] == '{'");
+                open("if (" + ok + ") {");
+                emit("uint32_t al_i = al_jws((" + v + ").b, (" + v + ").len, " + where + " + 1u), al_j;");
+                emit(ct(lt.elem()) + " al_k;");
+                open("while ((" + v + ").b[al_i] != '}') {");
+                emit("if (al_json_next_key((" + v + ").b, (" + v + ").len, &al_i, al_k.b, &al_k.len, " + kcap + "u) < 0) {");
+                emit("    " + ok + " = 0;");
+                emit("    break;");
+                emit("}");
+                emit("for (al_j = 0; al_j < " + r + ".len && !al_eq_bytes(" + r + ".v[al_j].b, " + r + ".v[al_j].len, al_k.b, al_k.len); "
+                    + "al_j++) {}");
+                emit("if (al_j < " + r + ".len || " + r + ".len >= " + lt.cap() + "u) {");
+                emit("    " + ok + " = 0;");
+                emit("    break;");
+                emit("}");
+                emit(r + ".v[" + r + ".len++] = al_k;");
+                close("}");
+                close("}");
+                yield optionValue(c.type, ok, r);
+            }
+            case PARSE_DURATION -> {
+                String v = lowerLvalue(args.get(0).expr());
+                String out = fresh();
+                emit("int64_t " + out + " = 0;");
+                String ok = tmp(Type.BOOL, "al_parse_duration((" + v + ").b, (" + v + ").len, &" + out + ") != 0");
+                yield optionValue(c.type, ok, out);
+            }
+            case FORMAT_TIME -> {
+                String t = tmp(Type.I64, lower(args.get(0).expr()));
+                rangeTrap(t + " < 0 || " + t + " >= 86400", "format_time() needs 0 to 86399 seconds, found ", Type.I64, t, at);
+                String r = tmp(c.type, "{0}");
+                emit("al_format_time(" + r + ".b, " + t + ");");
+                emit(r + ".len = 8u;");
+                yield r;
+            }
+            case TRY_CONVERT -> tryConvert(c);
+            case SWAP_BYTES -> {
+                PrimKind k = Type.kind(c.type);
+                String v = tmp(c.type, lower(args.get(0).expr()));
+                yield tmp(c.type, "(" + cPrim(k) + ")al_bswap((uint64_t)(" + v + "), " + k.bits / 8 + ")");
+            }
+            case READ_LE, READ_BE -> {
+                PrimKind k = Type.kind(c.type);
+                int size = k.bits / 8;
+                String[] d = bytesOf(args.get(0).expr());
+                Type it = args.get(1).expr().type;
+                String i = tmp(it, lower(args.get(1).expr()));
+                String n = tmp(Type.U32, "(uint32_t)" + d[1]);
+                String bad = (Type.kind(it).signed ? "(int64_t)(" + i + ") < 0 || " + n + " < " + size + "u || (int64_t)(" + i
+                    + ") > (int64_t)(" + n + " - " + size + "u)" : n + " < " + size + "u || (uint64_t)(" + i + ") > (uint64_t)(" + n + " - "
+                    + size + "u)");
+                open("if (" + bad + ") {");
+                emit("al_out al_e = al_trap_begin(\"R0003\");");
+                emit("AL_PUTS(&al_e, " + cString(utf8(c.name + "() reads " + size + " bytes from position ")) + ");");
+                emit(fmtStmt(it, "&al_e", i, "0"));
+                emit("AL_PUTS(&al_e, \", but the data has \");");
+                emit("al_fmt_u64(&al_e, (uint64_t)" + n + ");");
+                emit("al_trap_end(&al_e, " + at + ");");
+                close("}");
+                yield tmp(c.type, "(" + cPrim(k) + ")al_read_bytes(" + d[0] + " + (uint32_t)(" + i + "), " + size + ", "
+                    + (c.builtin == Builtin.READ_LE ? 1 : 0) + ")");
+            }
+            case PUSH_LE, PUSH_BE -> {
+                Type t = args.get(0).expr().type;
+                String place = lower(args.get(0).expr());
+                Expr x = args.get(1).expr();
+                String v = tmp(x.type, lower(x));
+                int size = Type.kind(x.type).bits / 8;
+                int cap = Type.capacity(t);
+                String data = elems(t, place);
+                open("if (" + cap + "u - (" + place + ").len < " + size + "u) {");
+                emit("al_out al_e = al_trap_begin(\"R0004\");");
+                emit("AL_PUTS(&al_e, " + cString(utf8(c.name + "() adds " + size + " bytes to ")) + ");");
+                emit("al_fmt_u64(&al_e, (uint64_t)(" + place + ").len);");
+                emit("AL_PUTS(&al_e, " + cString(utf8(" of capacity " + cap)) + ");");
+                emit("al_trap_end(&al_e, " + at + ");");
+                close("}");
+                emit("al_write_bytes(" + data + " + (" + place + ").len, (uint64_t)(" + v + "), " + size + ", "
+                    + (c.builtin == Builtin.PUSH_LE ? 1 : 0) + ");");
+                emit("(" + place + ").len += " + size + "u;");
+                yield null;
+            }
             default -> throw new IllegalStateException(c.builtin.name);
         };
+    }
+
+    /** try_convert(x): an Option of the conversion, Option.None where it would trap. */
+    private String tryConvert(Call c) {
+        Expr x = c.args.get(0).expr();
+        Type to = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+        if (to instanceof Type.Str || to instanceof Type.ListT) {
+            String v = lowerLvalue(x);
+            int cap = Type.capacity(to);
+            String ok = tmp(Type.BOOL, "(" + v + ").len <= " + cap + "u");
+            String r = tmp(to, "{0}");
+            open("if (" + ok + ") {");
+            if (to instanceof Type.Str) {
+                emit(r + ".len = al_copy_bytes(" + r + ".b, (" + v + ").b, (" + v + ").len);");
+            } else {
+                emit("uint32_t al_i;");
+                emit("for (al_i = 0; al_i < (" + v + ").len; al_i++) " + r + ".v[al_i] = (" + v + ").v[al_i];");
+                emit(r + ".len = (" + v + ").len;");
+            }
+            close("}");
+            return optionValue(c.type, ok, r);
+        }
+        PrimKind k = Type.kind(to);
+        String out = tmp(to, "0");
+        String ok;
+        if (x.type instanceof Type.Str) {
+            String v = lowerLvalue(x);
+            String carrier = fresh();
+            String max = "(uint64_t)" + (k.signed ? "INT" : "UINT") + k.bits + "_MAX";
+            emit((k.signed ? "int64_t " : "uint64_t ") + carrier + " = 0;");
+            ok = tmp(Type.BOOL, (k.signed ? "al_try_str_s((" : "al_try_str_u((") + v + ").b, (" + v + ").len, " + max + ", &" + carrier
+                + ") != 0");
+            emit(out + " = (" + cPrim(k) + ")" + carrier + ";");
+        } else if (Type.isFloat(x.type)) {
+            String v = tmp(Type.F64, "(double)(" + lower(x) + ")");
+            String d = fresh();
+            emit("double " + d + " = 0.0;");
+            ok = tmp(Type.BOOL, "al_f2i_try(" + v + ", " + k.min() + ".0, " + k.max().add(java.math.BigInteger.ONE) + ".0, &" + d + ") != 0");
+            emit(out + " = (" + cPrim(k) + ")" + d + ";");
+        } else {
+            String v = tmp(x.type, lower(x));
+            ok = tmp(Type.BOOL, intFits(Type.kind(x.type), k, v));
+            emit(out + " = (" + cPrim(k) + ")" + v + ";");
+        }
+        return optionValue(c.type, ok, out);
     }
 
     // =================================================================== standard library helpers

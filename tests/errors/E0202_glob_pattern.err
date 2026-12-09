@@ -1,0 +1,7 @@
+error[E0202]: this glob pattern is not valid: a range goes down
+ --> tests/errors/E0202_glob_pattern.al:3:30
+  |
+3 |     print(glob_match("a.al", "[z-a]*"));
+  |                              ^^^^^^^^
+  = hint: special characters are ? * [ ] and \; put a \ before one to match it
+

@@ -279,9 +279,31 @@ final class Temporaries {
                 Expr k = args.get(1).expr();
                 yield kt instanceof Type.Str && !(t instanceof Type.MapT || t instanceof Type.SetT) ? 0 : stored(k, kt);
             }
+            // The compiled pattern: one al_glob of the C prelude.
+            case GLOB_MATCH -> GLOB_STATE;
+            // One row of the table of distances, along the text of the smaller capacity.
+            case EDIT_DISTANCE -> Layout.mul(4, Math.min(Type.capacity(args.get(0).expr().type),
+                Type.capacity(args.get(1).expr().type)) + 1L);
+            // The address or network parsed.
+            case IS_IP, CIDR_CONTAINS -> 17;
+            // The decoded tokens of the JSON text, as long as it; json_keys also the list of keys it fills, and the key
+            // read before it is added.
+            case JSON_LEN -> Layout.size(args.get(0).expr().type);
+            case JSON_KEYS -> {
+                Type keys = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+                yield Layout.add(Layout.size(args.get(0).expr().type), Layout.add(Layout.size(keys),
+                    Layout.size(Type.elementOf(keys))));
+            }
+            // The text made, and the copy of the path whose dots are removed.
+            case URL_JOIN -> Layout.mul(2, Layout.size(((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)));
+            // The value made, before it is put in the Option.
+            case TRY_CONVERT, BASE32_DECODE -> Layout.size(((Type.EnumT) c.type).decl().variants.get(1).payload.get(0));
             default -> 0;
         };
     }
+
+    /** An upper bound on sizeof(al_glob) in the C prelude: what glob_match keeps on the stack. */
+    static final long GLOB_STATE = 9728;
 
     /**
      * What a field, element or payload {@code e} of type {@code to} of a struct, tuple, list or variant literal builds:

@@ -1,0 +1,7 @@
+error[E0201]: json_keys() takes its type from the Option<list[str[K]; M]> it is stored in
+ --> tests/errors/E0201_json_keys_untyped.al:3:11
+  |
+3 |     print(json_keys("{}", ""));
+  |           ^^^^^^^^^^^^^^^^^^^
+  = hint: store it in a variable of that type: let ks: Option<list[str[32]; 16]> = json_keys("{}", "");
+
