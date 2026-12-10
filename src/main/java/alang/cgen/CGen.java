@@ -2685,6 +2685,24 @@ public final class CGen {
         return name;
     }
 
+    /** Whether the JSON writer of type t can trap: t holds a float (NaN, infinity) or a str (not UTF-8) somewhere. */
+    private static boolean jsonMayTrap(Type t, Set<Object> seen) {
+        return switch (t) {
+            case Type.Prim p -> p.kind().isFloat;
+            case Type.Str s -> true;
+            case Type.StructT s -> seen.add(s.decl()) && s.decl().fields.stream().anyMatch(f -> jsonMayTrap(f.type, seen));
+            case Type.EnumT en -> seen.add(en.decl())
+                && en.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(p -> jsonMayTrap(p, seen)));
+            case Type.ListT l -> jsonMayTrap(l.elem(), seen);
+            case Type.ArrayT a -> jsonMayTrap(a.elem(), seen);
+            case Type.TupleT tt -> tt.elems().stream().anyMatch(x -> jsonMayTrap(x, seen));
+            case Type.MapT mt -> jsonMayTrap(mt.key(), seen) || jsonMayTrap(mt.value(), seen);
+            case Type.SetT st -> jsonMayTrap(st.elem(), seen);
+            case Type.DequeT d -> jsonMayTrap(d.elem(), seen);
+            default -> false;
+        };
+    }
+
     /**
      * The function that writes the JSON of a value of type t, as JsonText.write does: al_je_T(o, &x, line, col), which
      * traps where that does (NaN, infinity, a str that is not UTF-8).
@@ -2845,6 +2863,16 @@ public final class CGen {
             Expr e = args.get(0).expr();
             String v = Type.isAggregate(e.type) ? lowerLvalue(e) : tmp(e.type, lower(e));
             String fn = toJsonFn(e.type);
+            if (jsonMayTrap(e.type, new HashSet<>())) {
+                // The writer traps on a NaN, an infinity or a str that is not UTF-8, which the interpreter finds when
+                // it evaluates the call: write it once now into a sink that only counts, so that the trap comes before
+                // the later arguments are evaluated and before print has written any of the earlier ones.
+                String m = "al_m" + ++tmpCount;
+                open("{");
+                emit("al_out " + m + " = {0, 0, 0u, 0u};");
+                emit(fn + "(&" + m + ", &(" + v + "), " + at + ");");
+                close("}");
+            }
             return sink -> emit(fn + "(" + sink + ", &(" + v + "), " + at + ");");
         }
         if (c.builtin == Builtin.VARIANT_NAME) {
@@ -2933,15 +2961,24 @@ public final class CGen {
         }
         boolean left = c.builtin == Builtin.PAD_LEFT;
         if (left && Builtin.zeroPadsAfterSign(args.get(0).expr())) {
-            // A number's text is short (at most 331 bytes, fixed(-1e308, 20)): kept here, so that zeros can go after
-            // its '-', as the interpreter puts them.
+            // Measured first, keeping its first byte: when that is a '-' and zeros pad it, the '-' goes first, then
+            // the zeros, then the rest of the text through a sink that drops its first byte, as the interpreter puts them.
             return sink -> {
                 String m = "al_m" + ++tmpCount;
                 open("{");
-                emit("uint8_t " + m + "_b[400];");
-                emit("al_out " + m + " = {0, " + m + "_b, 400u, 0u};");
+                emit("uint8_t " + m + "_b[1] = {0};");
+                emit("al_out " + m + " = {0, " + m + "_b, 1u, 0u};");
                 value.accept("&" + m);
-                emit("al_pad_num(" + sink + ", " + fill + ", (int64_t)(" + w + "), " + m + "_b, " + m + ".len);");
+                open("if (" + fill + " == '0' && " + m + "_b[0] == '-' && (int64_t)" + m + ".len < (int64_t)(" + w + ")) {");
+                emit("al_out " + m + "_s = {3, (uint8_t *)(void *)(" + sink + "), 0u, 0u};");
+                emit("AL_PUTS(" + sink + ", \"-\");");
+                emit("al_pad(" + sink + ", " + fill + ", (int64_t)(" + w + "), " + m + ".len);");
+                value.accept("&" + m + "_s");
+                close("} else {");
+                indent++;
+                emit("al_pad(" + sink + ", " + fill + ", (int64_t)(" + w + "), " + m + ".len);");
+                value.accept(sink);
+                close("}");
                 close("}");
             };
         }

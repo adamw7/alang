@@ -40,4 +40,9 @@ fn main() {
 
     // Strings are ordered byte by byte, a prefix first, as sort orders them.
     print("apple" < "banana", " ", "app" < "apple", " ", "Zebra" < "apple", " ", "b" >= "a", " ", "x" <= "x", " ", "" > "a");
+
+    // Zeros padding the text of a negative number go after its sign, whatever made the text.
+    print(pad_left(format_decimal(-5, 2), 7, '0'), " ", pad_left(group_digits(-1234, ','), 8, '0'), " ",
+        pad_left(group_digits(-1234, "<sep>"), 16, '0'), " ", pad_left(to_base(-255, 16), 6, '0'), " ",
+        pad_left(format_decimal(-5, 2), 7, ' '), " ", pad_left("-5", 4, '0'));
 }

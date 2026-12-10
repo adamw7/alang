@@ -1,0 +1,2 @@
+R0013 5:22
+to_json() cannot write inf: JSON has no NaN or infinity
