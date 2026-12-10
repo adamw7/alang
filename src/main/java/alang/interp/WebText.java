@@ -385,6 +385,8 @@ final class WebText {
             return new StrV(out, len[0]);
         }
         int to = skipValue(b, n, at);
+        // skipValue also passes the whitespace after the value, which is not part of it: {"a": 1 } has a at "1".
+        while (to > at && (b[to - 1] == ' ' || b[to - 1] == '\t' || b[to - 1] == '\n' || b[to - 1] == '\r')) to--;
         System.arraycopy(b, at, out, 0, to - at);
         return new StrV(out, to - at);
     }

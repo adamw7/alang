@@ -27,6 +27,7 @@ Option.Some("[]") Option.Some("true") Option.Some("null") Option.Some("0")
 Option.None Option.None Option.None Option.None Option.None
 Option.None Option.None Option.Some("[1, [2, 3]]") Option.Some("3")
 Option.None Option.Some("{\"k\": 1, \"k\": 2}") Option.Some("5") Option.Some("😀")
+Option.Some("42") Option.Some(42) Option.Some("[ ]") Option.Some("{ }")
 Option.None Option.None Option.None Option.None Option.None Option.None
 Option.None Option.Some("[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]")
 Option.Some("-1.5e+3") Option.Some("{}") Option.None

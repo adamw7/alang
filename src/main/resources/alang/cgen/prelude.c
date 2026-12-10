@@ -4827,6 +4827,8 @@ static int al_json_get(uint8_t *out, uint32_t *olen, const uint8_t *b, uint32_t 
         return 1;
     }
     r = al_jskip(b, n, at);
+    /* al_jskip also passes the whitespace after the value, which is not part of it: {"a": 1 } has a at "1". */
+    while ((uint32_t)r > at && (b[r - 1] == ' ' || b[r - 1] == '\t' || b[r - 1] == '\n' || b[r - 1] == '\r')) r--;
     for (i = at; i < (uint32_t)r; i++) out[i - at] = b[i];
     *olen = (uint32_t)r - at;
     return 1;
