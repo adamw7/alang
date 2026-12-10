@@ -12,6 +12,7 @@ fn main() {
     print(is_uuid("123e4567-e89b-12d3-a456-426614174000"), is_uuid("123e4567e89b12d3a456426614174000"));
     print(uuid_v5("6ba7b810-9dad-11d1-80b4-00c04fd430c8", "python.org"));
     print(glob_match("src/a/b.al", "src/**/*.al"), glob_match("src/b.al", "src/**/*.al"), glob_match("a/b.al", "*.al"), glob_match("b.al", "*.al"), glob_match("x1", "x[0-9]"), glob_match("xa", "x[!0-9]"), glob_match("a*b", "a\\*b"), glob_match("a/b/c", "a/**"));
+    print(glob_match("a/xb", "a/**/b"), glob_match("docs/xpublic/a", "docs/**/public/*"), glob_match("docs/a/public/b", "docs/**/public/*"), glob_match("a/b.al", "a/**/"), glob_match("a/x/", "a/**/"), glob_match("a/", "a/**/"), glob_match("a/x/y/b", "a/**/**/b"));
     print(edit_distance("kitten", "sitting"), " ", edit_distance("", "abc"), " ", edit_distance("flaw", "lawn"));
     print(parse_duration("1h30m"), parse_duration("2d 4h"), parse_duration("PT1H30M"), parse_duration("P2DT4H"), parse_duration("-90s"), parse_duration("1m1h"), parse_duration("P1M"), parse_duration("PT"), parse_duration("90"));
     print(format_duration(5400), " ", format_duration(90061), " ", format_duration(0), " ", format_duration(-90), " ", format_duration(i64.MIN));

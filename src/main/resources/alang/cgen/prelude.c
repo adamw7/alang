@@ -5501,7 +5501,8 @@ typedef struct {
     uint8_t next[257];
 } al_glob;
 
-/* Compiles the glob pattern p into g: 0, or why it is not valid. Kinds: 0 a byte, 1 ?, 2 a class, 3 *, 4 **, 5 **slash. */
+/* Compiles the glob pattern p into g: 0, or why it is not valid. Kinds: 0 a byte, 1 ?, 2 a class, 3 *, 4 **, 5 the start
+   of **slash, compiled as 5, 4 and the byte '/': it skips to after the slash, or goes on to the 4. */
 static const char *al_glob_compile(al_glob *g, const uint8_t *p, uint32_t n) {
     uint32_t i = 0, j, x;
     g->m = 0;
@@ -5515,6 +5516,9 @@ static const char *al_glob_compile(al_glob *g, const uint8_t *p, uint32_t n) {
                 g->kind[g->m++] = 3;
             } else if (j < n && p[j] == '/') {
                 g->kind[g->m++] = 5;
+                g->kind[g->m++] = 4;
+                g->kind[g->m] = 0;
+                g->lit[g->m++] = '/';
                 j++;
             } else {
                 g->kind[g->m++] = 4;
@@ -5575,6 +5579,7 @@ static void al_glob_close(const al_glob *g, uint8_t *on) {
     uint32_t i;
     for (i = 0; i < g->m; i++) {
         if (on[i] && g->kind[i] >= 3) on[i + 1] = 1;
+        if (on[i] && g->kind[i] == 5) on[i + 3] = 1;
     }
 }
 
@@ -5595,10 +5600,7 @@ static bool al_glob_match(al_glob *g, const uint8_t *s, uint32_t n) {
             case 2: if (c != '/' && (g->cls[i][c >> 3] >> (c & 7u) & 1u)) g->next[i + 1] = 1; break;
             case 3: if (c != '/') g->next[i] = 1; break;
             case 4: g->next[i] = 1; break;
-            default:
-                g->next[i] = 1;
-                if (c == '/') g->next[i + 1] = 1;
-                break;
+            default: break; /* 5 takes no byte itself */
             }
         }
         al_glob_close(g, g->next);
