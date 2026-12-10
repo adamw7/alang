@@ -62,6 +62,11 @@ final class Profiler implements Debugger {
     @Override
     public void trap(Trap t, List<Frame> frames) {}
 
+    @Override
+    public boolean readsScope() {
+        return false;
+    }
+
     private void pop(long now) {
         Active a = stack.pop();
         a.cost.total += now - a.entered;

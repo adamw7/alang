@@ -194,12 +194,41 @@ final class FuzzInputs {
             default -> sb.setLength(n == 0 ? 0 : rnd.nextInt(n));
         }
         String out = sb.toString();
-        // Whole characters only: a cut may split a pair of surrogates.
-        while (utf8Length(out) > max) out = out.substring(0, Character.isLowSurrogate(out.charAt(out.length() - 1))
-            && out.length() > 1 ? out.length() - 2 : out.length() - 1);
-        if (!out.isEmpty() && Character.isHighSurrogate(out.charAt(out.length() - 1))) out = out.substring(0, out.length() - 1);
-        while (utf8Length(out) < min) out = out + "a";
-        return out;
+        // Whole characters only: a cut may split a pair of surrogates. Cut from the end until it fits, the length of
+        // each prefix known from one pass, not by encoding the text again at each cut: a long text would take
+        // quadratic time.
+        int[] lens = utf8Lengths(out);
+        int k = out.length();
+        while (lens[k] > max) k = Character.isLowSurrogate(out.charAt(k - 1)) && k > 1 ? k - 2 : k - 1;
+        if (k > 0 && Character.isHighSurrogate(out.charAt(k - 1))) k--;
+        out = out.substring(0, k);
+        // The text no longer ends in a high surrogate that an "a" could pair with, so each "a" adds one byte.
+        int need = min - lens[k];
+        return need > 0 ? out + "a".repeat(need) : out;
+    }
+
+    /**
+     * The UTF-8 length of each prefix of s, as {@link String#getBytes} encodes it: element k is that of the first k
+     * chars. A pair of surrogates is 4 bytes, and a surrogate that is not in a pair, one: the '?' it is replaced by.
+     */
+    private static int[] utf8Lengths(String s) {
+        int n = s.length();
+        int[] lens = new int[n + 1];
+        int total = 0;
+        for (int i = 0; i < n; i++) {
+            char c = s.charAt(i);
+            if (Character.isHighSurrogate(c) && i + 1 < n && Character.isLowSurrogate(s.charAt(i + 1))) {
+                // The prefix that ends between the two holds the high surrogate alone.
+                lens[i + 1] = total + 1;
+                total += 4;
+                lens[i + 2] = total;
+                i++;
+                continue;
+            }
+            total += c < 0x80 ? 1 : c < 0x800 ? 2 : Character.isSurrogate(c) ? 1 : 3;
+            lens[i + 1] = total;
+        }
+        return lens;
     }
 
     private static Object mutateList(Type elem, Object v, Map<String, Object> items, int min, int max, Seeded rnd,

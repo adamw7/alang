@@ -318,6 +318,11 @@ final class Fuzz {
 
         @Override
         public void trap(Trap t, List<Frame> stack) {}
+
+        @Override
+        public boolean readsScope() {
+            return false;
+        }
     }
 
     /**

@@ -17,8 +17,11 @@ public final class Frame {
     private final Span site;
     private final Routine routine;
     private final Object[] slots;
-    /** The locals that hold a value and are in scope, in the order they were declared; kept only with a debugger. */
-    final List<LocalVar> live = new ArrayList<>();
+    /**
+     * The locals that hold a value and are in scope, in the order they were declared; kept only with a debugger, and
+     * made when it first binds one, so that a call without one makes no list.
+     */
+    private List<LocalVar> live = List.of();
     /** How many of {@link #live} there were when the statement being run started. */
     int mark;
     /** The statement being run: in an outer frame, the one making the call. */
@@ -40,11 +43,17 @@ public final class Frame {
     }
 
     void bind(LocalVar v) {
+        if (!(live instanceof ArrayList)) live = new ArrayList<>();
         if (!live.contains(v)) live.add(v);
     }
 
     void truncate(int n) {
         while (live.size() > n) live.remove(live.size() - 1);
+    }
+
+    /** How many locals are in {@link #live}. */
+    int liveCount() {
+        return live.size();
     }
 
     /** "fn name" or "test \"name\"", as a trap's trace names it. */

@@ -35,6 +35,8 @@ public final class Interpreter {
 
     /** Told of each statement and trap; null when no debugger is attached, as for every run but `alang debug`. */
     private Debugger debugger;
+    /** Whether the debugger reads the variables in scope, which the frames then keep track of. */
+    private boolean scoped;
     /** Answers the calls of host fns that the running test does not bind. */
     private Host host = Host.NONE;
     /** In a test: the function each host fn it binds runs instead. */
@@ -148,6 +150,7 @@ public final class Interpreter {
      */
     public void attach(Debugger d) {
         this.debugger = d;
+        this.scoped = d != null && d.readsScope();
     }
 
     /** Writes out what print() has formatted so far: a debugger calls it before it shows where the run stopped. */
@@ -407,9 +410,18 @@ public final class Interpreter {
 
     private Object invoke(FnDecl f, Object[] args, Span site) {
         Object[] slots = new Object[f.locals.size()];
-        System.arraycopy(args, 0, slots, 0, args.length);
+        System.arraycopy(args, 0, slots, 0, f.params.size());
+        return invokeIn(f, slots, site);
+    }
+
+    /**
+     * Calls f with its arguments already in the first slots of {@code slots}, an array of f's own of the size of its
+     * locals, which becomes the frame's: a call made here needs no second array.
+     */
+    private Object invokeIn(FnDecl f, Object[] slots, Span site) {
         callStack.push(new Frame(f, site, slots));
-        for (Expr r : f.requires) {
+        for (int k = 0, n = f.requires.size(); k < n; k++) {
+            Expr r = f.requires.get(k);
             if (!(Boolean) eval(r, slots)) {
                 throw new Trap(Code.R0006, site, "precondition of `" + f.name + "` failed: requires " + text(r.span),
                     TrapHints.precondition(f.name));
@@ -417,7 +429,7 @@ public final class Interpreter {
         }
         retVal = null;
         if (f.host) {
-            retVal = hostCall(f, args, site);
+            retVal = hostCall(f, slots, site);
         } else {
             try {
                 execBlock(f.body, slots);
@@ -429,7 +441,8 @@ public final class Interpreter {
         Object result = retVal == null ? null : Values.coerce(retVal, f.ret, meter);
         retVal = null;
         if (f.resultVar != null) slots[f.resultVar.slot] = result;
-        for (Expr e : f.ensures) {
+        for (int k = 0, n = f.ensures.size(); k < n; k++) {
+            Expr e = f.ensures.get(k);
             if (!(Boolean) eval(e, slots)) {
                 ByteArrayOutputStream msg = new ByteArrayOutputStream();
                 msg.writeBytes(utf8("postcondition of `" + f.name + "` failed: ensures " + text(e.span)));
@@ -553,7 +566,7 @@ public final class Interpreter {
      */
     private int debugBlock(Block b, Object[] slots) {
         Frame frame = callStack.peek();
-        int live = frame.live.size();
+        int live = frame.liveCount();
         List<Stmt> stmts = b.stmts();
         int r = NORMAL;
         for (int k = 0; k < stmts.size(); k++) {
@@ -566,7 +579,7 @@ public final class Interpreter {
             frame.at = s.span;
             frame.last = s.span;
             debugger.statement(s, !sameLine, frame, callStack.size());
-            int mark = frame.live.size();
+            int mark = frame.liveCount();
             frame.mark = mark;
             try {
                 r = exec(s, slots);
@@ -593,7 +606,7 @@ public final class Interpreter {
 
     /** With a debugger attached, notes that {@code v} now holds a value in the innermost frame. */
     private void bound(LocalVar v) {
-        if (debugger != null && v != null) callStack.peek().bind(v);
+        if (scoped && v != null) callStack.peek().bind(v);
     }
 
     /**
@@ -643,7 +656,7 @@ public final class Interpreter {
         return switch (s) {
             case Let l -> {
                 slots[l.var.slot] = Values.coerce(owned(l.init, slots), l.var.type, meter);
-                if (debugger != null) {
+                if (scoped) {
                     // Names a match in the initializer bound are gone once it has its value.
                     callStack.peek().truncate(callStack.peek().mark);
                     bound(l.var);
@@ -657,7 +670,7 @@ public final class Interpreter {
             case Destructure d -> {
                 // Matching the pattern binds its names; one that can fail has an else block, which leaves.
                 Object v = Values.coerce(owned(d.init, slots), d.init.type, meter);
-                if (debugger != null) callStack.peek().truncate(callStack.peek().mark);
+                if (scoped) callStack.peek().truncate(callStack.peek().mark);
                 if (matches(d.pattern, v, slots) || d.elseBlock == null) yield NORMAL;
                 int r = execBlock(d.elseBlock, slots);
                 if (r == NORMAL) throw new IllegalStateException("the else block of a let ran to its end");
@@ -1339,8 +1352,8 @@ public final class Interpreter {
 
     private Object callUser(Call c, Object[] slots) {
         FnDecl f = c.fn;
-        Object[] args = new Object[f.params.size()];
-        for (int i = 0; i < args.length; i++) {
+        Object[] args = new Object[f.locals.size()];
+        for (int i = 0, n = f.params.size(); i < n; i++) {
             LocalVar p = f.paramVars.get(i);
             Expr a = c.args.get(i).expr();
             // A function given by name is not a value: the instance calls the function it was made for.
@@ -1349,7 +1362,7 @@ public final class Interpreter {
         }
         // What the caller does with the result is charged at the caller's statement, not the callee's last.
         Span caller = meter.at();
-        Object result = invoke(f, args, c.span);
+        Object result = invokeIn(f, args, c.span);
         meter.at(caller);
         return result;
     }
@@ -1362,10 +1375,10 @@ public final class Interpreter {
 
     /** A call of a function value, the function {@code f}, with the values of {@code args}. */
     private Object callValue(FnDecl f, List<Arg> args, Span at, Object[] slots) {
-        Object[] vals = new Object[f.params.size()];
-        for (int i = 0; i < vals.length; i++) vals[i] = Values.coerce(eval(args.get(i).expr(), slots), f.paramVars.get(i).type, meter);
+        Object[] vals = new Object[f.locals.size()];
+        for (int i = 0, n = f.params.size(); i < n; i++) vals[i] = Values.coerce(eval(args.get(i).expr(), slots), f.paramVars.get(i).type, meter);
         Span caller = meter.at();
-        Object result = invoke(f, vals, at);
+        Object result = invokeIn(f, vals, at);
         meter.at(caller);
         return result;
     }
@@ -3455,10 +3468,10 @@ public final class Interpreter {
     /** Calls the function passed to fold or transform (c.fnArg) with the given values, and returns its result. */
     private Object apply(Call c, Object... values) {
         FnDecl f = c.fnArg != null ? c.fnArg : fnArgValue;
-        Object[] a = new Object[f.params.size()];
-        for (int i = 0; i < a.length; i++) a[i] = Values.coerce(values[i], f.paramVars.get(i).type, meter);
+        Object[] a = new Object[f.locals.size()];
+        for (int i = 0, n = f.params.size(); i < n; i++) a[i] = Values.coerce(values[i], f.paramVars.get(i).type, meter);
         Span caller = meter.at();
-        Object result = invoke(f, a, c.span);
+        Object result = invokeIn(f, a, c.span);
         meter.at(caller);
         return result;
     }
