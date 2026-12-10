@@ -116,7 +116,8 @@ class InstalledWheel(unittest.TestCase):
             self.assertEqual(alang.call(prog, "size", {"text": "é"})["result"], 2)
 
     def test_agents_md(self):
-        self.assertEqual(alang.agents_md(), (REPO / "AGENTS.md").read_text(encoding="utf-8"))
+        guide = "\n".join((REPO / f).read_text(encoding="utf-8") for f in ("AGENTS.md", "docs/STDLIB.md", "docs/PATTERNS.md"))
+        self.assertEqual(alang.agents_md(), guide)
 
     def test_bad_output_raises(self):
         with self.assertRaises(alang.AlangError):

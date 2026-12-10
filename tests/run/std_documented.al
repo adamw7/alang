@@ -1,4 +1,4 @@
-// The values AGENTS.md promises for the standard library, checked on both backends: each group is a
+// The values docs/STDLIB.md promises for the standard library, checked on both backends: each group is a
 // function main calls, so a broken promise traps (R0005) at its assert.
 enum Color {
     Red,

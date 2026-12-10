@@ -30,7 +30,7 @@ class DocsTest {
     @TestFactory
     Stream<DynamicTest> codeBlocksCompileAndPass() {
         List<DynamicTest> tests = new ArrayList<>();
-        for (String doc : List.of("README.md", "AGENTS.md", "docs/SPEC.md", "docs/COMPARISON.md")) {
+        for (String doc : List.of("README.md", "AGENTS.md", "docs/STDLIB.md", "docs/PATTERNS.md", "docs/SPEC.md", "docs/COMPARISON.md")) {
             Matcher m = BLOCK.matcher(Harness.read(Harness.ROOT.resolve(doc)));
             int n = 0;
             while (m.find()) {

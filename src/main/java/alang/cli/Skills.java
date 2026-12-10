@@ -60,6 +60,8 @@ final class Skills {
     static final List<Map.Entry<String, String>> BUILTIN_FILES = List.of(
         Map.entry(SKILL_MD, "/alang/AGENTS.md"),
         Map.entry("docs/SPEC.md", "/alang/docs/SPEC.md"),
+        Map.entry("docs/STDLIB.md", "/alang/docs/STDLIB.md"),
+        Map.entry("docs/PATTERNS.md", "/alang/docs/PATTERNS.md"),
         Map.entry("docs/ERRORS.md", "/alang/docs/ERRORS.md"),
         Map.entry("examples/helpers.al", "/alang/examples/helpers.al"),
         Map.entry("examples/tally.al", "/alang/examples/tally.al"),

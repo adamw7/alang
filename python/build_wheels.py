@@ -27,6 +27,8 @@ DIST_NAME = "alang-toolchain"
 WHEEL_NAME = DIST_NAME.replace("-", "_")
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = Path(__file__).resolve().parent / "alang"
+# The guide alang.agents_md() reads: AGENTS.md and the references it links to (alang/__init__.py, GUIDE_FILES).
+GUIDE_FILES = ("AGENTS.md", "docs/STDLIB.md", "docs/PATTERNS.md")
 
 # The native binaries the release builds (ci.yml's native job), with their wheel platform tags. The Linux
 # ones need glibc 2.35 or newer, as they are built on Ubuntu 22.04.
@@ -86,7 +88,8 @@ def build(out, version, tag, payload):
     files = dict(payload)
     for name in sorted(p.name for p in PACKAGE.glob("*.py")):
         files[f"alang/{name}"] = ((PACKAGE / name).read_bytes(), False)
-    files["alang/AGENTS.md"] = ((ROOT / "AGENTS.md").read_bytes(), False)
+    for guide in GUIDE_FILES:
+        files[f"alang/{guide}"] = ((ROOT / guide).read_bytes(), False)
     meta = {
         f"{info}/METADATA": metadata(version),
         f"{info}/WHEEL": (

@@ -230,7 +230,7 @@ traps or failing tests, `2` usage errors. `call` always answers in JSON; its err
 ## Standard library
 
 Builtins that work on any type and capacity, identically in the interpreter and the C backend
-([SPEC.md §9](docs/SPEC.md#9-builtins-and-the-standard-library); the list is in [AGENTS.md](AGENTS.md#the-standard-library)).
+([SPEC.md §9](docs/SPEC.md#9-builtins-and-the-standard-library); the list is in [docs/STDLIB.md](docs/STDLIB.md)).
 A user function takes any capacity with `_`: `fn total(xs: list[i64; _])`.
 
 ```alang
@@ -325,6 +325,8 @@ the files AGENTS.md and the specification link to come with it, at the same path
 
 ```text
 skill://alang/SKILL.md                 AGENTS.md, under its frontmatter
+skill://alang/docs/STDLIB.md           the standard library, and familiar habits in ALang
+skill://alang/docs/PATTERNS.md         patterns: generics, a work stack, input, contracts, packages
 skill://alang/docs/SPEC.md             the language specification
 skill://alang/docs/ERRORS.md           every diagnostic and trap code
 skill://alang/examples/helpers.al      tested helpers AGENTS.md points to
@@ -519,7 +521,8 @@ r.resultJson();   // [334, 333, 333]; r.toJson() is what `alang call` prints
 ```
 
 A call never throws for what the model sends: every failure is a `CallResult` with an `errorCode()`.
-`Alang.agentsGuide()` returns AGENTS.md for a system prompt.
+`Alang.agentsGuide()` returns the whole guide for a system prompt: AGENTS.md, then docs/STDLIB.md and
+docs/PATTERNS.md, which it links to.
 
 ## Embedding in a Python host
 
@@ -535,7 +538,7 @@ if not report["ok"]:
 tools = alang.tools("bill.al")                    # tool definitions for the model
 r = alang.call("bill.al", "split_bill", {"total_cents": 1000, "people": 3})
 r["result"]       # [334, 333, 333]; r is what `alang call` prints, parsed
-alang.agents_md()                                 # AGENTS.md for a system prompt
+alang.agents_md()                                 # the whole guide (AGENTS.md and its references) for a system prompt
 alang.invoke("test", "bill.al")                   # any command, as a subprocess.CompletedProcess
 ```
 

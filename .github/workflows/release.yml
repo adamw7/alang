@@ -128,7 +128,10 @@ jobs:
           assets="$RUNNER_TEMP/assets"
           mkdir -p "$assets"
           cp target/alang.jar "$assets/alang-$FILES.jar"
-          cp "target/alang-$FILES.tar.gz" "target/alang-$FILES.zip" AGENTS.md "$assets/"
+          cp "target/alang-$FILES.tar.gz" "target/alang-$FILES.zip" "$assets/"
+          # AGENTS.md on its own has no docs/ beside it for its links, so it carries the references it links to,
+          # as Alang.agentsGuide() does.
+          { cat AGENTS.md; echo; cat docs/STDLIB.md; echo; cat docs/PATTERNS.md; } > "$assets/AGENTS.md"
           cp native/alang-*.tar.gz native/alang-*.zip wheels/*.whl "$assets/"
           (cd "$assets" && sha256sum -- * > SHA256SUMS)
           # Signed with a certificate that names this workflow, logged in Sigstore's transparency log: install.sh

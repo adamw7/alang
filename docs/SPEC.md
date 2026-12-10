@@ -1424,6 +1424,7 @@ description: "Write, check, test, debug and serve programs in ALang, the agent-f
 
 and the files AGENTS.md and this specification link to are its other files, at the same paths, so that their
 links resolve: `skill://alang/docs/SPEC.md` (this specification, whose links to AGENTS.md point at `SKILL.md`),
+`skill://alang/docs/STDLIB.md` (the standard library), `skill://alang/docs/PATTERNS.md` (patterns),
 `skill://alang/docs/ERRORS.md` (every code, as `alang explain` gives it), `skill://alang/examples/helpers.al`,
 `skill://alang/examples/tally.al` and `skill://alang/grammar/ALang.g4`. The jar (and a native binary) carries
 them, so they are those of the toolchain serving them, and they do not change while it runs. A build that
