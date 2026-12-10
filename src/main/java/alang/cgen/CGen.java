@@ -4219,12 +4219,17 @@ public final class CGen {
                 String sp = fresh();
                 emit(ct(t) + " *" + sp + " = &(" + place + ");");
                 String len = t instanceof Type.ArrayT arr ? arr.len() + "u" : sp + "->len";
+                // Both indices are evaluated before either is checked, as the interpreter does.
+                String[] idx = new String[2];
+                for (int k = 0; k < 2; k++) {
+                    Expr ie = args.get(1 + k).expr();
+                    idx[k] = tmp(ie.type, lower(ie));
+                }
                 String[] ij = new String[2];
                 for (int k = 0; k < 2; k++) {
                     Expr ie = args.get(1 + k).expr();
-                    String idx = lower(ie);
-                    ij[k] = tmp(Type.U32, Type.kind(ie.type).signed ? "al_idx_s((int64_t)(" + idx + "), " + len + ", " + at + ")"
-                        : "al_idx_u((uint64_t)(" + idx + "), " + len + ", " + at + ")");
+                    ij[k] = tmp(Type.U32, Type.kind(ie.type).signed ? "al_idx_s((int64_t)(" + idx[k] + "), " + len + ", " + at + ")"
+                        : "al_idx_u((uint64_t)(" + idx[k] + "), " + len + ", " + at + ")");
                 }
                 Type elem = Type.elementOf(t);
                 String arr = sp + "->" + (t instanceof Type.Str ? "b" : "v");
