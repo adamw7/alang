@@ -1,0 +1,8 @@
+error[E0001]: unexpected '--', expected a statement or expression
+ --> tests/errors/E0001_minus_minus.al:4:10
+  |
+4 |     count--;
+  |          ^^
+  = hint: there is no -- operator; write `x -= 1;`
+  = fix: replace `--` with ` -= 1`
+

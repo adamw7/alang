@@ -49,6 +49,15 @@ final class SyntaxErrorListener extends BaseErrorListener {
             return;
         }
 
+        // `x--;` reads as x - -, so the parser stops at the `;`: the error belongs to the `--`, as it does to a `++`.
+        Token dec = decrement(ts, tok);
+        if (dec != null) {
+            diags.fixable(Code.E0001, new Span(dec.getLine(), dec.getCharPositionInLine() + 1, 2, file),
+                "unexpected '--', expected a statement or expression", "there is no -- operator; write `x -= 1;`",
+                List.of(new Edit(new Span(dec.getLine(), dec.getCharPositionInLine() + 1, 2, file), " -= 1")));
+            return;
+        }
+
         String text = tok.getType() == Token.EOF ? "end of file"
             : tok.getType() == ALangLexer.ERROR_CHAR ? "character " + strayCharacter(tok.getText())
             : "'" + tok.getText() + "'";
@@ -465,6 +474,20 @@ final class SyntaxErrorListener extends BaseErrorListener {
         String c = own ? xs.getText() : "xs";
         return "`mut` goes before the collection: `for " + x + " in mut " + c + " { }` makes " + x
             + " each element itself, so that changing " + x + " changes " + c;
+    }
+
+    /**
+     * The first `-` of `x--;` when the error is at its `;`: two `-` that touch, after the end of a place (x, p.x,
+     * xs[i]), as `x++;` has its `++`. Null otherwise.
+     */
+    private static Token decrement(TokenStream ts, Token tok) {
+        if (tok.getType() != ALangLexer.SEMI) return null;
+        Token second = previous(ts, tok);
+        if (second == null || second.getType() != ALangLexer.MINUS) return null;
+        Token first = previous(ts, second);
+        if (first == null || first.getType() != ALangLexer.MINUS || !touches(first, second)) return null;
+        Token place = previous(ts, first);
+        return place != null && endsPlace(place.getType()) ? first : null;
     }
 
     private static Token previous(TokenStream ts, Token tok) {

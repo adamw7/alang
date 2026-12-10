@@ -1120,7 +1120,7 @@ with `format_duration` (§9.7):
 | Function | Text |
 |----------|------|
 | `fixed(x, n)` | The f32 or f64 `x` with exactly `n` digits after the point, 0 to 20 (otherwise R0013), and no point for 0: its exact binary value rounded half to even, as above. `fixed(3.14159, 2)` is `3.14`, `fixed(2.5, 0)` is `2`, `fixed(2.675, 2)` is `2.67` (2.675 is stored as 2.67499...); `nan`, `inf`, `-inf`. |
-| `pad_left(v, w, fill)` | The text of the number, bool, str or `fixed(...)` `v`, as `print` writes it, with the `u8` byte `fill` in front up to `w` bytes; longer text is kept whole. `pad_left(7, 3, '0')` is `007`, `pad_left(-42, 6, '0')` is `-00042`: zeros padding a negative number, `fixed(...)` or `to_base(...)` go after its sign. A width above 1 048 576 traps (R0013). |
+| `pad_left(v, w, fill)` | The text of the number, bool, str or `fixed(...)` `v`, as `print` writes it, with the `u8` byte `fill` in front up to `w` bytes; longer text is kept whole. `pad_left(7, 3, '0')` is `007`, `pad_left(-42, 6, '0')` is `-00042`: zeros padding a negative number, `fixed(...)`, `to_base(...)`, `format_decimal(...)` or `group_digits(...)` go after its sign. A width above 1 048 576 traps (R0013). |
 | `pad_right(v, w, fill)` | The same with the fill after the text: `pad_right("ab", 4, '.')` is `ab..`. |
 | `pad_center(v, w, fill)` | The same with the fill split around the text, the odd byte after it: `pad_center("ab", 5, '*')` is `*ab**` (Python's `str.center` puts it before for some lengths). |
 | `group_digits(n, sep)` | The integer `n` in decimal with the pattern `sep` (a str or `u8` byte) between each group of three digits from the right, after any `-`: `group_digits(1234567, ',')` is `1,234,567`, `group_digits(-1000, ' ')` is `-1 000`. |

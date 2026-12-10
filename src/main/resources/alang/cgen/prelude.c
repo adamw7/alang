@@ -112,7 +112,8 @@ static int64_t al_read(int fd, uint8_t *p, uint32_t n) {
 
 /* ---------------------------------------------------------------- output sinks */
 
-/* kind 0: a str buffer (len counts past cap so overflow can be reported), 1: stdout, 2: stderr */
+/* kind 0: a str buffer (len counts past cap so overflow can be reported), 1: stdout, 2: stderr, 3: the sink that buf
+   points to, without the first byte (len counts the bytes dropped): pad_left's zeros go after a '-' that it drops */
 typedef struct {
     int kind;
     uint8_t *buf;
@@ -138,6 +139,13 @@ static void al_put(al_out *o, const void *data, uint32_t n) {
         }
     } else if (o->kind == 2) {
         al_write(2, p, n);
+    } else if (o->kind == 3) {
+        if (n > 0 && o->len == 0) {
+            p++;
+            n--;
+            o->len = 1;
+        }
+        al_put((al_out *)(void *)o->buf, p, n);
     } else {
         for (i = 0; i < n; i++) {
             if (o->len < o->cap) o->buf[o->len] = p[i];
@@ -341,18 +349,6 @@ static void al_fmt_fixed(al_out *o, double d, int64_t decimals) {
 static void al_pad(al_out *o, uint8_t fill, int64_t width, uint32_t n) {
     int64_t i;
     for (i = (int64_t)n; i < width; i++) al_put(o, &fill, 1);
-}
-
-/* pad_left of a number's text t of n bytes: as al_pad then t, but zeros go after a leading '-'. */
-static void al_pad_num(al_out *o, uint8_t fill, int64_t width, const uint8_t *t, uint32_t n) {
-    if (fill == '0' && n > 0 && t[0] == '-' && (int64_t)n < width) {
-        al_put(o, t, 1);
-        al_pad(o, fill, width, n);
-        al_put(o, t + 1, n - 1);
-        return;
-    }
-    al_pad(o, fill, width, n);
-    al_put(o, t, n);
 }
 
 static const char al_hex[] = "0123456789abcdef";
@@ -4831,6 +4827,8 @@ static int al_json_get(uint8_t *out, uint32_t *olen, const uint8_t *b, uint32_t 
         return 1;
     }
     r = al_jskip(b, n, at);
+    /* al_jskip also passes the whitespace after the value, which is not part of it: {"a": 1 } has a at "1". */
+    while ((uint32_t)r > at && (b[r - 1] == ' ' || b[r - 1] == '\t' || b[r - 1] == '\n' || b[r - 1] == '\r')) r--;
     for (i = at; i < (uint32_t)r; i++) out[i - at] = b[i];
     *olen = (uint32_t)r - at;
     return 1;

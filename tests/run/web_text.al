@@ -37,6 +37,9 @@ fn main() {
     print(json_get(doc, "/items/2"), " ", json_get(doc, "/items/01"), " ", json_get(doc, "/items/-"), " ", json_get(doc, "/nope"), " ", json_get(doc, "items"));
     print(json_get(doc, "/items/0/name/x"), " ", json_get(doc, "/a~2b"), " ", json_get("[1, [2, 3]]", ""), " ", json_get(" [1, [2, 3]] ", "/1/1"));
     print(json_get("{\"k\": 1, \"k\": 2}", "/k"), " ", json_get("{\"k\": 1, \"k\": 2}", ""), " ", json_get("{\"\\u006b\": 5}", "/k"), " ", json_get("\"\\ud83d\\ude00\"", ""));
+    // A value ends where its text does, before the whitespace after it.
+    let pretty: str[64] = "{\n  \"count\": 42 ,\n  \"list\": [ ]\n}\n";
+    print(json_get(pretty, "/count"), " ", parse_i64(unwrap_or(json_get(pretty, "/count"), "")), " ", json_get(pretty, "/list"), " ", json_get("{ } ", ""));
     // Not JSON: a trailing comma, two values, a lone surrogate, a bad number, a control byte, too deep.
     print(json_get("[1,]", ""), " ", json_get("1 2", ""), " ", json_get("\"\\ud800\"", ""), " ", json_get("01", ""), " ", json_get("\"a\tb\"", ""), " ", json_get("", ""));
     var deep: str[256] = "";
