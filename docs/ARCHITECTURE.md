@@ -75,7 +75,7 @@ flowchart TB
     end
 
     launcher -- "Starts<br/>[java -jar]" --> cli
-    api -- "Frontend.compile, Main.runTool" --> cli
+    api -- "Frontend.compile, ToolCalls.runTool" --> cli
     cli -- "Reads<br/>[UTF-8]" --> programs
     cli -- "Parser.parse" --> parse
     cli -- "Checker.check" --> check
@@ -126,7 +126,7 @@ Every component reports through Diagnostics and may use JSON. The rules, from
   is a diagnostic. No `assert` statements, which the JVM skips without `-ea`. API classes are final.
 - **One logger**: everything `serve` tells its operator goes through `ServeLog`, the one `McpServer.Log`
   and the one writer of its log: text over stdio, JSON lines over `--http`, stamped with a time that only
-  `HttpTransport.jsonLog` supplies. The server's classes and `Main.serve` print nothing themselves; only
+  `HttpTransport.jsonLog` supplies. The server's classes and `ToolCommands.serve` print nothing themselves; only
   the protocol's answers on stdout are written elsewhere.
 
 ## A tool call

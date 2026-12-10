@@ -990,9 +990,9 @@ final class McpServer {
         Object[] args;
         Observer o = observer;
         try {
-            args = Main.toolArguments(f, arguments);
+            args = ToolCalls.toolArguments(f, arguments);
         } catch (JsonValues.DecodeException e) {
-            Map<String, Object> report = Main.badArguments(e.getMessage());
+            Map<String, Object> report = ToolCalls.badArguments(e.getMessage());
             o.ended(o.started(f.name), f.name, report);
             return Json.obj("jsonrpc", "2.0", "id", id, "result", result(f, report, modern));
         }
@@ -1010,7 +1010,7 @@ final class McpServer {
                 try {
                     Watchdog.Alarm alarm = watchdog.watch(meter);
                     try {
-                        report = Main.runTool(src, f, args, meter, approvals(session, f, meter, hosts.get()));
+                        report = ToolCalls.runTool(src, f, args, meter, approvals(session, f, meter, hosts.get()));
                     } finally {
                         alarm.off();
                     }

@@ -1024,17 +1024,17 @@ class CliTest {
         assertEquals(List.of("check_failed"), r.err().lines().map(l -> ((Map<?, ?>) Json.parse(l)).get("event")).toList(), r.err());
 
         Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw----rw-"));
-        assertEquals("read and changed by other users", Main.exposure(token).who());
+        assertEquals("read and changed by other users", ToolCommands.exposure(token).who());
         Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r---w-"));
-        assertEquals("read by its group and changed by other users", Main.exposure(token).who());
+        assertEquals("read by its group and changed by other users", ToolCommands.exposure(token).who());
         Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw-rw-r--"));
-        assertEquals("read and changed by its group and read by other users", Main.exposure(token).who());
+        assertEquals("read and changed by its group and read by other users", ToolCommands.exposure(token).who());
 
         // A file no one else can read can still be replaced: the warning says so, not that it can be read.
         Path spaced = write("my token.txt", "s3cret-token-0123456789\n");
         Files.setPosixFilePermissions(spaced, java.nio.file.attribute.PosixFilePermissions.fromString("rw--w----"));
-        assertEquals("changed by its group", Main.exposure(spaced).who());
-        assertFalse(Main.exposure(spaced).readable());
+        assertEquals("changed by its group", ToolCommands.exposure(spaced).who());
+        assertFalse(ToolCommands.exposure(spaced).readable());
         r = run("serve", dir.resolve("bad.al").toString(), "--http", "0", "--token-file", spaced.toString());
         detail = (String) ((Map<?, ?>) Json.parse(r.err().lines().findFirst().orElseThrow())).get("detail");
         assertTrue(detail.contains("can be changed by its group: anyone who changes it can set a token of their own"), detail);
@@ -1044,11 +1044,11 @@ class CliTest {
     /** A path in a suggested command is one argument, and never an option, whatever it holds. */
     @Test
     void shellQuotesPaths() {
-        assertEquals("/srv/token.txt", Main.shellQuote("/srv/token.txt"));
-        assertEquals("'/srv/my secrets/token.txt'", Main.shellQuote("/srv/my secrets/token.txt"));
-        assertEquals("'/srv/it'\\''s; rm -rf x'", Main.shellQuote("/srv/it's; rm -rf x"));
-        assertEquals("./-token", Main.shellQuote("-token"));
-        assertEquals("'./-my token'", Main.shellQuote("-my token"));
+        assertEquals("/srv/token.txt", ToolCommands.shellQuote("/srv/token.txt"));
+        assertEquals("'/srv/my secrets/token.txt'", ToolCommands.shellQuote("/srv/my secrets/token.txt"));
+        assertEquals("'/srv/it'\\''s; rm -rf x'", ToolCommands.shellQuote("/srv/it's; rm -rf x"));
+        assertEquals("./-token", ToolCommands.shellQuote("-token"));
+        assertEquals("'./-my token'", ToolCommands.shellQuote("-my token"));
     }
 
     @Test
@@ -1195,7 +1195,7 @@ class CliTest {
         for (String form : new String[] {"--markdown", "markdown"}) {
             Result r = run("explain", form);
             assertEquals(0, r.code(), r.err());
-            assertEquals(Main.errorsMarkdown(), r.out());
+            assertEquals(Explain.errorsMarkdown(), r.out());
         }
     }
 

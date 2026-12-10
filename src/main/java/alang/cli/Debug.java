@@ -210,7 +210,7 @@ final class Debug implements Debugger {
         }
         Map<String, Object> j = Json.obj("event", "exited", "ok", true);
         String text = "program exited normally after " + in.steps() + " step(s)";
-        if (result instanceof Main.ToolResult tr) {
+        if (result instanceof TestCommands.ToolResult tr) {
             j.put("result", tr.json());
             text = "result: " + tr.text() + "\n" + text;
         }

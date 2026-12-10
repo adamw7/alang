@@ -82,7 +82,7 @@ class DocsTest {
 
     @Test
     void errorCatalogIsGenerated() {
-        assertEquals(Main.errorsMarkdown(), Harness.read(Harness.ROOT.resolve("docs/ERRORS.md")),
+        assertEquals(Explain.errorsMarkdown(), Harness.read(Harness.ROOT.resolve("docs/ERRORS.md")),
             "docs/ERRORS.md is stale; run: bin/alang explain markdown > docs/ERRORS.md");
     }
 
@@ -102,8 +102,8 @@ class DocsTest {
             assertFalse(Pattern.compile("(?<!\\\\)\\*(?!\\*)").matcher(prose.replace("**", "")).find(),
                 () -> "reads as emphasis: " + line);
         }
-        assertEquals("Option\\<T> is str[N\\](s) \\* 2", Main.markdownText("Option<T> is str[N](s) * 2", false));
-        assertEquals("`a\\|b` \\| 0 <= x", Main.markdownText("`a|b` | 0 <= x", true));
+        assertEquals("Option\\<T> is str[N\\](s) \\* 2", Explain.markdownText("Option<T> is str[N](s) * 2", false));
+        assertEquals("`a\\|b` \\| 0 <= x", Explain.markdownText("`a|b` | 0 <= x", true));
     }
 
     @Test
