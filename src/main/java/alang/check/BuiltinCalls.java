@@ -10,6 +10,10 @@ import java.util.*;
  * The checks of calls of builtins ({@link Builtin}): the arguments each one takes, the type of its result,
  * and the diagnostics and fixes for a misuse. Part of the {@link Checker}, which calls {@link #builtin} for
  * every call of a builtin, and which this calls back for expressions, places, names and diagnostics.
+ *
+ * <p>A builtin is implemented once in each backend, in a class of this name: this checks it,
+ * {@code alang.interp.BuiltinCalls} runs it, and {@code alang.cgen.BuiltinCalls} compiles it to C. BuiltinsTest
+ * fails when one of the three lacks a builtin.
  */
 final class BuiltinCalls {
     private final Checker ck;

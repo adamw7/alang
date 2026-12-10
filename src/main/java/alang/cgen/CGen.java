@@ -34,7 +34,7 @@ public final class CGen {
 
     private final StringBuilder typeDefs = new StringBuilder();
     private final StringBuilder statics = new StringBuilder();
-    private final StringBuilder helpers = new StringBuilder();
+    final StringBuilder helpers = new StringBuilder();
     private final StringBuilder protos = new StringBuilder();
     private final StringBuilder bodies = new StringBuilder();
     /** The prototypes and bodies of the dispatchers of function values (see {@link #dispatcher}). */
@@ -42,13 +42,13 @@ public final class CGen {
     private final StringBuilder dispatchers = new StringBuilder();
 
     private final Set<String> doneTypes = new HashSet<>();
-    private final Set<String> doneHelpers = new HashSet<>();
+    final Set<String> doneHelpers = new HashSet<>();
     private final Map<String, String> strPool = new HashMap<>();
     private int poolCount;
 
     // per-function state
     private StringBuilder out;
-    private int indent;
+    int indent;
     private int tmpCount;
     /**
      * Where the value being lowered is built (see {@link Expr#builtInPlace}), until the builtin, call or literal that
@@ -57,14 +57,17 @@ public final class CGen {
     private Into into;
     private FnDecl fn;
 
+    /** The builtins: the C each one compiles to (the checker's BuiltinCalls checks them, the interpreter's runs them). */
+    private final BuiltinCalls builtins = new BuiltinCalls(this);
+
     /**
      * A place a value is built in: a new variable that a let/var declares, or a field, element or payload of a value
      * being made, which exists and is still all zero.
      */
-    private record Into(String name, boolean exists) {}
+    record Into(String name, boolean exists) {}
 
     /** {@link #into}, which the value being lowered takes, leaving none for its parts. */
-    private Into takeInto() {
+    Into takeInto() {
         Into target = into;
         into = null;
         return target;
@@ -757,7 +760,7 @@ public final class CGen {
     }
 
     /** The C type for an ALang type; emits its typedef (and its dependencies) on first use. */
-    private String ct(Type t) {
+    String ct(Type t) {
         if (t instanceof Type.Prim p) return cPrim(p.kind());
         // A function value is the number of its function (see fnId), from 1.
         if (t instanceof Type.FnT) return "uint32_t";
@@ -828,7 +831,7 @@ public final class CGen {
     // =================================================================== helpers (fmt, eq, coerce)
 
     /** A C statement that formats lvalue {@code x} of type {@code t} to sink {@code o}. */
-    private String fmtStmt(Type t, String o, String x, String nested) {
+    String fmtStmt(Type t, String o, String x, String nested) {
         return switch (t) {
             case Type.Prim p -> switch (p.kind()) {
                 case BOOL -> "al_fmt_bool(" + o + ", " + x + ");";
@@ -904,7 +907,7 @@ public final class CGen {
     }
 
     /** A C boolean expression comparing two lvalues of type {@code t} (str/list capacities may differ). */
-    private String eqExpr(Type t, Type tb, String a, String b) {
+    String eqExpr(Type t, Type tb, String a, String b) {
         return switch (t) {
             case Type.Prim p -> "((" + a + ") == (" + b + "))";
             case Type.FnT f -> "((" + a + ") == (" + b + "))";
@@ -931,7 +934,7 @@ public final class CGen {
     }
 
     /** Element {@code i} (a C expression) of the deque lvalue {@code q}. */
-    private static String dequeAt(String q, Type.DequeT d, String i) {
+    static String dequeAt(String q, Type.DequeT d, String i) {
         return "(" + q + ").v[((" + q + ").head + (uint32_t)(" + i + ")) % " + Math.max(1, d.cap()) + "u]";
     }
 
@@ -996,12 +999,12 @@ public final class CGen {
      * The helper writes through a pointer: one that returned the widened value would hold a second copy of
      * it in its own frame, which the checker's stack bound does not count.
      */
-    private String coerce(String x, Type from, Type to) {
+    String coerce(String x, Type from, Type to) {
         return needsCoerce(from, to) ? coerce(x, from, to, null) : x;
     }
 
     /** Converts lvalue {@code x} of type {@code from} to {@code to}, into target (a new temporary if null). */
-    private String coerce(String x, Type from, Type to, Into target) {
+    String coerce(String x, Type from, Type to, Into target) {
         String name = "al_cv_" + mangle(to) + "_" + mangle(from);
         if (doneHelpers.add(name)) {
             String tt = ct(to);
@@ -1150,7 +1153,7 @@ public final class CGen {
     }
 
     /** How a local is read in C (pointer parameters are dereferenced). */
-    private String varRef(LocalVar v) {
+    String varRef(LocalVar v) {
         // A `mut` parameter, an aggregate parameter (passed by address), or the element of `for x in mut xs`.
         if (v.byRef || fn != null && fn.paramVars.contains(v) && Type.isAggregate(v.type)) return "(*" + cName(v) + ")";
         return cName(v);
@@ -1173,7 +1176,7 @@ public final class CGen {
      * The C name of a function: al_f_ and its name, or for an instance, al_g, the length of its name, the name
      * and its capacities: al_g5total_4 for total(list[i64; 4]), which no other function or instance can have.
      */
-    private static String fnName(FnDecl f) {
+    static String fnName(FnDecl f) {
         if (f.origin == null) return "al_f_" + scoped(f);
         // The instances of a function with type parameters or function arguments are numbered in the order the checker
         // made them; the others keep their capacities in the name.
@@ -1209,7 +1212,7 @@ public final class CGen {
      * Whether calls of f pass where they are, for a trap f reports there: a failed `requires`, or a host fn's call that
      * gets no reply.
      */
-    private static boolean takesSite(FnDecl f) {
+    static boolean takesSite(FnDecl f) {
         return !f.requires.isEmpty() || f.host;
     }
 
@@ -1271,68 +1274,55 @@ public final class CGen {
     }
 
     /** The initializer of a variable of type t that is assigned before it is read. */
-    private String zeroInit(Type t) {
+    String zeroInit(Type t) {
         return Type.isAggregate(t) ? "{0}" : zero(t);
     }
 
-    private void emit(String line) {
+    void emit(String line) {
         out.append("    ".repeat(indent)).append(line).append('\n');
     }
 
     /** Emits a line that opens a block, and indents what follows. */
-    private void open(String line) {
+    void open(String line) {
         emit(line);
         indent++;
     }
 
     /** Ends the indentation, and emits a line that closes the block. */
-    private void close(String line) {
+    void close(String line) {
         indent--;
         emit(line);
     }
 
     /** Closes {@code n} nested blocks. */
-    private void close(int n) {
+    void close(int n) {
         for (int k = 0; k < n; k++) close("}");
     }
 
     /** Opens a block declaring the index {@code i}, and the loop {@code header} inside it: two blocks to close. */
-    private void openLoop(String i, String header) {
+    void openLoop(String i, String header) {
         open("{");
         emit("uint32_t " + i + ";");
         open(header);
     }
 
     /** A block declaring the index {@code i} around a one-line loop. */
-    private void scopedLoop(String i, String loop) {
+    void scopedLoop(String i, String loop) {
         openLoop(i, loop);
         indent--;
         close("}");
     }
 
     /** The C length of the array or list {@code h} of type {@code t}. */
-    private static String lenOf(Type t, String h) {
+    static String lenOf(Type t, String h) {
         return t instanceof Type.ArrayT arr ? arr.len() + "u" : "(" + h + ").len";
-    }
-
-    /** The length of xs, an array or list given to the builtin c (lowered to h), after a trap (R0013) if it is empty. */
-    private String nonEmpty(Call c, Expr xs, String h, String at) {
-        String n = lenOf(xs.type, h);
-        String kind = xs.type instanceof Type.ArrayT ? "array" : "list";
-        emit("if (" + n + " == 0) AL_TRAP(\"R0013\", \"" + c.builtin.name + "() of an empty " + kind + "\", " + at + ");");
-        return n;
-    }
-
-    /** The elements of t, an array, list or str, at place: its v or b. */
-    private static String elems(Type t, String place) {
-        return "(" + place + ")." + (t instanceof Type.Str ? "b" : "v");
     }
 
     /**
      * Where a builtin such as split or join, a literal or a variant builds its value, all zero to start with: the
      * place {@code target}, or else a new temporary. Each takes {@link #into} before it lowers its parts.
      */
-    private String dest(Type t, Into target) {
+    String dest(Type t, Into target) {
         return declare(t, target, "{0}");
     }
 
@@ -1366,21 +1356,12 @@ public final class CGen {
         if (into != null || !target.name().equals(v)) throw new IllegalStateException("not built in " + target.name() + ": " + e);
     }
 
-    /** Exchanges two places of type t in a block of its own, through the temporary w. */
-    private void exchange(Type t, String w, String a, String b) {
-        open("{");
-        emit(ct(t) + " " + w + " = " + a + ";");
-        emit(a + " = " + b + ";");
-        emit(b + " = " + w + ";");
-        close("}");
-    }
-
     /** A new temporary's name. */
-    private String fresh() {
+    String fresh() {
         return "t" + ++tmpCount;
     }
 
-    private String tmp(Type t, String init) {
+    String tmp(Type t, String init) {
         String name = fresh();
         emit(ct(t) + " " + name + " = " + init + ";");
         return name;
@@ -2186,7 +2167,7 @@ public final class CGen {
     // =================================================================== expressions
 
     /** Lowers an expression; aggregates always come back as lvalues. Returns null for void calls. */
-    private String lower(Expr e) {
+    String lower(Expr e) {
         return switch (e) {
             case IntLit i -> Type.isFloat(i.type) ? floatLiteral(i.floatValue(Type.kind(i.type)), Type.kind(i.type))
                 : intLiteral(i.value, Type.kind(i.type));
@@ -2213,7 +2194,7 @@ public final class CGen {
             }
             case Index ix -> index(ix);
             case Call c when c.asExpr != null -> lower(c.asExpr);
-            case Call c -> c.builtin != null ? builtin(c) : call(c);
+            case Call c -> c.builtin != null ? builtins.builtin(c) : call(c);
             case VariantCall v -> {
                 // Each part is made in its place in the value, or else copied there after them all.
                 String t = dest(v.type, takeInto());
@@ -2364,7 +2345,7 @@ public final class CGen {
     }
 
     /** Like {@link #lower} but guarantees an lvalue (needed to take addresses or format). */
-    private String lowerLvalue(Expr e) {
+    String lowerLvalue(Expr e) {
         String v = lower(e);
         if (e.type instanceof Type.Prim) return tmp(e.type, v);
         return v;
@@ -2375,14 +2356,14 @@ public final class CGen {
      * -(1048576 * k + line), and al_trap_end shows it with that file's path (Frontend keeps imported files
      * under 1048576 lines).
      */
-    private String loc(Span s) {
+    String loc(Span s) {
         int k = s.file() == null ? 0 : program.files.indexOf(s.file());
         long line = k <= 0 ? s.line() : -(1048576L * k + s.line());
         return line + ", " + s.col();
     }
 
     /** A key, value or element of a map or set, as an lvalue of type {@code to} whose address the helpers take. */
-    private String keyLvalue(Expr e, Type to) {
+    String keyLvalue(Expr e, Type to) {
         return Type.isAggregate(to) ? coerce(lower(e), e.type, to) : tmp(to, lower(e));
     }
 
@@ -2422,29 +2403,6 @@ public final class CGen {
         return "(" + base + ")." + (tt instanceof Type.Str ? "b" : "v") + "[" + i + "]";
     }
 
-    /** A call of the function passed to a builtin such as any or sort_by (c.fnArg), with the given elements: a C bool. */
-    private String fnArgCall(Call c, String... values) {
-        FnDecl f = c.fnArg;
-        if (f == null) {
-            // A function value in a variable: called through the dispatcher of its type.
-            Type.FnT ft = (Type.FnT) c.fnArgLocal.type;
-            List<String> args = new ArrayList<>();
-            args.add(varRef(c.fnArgLocal));
-            for (int i = 0; i < values.length; i++) args.add(Type.isAggregate(ft.params().get(i)) ? "&(" + values[i] + ")" : values[i]);
-            args.add(loc(c.span));
-            return dispatcher(ft) + "(" + String.join(", ", args) + ")";
-        }
-        List<String> args = new ArrayList<>();
-        for (int i = 0; i < values.length; i++) args.add(Type.isAggregate(f.paramVars.get(i).type) ? "&(" + values[i] + ")" : values[i]);
-        if (takesSite(f)) args.add(loc(c.span));
-        return fnName(f) + "(" + String.join(", ", args) + ")";
-    }
-
-    /** A C bool: whether the element a comes before b in a heap, by the function passed (c.fnArg) or else as sort orders. */
-    private String heapBefore(Call c, Type elem, String a, String b) {
-        return c.fnArg != null || c.fnArgLocal != null ? fnArgCall(c, a, b) : "(" + cmpExpr(elem, a, b) + ") < 0";
-    }
-
     /**
      * The number that stands for a function value of {@code f} in C: its place among the functions the program uses
      * as values, from 1, as the checker listed them.
@@ -2470,7 +2428,7 @@ public final class CGen {
      * The C function that calls a function value of type ft: given the number of its function, the arguments (an
      * aggregate by address) and where the call is, for a precondition that fails, it calls that function.
      */
-    private String dispatcher(Type.FnT ft) {
+    String dispatcher(Type.FnT ft) {
         String name = "al_call_" + mangle(ft);
         if (!doneHelpers.add(name)) return name;
         String ret = ft.ret() instanceof Type.Void ? "void" : ct(ft.ret());
@@ -2528,7 +2486,7 @@ public final class CGen {
      * The function that reads JSON text as a value of type t into *out: 1, or 0 when it is not t's JSON (see the
      * al_json part of the prelude). It reads one value and stops after it.
      */
-    private String jsonFn(Type t) {
+    String jsonFn(Type t) {
         String name = "al_jd_" + mangle(t);
         if (!doneHelpers.add(name)) return name;
         String ty = ct(t);
@@ -2782,20 +2740,9 @@ public final class CGen {
     }
 
     /** The variant of an Option or Result type that holds a value: Option.Some or Result.Ok. */
-    private static Variant success(Type t) {
+    static Variant success(Type t) {
         for (Variant v : ((Type.EnumT) t).decl().variants) if (v.name.equals("Some") || v.name.equals("Ok")) return v;
         throw new IllegalStateException(t.toString());
-    }
-
-    /** A value of {@code option}, an Option<T>: Option.Some(value) where {@code some} holds, else Option.None. */
-    private String optionValue(Type option, String some, String value) {
-        Variant v = ((Type.EnumT) option).decl().variants.get(1);
-        String t = tmp(option, "{0}");
-        open("if (" + some + ") {");
-        emit(t + ".tag = " + v.index + "u;");
-        emit(t + ".u.v_" + v.name + ".p0 = " + value + ";");
-        close("}");
-        return t;
     }
 
     private String call(Call c) {
@@ -2827,7 +2774,7 @@ public final class CGen {
      * Lowers a value that print or append writes, or that pad_left or pad_right pads, and returns what writes
      * its text into a sink (the address of an al_out), as print writes it.
      */
-    private Consumer<String> text(Expr e) {
+    Consumer<String> text(Expr e) {
         if (e instanceof Call c && c.asText) return format(c);
         String v = lowerLvalue(e);
         return sink -> emit(fmtStmt(e.type, sink, v, "0"));
@@ -2838,7 +2785,7 @@ public final class CGen {
      * written, as the interpreter evaluates them; returns what writes the text into a sink. Padding measures
      * the text first by writing it into a sink that only counts.
      */
-    private Consumer<String> format(Call c) {
+    Consumer<String> format(Call c) {
         List<Arg> args = c.args;
         String at = loc(c.span);
         if (c.builtin == Builtin.FIXED) {
@@ -3006,7 +2953,7 @@ public final class CGen {
     }
 
     /** The decimals of parse_decimal or format_decimal (c) as an int64_t, trapping (R0013) unless they are 0 to 18. */
-    private String places(Call c, Expr e, String at) {
+    String places(Call c, Expr e, String at) {
         Type pt = e.type;
         String d = tmp(pt, lower(e));
         boolean signed = Type.kind(pt).signed;
@@ -3016,7 +2963,7 @@ public final class CGen {
     }
 
     /** The base of to_base or parse_i64 in a temporary, trapping (R0013) unless it is 2 to 36. */
-    private String radix(Call c, Expr e) {
+    String radix(Call c, Expr e) {
         Type bt = e.type;
         String b = tmp(bt, lower(e));
         boolean signed = Type.kind(bt).signed;
@@ -3026,7 +2973,7 @@ public final class CGen {
     }
 
     /** Traps (R0013) when {@code cond} holds, with {@code message} and then the value {@code v} of type {@code t}. */
-    private void rangeTrap(String cond, String message, Type t, String v, String at) {
+    void rangeTrap(String cond, String message, Type t, String v, String at) {
         open("if (" + cond + ") {");
         emit("al_out al_e = al_trap_begin(\"R0013\");");
         emit("AL_PUTS(&al_e, " + cString(utf8(message)) + ");");
@@ -3069,7 +3016,7 @@ public final class CGen {
         return "((" + l + ") " + b.op.text + " (" + r + "))";
     }
 
-    private String arith(BinOp op, PrimKind k, PrimKind rk, String l, String r, Span at) {
+    String arith(BinOp op, PrimKind k, PrimKind rk, String l, String r, Span at) {
         if (k.isFloat) {
             String t = cPrim(k);
             String v = "((" + t + ")((" + l + ") " + op.text + " (" + r + ")))";
@@ -3213,2085 +3160,30 @@ public final class CGen {
         return tmp(t, carrier + v + "), " + at + ")");
     }
 
-    private String builtin(Call c) {
-        List<Arg> args = c.args;
-        String at = loc(c.span);
-        switch (c.builtin) {
-            case PRINT -> {
-                List<Consumer<String>> vals = new ArrayList<>();
-                for (Arg a : args) vals.add(text(a.expr()));
-                open("{");
-                emit("al_out al_o = al_stdout_sink();");
-                for (Consumer<String> v : vals) v.accept("&al_o");
-                emit("AL_PUTS(&al_o, \"\\n\");");
-                close("}");
-                return null;
-            }
-            case LEN -> {
-                Type t = args.get(0).expr().type;
-                String v = lower(args.get(0).expr());
-                if (t instanceof Type.ArrayT a) {
-                    // Used once, so that an array built only for its length is not an unused variable.
-                    emit("(void)(" + v + ");");
-                    return "INT64_C(" + a.len() + ")";
-                }
-                return "((int64_t)(" + v + ").len)";
-            }
-            case CAP -> {
-                Type t = args.get(0).expr().type;
-                // The argument is evaluated, for its traps (cap(xs[9]), cap(m[k])), and then not needed: used once, so
-                // that the index or pointer computed for it is not an unused variable.
-                emit("(void)(" + lower(args.get(0).expr()) + ");");
-                return "INT64_C(" + Type.capacity(t) + ")";
-            }
-            case PUSH -> {
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                Type elem = Type.elementOf(t);
-                String v = coerce(lower(args.get(1).expr()), args.get(1).expr().type, elem);
-                // The value cannot refer to the target (E0208), so an aggregate is stored from where it is.
-                String vt = Type.isAggregate(elem) ? v : tmp(elem, v);
-                int cap = Type.capacity(t);
-                String kind = t instanceof Type.Str ? "str" : t instanceof Type.DequeT ? "deque" : "list";
-                emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"push to a full " + kind + " (capacity " + cap + ")\", " + at + ");");
-                if (t instanceof Type.DequeT d) {
-                    emit(dequeAt(place, d, "(" + place + ").len") + " = " + vt + ";");
-                    emit("(" + place + ").len++;");
-                    return null;
-                }
-                emit(elems(t, place) + "[(" + place + ").len++] = " + vt + ";");
-                return null;
-            }
-            case PUSH_FRONT -> {
-                Type.DequeT d = (Type.DequeT) args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                String v = coerce(lower(args.get(1).expr()), args.get(1).expr().type, d.elem());
-                String vt = Type.isAggregate(d.elem()) ? v : tmp(d.elem(), v);
-                int cap = d.cap();
-                emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"push_front to a full deque (capacity " + cap + ")\", " + at + ");");
-                emit("(" + place + ").head = ((" + place + ").head + " + (cap - 1) + "u) % " + cap + "u;");
-                emit("(" + place + ").v[(" + place + ").head] = " + vt + ";");
-                emit("(" + place + ").len++;");
-                return null;
-            }
-            case POP -> {
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                if (t instanceof Type.DequeT d) {
-                    emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop from an empty deque\", " + at + ");");
-                    emit("(" + place + ").len--;");
-                    return tmp(d.elem(), dequeAt(place, d, "(" + place + ").len"));
-                }
-                String kind = t instanceof Type.Str ? "str" : "list";
-                emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop from an empty " + kind + "\", " + at + ");");
-                return tmp(Type.elementOf(t), elems(t, place) + "[--(" + place + ").len]");
-            }
-            case CLEAR -> {
-                String place = lower(args.get(0).expr());
-                emit("(" + place + ").len = 0;");
-                if (args.get(0).expr().type instanceof Type.DequeT) emit("(" + place + ").head = 0;");
-                return null;
-            }
-            case APPEND -> {
-                Type st = args.get(0).expr().type;
-                int cap = ((Type.Str) st).cap();
-                String place = lower(args.get(0).expr());
-                List<Consumer<String>> vals = new ArrayList<>();
-                for (int i = 1; i < args.size(); i++) vals.add(text(args.get(i).expr()));
-                open("{");
-                String sp = fresh();
-                emit(ct(st) + " *" + sp + " = &(" + place + ");");
-                for (int i = 0; i < vals.size(); i++) {
-                    open("{");
-                    emit("uint32_t al_before = " + sp + "->len;");
-                    emit("al_out al_o = {0, " + sp + "->b, " + cap + "u, " + sp + "->len};");
-                    vals.get(i).accept("&al_o");
-                    open("if (al_o.len > " + cap + "u) {");
-                    emit("al_out al_e = al_trap_begin(\"R0004\");");
-                    emit("AL_PUTS(&al_e, \"append exceeds str capacity " + cap + " (length \");");
-                    emit("al_fmt_u64(&al_e, al_before);");
-                    emit("AL_PUTS(&al_e, \", appending \");");
-                    emit("al_fmt_u64(&al_e, al_o.len - al_before);");
-                    emit("AL_PUTS(&al_e, \" bytes)\");");
-                    emit("al_trap_end(&al_e, " + at + ");");
-                    close("}");
-                    emit(sp + "->len = al_o.len;");
-                    close("}");
-                }
-                close("}");
-                return null;
-            }
-            case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL -> {
-                Type it = args.get(0).expr().type;
-                PrimKind k = Type.kind(it);
-                String a = tmp(it, lower(args.get(0).expr()));
-                String b = tmp(it, lower(args.get(1).expr()));
-                int op = c.builtin == Builtin.CHECKED_ADD ? 0 : c.builtin == Builtin.CHECKED_SUB ? 1 : 2;
-                String r = fresh();
-                emit((k.signed ? "int64_t " : "uint64_t ") + r + " = 0;");
-                String fits = tmp(Type.BOOL, k.signed
-                    ? "al_checked_s((int64_t)" + a + ", (int64_t)" + b + ", " + op + ", INT" + k.bits + "_MIN, INT" + k.bits + "_MAX, &" + r + ")"
-                    : "al_checked_u((uint64_t)" + a + ", (uint64_t)" + b + ", " + op + ", UINT" + k.bits + "_MAX, &" + r + ")");
-                return optionValue(c.type, fits, "(" + cPrim(k) + ")" + r);
-            }
-            case REM_EUCLID, DIV_EUCLID -> {
-                PrimKind k = Type.kind(c.type);
-                String a = tmp(c.type, lower(args.get(0).expr()));
-                String m = tmp(c.type, lower(args.get(1).expr()));
-                boolean rem = c.builtin == Builtin.REM_EUCLID;
-                emit("if (" + m + " == 0) al_div_zero(\"" + c.builtin.name + " by zero\", " + at + ");");
-                // a % m in C, without the undefined MIN % -1.
-                String r = k.signed ? "(" + m + " == -1 ? 0 : (" + cPrim(k) + ")(" + a + " % " + m + "))" : "(" + a + " % " + m + ")";
-                if (rem) {
-                    String v = tmp(c.type, r);
-                    if (k.signed) emit("if (" + v + " < 0) " + v + " = (" + cPrim(k) + ")(" + m + " < 0 ? " + v + " - " + m + " : " + v + " + " + m + ");");
-                    return v;
-                }
-                String q = tmp(c.type, arith(BinOp.DIV, k, k, a, m, c.span));
-                if (k.signed) emit("if (" + r + " < 0) " + q + " = (" + cPrim(k) + ")(" + m + " > 0 ? " + q + " - 1 : " + q + " + 1);");
-                return q;
-            }
-            case MUL_MOD -> {
-                PrimKind k = Type.kind(c.type);
-                String a = tmp(c.type, lower(args.get(0).expr()));
-                String b = tmp(c.type, lower(args.get(1).expr()));
-                String m = tmp(c.type, lower(args.get(2).expr()));
-                return tmp(c.type, "(" + cPrim(k) + ")" + (k.signed
-                    ? "al_mul_mod_s((int64_t)" + a + ", (int64_t)" + b + ", (int64_t)" + m + ", " + at + ")"
-                    : "al_mul_mod_u((uint64_t)" + a + ", (uint64_t)" + b + ", (uint64_t)" + m + ", " + at + ")"));
-            }
-            case PARSE_I64, PARSE_F64 -> {
-                String v = lowerLvalue(args.get(0).expr());
-                boolean i64 = c.builtin == Builtin.PARSE_I64;
-                String base = args.size() == 2 ? radix(c, args.get(1).expr()) : null;
-                String r = fresh();
-                emit((i64 ? "int64_t " : "double ") + r + " = 0;");
-                String fits = tmp(Type.BOOL, base != null
-                    ? "al_parse_i64_base_opt((" + v + ").b, (" + v + ").len, (int)" + base + ", &" + r + ")"
-                    : (i64 ? "al_parse_i64_opt((" : "al_parse_f64_opt((") + v + ").b, (" + v + ").len, &" + r + ")");
-                return optionValue(c.type, fits, r);
-            }
-            case ANY, ALL, COUNT_IF, FIND_INDEX -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                String n = lenOf(xs.type, h);
-                String result = tmp(c.type, switch (c.builtin) {
-                    case ANY -> "false";
-                    case ALL -> "true";
-                    case FIND_INDEX -> "-1";
-                    default -> "0";
-                });
-                String i = fresh();
-                String yes = fnArgCall(c, "(" + h + ").v[" + i + "]");
-                openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                switch (c.builtin) {
-                    case ANY -> emit("if (" + yes + ") { " + result + " = true; break; }");
-                    case ALL -> emit("if (!" + yes + ") { " + result + " = false; break; }");
-                    case FIND_INDEX -> emit("if (" + yes + ") { " + result + " = (int64_t)" + i + "; break; }");
-                    default -> emit("if (" + yes + ") " + result + "++;");
-                }
-                close(2);
-                return result;
-            }
-            case RETAIN -> {
-                compactInPlace(args.get(0).expr(), (sp, w, i) -> fnArgCall(c, sp + "->v[" + i + "]"));
-                return null;
-            }
-            case HEAP_PUSH -> {
-                // Sift up, as the interpreter does: swap with the parent while it comes after the element.
-                Type t = args.get(0).expr().type;
-                Type elem = Type.elementOf(t);
-                String place = lower(args.get(0).expr());
-                String v = coerce(lower(args.get(1).expr()), args.get(1).expr().type, elem);
-                String vt = Type.isAggregate(elem) ? v : tmp(elem, v);
-                int cap = Type.capacity(t);
-                String sp = fresh(), i = fresh(), p = fresh(), w = fresh();
-                emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"push to a full list (capacity " + cap + ")\", " + at + ");");
-                open("{");
-                emit(ct(t) + " *" + sp + " = &(" + place + ");");
-                emit("uint32_t " + i + " = " + sp + "->len++, " + p + ";");
-                emit(sp + "->v[" + i + "] = " + vt + ";");
-                open("while (" + i + " > 0u) {");
-                emit(p + " = (" + i + " - 1u) / 2u;");
-                emit("if (!(" + heapBefore(c, elem, sp + "->v[" + i + "]", sp + "->v[" + p + "]") + ")) break;");
-                exchange(elem, w, sp + "->v[" + i + "]", sp + "->v[" + p + "]");
-                emit(i + " = " + p + ";");
-                close(2);
-                return null;
-            }
-            case HEAP_POP -> {
-                // Take the top, move the last element there and sift it down, as the interpreter does.
-                Type t = args.get(0).expr().type;
-                Type elem = Type.elementOf(t);
-                String place = lower(args.get(0).expr());
-                emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop from an empty list\", " + at + ");");
-                String top = tmp(elem, "(" + place + ").v[0]");
-                String sp = fresh(), i = fresh(), ch = fresh(), w = fresh();
-                open("{");
-                emit(ct(t) + " *" + sp + " = &(" + place + ");");
-                emit("uint32_t " + i + " = 0u, " + ch + ";");
-                emit(sp + "->len--;");
-                emit(sp + "->v[0] = " + sp + "->v[" + sp + "->len];");
-                open("for (;;) {");
-                emit(ch + " = 2u * " + i + " + 1u;");
-                emit("if (" + ch + " >= " + sp + "->len) break;");
-                emit("if (" + ch + " + 1u < " + sp + "->len && " + heapBefore(c, elem, sp + "->v[" + ch + " + 1u]", sp + "->v[" + ch + "]")
-                    + ") " + ch + "++;");
-                emit("if (!(" + heapBefore(c, elem, sp + "->v[" + ch + "]", sp + "->v[" + i + "]") + ")) break;");
-                exchange(elem, w, sp + "->v[" + i + "]", sp + "->v[" + ch + "]");
-                emit(i + " = " + ch + ";");
-                close(2);
-                return top;
-            }
-            case SORT_BY, SORT_BY_KEY -> {
-                // A binary insertion sort, as the interpreter's: before is called with the same elements in the same order;
-                // sort_by_key calls key(x) once per element and key(v[mid]) at each probe.
-                Type t = args.get(0).expr().type;
-                Type elem = Type.elementOf(t);
-                Type key = c.builtin == Builtin.SORT_BY_KEY ? c.fnArgResult() : null;
-                String place = lower(args.get(0).expr());
-                String sp = fresh(), n = fresh(), i = fresh(), lo = fresh(), hi = fresh(), mid = fresh(), x = fresh();
-                String kx = key != null ? fresh() : null;
-                String km = key != null ? fresh() : null;
-                open("{");
-                emit(ct(t) + " *" + sp + " = &(" + place + ");");
-                emit("uint32_t " + n + " = " + (t instanceof Type.ArrayT arr ? arr.len() + "u" : sp + "->len") + ", " + i + ", "
-                    + lo + ", " + hi + ", " + mid + ";");
-                open("for (" + i + " = 1; " + i + " < " + n + "; " + i + "++) {");
-                emit(ct(elem) + " " + x + " = " + sp + "->v[" + i + "];");
-                if (key != null) emit(ct(key) + " " + kx + " = " + fnArgCall(c, x) + ";");
-                emit(lo + " = 0;");
-                emit(hi + " = " + i + ";");
-                open("while (" + lo + " < " + hi + ") {");
-                emit(mid + " = " + lo + " + (" + hi + " - " + lo + ") / 2u;");
-                if (key != null) {
-                    open("{");
-                    emit(ct(key) + " " + km + " = " + fnArgCall(c, sp + "->v[" + mid + "]") + ";");
-                    emit("if (" + cmpExpr(key, kx, km) + " < 0) " + hi + " = " + mid + ";");
-                } else {
-                    emit("if (" + fnArgCall(c, x, sp + "->v[" + mid + "]") + ") " + hi + " = " + mid + ";");
-                }
-                emit("else " + lo + " = " + mid + " + 1u;");
-                if (key != null) close("}");
-                close("}");
-                open("if (" + lo + " < " + i + ") {");
-                emit("uint32_t " + mid + "2;");
-                emit("for (" + mid + "2 = " + i + "; " + mid + "2 > " + lo + "; " + mid + "2--) " + sp + "->v[" + mid + "2] = "
-                    + sp + "->v[" + mid + "2 - 1];");
-                emit(sp + "->v[" + lo + "] = " + x + ";");
-                close(3);
-                return null;
-            }
-            case ABS -> {
-                PrimKind k = Type.kind(c.type);
-                String v = tmp(c.type, lower(args.get(0).expr()));
-                if (k.isFloat) return "((" + cPrim(k) + ")fabs(" + v + "))";
-                return tmp(c.type, "al_abs_" + k.name + "(" + v + ", " + at + ")");
-            }
-            case MIN, MAX, MIN_INDEX, MAX_INDEX -> {
-                // An element replaces the best only when it is smaller (larger), so a NaN stays only when it is first, and
-                // the first of equal ones is kept.
-                String op = c.builtin == Builtin.MIN || c.builtin == Builtin.MIN_INDEX ? "<" : ">";
-                if (args.size() == 2) {
-                    String a = tmp(c.type, lower(args.get(0).expr()));
-                    String b = tmp(c.type, lower(args.get(1).expr()));
-                    return "(" + b + " " + op + " " + a + " ? " + b + " : " + a + ")";
-                }
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                String n = nonEmpty(c, xs, h, at);
-                boolean index = c.builtin == Builtin.MIN_INDEX || c.builtin == Builtin.MAX_INDEX;
-                String best = index ? fresh() : tmp(c.type, "(" + h + ").v[0]");
-                String i = fresh();
-                if (index) emit("uint32_t " + best + " = 0;");
-                openLoop(i, "for (" + i + " = 1; " + i + " < " + n + "; " + i + "++) {");
-                String x = "(" + h + ").v[" + i + "]";
-                emit(index ? "if (" + x + " " + op + " (" + h + ").v[" + best + "]) " + best + " = " + i + ";"
-                    : "if (" + x + " " + op + " " + best + ") " + best + " = " + x + ";");
-                close(2);
-                return index ? tmp(Type.I64, "(int64_t)" + best) : best;
-            }
-            case SUM, PRODUCT, PREFIX_SUMS -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                String n = lenOf(xs.type, h);
-                Type elem = Type.elementOf(xs.type);
-                PrimKind k = Type.kind(elem);
-                String r = c.builtin == Builtin.PREFIX_SUMS ? tmp(c.type, "{0}") : null;
-                if (r != null && c.type instanceof Type.ListT) emit(r + ".len = " + n + ";");
-                boolean product = c.builtin == Builtin.PRODUCT;
-                String total = tmp(elem, (product ? "1" : "0") + (k.isFloat ? ".0" : ""));
-                String i = fresh();
-                openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                emit(total + " = " + arith(product ? BinOp.MUL : BinOp.ADD, k, k, total, "(" + h + ").v[" + i + "]", c.span) + ";");
-                if (r != null) emit(r + ".v[" + i + "] = " + total + ";");
-                close(2);
-                return r != null ? r : total;
-            }
-            case SQRT, FLOOR, CEIL -> {
-                PrimKind k = Type.kind(c.type);
-                String v = lower(args.get(0).expr());
-                String name = c.builtin.name + (k == PrimKind.F32 ? "f" : "");
-                return "((" + cPrim(k) + ")" + name + "(" + v + "))";
-            }
-            case EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN, CBRT, TANH -> {
-                PrimKind k = Type.kind(c.type);
-                String v = lower(args.get(0).expr());
-                return tmp(c.type, "(" + cPrim(k) + ")al_m_" + c.builtin.name + "((double)(" + v + "))");
-            }
-            case ATAN2 -> {
-                PrimKind k = Type.kind(c.type);
-                String y = tmp(c.type, lower(args.get(0).expr()));
-                String x = tmp(c.type, lower(args.get(1).expr()));
-                return tmp(c.type, "(" + cPrim(k) + ")al_m_atan2((double)" + y + ", (double)" + x + ")");
-            }
-            case ROUND, TRUNC -> {
-                PrimKind k = Type.kind(c.type);
-                String v = lower(args.get(0).expr());
-                return tmp(c.type, "(" + cPrim(k) + ")al_" + c.builtin.name + "((double)(" + v + "))");
-            }
-            case IS_NAN, IS_FINITE -> {
-                String v = tmp(args.get(0).expr().type, lower(args.get(0).expr()));
-                return tmp(Type.BOOL, (c.builtin == Builtin.IS_NAN ? "isnan(" : "isfinite(") + v + ") != 0");
-            }
-            case CLAMP -> {
-                String x = tmp(c.type, lower(args.get(0).expr()));
-                String lo = tmp(c.type, lower(args.get(1).expr()));
-                String hi = tmp(c.type, lower(args.get(2).expr()));
-                open("if (!(" + lo + " <= " + hi + ")) {");
-                emit("al_out al_e = al_trap_begin(\"R0013\");");
-                emit("AL_PUTS(&al_e, \"clamp needs lo <= hi, found lo \");");
-                emit(fmtStmt(c.type, "&al_e", lo, "0"));
-                emit("AL_PUTS(&al_e, \" and hi \");");
-                emit(fmtStmt(c.type, "&al_e", hi, "0"));
-                emit("al_trap_end(&al_e, " + at + ");");
-                close("}");
-                return tmp(c.type, x + " < " + lo + " ? " + lo + " : (" + x + " > " + hi + " ? " + hi + " : " + x + ")");
-            }
-            case POW -> {
-                PrimKind k = Type.kind(c.type);
-                if (k.isFloat) {
-                    String x = tmp(c.type, lower(args.get(0).expr()));
-                    String n = tmp(c.type, lower(args.get(1).expr()));
-                    return tmp(c.type, "(" + cPrim(k) + ")al_m_pow((double)" + x + ", (double)" + n + ")");
-                }
-                String x = tmp(c.type, lower(args.get(0).expr()));
-                PrimKind nk = Type.kind(args.get(1).expr().type);
-                String n = lower(args.get(1).expr());
-                String exp = tmp(Type.U64, nk.signed ? "al_pow_exp((int64_t)(" + n + "), " + at + ")" : "(uint64_t)(" + n + ")");
-                String call = k.signed
-                    ? "al_pow_s((int64_t)" + x + ", " + exp + ", INT" + k.bits + "_MIN, INT" + k.bits + "_MAX"
-                    : "al_pow_u((uint64_t)" + x + ", " + exp + ", UINT" + k.bits + "_MAX";
-                return tmp(c.type, "(" + cPrim(k) + ")" + call + ", \"" + k.name + "\", " + at + ")");
-            }
-            case GCD, LCM -> {
-                PrimKind k = Type.kind(c.type);
-                String a = tmp(c.type, lower(args.get(0).expr()));
-                String b = tmp(c.type, lower(args.get(1).expr()));
-                String ma = k.signed ? "al_mag((int64_t)" + a + ")" : "(uint64_t)" + a;
-                String mb = k.signed ? "al_mag((int64_t)" + b + ")" : "(uint64_t)" + b;
-                String hi = "(uint64_t)" + (k.signed ? "INT" : "UINT") + k.bits + "_MAX";
-                return tmp(c.type, "(" + cPrim(k) + ")al_" + c.builtin.name + "(" + ma + ", " + mb + ", " + hi + ", \""
-                    + k.name + "\", " + at + ")");
-            }
-            case ISQRT -> {
-                PrimKind k = Type.kind(c.type);
-                String a = tmp(c.type, lower(args.get(0).expr()));
-                if (k.signed) rangeTrap(a + " < 0", "isqrt() needs a number >= 0, found ", c.type, a, at);
-                return tmp(c.type, "(" + cPrim(k) + ")al_isqrt((uint64_t)" + a + ")");
-            }
-            case COUNT_ONES, LEADING_ZEROS, TRAILING_ZEROS -> {
-                PrimKind k = Type.kind(args.get(0).expr().type);
-                String a = tmp(args.get(0).expr().type, lower(args.get(0).expr()));
-                int op = c.builtin == Builtin.COUNT_ONES ? 0 : c.builtin == Builtin.LEADING_ZEROS ? 1 : 2;
-                return tmp(Type.I64, "al_bits((uint64_t)" + (k.signed ? "(int64_t)" : "") + a + ", " + k.bits + ", " + op + ")");
-            }
-            case ROTL, ROTR -> {
-                PrimKind k = Type.kind(c.type);
-                PrimKind nk = Type.kind(args.get(1).expr().type);
-                String a = tmp(c.type, lower(args.get(0).expr()));
-                String n = tmp(args.get(1).expr().type, lower(args.get(1).expr()));
-                String mod = nk.signed ? "(uint64_t)((((int64_t)" + n + " % " + k.bits + ") + " + k.bits + ") % " + k.bits + ")"
-                    : "((uint64_t)" + n + " % " + k.bits + ")";
-                String s = tmp(Type.U64, mod);
-                if (c.builtin == Builtin.ROTR) emit(s + " = (" + k.bits + " - " + s + ") % " + k.bits + ";");
-                String r = "al_rotl((uint64_t)" + (k.signed ? "(int64_t)" : "") + a + ", " + k.bits + ", " + s + ")";
-                return tmp(c.type, k.signed ? "al_wrap_" + k.name + "((uint" + k.bits + "_t)" + r + ")" : "(" + cPrim(k) + ")" + r);
-            }
-            case WRAPPING_ADD, WRAPPING_SUB, WRAPPING_MUL, SATURATING_ADD, SATURATING_SUB, SATURATING_MUL -> {
-                PrimKind k = Type.kind(c.type);
-                String a = tmp(c.type, lower(args.get(0).expr()));
-                String b = tmp(c.type, lower(args.get(1).expr()));
-                int op = switch (c.builtin) {
-                    case WRAPPING_ADD, SATURATING_ADD -> 0;
-                    case WRAPPING_SUB, SATURATING_SUB -> 1;
-                    default -> 2;
-                };
-                boolean wrap = c.builtin.name.startsWith("wrapping");
-                String s = k.signed ? "(int64_t)" : "";
-                if (wrap) {
-                    String r = "al_wrapping((uint64_t)" + s + a + ", (uint64_t)" + s + b + ", " + op + ")";
-                    return tmp(c.type, k.signed ? "al_wrap_" + k.name + "((uint" + k.bits + "_t)" + r + ")" : "(" + cPrim(k) + ")" + r);
-                }
-                return tmp(c.type, "(" + cPrim(k) + ")" + (k.signed
-                    ? "al_sat_s((int64_t)" + a + ", (int64_t)" + b + ", " + op + ", INT" + k.bits + "_MIN, INT" + k.bits + "_MAX)"
-                    : "al_sat_u((uint64_t)" + a + ", (uint64_t)" + b + ", " + op + ", UINT" + k.bits + "_MAX)"));
-            }
-            case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
-                String ch = tmp(Type.U8, lower(args.get(0).expr()));
-                String digit = "(" + ch + " >= 48 && " + ch + " <= 57)";
-                String upper = "(" + ch + " >= 65 && " + ch + " <= 90)";
-                String lowerCase = "(" + ch + " >= 97 && " + ch + " <= 122)";
-                return tmp(Type.BOOL, switch (c.builtin) {
-                    case IS_DIGIT -> digit;
-                    case IS_ALPHA -> upper + " || " + lowerCase;
-                    case IS_ALNUM -> upper + " || " + lowerCase + " || " + digit;
-                    case IS_SPACE -> "al_is_space(" + ch + ") != 0";
-                    case IS_UPPER -> upper;
-                    case IS_HEX_DIGIT -> digit + " || (" + ch + " >= 97 && " + ch + " <= 102) || (" + ch + " >= 65 && " + ch + " <= 70)";
-                    case IS_PUNCT -> "(" + ch + " > 32 && " + ch + " < 127) && !(" + upper + " || " + lowerCase + " || " + digit + ")";
-                    default -> lowerCase;
-                });
-            }
-            case TO_UPPER, TO_LOWER -> {
-                boolean up = c.builtin == Builtin.TO_UPPER;
-                Expr a = args.get(0).expr();
-                if (a.type instanceof Type.Str) {
-                    String v = lowerLvalue(a);
-                    String r = tmp(c.type, "{0}");
-                    emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, " + (up ? 1 : 0) + ");");
-                    return r;
-                }
-                String ch = tmp(Type.U8, lower(a));
-                return tmp(Type.U8, up ? "(uint8_t)(" + ch + " >= 97 && " + ch + " <= 122 ? " + ch + " - 32 : " + ch + ")"
-                    : "(uint8_t)(" + ch + " >= 65 && " + ch + " <= 90 ? " + ch + " + 32 : " + ch + ")");
-            }
-            case COUNT -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                if (xs.type instanceof Type.Str) {
-                    String[] p = pattern(args.get(1).expr());
-                    return tmp(Type.I64, "al_count_bytes((" + h + ").b, (" + h + ").len, " + p[0] + ", " + p[1] + ", " + at + ")");
-                }
-                Expr needle = args.get(1).expr();
-                String x = lowerLvalue(needle);
-                Type elem = Type.elementOf(xs.type);
-                String n = lenOf(xs.type, h);
-                String k = tmp(Type.I64, "0");
-                String i = fresh();
-                openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                emit("if (" + eqExpr(elem, needle.type, "(" + h + ").v[" + i + "]", x) + " != 0) " + k + "++;");
-                close(2);
-                return k;
-            }
-            case LAST_INDEX_OF -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                if (xs.type instanceof Type.Str) {
-                    String[] p = pattern(args.get(1).expr());
-                    return tmp(Type.I64, "al_find_last_bytes((" + h + ").b, (" + h + ").len, " + p[0] + ", " + p[1] + ")");
-                }
-                Expr needle = args.get(1).expr();
-                String x = lowerLvalue(needle);
-                Type elem = Type.elementOf(xs.type);
-                String n = lenOf(xs.type, h);
-                String found = tmp(Type.I64, "-1");
-                String i = fresh();
-                openLoop(i, "for (" + i + " = " + n + "; " + i + " > 0; " + i + "--) {");
-                open("if (" + eqExpr(elem, needle.type, "(" + h + ").v[" + i + " - 1]", x) + " != 0) {");
-                emit(found + " = (int64_t)" + i + " - 1;");
-                emit("break;");
-                close(3);
-                return found;
-            }
-            case CONTAINS, INDEX_OF -> {
-                Expr xs = args.get(0).expr();
-                if (xs.type instanceof Type.DequeT d) {
-                    String h = lowerLvalue(xs);
-                    String key = keyLvalue(args.get(1).expr(), d.elem());
-                    String found = tmp(Type.BOOL, "0");
-                    String i = fresh();
-                    open("{");
-                    emit("uint32_t " + i + ";");
-                    open("for (" + i + " = 0; " + i + " < (" + h + ").len; " + i + "++) {");
-                    emit("if (!" + eqExpr(d.elem(), d.elem(), dequeAt(h, d, i), key) + ") continue;");
-                    emit(found + " = 1;");
-                    emit("break;");
-                    close("}");
-                    close("}");
-                    return found;
-                }
-                if (xs.type instanceof Type.MapT || xs.type instanceof Type.SetT) {
-                    Type kt = xs.type instanceof Type.MapT mt ? mt.key() : ((Type.SetT) xs.type).elem();
-                    String h = lowerLvalue(xs);
-                    String key = keyLvalue(args.get(1).expr(), kt);
-                    String found = fresh();
-                    emit("int " + found + ";");
-                    emit("(void)al_find_" + keyedFns(xs.type) + "(&(" + h + "), &" + key + ", &" + found + ");");
-                    return tmp(Type.BOOL, found + " != 0");
-                }
-                String h = lowerLvalue(xs);
-                String at0;
-                boolean str = xs.type instanceof Type.Str;
-                String[] p = str ? pattern(args.get(1).expr()) : null;
-                Expr needle = args.get(1).expr();
-                String x = str ? null : lowerLvalue(needle);
-                String start = "0";
-                if (args.size() == 3) {
-                    String pos = position(args.get(2).expr());
-                    start = tmp(Type.U32, "al_start_pos(" + pos + ", " + (str ? "(" + h + ").len" : lenOf(xs.type, h)) + ", " + at + ")");
-                }
-                if (str) {
-                    at0 = tmp(Type.I64, "al_find_bytes((" + h + ").b, (" + h + ").len, " + p[0] + ", " + p[1] + ", " + start + ")");
-                } else {
-                    Type elem = Type.elementOf(xs.type);
-                    String n = lenOf(xs.type, h);
-                    at0 = tmp(Type.I64, "-1");
-                    String i = fresh();
-                    openLoop(i, "for (" + i + " = " + start + "; " + i + " < " + n + "; " + i + "++) {");
-                    open("if (" + eqExpr(elem, needle.type, "(" + h + ").v[" + i + "]", x) + " != 0) {");
-                    emit(at0 + " = (int64_t)" + i + ";");
-                    emit("break;");
-                    close(3);
-                }
-                return c.builtin == Builtin.CONTAINS ? tmp(Type.BOOL, at0 + " >= 0") : at0;
-            }
-            case STARTS_WITH, ENDS_WITH -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String[] p = pattern(args.get(1).expr());
-                String fn = c.builtin == Builtin.STARTS_WITH ? "al_starts_with" : "al_ends_with";
-                return tmp(Type.BOOL, fn + "((" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1] + ")");
-            }
-            case SLICE -> {
-                Type t = args.get(0).expr().type;
-                String v = lowerLvalue(args.get(0).expr());
-                String from = position(args.get(1).expr());
-                String to = position(args.get(2).expr());
-                String len = t instanceof Type.ArrayT arr ? arr.len() + "u" : "(" + v + ").len";
-                String f = tmp(Type.U32, "0");
-                String n = tmp(Type.U32, "al_slice(" + from + ", " + to + ", " + len + ", &" + f + ", " + at + ")");
-                String r = tmp(c.type, "{0}");
-                if (t instanceof Type.Str) {
-                    emit(r + ".len = al_copy_bytes(" + r + ".b, (" + v + ").b + " + f + ", " + n + ");");
-                } else {
-                    String i = fresh();
-                    scopedLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) " + r + ".v[" + i + "] = (" + v + ").v[" + f + " + " + i + "];");
-                    emit(r + ".len = " + n + ";");
-                }
-                return r;
-            }
-            case TRIM, TRIM_START, TRIM_END -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String r = tmp(c.type, "{0}");
-                emit(r + ".len = al_trim_into(" + r + ".b, (" + v + ").b, (" + v + ").len, " + (c.builtin != Builtin.TRIM_END ? 1 : 0)
-                    + ", " + (c.builtin != Builtin.TRIM_START ? 1 : 0) + ");");
-                return r;
-            }
-            case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, TO_JSON, GROUP_DIGITS, BASE64_ENCODE, HEX_ENCODE,
-                 URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD, BASE32_ENCODE, FORMAT_DURATION, QUERY_SET -> {
-                // Stored in a str: the text is written into it, and must fit.
-                Into target = takeInto();
-                Consumer<String> w = format(c);
-                int cap = ((Type.Str) c.type).cap();
-                String r = dest(c.type, target);
-                open("{");
-                emit("al_out al_o = {0, " + r + ".b, " + cap + "u, 0u};");
-                w.accept("&al_o");
-                emit("if (al_o.len > " + cap + "u) al_need_trap(\"" + c.name + "\", al_o.len, " + cap + "u, " + at + ");");
-                emit(r + ".len = al_o.len;");
-                close("}");
-                return r;
-            }
-            case IS_INT, IS_FLOAT -> {
-                String v = lowerLvalue(args.get(0).expr());
-                return tmp(Type.BOOL, (c.builtin == Builtin.IS_INT ? "al_is_int((" : "al_is_float((") + v + ").b, (" + v + ").len)");
-            }
-            case SPLIT, WORDS -> {
-                Into target = takeInto();
-                String v = lowerLvalue(args.get(0).expr());
-                boolean words = c.builtin == Builtin.WORDS;
-                String[] p = words ? new String[] {"0", "0u"} : pattern(args.get(1).expr());
-                String r = dest(c.type, target);
-                emit("(void)" + splitFn((Type.ListT) c.type) + "(&" + r + ", (" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1]
-                    + ", " + (words ? 1 : 0) + ", 0, " + at + ");");
-                return r;
-            }
-            case IS_UTF8, CHAR_COUNT -> {
-                String v = lowerLvalue(args.get(0).expr());
-                return c.builtin == Builtin.IS_UTF8 ? tmp(Type.BOOL, "al_is_utf8((" + v + ").b, (" + v + ").len)")
-                    : tmp(Type.I64, "al_char_count((" + v + ").b, (" + v + ").len)");
-            }
-            case CHARS -> {
-                Into target = takeInto();
-                String v = lowerLvalue(args.get(0).expr());
-                String r = dest(c.type, target);
-                emit(charsFn((Type.ListT) c.type) + "(&" + r + ", (" + v + ").b, (" + v + ").len, " + at + ");");
-                return r;
-            }
-            case PUSH_CHAR -> {
-                Type st = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                String cp = position(args.get(1).expr());
-                emit("al_push_char((" + place + ").b, &(" + place + ").len, " + ((Type.Str) st).cap() + "u, " + cp + ", " + at + ");");
-                return null;
-            }
-            case SLICE_CHARS -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String from = position(args.get(1).expr());
-                String to = position(args.get(2).expr());
-                String r = tmp(c.type, "{0}");
-                emit(r + ".len = al_slice_chars(" + r + ".b, (" + v + ").b, (" + v + ").len, " + from + ", " + to + ", " + at + ");");
-                return r;
-            }
-            case SPLIT_CSV -> {
-                Into target = takeInto();
-                String v = lowerLvalue(args.get(0).expr());
-                String sep = args.size() > 1 ? tmp(Type.U8, lower(args.get(1).expr())) : "(uint8_t)','";
-                String r = dest(c.type, target);
-                csvFields((Type.ListT) c.type, r, v, sep, false, at);
-                return r;
-            }
-            case TRY_SPLIT_CSV -> {
-                Type.ListT lt = (Type.ListT) args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                String v = lowerLvalue(args.get(1).expr());
-                String sep = args.size() > 2 ? tmp(Type.U8, lower(args.get(2).expr())) : "(uint8_t)','";
-                return csvFields(lt, "(" + place + ")", v, sep, true, at);
-            }
-            case TRY_SPLIT, TRY_WORDS -> {
-                Type.ListT lt = (Type.ListT) args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                String v = lowerLvalue(args.get(1).expr());
-                boolean words = c.builtin == Builtin.TRY_WORDS;
-                String[] p = words ? new String[] {"0", "0u"} : pattern(args.get(2).expr());
-                return tmp(Type.BOOL, "(bool)" + splitFn(lt) + "(&(" + place + "), (" + v + ").b, (" + v + ").len, " + p[0] + ", "
-                    + p[1] + ", " + (words ? 1 : 0) + ", 1, " + at + ")");
-            }
-            case JOIN -> {
-                Into target = takeInto();
-                Type pt = args.get(0).expr().type;
-                String parts = lowerLvalue(args.get(0).expr());
-                String[] p = pattern(args.get(1).expr());
-                String r = dest(c.type, target);
-                emit(joinFn((Type.Str) c.type, pt) + "(&" + r + ", &(" + parts + "), " + p[0] + ", " + p[1] + ", " + at + ");");
-                return r;
-            }
-            case REPLACE -> {
-                Into target = takeInto();
-                String v = lowerLvalue(args.get(0).expr());
-                String[] f = pattern(args.get(1).expr());
-                String[] t = pattern(args.get(2).expr());
-                String r = dest(c.type, target);
-                emit(r + ".len = al_replace_into(" + r + ".b, " + ((Type.Str) c.type).cap() + "u, (" + v + ").b, (" + v + ").len, "
-                    + f[0] + ", " + f[1] + ", " + t[0] + ", " + t[1] + ", " + at + ");");
-                return r;
-            }
-            case SORT, REVERSE -> {
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                String base = elems(t, place);
-                String n = lenOf(t, place);
-                String size = "sizeof " + base + "[0]";
-                if (c.builtin == Builtin.REVERSE) emit("al_reverse(" + base + ", " + n + ", " + size + ");");
-                else emit("al_heapsort(" + base + ", " + n + ", " + size + ", " + ordFn(Type.elementOf(t)) + ");");
-                return null;
-            }
-            case DEDUP -> {
-                Type t = args.get(0).expr().type;
-                Type elem = Type.elementOf(t);
-                compactInPlace(args.get(0).expr(), (sp, w, i) -> w + " == 0 || !" + (t instanceof Type.Str
-                    ? "(" + sp + "->b[" + w + " - 1] == " + sp + "->b[" + i + "])"
-                    : "(" + eqExpr(elem, elem, sp + "->v[" + w + " - 1]", sp + "->v[" + i + "]") + " != 0)"));
-                return null;
-            }
-            case BINARY_SEARCH, LOWER_BOUND, UPPER_BOUND -> {
-                Expr xs = args.get(0).expr();
-                Type elem = Type.elementOf(xs.type);
-                String h = lowerLvalue(xs);
-                // A str needle of any capacity: al_cmp_bytes compares its bytes and length as they are.
-                String x = elem instanceof Type.Str ? lowerLvalue(args.get(1).expr()) : keyLvalue(args.get(1).expr(), elem);
-                String n = lenOf(xs.type, h);
-                String lo = fresh(), hi = fresh(), mid = fresh();
-                boolean search = c.builtin == Builtin.BINARY_SEARCH;
-                String r = tmp(Type.I64, search ? "-1" : "0");
-                open("{");
-                emit("uint32_t " + lo + " = 0, " + hi + " = " + n + ", " + mid + ";");
-                open("while (" + lo + " < " + hi + ") {");
-                emit(mid + " = " + lo + " + (" + hi + " - " + lo + ") / 2u;");
-                emit("if (" + cmpExpr(elem, "(" + h + ").v[" + mid + "]", x) + (c.builtin == Builtin.UPPER_BOUND ? " <= 0" : " < 0")
-                    + ") " + lo + " = " + mid + " + 1u;");
-                emit("else " + hi + " = " + mid + ";");
-                close("}");
-                if (search) {
-                    emit("if (" + lo + " < " + n + " && " + cmpExpr(elem, "(" + h + ").v[" + lo + "]", x) + " == 0) " + r
-                        + " = (int64_t)" + lo + ";");
-                } else {
-                    emit(r + " = (int64_t)" + lo + ";");
-                }
-                close("}");
-                return r;
-            }
-            case INSERT -> {
-                Type t = args.get(0).expr().type;
-                if (t instanceof Type.MapT mt) {
-                    String place = lower(args.get(0).expr());
-                    String key = keyLvalue(args.get(1).expr(), mt.key());
-                    String val = keyLvalue(args.get(2).expr(), mt.value());
-                    emit("*al_put_" + keyedFns(mt) + "(&(" + place + "), &" + key + ", " + at + ") = " + val + ";");
-                    return null;
-                }
-                if (t instanceof Type.SetT st) {
-                    String place = lower(args.get(0).expr());
-                    String key = keyLvalue(args.get(1).expr(), st.elem());
-                    emit("al_ins_" + keyedFns(st) + "(&(" + place + "), &" + key + ", " + at + ");");
-                    return null;
-                }
-                String place = lower(args.get(0).expr());
-                String pos = position(args.get(1).expr());
-                Type elem = Type.elementOf(t);
-                String v = coerce(lower(args.get(2).expr()), args.get(2).expr().type, elem);
-                // As in push, the value cannot refer to the target (E0208), so an aggregate is stored from where it is.
-                String vt = Type.isAggregate(elem) ? v : tmp(elem, v);
-                int cap = Type.capacity(t);
-                String kind = t instanceof Type.Str ? "str" : "list";
-                String arr = elems(t, place);
-                String i = tmp(Type.U32, "al_insert_pos(" + pos + ", (" + place + ").len, " + at + ")");
-                emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"insert into a full " + kind + " (capacity " + cap + ")\", " + at + ");");
-                String k = fresh();
-                scopedLoop(k, "for (" + k + " = (" + place + ").len; " + k + " > " + i + "; " + k + "--) " + arr + "[" + k + "] = " + arr + "[" + k + " - 1];");
-                emit(arr + "[" + i + "] = " + vt + ";");
-                emit("(" + place + ").len++;");
-                return null;
-            }
-            case REMOVE -> {
-                Type t = args.get(0).expr().type;
-                if (t instanceof Type.MapT || t instanceof Type.SetT) {
-                    Type kt = t instanceof Type.MapT mt ? mt.key() : ((Type.SetT) t).elem();
-                    String place = lower(args.get(0).expr());
-                    String key = keyLvalue(args.get(1).expr(), kt);
-                    return tmp(Type.BOOL, "al_del_" + keyedFns(t) + "(&(" + place + "), &" + key + ")");
-                }
-                String place = lower(args.get(0).expr());
-                Expr ie = args.get(1).expr();
-                String idx = lower(ie);
-                String check = Type.kind(ie.type).signed ? "al_idx_s((int64_t)(" + idx + "), (" + place + ").len, " + at + ")"
-                    : "al_idx_u((uint64_t)(" + idx + "), (" + place + ").len, " + at + ")";
-                String i = tmp(Type.U32, check);
-                String arr = elems(t, place);
-                String r = tmp(Type.elementOf(t), arr + "[" + i + "]");
-                String k = fresh();
-                scopedLoop(k, "for (" + k + " = " + i + "; " + k + " + 1 < (" + place + ").len; " + k + "++) " + arr + "[" + k + "] = " + arr + "[" + k + " + 1];");
-                emit("(" + place + ").len--;");
-                return r;
-            }
-            case COMPARE -> {
-                Type t = args.get(0).expr().type;
-                String a = lowerLvalue(args.get(0).expr());
-                String b = lowerLvalue(args.get(1).expr());
-                String cmp = tmp(Type.I32, "(int32_t)(" + cmpExpr(t, a, b) + ")");
-                return tmp(Type.I64, "(int64_t)((" + cmp + " > 0) - (" + cmp + " < 0))");
-            }
-            case KEYS, VALUES -> {
-                String m = lowerLvalue(args.get(0).expr());
-                String r = tmp(c.type, "{0}");
-                String from = c.builtin == Builtin.KEYS ? "k" : "v";
-                open("{");
-                emit("uint32_t al_i;");
-                emit(r + ".len = (" + m + ").len;");
-                emit("for (al_i = 0; al_i < (" + m + ").len; al_i++) " + r + ".v[al_i] = (" + m + ")." + from + "[al_i];");
-                close("}");
-                return r;
-            }
-            case DAYS_FROM_DATE -> {
-                String y = tmp(Type.I64, lower(args.get(0).expr()));
-                String m = tmp(Type.I64, lower(args.get(1).expr()));
-                String d = tmp(Type.I64, lower(args.get(2).expr()));
-                return tmp(Type.I64, "al_days_from_date(" + y + ", " + m + ", " + d + ", " + at + ")");
-            }
-            case DATE_FROM_DAYS -> {
-                String z = tmp(Type.I64, lower(args.get(0).expr()));
-                String r = tmp(c.type, "{0}");
-                emit("al_date_from_days(" + z + ", &" + r + ".e0, &" + r + ".e1, &" + r + ".e2, " + at + ");");
-                return r;
-            }
-            case WEEKDAY -> {
-                return tmp(Type.I64, "al_weekday(" + lower(args.get(0).expr()) + ")");
-            }
-            case PARSE_DATE -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String d = fresh(), ok = fresh();
-                emit("int64_t " + d + " = 0;");
-                emit("int " + ok + " = al_parse_date((" + v + ").b, (" + v + ").len, &" + d + ");");
-                return optionValue(c.type, ok, d);
-            }
-            case HASH -> {
-                Expr x = args.get(0).expr();
-                String v = lowerLvalue(x);
-                String data = x.type instanceof Type.Str ? "(" + v + ").b" : "(" + v + ").v";
-                String n = x.type instanceof Type.ArrayT a ? a.len() + "u" : "(" + v + ").len";
-                return tmp(Type.U64, "al_fnv1a(" + data + ", " + n + ")");
-            }
-            case VARIANTS -> {
-                List<String> vals = new ArrayList<>();
-                for (Arg a : args) vals.add(lower(a.expr()));
-                String r = tmp(c.type, "{0}");
-                for (int i = 0; i < vals.size(); i++) emit(r + ".v[" + i + "] = " + vals.get(i) + ";");
-                return r;
-            }
-            case GET_OR -> {
-                Type.MapT mt = (Type.MapT) args.get(0).expr().type;
-                String m = lowerLvalue(args.get(0).expr());
-                String key = keyLvalue(args.get(1).expr(), mt.key());
-                String d = keyLvalue(args.get(2).expr(), mt.value());
-                String found = fresh(), i = fresh();
-                emit("int " + found + ";");
-                emit("uint32_t " + i + " = al_find_" + keyedFns(mt) + "(&(" + m + "), &" + key + ", &" + found + ");");
-                return tmp(mt.value(), found + " ? (" + m + ").v[" + i + "] : " + d);
-            }
-            case UNWRAP_OR -> {
-                Expr o = args.get(0).expr();
-                String v = lowerLvalue(o);
-                Expr d = args.get(1).expr();
-                String dv = coerce(lower(d), d.type, c.type);
-                Variant ok = success(o.type);
-                return tmp(c.type, "(" + v + ").tag == " + ok.index + "u ? (" + v + ").u.v_" + ok.name + ".p0 : " + dv);
-            }
-            case IS_SOME, IS_NONE, IS_OK, IS_ERR -> {
-                Expr o = args.get(0).expr();
-                String v = lowerLvalue(o);
-                boolean yes = c.builtin == Builtin.IS_SOME || c.builtin == Builtin.IS_OK;
-                return tmp(Type.BOOL, "(" + v + ").tag " + (yes ? "==" : "!=") + " " + success(o.type).index + "u");
-            }
-            case STRIP_PREFIX, STRIP_SUFFIX -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String[] p = pattern(args.get(1).expr());
-                String r = tmp(c.type, "{0}");
-                emit(r + ".len = al_strip_into(" + r + ".b, (" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1] + ", "
-                    + (c.builtin == Builtin.STRIP_PREFIX ? 1 : 0) + ");");
-                return r;
-            }
-            case PARSE_VARIANT -> {
-                String v = lowerLvalue(args.get(0).expr());
-                Type et = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-                String r = tmp(et, "{0}");
-                String ok = fresh();
-                emit("int " + ok + " = 0;");
-                for (Variant var : ((Type.EnumT) et).decl().variants) {
-                    open("if (!" + ok + " && al_json_name_is((" + v + ").b, (" + v + ").len, " + cString(utf8(var.name)) + ")) {");
-                    emit(r + ".tag = " + var.index + "u;");
-                    emit(ok + " = 1;");
-                    close("}");
-                }
-                return optionValue(c.type, ok, r);
-            }
-            case FROM_JSON -> {
-                String v = lowerLvalue(args.get(0).expr());
-                Type t = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-                String fn = jsonFn(t);
-                String r = tmp(t, zeroInit(t));
-                String ok = fresh();
-                emit("int " + ok + ";");
-                open("{");
-                emit("al_json al_j;");
-                emit("al_j.s = (" + v + ").b;");
-                emit("al_j.n = (" + v + ").len;");
-                emit("al_j.pos = 0;");
-                emit(ok + " = " + fn + "(&al_j, &" + r + ") && al_json_end(&al_j);");
-                close("}");
-                return optionValue(c.type, ok, r);
-            }
-            case RE_MATCH, RE_FIND -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String p = lowerLvalue(args.get(1).expr());
-                String re = fresh(), from = fresh(), to = fresh(), ok = fresh();
-                emit("uint32_t " + from + " = 0, " + to + " = 0;");
-                emit("int " + ok + ";");
-                open("{");
-                compileRegex(c, re, p, at);
-                emit(ok + " = al_re_run(&" + re + ", (" + v + ").b, (" + v + ").len, " + (c.builtin == Builtin.RE_MATCH ? 1 : 0) + ", 0u, -1, &"
-                    + from + ", &" + to + ");");
-                close("}");
-                if (c.builtin == Builtin.RE_MATCH) return tmp(Type.BOOL, "(" + ok + " != 0)");
-                Type pair = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-                String r = tmp(pair, "{0}");
-                emit(r + ".e0 = (int64_t)" + from + ";");
-                emit(r + ".e1 = (int64_t)" + to + ";");
-                return optionValue(c.type, ok + " != 0", r);
-            }
-            case RE_REPLACE, RE_SPLIT -> {
-                Into target = takeInto();
-                String v = lowerLvalue(args.get(0).expr());
-                String p = lowerLvalue(args.get(1).expr());
-                String[] t = c.builtin == Builtin.RE_REPLACE ? pattern(args.get(2).expr()) : null;
-                String r = dest(c.type, target);
-                String re = fresh(), pos = fresh(), from = fresh(), end = fresh(), noEmpty = fresh(), found = fresh();
-                String need = fresh();
-                open("{");
-                compileRegex(c, re, p, at);
-                emit("uint32_t " + pos + " = 0, " + from + " = 0, " + end + " = 0;");
-                emit("int64_t " + noEmpty + " = -1;");
-                emit("uint64_t " + need + " = 0;");
-                emit("int " + found + ";");
-                emit("(void)" + need + ";");
-                if (t == null) emit(r + ".len = 0;");
-                open("for (;;) {");
-                emit(found + " = al_re_run(&" + re + ", (" + v + ").b, (" + v + ").len, 0, " + pos + ", " + noEmpty + ", &" + from
-                    + ", &" + end + ");");
-                emit("if (!" + found + ") " + from + " = (" + v + ").len;");
-                if (t == null) {
-                    pushPiece(c, (Type.ListT) c.type, r, v, pos, from, at);
-                } else {
-                    int cap = ((Type.Str) c.type).cap();
-                    emit("al_put_counted(" + r + ".b, " + cap + "u, &" + need + ", (" + v + ").b + " + pos + ", " + from + " - " + pos + ");");
-                    emit("if (" + found + ") al_put_counted(" + r + ".b, " + cap + "u, &" + need + ", " + t[0] + ", " + t[1] + ");");
-                }
-                emit("if (!" + found + ") break;");
-                emit(noEmpty + " = " + from + " == " + end + " ? (int64_t)" + end + " : -1;");
-                emit(pos + " = " + end + ";");
-                close("}");
-                if (t != null) {
-                    int cap = ((Type.Str) c.type).cap();
-                    emit("if (" + need + " > " + cap + "u) al_need_trap(\"re_replace\", " + need + ", " + cap + "u, " + at + ");");
-                    emit(r + ".len = (uint32_t)" + need + ";");
-                }
-                close("}");
-                return r;
-            }
-            case SPLIT_ONCE -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String[] p = pattern(args.get(1).expr());
-                if (args.get(1).expr().type instanceof Type.Str) {
-                    emit("if (" + p[1] + " == 0) AL_TRAP(\"R0013\", \"split_once separator is empty\", " + at + ");");
-                }
-                String found = tmp(Type.I64, "al_find_bytes((" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1] + ", 0)");
-                Type pair = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-                String r = tmp(pair, "{0}");
-                open("if (" + found + " >= 0) {");
-                List<Type> pieces = ((Type.TupleT) pair).elems();
-                emit("al_split_once_into(" + r + ".e0.b, &" + r + ".e0.len, " + ((Type.Str) pieces.get(0)).cap() + "u, " + r
-                    + ".e1.b, &" + r + ".e1.len, " + ((Type.Str) pieces.get(1)).cap() + "u, (" + v + ").b, (" + v + ").len, (uint32_t)"
-                    + found + ", " + p[1] + ");");
-                close("}");
-                return optionValue(c.type, found + " >= 0", r);
-            }
-            case MIN_BY, MAX_BY -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                String n = nonEmpty(c, xs, h, at);
-                String best = fresh(), i = fresh();
-                String x = "(" + h + ").v[" + i + "]";
-                String y = "(" + h + ").v[" + best + "]";
-                emit("uint32_t " + best + " = 0;");
-                openLoop(i, "for (" + i + " = 1; " + i + " < " + n + "; " + i + "++) {");
-                emit("if (" + (c.builtin == Builtin.MIN_BY ? fnArgCall(c, x, y) : fnArgCall(c, y, x)) + ") " + best + " = " + i + ";");
-                close(2);
-                return tmp(c.type, y);
-            }
-            case POP_FRONT -> {
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                if (t instanceof Type.DequeT d) {
-                    emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop_front from an empty deque\", " + at + ");");
-                    String r = tmp(d.elem(), "(" + place + ").v[(" + place + ").head]");
-                    emit("(" + place + ").head = ((" + place + ").head + 1u) % " + Math.max(1, d.cap()) + "u;");
-                    emit("(" + place + ").len--;");
-                    return r;
-                }
-                String kind = t instanceof Type.Str ? "str" : "list";
-                String arr = elems(t, place);
-                emit("if ((" + place + ").len == 0) AL_TRAP(\"R0012\", \"pop_front from an empty " + kind + "\", " + at + ");");
-                String r = tmp(Type.elementOf(t), arr + "[0]");
-                String k = fresh();
-                scopedLoop(k, "for (" + k + " = 1; " + k + " < (" + place + ").len; " + k + "++) " + arr + "[" + k + " - 1] = " + arr + "[" + k + "];");
-                emit("(" + place + ").len--;");
-                return r;
-            }
-            case SWAP -> {
-                if (args.size() == 2) {
-                    Type t = args.get(0).expr().type;
-                    String a = lower(args.get(0).expr());
-                    String b = lower(args.get(1).expr());
-                    exchange(t, fresh(), a, b);
-                    return null;
-                }
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                String sp = fresh();
-                emit(ct(t) + " *" + sp + " = &(" + place + ");");
-                String len = t instanceof Type.ArrayT arr ? arr.len() + "u" : sp + "->len";
-                // Both indices are evaluated before either is checked, as the interpreter does.
-                String[] idx = new String[2];
-                for (int k = 0; k < 2; k++) {
-                    Expr ie = args.get(1 + k).expr();
-                    idx[k] = tmp(ie.type, lower(ie));
-                }
-                String[] ij = new String[2];
-                for (int k = 0; k < 2; k++) {
-                    Expr ie = args.get(1 + k).expr();
-                    ij[k] = tmp(Type.U32, Type.kind(ie.type).signed ? "al_idx_s((int64_t)(" + idx[k] + "), " + len + ", " + at + ")"
-                        : "al_idx_u((uint64_t)(" + idx[k] + "), " + len + ", " + at + ")");
-                }
-                Type elem = Type.elementOf(t);
-                String arr = sp + "->" + (t instanceof Type.Str ? "b" : "v");
-                exchange(elem, fresh(), arr + "[" + ij[0] + "]", arr + "[" + ij[1] + "]");
-                return null;
-            }
-            case COMPLEMENT -> {
-                Type.SetT st = (Type.SetT) c.type;
-                String a = lowerLvalue(args.get(0).expr());
-                int n = ((Type.EnumT) st.elem()).decl().variants.size();
-                String r = tmp(st, "{0}");
-                String i = fresh(), tag = fresh();
-                open("{");
-                emit("uint32_t " + i + " = 0, " + tag + ";");
-                open("for (" + tag + " = 0; " + tag + " < " + n + "u; " + tag + "++) {");
-                open("if (" + i + " < (" + a + ").len && (" + a + ").v[" + i + "].tag == " + tag + ") {");
-                emit(i + "++;");
-                emit("continue;");
-                close("}");
-                emit("if (" + r + ".len >= " + st.cap() + "u) AL_TRAP(\"R0004\", \"complement exceeds set capacity " + st.cap() + "\", " + at + ");");
-                emit(r + ".v[" + r + ".len++].tag = " + tag + ";");
-                close(2);
-                return r;
-            }
-            case TO_BITS -> {
-                String a = lowerLvalue(args.get(0).expr());
-                String r = tmp(Type.U64, "0");
-                String i = fresh();
-                open("{");
-                emit("uint32_t " + i + ";");
-                emit("for (" + i + " = 0; " + i + " < (" + a + ").len; " + i + "++) " + r + " |= (uint64_t)1 << (" + a + ").v[" + i + "].tag;");
-                close("}");
-                return r;
-            }
-            case FROM_BITS -> {
-                String bits = lower(args.get(0).expr());
-                Type.SetT st = (Type.SetT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-                int n = ((Type.EnumT) st.elem()).decl().variants.size();
-                String b = tmp(Type.U64, bits);
-                String r = tmp(st, "{0}");
-                String ok = fresh(), tag = fresh();
-                emit("int " + ok + " = " + (n < 64 ? "(" + b + " >> " + n + ") == 0" : "1") + ";");
-                open("if (" + ok + ") {");
-                emit("uint32_t " + tag + ";");
-                open("for (" + tag + " = 0; " + tag + " < " + n + "u; " + tag + "++) {");
-                open("if (((" + b + " >> " + tag + ") & 1u) != 0) {");
-                open("if (" + r + ".len >= " + st.cap() + "u) {");
-                emit(ok + " = 0;");
-                emit("break;");
-                close("}");
-                emit(r + ".v[" + r + ".len++].tag = " + tag + ";");
-                close(3);
-                return optionValue(c.type, ok, r);
-            }
-            case UNION, INTERSECTION, DIFFERENCE, SYMMETRIC_DIFFERENCE -> {
-                Type.SetT st = (Type.SetT) c.type;
-                String a = lowerLvalue(args.get(0).expr());
-                String b = lowerLvalue(args.get(1).expr());
-                String r = tmp(st, "{0}");
-                String i = fresh(), j = fresh(), o = fresh();
-                boolean union = c.builtin == Builtin.UNION;
-                boolean both = union || c.builtin == Builtin.SYMMETRIC_DIFFERENCE;
-                String x = "(" + a + ").v[" + i + "]";
-                String y = "(" + b + ").v[" + j + "]";
-                open("{");
-                emit("uint32_t " + i + " = 0, " + j + " = 0;");
-                emit("int " + o + ";");
-                open("while (" + i + " < (" + a + ").len" + (both ? " || " + j + " < (" + b + ").len" : "") + ") {");
-                emit(o + " = " + i + " == (" + a + ").len ? 1 : " + j + " == (" + b + ").len ? -1 : (" + cmpExpr(st.elem(), x, y) + ");");
-                if (union) {
-                    emit("if (" + r + ".len >= " + st.cap() + "u) AL_TRAP(\"R0004\", \"union exceeds set capacity " + st.cap() + "\", " + at + ");");
-                    emit(r + ".v[" + r + ".len++] = " + o + " <= 0 ? " + x + " : " + y + ";");
-                } else if (both) {
-                    open("if (" + o + " != 0) {");
-                    emit("if (" + r + ".len >= " + st.cap() + "u) AL_TRAP(\"R0004\", \"symmetric_difference exceeds set capacity "
-                        + st.cap() + "\", " + at + ");");
-                    emit(r + ".v[" + r + ".len++] = " + o + " < 0 ? " + x + " : " + y + ";");
-                    close("}");
-                } else {
-                    emit("if (" + o + (c.builtin == Builtin.INTERSECTION ? " == 0" : " < 0") + ") " + r + ".v[" + r + ".len++] = " + x + ";");
-                }
-                emit("if (" + o + " <= 0) " + i + "++;");
-                emit("if (" + o + " >= 0) " + j + "++;");
-                close(2);
-                return r;
-            }
-            case IS_SORTED -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                boolean str = xs.type instanceof Type.Str;
-                String n = str ? "(" + h + ").len" : lenOf(xs.type, h);
-                String r = tmp(Type.BOOL, "true");
-                String i = fresh();
-                String prev = "(" + h + ")." + (str ? "b" : "v") + "[" + i + " - 1]";
-                String cur = "(" + h + ")." + (str ? "b" : "v") + "[" + i + "]";
-                openLoop(i, "for (" + i + " = 1; " + i + " < " + n + "; " + i + "++) {");
-                emit("if (" + (str ? prev + " > " + cur : cmpExpr(Type.elementOf(xs.type), prev, cur) + " > 0") + ") { " + r
-                    + " = false; break; }");
-                close(2);
-                return r;
-            }
-            case EXTEND -> {
-                Type t = args.get(0).expr().type;
-                Type elem = Type.elementOf(t);
-                int cap = ((Type.ListT) t).cap();
-                String place = lower(args.get(0).expr());
-                Expr ys = args.get(1).expr();
-                String h = lowerLvalue(ys);
-                String n = lenOf(ys.type, h);
-                String sp = fresh(), i = fresh();
-                open("{");
-                emit(ct(t) + " *" + sp + " = &(" + place + ");");
-                emit("uint32_t " + i + ";");
-                open("if (" + n + " > " + cap + "u - " + sp + "->len) {");
-                emit("al_out al_e = al_trap_begin(\"R0004\");");
-                emit("AL_PUTS(&al_e, \"extend exceeds list capacity " + cap + " (length \");");
-                emit("al_fmt_u64(&al_e, " + sp + "->len);");
-                emit("AL_PUTS(&al_e, \", adding \");");
-                emit("al_fmt_u64(&al_e, " + n + ");");
-                emit("AL_PUTS(&al_e, \")\");");
-                emit("al_trap_end(&al_e, " + at + ");");
-                close("}");
-                open("for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                Type from = Type.elementOf(ys.type);
-                emit(sp + "->v[" + sp + "->len++] = " + coerce("(" + h + ").v[" + i + "]", from, elem) + ";");
-                close(2);
-                return null;
-            }
-            case FILL -> {
-                Type t = args.get(0).expr().type;
-                Type elem = Type.elementOf(t);
-                String place = lower(args.get(0).expr());
-                Expr v = args.get(1).expr();
-                String val = tmp(elem, coerce(lower(v), v.type, elem));
-                String sp = fresh(), i = fresh();
-                String arr = sp + "->" + (t instanceof Type.Str ? "b" : "v");
-                String n = t instanceof Type.ArrayT a ? a.len() + "u" : sp + "->len";
-                open("{");
-                emit(ct(t) + " *" + sp + " = &(" + place + ");");
-                emit("uint32_t " + i + ";");
-                emit("for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) " + arr + "[" + i + "] = " + val + ";");
-                close("}");
-                return null;
-            }
-            case ROTATE -> {
-                // Three reversals: of the first r elements, of the rest, then of the whole.
-                Type t = args.get(0).expr().type;
-                Type elem = Type.elementOf(t);
-                String place = lower(args.get(0).expr());
-                Expr ke = args.get(1).expr();
-                String k = tmp(ke.type, lower(ke));
-                String sp = fresh(), n = fresh(), r = fresh(), lo = fresh(), hi = fresh(), x = fresh();
-                String arr = sp + "->" + (t instanceof Type.Str ? "b" : "v");
-                open("{");
-                emit(ct(t) + " *" + sp + " = &(" + place + ");");
-                emit("uint32_t " + n + " = " + (t instanceof Type.ArrayT a ? a.len() + "u" : sp + "->len") + ", " + r + ", " + lo + ", "
-                    + hi + ";");
-                emit(ct(elem) + " " + x + ";");
-                open("if (" + n + " > 0) {");
-                if (Type.kind(ke.type).signed) {
-                    emit("int64_t " + k + "_m = (int64_t)" + k + " % (int64_t)" + n + ";");
-                    emit(r + " = (uint32_t)(" + k + "_m < 0 ? " + k + "_m + (int64_t)" + n + " : " + k + "_m);");
-                } else {
-                    emit(r + " = (uint32_t)((uint64_t)" + k + " % (uint64_t)" + n + ");");
-                }
-                open("if (" + r + " > 0) {");
-                for (String[] seg : new String[][] {{"0", r}, {r, n}, {"0", n}}) {
-                    emit(lo + " = " + seg[0] + ";");
-                    emit(hi + " = " + seg[1] + ";");
-                    open("while (" + lo + " + 1u < " + hi + ") {");
-                    emit(hi + "--;");
-                    emit(x + " = " + arr + "[" + lo + "];");
-                    emit(arr + "[" + lo + "] = " + arr + "[" + hi + "];");
-                    emit(arr + "[" + hi + "] = " + x + ";");
-                    emit(lo + "++;");
-                    close("}");
-                }
-                close(3);
-                return null;
-            }
-            case GET -> {
-                Type.MapT mt = (Type.MapT) args.get(0).expr().type;
-                String m = lowerLvalue(args.get(0).expr());
-                String key = keyLvalue(args.get(1).expr(), mt.key());
-                String found = fresh(), i = fresh();
-                emit("int " + found + ";");
-                emit("uint32_t " + i + " = al_find_" + keyedFns(mt) + "(&(" + m + "), &" + key + ", &" + found + ");");
-                return optionValue(c.type, found, "(" + m + ").v[" + i + "]");
-            }
-            case FIRST_KEY, LAST_KEY, FLOOR_KEY, CEIL_KEY -> {
-                Type t = args.get(0).expr().type;
-                String m = lowerLvalue(args.get(0).expr());
-                String keys = "(" + m + ")." + (t instanceof Type.MapT ? "k" : "v");
-                String len = "(" + m + ").len";
-                return switch (c.builtin) {
-                    case FIRST_KEY -> optionValue(c.type, len + " > 0u", keys + "[0]");
-                    case LAST_KEY -> optionValue(c.type, len + " > 0u", keys + "[" + len + " - 1u]");
-                    default -> {
-                        Type kt = t instanceof Type.MapT mt ? mt.key() : ((Type.SetT) t).elem();
-                        String key = keyLvalue(args.get(1).expr(), kt);
-                        String found = fresh(), i = fresh();
-                        emit("int " + found + ";");
-                        emit("uint32_t " + i + " = al_find_" + keyedFns(t) + "(&(" + m + "), &" + key + ", &" + found + ");");
-                        // Not found, i is where the key would go: after the keys before it, before those after it.
-                        if (c.builtin == Builtin.FLOOR_KEY) {
-                            yield optionValue(c.type, found + " || " + i + " > 0u", keys + "[" + found + " ? " + i + " : " + i + " - 1u]");
-                        }
-                        yield optionValue(c.type, i + " < " + len, keys + "[" + i + "]");
-                    }
-                };
-            }
-            case IS_SUBSET -> {
-                Type.SetT st = (Type.SetT) args.get(0).expr().type;
-                String a = lowerLvalue(args.get(0).expr());
-                String b = lowerLvalue(args.get(1).expr());
-                String r = tmp(Type.BOOL, "true");
-                String i = fresh(), j = fresh(), o = fresh();
-                open("{");
-                emit("uint32_t " + i + ", " + j + " = 0;");
-                emit("int " + o + ";");
-                open("for (" + i + " = 0; " + i + " < (" + a + ").len; " + i + "++) {");
-                emit(o + " = 1;");
-                open("while (" + j + " < (" + b + ").len) {");
-                emit(o + " = " + cmpExpr(st.elem(), "(" + b + ").v[" + j + "]", "(" + a + ").v[" + i + "]") + ";");
-                emit("if (" + o + " >= 0) break;");
-                emit(j + "++;");
-                close("}");
-                emit("if (" + o + " != 0) { " + r + " = false; break; }");
-                emit(j + "++;");
-                close(2);
-                return r;
-            }
-            case FOLD -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                String n = lenOf(xs.type, h);
-                Expr init = args.get(1).expr();
-                String acc = tmp(c.type, coerce(lower(init), init.type, c.type));
-                String i = fresh(), next = fresh();
-                openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                // Through a temporary: the function reads the accumulator through a pointer while its result is stored.
-                emit(ct(c.type) + " " + next + " = " + fnArgCall(c, acc, "(" + h + ").v[" + i + "]") + ";");
-                emit(acc + " = " + next + ";");
-                close(2);
-                return acc;
-            }
-            case TRANSFORM -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                String n = lenOf(xs.type, h);
-                String r = tmp(c.type, "{0}");
-                String i = fresh();
-                if (xs.type instanceof Type.ListT) emit(r + ".len = (" + h + ").len;");
-                openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                emit(r + ".v[" + i + "] = " + fnArgCall(c, "(" + h + ").v[" + i + "]") + ";");
-                close(2);
-                return r;
-            }
-            case ZIP -> {
-                Expr ea = args.get(0).expr();
-                Expr eb = args.get(1).expr();
-                String a = lowerLvalue(ea);
-                String b = lowerLvalue(eb);
-                String na = lenOf(ea.type, a);
-                String nb = lenOf(eb.type, b);
-                String r = tmp(c.type, "{0}");
-                String i = fresh();
-                emit(r + ".len = " + na + " < " + nb + " ? " + na + " : " + nb + ";");
-                openLoop(i, "for (" + i + " = 0; " + i + " < " + r + ".len; " + i + "++) {");
-                emit(r + ".v[" + i + "].e0 = (" + a + ").v[" + i + "];");
-                emit(r + ".v[" + i + "].e1 = (" + b + ").v[" + i + "];");
-                close(2);
-                return r;
-            }
-            case ABS_DIFF -> {
-                PrimKind k = Type.kind(c.type);
-                String a = tmp(c.type, lower(args.get(0).expr()));
-                String b = tmp(c.type, lower(args.get(1).expr()));
-                if (k.isFloat) return tmp(c.type, (k == PrimKind.F32 ? "fabsf(" : "fabs(") + arith(BinOp.SUB, k, k, a, b, c.span) + ")");
-                if (!k.signed) return tmp(c.type, "(" + cPrim(k) + ")(" + a + " > " + b + " ? " + a + " - " + b + " : " + b + " - " + a + ")");
-                String d = tmp(Type.U64, a + " > " + b + " ? (uint64_t)(int64_t)" + a + " - (uint64_t)(int64_t)" + b
-                    + " : (uint64_t)(int64_t)" + b + " - (uint64_t)(int64_t)" + a);
-                emit("if (" + d + " > (uint64_t)INT" + k.bits + "_MAX) al_overflow(\"abs_diff\", \"" + k.name + "\", " + at + ");");
-                return "((" + cPrim(k) + ")" + d + ")";
-            }
-            case SIGN -> {
-                PrimKind k = Type.kind(c.type);
-                String x = tmp(c.type, lower(args.get(0).expr()));
-                if (k.isFloat) return tmp(c.type, "(" + x + " > 0 ? 1.0 : " + x + " < 0 ? -1.0 : " + x + ")");
-                return tmp(c.type, "(" + cPrim(k) + ")" + (k.signed ? "((" + x + " > 0) - (" + x + " < 0))" : "(" + x + " != 0)"));
-            }
-            case POW_MOD -> {
-                PrimKind k = Type.kind(c.type);
-                String b = tmp(c.type, lower(args.get(0).expr()));
-                String e = tmp(c.type, lower(args.get(1).expr()));
-                String m = tmp(c.type, lower(args.get(2).expr()));
-                return tmp(c.type, "(" + cPrim(k) + ")" + (k.signed
-                    ? "al_pow_mod_s((int64_t)" + b + ", (int64_t)" + e + ", (int64_t)" + m + ", " + at + ")"
-                    : "al_pow_mod_u((uint64_t)" + b + ", (uint64_t)" + e + ", (uint64_t)" + m + ", " + at + ")"));
-            }
-            case MEAN, MEDIAN, VARIANCE, STDDEV -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                String n = nonEmpty(c, xs, h, at);
-                String i = fresh();
-                if (c.builtin == Builtin.MEDIAN) {
-                    String buf = fresh();
-                    String r = tmp(Type.F64, "0.0");
-                    long cap = Math.max(1, xs.type instanceof Type.ArrayT arr ? arr.len() : Type.capacity(xs.type));
-                    open("{");
-                    emit("double " + buf + "[" + cap + "];");
-                    openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                    emit(buf + "[" + i + "] = (double)(" + h + ").v[" + i + "];");
-                    close(2);
-                    emit("al_heapsort(" + buf + ", " + n + ", sizeof(double), " + ordFn(Type.F64) + ");");
-                    emit(r + " = " + n + " % 2u == 1u ? " + buf + "[" + n + " / 2u] : (" + buf + "[" + n + " / 2u - 1u] + " + buf
-                        + "[" + n + " / 2u]) / 2.0;");
-                    close("}");
-                    return r;
-                }
-                String sum = tmp(Type.F64, "0.0");
-                openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                emit(sum + " = " + sum + " + (double)(" + h + ").v[" + i + "];");
-                close(2);
-                String mean = tmp(Type.F64, sum + " / (double)" + n);
-                if (c.builtin == Builtin.MEAN) return mean;
-                String sq = tmp(Type.F64, "0.0");
-                String j = fresh();
-                openLoop(j, "for (" + j + " = 0; " + j + " < " + n + "; " + j + "++) {");
-                emit("double al_d = (double)(" + h + ").v[" + j + "] - " + mean + ";");
-                emit(sq + " = " + sq + " + al_rnd(al_d * al_d);");
-                close(2);
-                String v = tmp(Type.F64, sq + " / (double)" + n);
-                return c.builtin == Builtin.VARIANCE ? v : tmp(Type.F64, "sqrt(" + v + ")");
-            }
-            case RANDOM_U64, RANDOM_INT, RANDOM_F64 -> {
-                String rng = "(uint64_t *)&(" + lower(args.get(0).expr()) + ")";
-                if (c.builtin == Builtin.RANDOM_INT) {
-                    String lo = tmp(Type.I64, lower(args.get(1).expr()));
-                    String hi = tmp(Type.I64, lower(args.get(2).expr()));
-                    return tmp(Type.I64, "al_rand_int(" + rng + ", " + lo + ", " + hi + ", " + at + ")");
-                }
-                return tmp(c.type, c.builtin == Builtin.RANDOM_U64 ? "al_rand_next(" + rng + ")" : "al_rand_f64(" + rng + ")");
-            }
-            case SHUFFLE -> {
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                String base = elems(t, place);
-                String n = lenOf(t, place);
-                String rng = "(uint64_t *)&(" + lower(args.get(1).expr()) + ")";
-                emit("al_shuffle(" + base + ", " + n + ", sizeof " + base + "[0], " + rng + ");");
-                return null;
-            }
-            case BASE64_DECODE, HEX_DECODE, URL_DECODE -> {
-                String v = lowerLvalue(args.get(0).expr());
-                Type st = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-                String r = tmp(st, "{0}");
-                String fn = c.builtin == Builtin.BASE64_DECODE ? "al_b64_decode" : c.builtin == Builtin.HEX_DECODE ? "al_hex_decode"
-                    : "al_url_decode";
-                String ok = tmp(Type.BOOL, fn + "(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len)");
-                return optionValue(c.type, ok, r);
-            }
-            case SEAL -> {
-                Expr x = args.get(0).expr();
-                Type inner = ((Type.StructT) c.type).decl().fields.get(0).type;
-                String r = tmp(c.type, "{0}");
-                emit(r + ".f_value = " + coerce(lower(x), x.type, inner) + ";");
-                return r;
-            }
-            case DECLASSIFY -> {
-                return tmp(c.type, "(" + lowerLvalue(args.get(0).expr()) + ").f_value");
-            }
-            case TRUST -> {
-                Expr x = args.get(0).expr();
-                return tmp(c.type, coerce(lower(x), x.type, c.type));
-            }
-            case SECRET_EQ -> {
-                String[] a = secretBytes(args.get(0).expr());
-                String[] b = secretBytes(args.get(1).expr());
-                return tmp(Type.BOOL, "al_secret_eq(" + a[0] + ", " + a[1] + ", " + b[0] + ", " + b[1] + ") != 0");
-            }
-            case HMAC_SHA256 -> {
-                String[] k = secretBytes(args.get(0).expr());
-                String[] d = bytesOf(args.get(1).expr());
-                String r = tmp(c.type, "{0}");
-                emit("al_hmac_sha256_hex(" + r + ".b, " + k[0] + ", " + k[1] + ", " + d[0] + ", " + d[1] + ");");
-                emit(r + ".len = 64u;");
-                return r;
-            }
-            case SHA256 -> {
-                String[] d = bytesOf(args.get(0).expr());
-                String r = tmp(c.type, "{0}");
-                emit("al_sha256_hex(" + r + ".b, " + d[0] + ", " + d[1] + ");");
-                emit(r + ".len = 64u;");
-                return r;
-            }
-            case CRC32 -> {
-                String[] d = bytesOf(args.get(0).expr());
-                return tmp(Type.U32, "al_crc32(" + d[0] + ", " + d[1] + ")");
-            }
-            case IS_LEAP_YEAR -> {
-                return tmp(Type.BOOL, "al_is_leap_year(" + lower(args.get(0).expr()) + ") != 0");
-            }
-            case DAYS_IN_MONTH, ADD_MONTHS -> {
-                String a = tmp(Type.I64, lower(args.get(0).expr()));
-                String b = tmp(Type.I64, lower(args.get(1).expr()));
-                return tmp(Type.I64, "al_" + c.builtin.name + "(" + a + ", " + b + ", " + at + ")");
-            }
-            case FORMAT_DATE, FORMAT_DATETIME -> {
-                String z = tmp(Type.I64, lower(args.get(0).expr()));
-                String r = tmp(c.type, "{0}");
-                emit("al_" + c.builtin.name + "(" + r + ".b, " + z + ", " + at + ");");
-                emit(r + ".len = " + ((Type.Str) c.type).cap() + "u;");
-                return r;
-            }
-            case PARSE_DATETIME -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String t = fresh();
-                emit("int64_t " + t + " = 0;");
-                String ok = tmp(Type.BOOL, "al_parse_datetime((" + v + ").b, (" + v + ").len, &" + t + ") != 0");
-                return optionValue(c.type, ok, t);
-            }
-            case NEXT_PERMUTATION -> {
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                String base = elems(t, place);
-                String n = lenOf(t, place);
-                return tmp(Type.BOOL, "al_next_perm(" + base + ", " + n + ", sizeof " + base + "[0], " + ordFn(Type.elementOf(t)) + ")");
-            }
-            case NEXT_COMBINATION -> {
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                String n = lenOf(t, place);
-                String total = tmp(Type.I64, lower(args.get(1).expr()));
-                return tmp(Type.BOOL, "al_next_comb((" + place + ").v, " + n + ", " + total + ", " + at + ")");
-            }
-            case UNIQUE -> {
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                if (t instanceof Type.Str) {
-                    emit("al_unique_bytes((" + place + ").b, &(" + place + ").len);");
-                    return null;
-                }
-                Type elem = Type.elementOf(t);
-                String sp = fresh(), w = fresh(), i = fresh(), j = fresh(), dup = fresh();
-                open("{");
-                emit(ct(t) + " *" + sp + " = &(" + place + ");");
-                emit("uint32_t " + w + " = 0, " + i + ", " + j + ";");
-                open("for (" + i + " = 0; " + i + " < " + sp + "->len; " + i + "++) {");
-                emit("int " + dup + " = 0;");
-                emit("for (" + j + " = 0; " + j + " < " + w + " && !" + dup + "; " + j + "++) " + dup + " = ("
-                    + eqExpr(elem, elem, sp + "->v[" + j + "]", sp + "->v[" + i + "]") + " != 0);");
-                open("if (!" + dup + ") {");
-                emit("if (" + w + " != " + i + ") " + sp + "->v[" + w + "] = " + sp + "->v[" + i + "];");
-                emit(w + "++;");
-                close(2);
-                emit(sp + "->len = " + w + ";");
-                close("}");
-                return null;
-            }
-            case FREQUENCIES -> {
-                Into target = takeInto();
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                Type.MapT mt = (Type.MapT) c.type;
-                String r = dest(c.type, target);
-                boolean str = xs.type instanceof Type.Str;
-                String n = str ? "(" + h + ").len" : lenOf(xs.type, h);
-                Type elem = Type.elementOf(xs.type);
-                String i = fresh();
-                String m = keyedFns(mt);
-                openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                emit(ct(mt.key()) + " al_k = " + coerce("(" + h + ")." + (str ? "b" : "v") + "[" + i + "]", elem, mt.key()) + ";");
-                emit("int al_found;");
-                emit("uint32_t al_at = al_find_" + m + "(&" + r + ", &al_k, &al_found);");
-                emit("if (al_found) " + r + ".v[al_at] += 1;");
-                emit("else *al_put_" + m + "(&" + r + ", &al_k, " + at + ") = 1;");
-                close(2);
-                return r;
-            }
-            case FIRST, LAST -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                boolean str = xs.type instanceof Type.Str;
-                String n = str ? "(" + h + ").len" : lenOf(xs.type, h);
-                String i = c.builtin == Builtin.FIRST ? "0" : n + " - 1u";
-                if (xs.type instanceof Type.DequeT d) return optionValue(c.type, n + " > 0", dequeAt(h, d, i));
-                return optionValue(c.type, n + " > 0", "(" + h + ")." + (str ? "b" : "v") + "[" + i + "]");
-            }
-            case IS_ASCII -> {
-                Expr a = args.get(0).expr();
-                if (a.type instanceof Type.Str) {
-                    String v = lowerLvalue(a);
-                    return tmp(Type.BOOL, "al_is_ascii((" + v + ").b, (" + v + ").len)");
-                }
-                return tmp(Type.BOOL, "(" + lower(a) + ") < 128");
-            }
-            case EQ_IGNORE_CASE -> {
-                String a = lowerLvalue(args.get(0).expr());
-                String b = lowerLvalue(args.get(1).expr());
-                return tmp(Type.BOOL, "al_eq_ignore_case((" + a + ").b, (" + a + ").len, (" + b + ").b, (" + b + ").len)");
-            }
-            case CAPITALIZE -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String r = tmp(c.type, "{0}");
-                emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, 0);");
-                emit("if (" + r + ".len > 0 && " + r + ".b[0] >= 97 && " + r + ".b[0] <= 122) " + r + ".b[0] = (uint8_t)(" + r + ".b[0] - 32);");
-                return r;
-            }
-            case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
-            case PANIC -> {
-                String v = lowerLvalue(args.get(0).expr());
-                open("{");
-                emit("al_out al_e = al_trap_begin(\"R0010\");");
-                emit("AL_PUTS(&al_e, \"panic: \");");
-                emit("al_fmt_str(&al_e, (" + v + ").b, (" + v + ").len, 0);");
-                emit("al_trap_end(&al_e, " + at + ");");
-                close("}");
-                return null;
-            }
-            default -> {
-                return builtinMore(c);
-            }
-        }
-    }
-
-    /** The builtins for money, the web, fitting text, statistics, dates and the rest of the math. */
-    private String builtinMore(Call c) {
-        List<Arg> args = c.args;
-        String at = loc(c.span);
-        return switch (c.builtin) {
-            case DIV_ROUND -> {
-                PrimKind k = Type.kind(c.type);
-                String a = tmp(c.type, lower(args.get(0).expr()));
-                String b = tmp(c.type, lower(args.get(1).expr()));
-                emit("if (" + b + " == 0) al_div_zero(\"div_round by zero\", " + at + ");");
-                String q = tmp(c.type, arith(BinOp.DIV, k, k, a, b, c.span));
-                String r = tmp(c.type, k.signed ? "(" + b + " == -1 ? 0 : (" + cPrim(k) + ")(" + a + " % " + b + "))" : "(" + cPrim(k) + ")(" + a + " % " + b + ")");
-                if (k.signed) {
-                    emit("if (" + r + " != 0 && al_mag((int64_t)" + r + ") >= al_mag((int64_t)" + b + ") - al_mag((int64_t)" + r + ")) " + q
-                        + " = (" + cPrim(k) + ")((" + a + " < 0) == (" + b + " < 0) ? " + q + " + 1 : " + q + " - 1);");
-                } else {
-                    emit("if (" + r + " != 0 && " + r + " >= " + b + " - " + r + ") " + q + " = (" + cPrim(k) + ")(" + q + " + 1u);");
-                }
-                yield q;
-            }
-            case ALLOCATE -> {
-                String total = tmp(Type.I64, lower(args.get(0).expr()));
-                Expr ws = args.get(1).expr();
-                String h = lowerLvalue(ws);
-                String n = lenOf(ws.type, h);
-                String r = tmp(c.type, "{0}");
-                long cap = Math.max(1, ((Type.ListT) c.type).cap());
-                open("{");
-                emit("uint64_t al_rem[" + cap + "];");
-                emit("al_allocate(" + r + ".v, al_rem, (" + h + ").v, " + n + ", " + total + ", " + at + ");");
-                close("}");
-                emit(r + ".len = " + n + ";");
-                yield r;
-            }
-            case PERCENTILE, MODE -> {
-                Expr xs = args.get(0).expr();
-                String h = lowerLvalue(xs);
-                boolean pct = c.builtin == Builtin.PERCENTILE;
-                String p = pct ? tmp(Type.F64, lower(args.get(1).expr())) : null;
-                String n = nonEmpty(c, xs, h, at);
-                Type elem = Type.elementOf(xs.type);
-                Type bt = pct ? Type.F64 : elem;
-                String i = fresh();
-                String buf = fresh();
-                String r = tmp(c.type, pct ? "0.0" : "0");
-                long cap = Math.max(1, xs.type instanceof Type.ArrayT arr ? arr.len() : Type.capacity(xs.type));
-                if (pct) {
-                    open("if (!(" + p + " >= 0.0 && " + p + " <= 100.0)) {");
-                    emit("al_out al_e = al_trap_begin(\"R0013\");");
-                    emit("AL_PUTS(&al_e, \"percentile() needs a percentile from 0.0 to 100.0, found \");");
-                    emit(fmtStmt(Type.F64, "&al_e", p, "0"));
-                    emit("al_trap_end(&al_e, " + at + ");");
-                    close("}");
-                }
-                open("{");
-                emit(ct(bt) + " " + buf + "[" + cap + "];");
-                openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                emit(buf + "[" + i + "] = (" + ct(bt) + ")(" + h + ").v[" + i + "];");
-                close(2);
-                emit("al_heapsort(" + buf + ", " + n + ", sizeof " + buf + "[0], " + ordFn(bt) + ");");
-                if (pct) {
-                    emit(r + " = al_percentile(" + buf + ", " + n + ", " + p + ");");
-                } else {
-                    String j = fresh();
-                    String best = fresh();
-                    emit("uint32_t " + best + " = 0, " + j + ";");
-                    openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + " = " + j + ") {");
-                    emit("for (" + j + " = " + i + "; " + j + " < " + n + " && " + buf + "[" + j + "] == " + buf + "[" + i + "]; " + j + "++) {}");
-                    emit("if (" + j + " - " + i + " > " + best + ") {");
-                    emit("    " + best + " = " + j + " - " + i + ";");
-                    emit("    " + r + " = " + buf + "[" + i + "];");
-                    emit("}");
-                    close(2);
-                }
-                close("}");
-                yield r;
-            }
-            case HYPOT -> {
-                PrimKind k = Type.kind(c.type);
-                String x = tmp(c.type, lower(args.get(0).expr()));
-                String y = tmp(c.type, lower(args.get(1).expr()));
-                yield tmp(c.type, "(" + cPrim(k) + ")al_m_hypot((double)" + x + ", (double)" + y + ")");
-            }
-            case PARSE_DECIMAL -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String d = places(c, args.get(1).expr(), at);
-                String out = fresh();
-                emit("int64_t " + out + " = 0;");
-                String ok = tmp(Type.BOOL, "al_parse_decimal((" + v + ").b, (" + v + ").len, " + d + ", &" + out + ") != 0");
-                yield optionValue(c.type, ok, out);
-            }
-            case URL_SCHEME, URL_HOST, URL_PATH, QUERY_GET, JSON_GET, BASE64URL_DECODE -> {
-                String v = lowerLvalue(args.get(0).expr());
-                Type st = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-                String k = args.size() > 1 ? lowerLvalue(args.get(1).expr()) : null;
-                String r = tmp(st, "{0}");
-                String call = switch (c.builtin) {
-                    case URL_SCHEME, URL_HOST, URL_PATH -> "al_url_part(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len, "
-                        + (c.builtin == Builtin.URL_SCHEME ? 0 : c.builtin == Builtin.URL_HOST ? 1 : 2) + ")";
-                    case QUERY_GET -> "al_query_get(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len, (" + k + ").b, (" + k + ").len)";
-                    case JSON_GET -> "al_json_get(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len, (" + k + ").b, (" + k + ").len)";
-                    default -> "al_b64url_decode(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len)";
-                };
-                String ok = tmp(Type.BOOL, call + " != 0");
-                yield optionValue(c.type, ok, r);
-            }
-            case URL_PORT, PARSE_TIME -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String out = fresh();
-                emit("int64_t " + out + " = 0;");
-                String fn = c.builtin == Builtin.URL_PORT ? "al_url_port" : "al_parse_time";
-                String ok = tmp(Type.BOOL, fn + "((" + v + ").b, (" + v + ").len, &" + out + ") != 0");
-                yield optionValue(c.type, ok, out);
-            }
-            case TRUNCATE -> {
-                String v = lowerLvalue(args.get(0).expr());
-                Type mt = args.get(1).expr().type;
-                String max = tmp(mt, lower(args.get(1).expr()));
-                String[] suffix = args.size() > 2 ? strPattern(lowerLvalue(args.get(2).expr())) : new String[] {"(const uint8_t *)\"\"", "0u"};
-                boolean signed = Type.kind(mt).signed;
-                // Without a suffix, an unsigned max is never too small, and C compilers reject a comparison that is always false.
-                boolean noSuffix = args.size() < 3;
-                String big = signed ? "(int64_t)(" + max + ") < " + (noSuffix ? "0" : "(int64_t)" + suffix[1])
-                    : noSuffix ? "0" : "(uint64_t)(" + max + ") < (uint64_t)" + suffix[1];
-                open("if (" + big + ") {");
-                emit("al_out al_e = al_trap_begin(\"R0013\");");
-                emit("AL_PUTS(&al_e, \"truncate() needs at least len(suffix), \");");
-                emit("al_fmt_u64(&al_e, (uint64_t)" + suffix[1] + ");");
-                emit("AL_PUTS(&al_e, \", bytes, found \");");
-                emit(fmtStmt(mt, "&al_e", max, "0"));
-                emit("al_trap_end(&al_e, " + at + ");");
-                close("}");
-                String r = tmp(c.type, "{0}");
-                String fits = signed ? "(int64_t)(" + v + ").len <= (int64_t)(" + max + ")" : "(uint64_t)(" + v + ").len <= (uint64_t)(" + max + ")";
-                open("if (" + fits + ") {");
-                emit(r + ".len = al_copy_bytes(" + r + ".b, (" + v + ").b, (" + v + ").len);");
-                close("} else {");
-                indent++;
-                emit(r + ".len = al_truncate_keep((" + v + ").b, (uint64_t)(" + max + "), " + suffix[1] + ");");
-                emit("(void)al_copy_bytes(" + r + ".b, (" + v + ").b, " + r + ".len);");
-                emit(r + ".len += al_copy_bytes(" + r + ".b + " + r + ".len, " + suffix[0] + ", " + suffix[1] + ");");
-                close("}");
-                yield r;
-            }
-            case COLLAPSE_SPACE -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String r = tmp(c.type, "{0}");
-                emit(r + ".len = al_collapse_space(" + r + ".b, (" + v + ").b, (" + v + ").len);");
-                yield r;
-            }
-            case DAY_OF_YEAR -> tmp(Type.I64, "al_day_of_year(" + lower(args.get(0).expr()) + ", " + at + ")");
-            case ISO_WEEK -> {
-                String z = tmp(Type.I64, lower(args.get(0).expr()));
-                String r = tmp(c.type, "{0}");
-                emit("al_iso_week(" + z + ", &" + r + ".e0, &" + r + ".e1, " + at + ");");
-                yield r;
-            }
-            default -> toolkit(c);
-        };
-    }
-
-    /** Traps (R0013) with the message, a constant, when the C condition cond holds. */
-    private void trapIf(String cond, String message, String at) {
-        emit("if (" + cond + ") AL_TRAP(\"R0013\", " + cString(utf8(message)) + ", " + at + ");");
-    }
-
-    /**
-     * The condition under which an integer v of kind from fits the integer kind to, as a C expression, written so that
-     * no comparison in it is always true or false, which C compilers reject.
-     */
-    private static String intFits(PrimKind from, PrimKind to, String v) {
-        String max = (to.signed ? "INT" : "UINT") + to.bits + "_MAX";
-        if (from.signed && to.signed) {
-            return to.bits < from.bits ? "(int64_t)(" + v + ") >= INT" + to.bits + "_MIN && (int64_t)(" + v + ") <= " + max : "1";
-        }
-        if (from.signed) {
-            String pos = "(int64_t)(" + v + ") >= 0";
-            return to.bits < from.bits ? pos + " && (uint64_t)(int64_t)(" + v + ") <= " + max : pos;
-        }
-        if (to.signed) return to.bits <= from.bits ? "(uint64_t)(" + v + ") <= (uint64_t)" + max : "1";
-        return to.bits < from.bits ? "(uint64_t)(" + v + ") <= " + max : "1";
-    }
-
-    /** The builtins of the toolkit: addresses, hashes, Base32, UUIDs, globs, durations, JSON, URLs and bytes. */
-    private String toolkit(Call c) {
-        List<Arg> args = c.args;
-        String at = loc(c.span);
-        return switch (c.builtin) {
-            case SHA1, SHA512 -> {
-                String[] d = bytesOf(args.get(0).expr());
-                int n = c.builtin == Builtin.SHA1 ? 40 : 128;
-                String r = tmp(c.type, "{0}");
-                emit("al_sha_hex(" + r + ".b, " + d[0] + ", " + d[1] + ", " + (n == 40 ? 0 : 1) + ");");
-                emit(r + ".len = " + n + "u;");
-                yield r;
-            }
-            case HMAC_SHA1, HMAC_SHA512 -> {
-                String[] k = secretBytes(args.get(0).expr());
-                String[] d = bytesOf(args.get(1).expr());
-                int n = c.builtin == Builtin.HMAC_SHA1 ? 40 : 128;
-                String r = tmp(c.type, "{0}");
-                emit("al_hmac_hex(" + r + ".b, " + k[0] + ", " + k[1] + ", " + d[0] + ", " + d[1] + ", " + (n == 40 ? 0 : 1) + ");");
-                emit(r + ".len = " + n + "u;");
-                yield r;
-            }
-            case TOTP -> {
-                String[] k = secretBytes(args.get(0).expr());
-                String t = tmp(Type.I64, lower(args.get(1).expr()));
-                rangeTrap(t + " < 0", "totp() needs a time of 0 or more, found ", Type.I64, t, at);
-                String r = tmp(c.type, "{0}");
-                trapIf("!al_totp(" + r + ".b, " + k[0] + ", " + k[1] + ", " + t + ")",
-                    "totp() needs the key as Base32 text of at least one byte", at);
-                emit(r + ".len = 6u;");
-                yield r;
-            }
-            case BASE32_DECODE, URL_JOIN -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String w = args.size() > 1 ? lowerLvalue(args.get(1).expr()) : null;
-                Type st = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-                String r = tmp(st, "{0}");
-                String call;
-                if (c.builtin == Builtin.BASE32_DECODE) {
-                    call = "al_b32_decode(" + r + ".b, &" + r + ".len, (" + v + ").b, (" + v + ").len)";
-                } else {
-                    String scratch = tmp(st, "{0}");
-                    call = "al_url_join(" + r + ".b, &" + r + ".len, " + scratch + ".b, (" + v + ").b, (" + v + ").len, (" + w + ").b, ("
-                        + w + ").len)";
-                }
-                String ok = tmp(Type.BOOL, call + " != 0");
-                yield optionValue(c.type, ok, r);
-            }
-            case IS_IP, IS_PUBLIC_IP, IS_UUID -> {
-                String v = lowerLvalue(args.get(0).expr());
-                if (c.builtin == Builtin.IS_IP) {
-                    String a = fresh();
-                    emit("uint8_t " + a + "[16];");
-                    yield tmp(Type.BOOL, "al_ip_parse((" + v + ").b, (" + v + ").len, " + a + ") != 0");
-                }
-                yield tmp(Type.BOOL, (c.builtin == Builtin.IS_PUBLIC_IP ? "al_is_public_ip((" : "al_is_uuid((") + v + ").b, (" + v + ").len)");
-            }
-            case CIDR_CONTAINS -> {
-                String net = lowerLvalue(args.get(0).expr());
-                String ip = lowerLvalue(args.get(1).expr());
-                String a = fresh();
-                emit("uint8_t " + a + "[17];");
-                trapIf("!al_cidr_parse((" + net + ").b, (" + net + ").len, " + a + ")",
-                    "cidr_contains() needs a network such as 10.0.0.0/8 or fd00::/8", at);
-                yield tmp(Type.BOOL, "al_cidr_contains(" + a + ", (" + ip + ").b, (" + ip + ").len)");
-            }
-            case GLOB_MATCH -> {
-                String s = lowerLvalue(args.get(0).expr());
-                String p = lowerLvalue(args.get(1).expr());
-                String r = tmp(Type.BOOL, "0");
-                open("{");
-                emit("al_glob al_g;");
-                emit("const char *al_why = al_glob_compile(&al_g, (" + p + ").b, (" + p + ").len);");
-                open("if (al_why != 0) {");
-                emit("al_out al_e = al_trap_begin(\"R0013\");");
-                emit("AL_PUTS(&al_e, \"glob_match() pattern is not valid: \");");
-                emit("al_puts_c(&al_e, al_why);");
-                emit("al_trap_end(&al_e, " + at + ");");
-                close("}");
-                emit(r + " = al_glob_match(&al_g, (" + s + ").b, (" + s + ").len);");
-                close("}");
-                yield r;
-            }
-            case EDIT_DISTANCE -> {
-                Expr x = args.get(0).expr();
-                Expr y = args.get(1).expr();
-                String a = lowerLvalue(x);
-                String b = lowerLvalue(y);
-                int ca = Type.capacity(x.type);
-                int cb = Type.capacity(y.type);
-                // The row of the table runs along the text of the smaller capacity: the distance is the same either way.
-                if (ca < cb) {
-                    String t = a;
-                    a = b;
-                    b = t;
-                }
-                String r = tmp(Type.I64, "0");
-                open("{");
-                emit("uint32_t al_row[" + (Math.min(ca, cb) + 1) + "];");
-                emit(r + " = al_edit_distance((" + a + ").b, (" + a + ").len, (" + b + ").b, (" + b + ").len, al_row);");
-                close("}");
-                yield r;
-            }
-            case UUID_V5 -> {
-                String ns = lowerLvalue(args.get(0).expr());
-                String[] d = bytesOf(args.get(1).expr());
-                trapIf("!al_is_uuid((" + ns + ").b, (" + ns + ").len)", "uuid_v5() needs a UUID as its namespace", at);
-                String r = tmp(c.type, "{0}");
-                emit("al_uuid_v5(" + r + ".b, (" + ns + ").b, " + d[0] + ", " + d[1] + ");");
-                emit(r + ".len = 36u;");
-                yield r;
-            }
-            case JSON_LEN -> {
-                Expr text = args.get(0).expr();
-                String v = lowerLvalue(text);
-                String k = lowerLvalue(args.get(1).expr());
-                String tok = tmp(text.type, "{0}");
-                String out = fresh();
-                emit("int64_t " + out + " = 0;");
-                String ok = tmp(Type.BOOL, "al_json_len(" + tok + ".b, (" + v + ").b, (" + v + ").len, (" + k + ").b, (" + k + ").len, &"
-                    + out + ") != 0");
-                yield optionValue(c.type, ok, out);
-            }
-            case JSON_KEYS -> {
-                Expr text = args.get(0).expr();
-                String v = lowerLvalue(text);
-                String k = lowerLvalue(args.get(1).expr());
-                Type.ListT lt = (Type.ListT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-                int kcap = ((Type.Str) lt.elem()).cap();
-                String tok = tmp(text.type, "{0}");
-                String r = tmp(lt, "{0}");
-                String where = fresh();
-                emit("uint32_t " + where + " = 0;");
-                String ok = tmp(Type.BOOL, "al_json_at(" + tok + ".b, (" + v + ").b, (" + v + ").len, (" + k + ").b, (" + k + ").len, &"
-                    + where + ") != 0 && (" + v + ").b[" + where + "] == '{'");
-                open("if (" + ok + ") {");
-                emit("uint32_t al_i = al_jws((" + v + ").b, (" + v + ").len, " + where + " + 1u), al_j;");
-                emit(ct(lt.elem()) + " al_k;");
-                open("while ((" + v + ").b[al_i] != '}') {");
-                emit("if (al_json_next_key((" + v + ").b, (" + v + ").len, &al_i, al_k.b, &al_k.len, " + kcap + "u) < 0) {");
-                emit("    " + ok + " = 0;");
-                emit("    break;");
-                emit("}");
-                emit("for (al_j = 0; al_j < " + r + ".len && !al_eq_bytes(" + r + ".v[al_j].b, " + r + ".v[al_j].len, al_k.b, al_k.len); "
-                    + "al_j++) {}");
-                emit("if (al_j < " + r + ".len || " + r + ".len >= " + lt.cap() + "u) {");
-                emit("    " + ok + " = 0;");
-                emit("    break;");
-                emit("}");
-                emit(r + ".v[" + r + ".len++] = al_k;");
-                close("}");
-                close("}");
-                yield optionValue(c.type, ok, r);
-            }
-            case PARSE_DURATION -> {
-                String v = lowerLvalue(args.get(0).expr());
-                String out = fresh();
-                emit("int64_t " + out + " = 0;");
-                String ok = tmp(Type.BOOL, "al_parse_duration((" + v + ").b, (" + v + ").len, &" + out + ") != 0");
-                yield optionValue(c.type, ok, out);
-            }
-            case FORMAT_TIME -> {
-                String t = tmp(Type.I64, lower(args.get(0).expr()));
-                rangeTrap(t + " < 0 || " + t + " >= 86400", "format_time() needs 0 to 86399 seconds, found ", Type.I64, t, at);
-                String r = tmp(c.type, "{0}");
-                emit("al_format_time(" + r + ".b, " + t + ");");
-                emit(r + ".len = 8u;");
-                yield r;
-            }
-            case TRY_CONVERT -> tryConvert(c);
-            case SWAP_BYTES -> {
-                PrimKind k = Type.kind(c.type);
-                String v = tmp(c.type, lower(args.get(0).expr()));
-                yield tmp(c.type, "(" + cPrim(k) + ")al_bswap((uint64_t)(" + v + "), " + k.bits / 8 + ")");
-            }
-            case READ_LE, READ_BE -> {
-                PrimKind k = Type.kind(c.type);
-                int size = k.bits / 8;
-                String[] d = bytesOf(args.get(0).expr());
-                Type it = args.get(1).expr().type;
-                String i = tmp(it, lower(args.get(1).expr()));
-                String n = tmp(Type.U32, "(uint32_t)" + d[1]);
-                String bad = (Type.kind(it).signed ? "(int64_t)(" + i + ") < 0 || " + n + " < " + size + "u || (int64_t)(" + i
-                    + ") > (int64_t)(" + n + " - " + size + "u)" : n + " < " + size + "u || (uint64_t)(" + i + ") > (uint64_t)(" + n + " - "
-                    + size + "u)");
-                open("if (" + bad + ") {");
-                emit("al_out al_e = al_trap_begin(\"R0003\");");
-                emit("AL_PUTS(&al_e, " + cString(utf8(c.name + "() reads " + size + " bytes from position ")) + ");");
-                emit(fmtStmt(it, "&al_e", i, "0"));
-                emit("AL_PUTS(&al_e, \", but the data has \");");
-                emit("al_fmt_u64(&al_e, (uint64_t)" + n + ");");
-                emit("al_trap_end(&al_e, " + at + ");");
-                close("}");
-                yield tmp(c.type, "(" + cPrim(k) + ")al_read_bytes(" + d[0] + " + (uint32_t)(" + i + "), " + size + ", "
-                    + (c.builtin == Builtin.READ_LE ? 1 : 0) + ")");
-            }
-            case PUSH_LE, PUSH_BE -> {
-                Type t = args.get(0).expr().type;
-                String place = lower(args.get(0).expr());
-                Expr x = args.get(1).expr();
-                String v = tmp(x.type, lower(x));
-                int size = Type.kind(x.type).bits / 8;
-                int cap = Type.capacity(t);
-                String data = elems(t, place);
-                open("if (" + cap + "u - (" + place + ").len < " + size + "u) {");
-                emit("al_out al_e = al_trap_begin(\"R0004\");");
-                emit("AL_PUTS(&al_e, " + cString(utf8(c.name + "() adds " + size + " bytes to ")) + ");");
-                emit("al_fmt_u64(&al_e, (uint64_t)(" + place + ").len);");
-                emit("AL_PUTS(&al_e, " + cString(utf8(" of capacity " + cap)) + ");");
-                emit("al_trap_end(&al_e, " + at + ");");
-                close("}");
-                emit("al_write_bytes(" + data + " + (" + place + ").len, (uint64_t)(" + v + "), " + size + ", "
-                    + (c.builtin == Builtin.PUSH_LE ? 1 : 0) + ");");
-                emit("(" + place + ").len += " + size + "u;");
-                yield null;
-            }
-            default -> throw new IllegalStateException(c.builtin.name);
-        };
-    }
-
-    /** try_convert(x): an Option of the conversion, Option.None where it would trap. */
-    private String tryConvert(Call c) {
-        Expr x = c.args.get(0).expr();
-        Type to = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
-        if (to instanceof Type.Str || to instanceof Type.ListT) {
-            String v = lowerLvalue(x);
-            int cap = Type.capacity(to);
-            String ok = tmp(Type.BOOL, "(" + v + ").len <= " + cap + "u");
-            String r = tmp(to, "{0}");
-            open("if (" + ok + ") {");
-            if (to instanceof Type.Str) {
-                emit(r + ".len = al_copy_bytes(" + r + ".b, (" + v + ").b, (" + v + ").len);");
-            } else {
-                emit("uint32_t al_i;");
-                emit("for (al_i = 0; al_i < (" + v + ").len; al_i++) " + r + ".v[al_i] = (" + v + ").v[al_i];");
-                emit(r + ".len = (" + v + ").len;");
-            }
-            close("}");
-            return optionValue(c.type, ok, r);
-        }
-        PrimKind k = Type.kind(to);
-        String out = tmp(to, "0");
-        String ok;
-        if (x.type instanceof Type.Str) {
-            String v = lowerLvalue(x);
-            String carrier = fresh();
-            String max = "(uint64_t)" + (k.signed ? "INT" : "UINT") + k.bits + "_MAX";
-            emit((k.signed ? "int64_t " : "uint64_t ") + carrier + " = 0;");
-            ok = tmp(Type.BOOL, (k.signed ? "al_try_str_s((" : "al_try_str_u((") + v + ").b, (" + v + ").len, " + max + ", &" + carrier
-                + ") != 0");
-            emit(out + " = (" + cPrim(k) + ")" + carrier + ";");
-        } else if (Type.isFloat(x.type)) {
-            String v = tmp(Type.F64, "(double)(" + lower(x) + ")");
-            String d = fresh();
-            emit("double " + d + " = 0.0;");
-            ok = tmp(Type.BOOL, "al_f2i_try(" + v + ", " + k.min() + ".0, " + k.max().add(java.math.BigInteger.ONE) + ".0, &" + d + ") != 0");
-            emit(out + " = (" + cPrim(k) + ")" + d + ";");
-        } else {
-            String v = tmp(x.type, lower(x));
-            ok = tmp(Type.BOOL, intFits(Type.kind(x.type), k, v));
-            emit(out + " = (" + cPrim(k) + ")" + v + ";");
-        }
-        return optionValue(c.type, ok, out);
-    }
-
     // =================================================================== standard library helpers
 
-    /** A str or a u8 byte as a C pointer and length: the str's bytes, or the byte in a temporary. */
-    /** Declares the al_re re in the block open now and compiles the pattern in the lvalue p into it; traps if it is not valid. */
-    private void compileRegex(Call c, String re, String p, String at) {
-        emit("al_re " + re + ";");
-        open("if (al_re_compile(&" + re + ", (" + p + ").b, (" + p + ").len) < 0) {");
-        emit("al_out al_e = al_trap_begin(\"R0013\");");
-        emit("AL_PUTS(&al_e, \"" + c.name + "() pattern is not valid: \");");
-        emit("al_puts_c(&al_e, " + re + ".why);");
-        emit("if (" + re + ".esc != 0) { char al_c = (char)" + re + ".esc; al_put(&al_e, &al_c, 1); }");
-        emit("AL_PUTS(&al_e, \" at byte \");");
-        emit("al_fmt_u64(&al_e, " + re + ".at);");
-        emit("al_trap_end(&al_e, " + at + ");");
-        close("}");
-    }
-
-    /**
-     * Adds the bytes [from, to) of the str in the lvalue s to the list of strs r, as split and the functions like it do:
-     * traps (R0004) if the list is full or the piece does not fit a str of the list.
-     */
-    private void pushPiece(Call c, Type.ListT lt, String r, String s, String from, String to, String at) {
-        int k = ((Type.Str) lt.elem()).cap();
-        emit("if (" + r + ".len >= " + lt.cap() + "u) al_pieces_trap(" + cString(utf8(c.name + " makes more than " + lt.cap()
-            + " pieces, the capacity of " + lt)) + ", " + at + ");");
-        emit("if (" + to + " - " + from + " > " + k + "u) al_named_piece_trap(\"" + c.name + "\", " + to + " - " + from + ", " + k
-            + "u, " + at + ");");
-        emit(r + ".v[" + r + ".len].len = al_copy_bytes(" + r + ".v[" + r + ".len].b, (" + s + ").b + " + from + ", " + to + " - "
-            + from + ");");
-        emit(r + ".len++;");
-    }
-
-    /**
-     * split_csv (try_ false) or try_split_csv: the fields of the str in the lvalue v into the list r, as Stdlib.csv reads
-     * them and in the order it checks them. Returns a temporary that is 1, or 0 when try_split_csv gave up.
-     */
-    private String csvFields(Type.ListT lt, String r, String v, String sep, boolean try_, String at) {
-        int k = ((Type.Str) lt.elem()).cap();
-        String ok = try_ ? tmp(Type.BOOL, "1") : null;
-        String n = fresh(), pos = fresh(), flen = fresh(), bad = fresh(), st = fresh();
-        String full = cString(utf8("split_csv makes more than " + lt.cap() + " pieces, the capacity of " + lt));
-        open("{");
-        emit("uint32_t " + n + " = (" + v + ").len, " + pos + " = 0, " + flen + " = 0, " + bad + " = 0;");
-        emit("int " + st + ";");
-        emit("if (" + n + " > 0 && (" + v + ").b[" + n + " - 1] == 13) " + n + "--;");
-        emit(r + ".len = 0;");
-        open("while (" + pos + " <= " + n + ") {");
-        String fail = try_ ? "{ " + r + ".len = 0; " + ok + " = 0; break; }" : null;
-        emit("if (" + r + ".len >= " + lt.cap() + "u) " + (try_ ? fail : "al_pieces_trap(" + full + ", " + at + ");"));
-        emit(st + " = al_csv_field((" + v + ").b, " + n + ", &" + pos + ", " + sep + ", " + r + ".v[" + r + ".len].b, " + k + "u, &"
-            + flen + ", &" + bad + ");");
-        emit("if (" + st + " != 0) " + (try_ ? fail : "al_csv_trap(" + st + ", " + bad + ", " + at + ");"));
-        emit("if (" + flen + " > " + k + "u) " + (try_ ? fail : "al_named_piece_trap(\"split_csv\", " + flen + ", " + k + "u, " + at + ");"));
-        emit(r + ".v[" + r + ".len].len = " + flen + ";");
-        emit(r + ".len++;");
-        close("}");
-        close("}");
-        return ok;
-    }
-
-    /** The bytes of a str, or of a Secret<str[N]>, and their number: a text of secret_eq or the key of hmac_sha256. */
-    private String[] secretBytes(Expr e) {
-        String v = lowerLvalue(e);
-        String s = Type.isSecret(e.type) ? "(" + v + ").f_value" : "(" + v + ")";
-        return new String[] {s + ".b", s + ".len"};
-    }
-
     /** The data of a str, or of an array or list of u8: its bytes and their number, for sha256, crc32 and the encoders. */
-    private String[] bytesOf(Expr e) {
+    String[] bytesOf(Expr e) {
         String v = lowerLvalue(e);
         String data = e.type instanceof Type.Str ? "(" + v + ").b" : "(" + v + ").v";
         String n = e.type instanceof Type.ArrayT a ? a.len() + "u" : "(" + v + ").len";
         return new String[] {data, n};
     }
 
-    private String[] pattern(Expr e) {
+    /** A str or a u8 byte as a C pointer and length: the str's bytes, or the byte in a temporary. */
+    String[] pattern(Expr e) {
         if (e.type instanceof Type.Str) return strPattern(lowerLvalue(e));
         String t = tmp(Type.U8, lower(e));
         return new String[] {"&" + t, "1u"};
     }
 
     /** A pattern str whose value is in the lvalue v. */
-    private static String[] strPattern(String v) {
+    static String[] strPattern(String v) {
         return new String[] {"(" + v + ").b", "(" + v + ").len"};
     }
 
     /** A position argument of any integer type, as an al_pos in a temporary. */
-    private String position(Expr e) {
+    String position(Expr e) {
         String v = lower(e);
         String p = fresh();
         emit("al_pos " + p + " = " + (Type.kind(e.type).signed ? "al_pos_s((int64_t)(" : "al_pos_u((uint64_t)(") + v + "));");
@@ -5299,7 +3191,7 @@ public final class CGen {
     }
 
     /** A C expression ordering lvalues a and b of type t as sort does: negative, zero or positive. */
-    private String cmpExpr(Type t, String a, String b) {
+    String cmpExpr(Type t, String a, String b) {
         return switch (t) {
             case Type.Prim p -> p.kind().isFloat ? "al_cmp_f64((double)(" + a + "), (double)(" + b + "))"
                 : "(((" + a + ") > (" + b + ")) - ((" + a + ") < (" + b + ")))";
@@ -5309,7 +3201,7 @@ public final class CGen {
     }
 
     /** The comparison function of sort for elements of type t, with the signature al_heapsort takes. */
-    private String ordFn(Type t) {
+    String ordFn(Type t) {
         String name = "al_ord_" + mangle(t);
         if (!doneHelpers.add(name)) return name;
         String ty = ct(t);
@@ -5371,83 +3263,15 @@ public final class CGen {
         return name;
     }
 
-    private interface Keep {
+    interface Keep {
         String test(String list, String write, String read);
-    }
-
-    /** retain() and dedup(): keeps, in order, the elements of the list or str xs that keep tests true. */
-    private void compactInPlace(Expr xs, Keep keep) {
-        Type t = xs.type;
-        String place = lower(xs);
-        String sp = fresh(), w = fresh(), i = fresh();
-        String v = t instanceof Type.Str ? "b" : "v";
-        open("{");
-        emit(ct(t) + " *" + sp + " = &(" + place + ");");
-        emit("uint32_t " + w + " = 0, " + i + ";");
-        open("for (" + i + " = 0; " + i + " < " + sp + "->len; " + i + "++) {");
-        open("if (" + keep.test(sp, w, i) + ") {");
-        emit("if (" + w + " != " + i + ") " + sp + "->" + v + "[" + w + "] = " + sp + "->" + v + "[" + i + "];");
-        emit(w + "++;");
-        close(2);
-        emit(sp + "->len = " + w + ";");
-        close("}");
-    }
-
-    /** split() and words() into a list of type t: the pieces in turn, each checked for room and then for size. */
-    private String splitFn(Type.ListT t) {
-        String name = "al_split_" + mangle(t);
-        if (!doneHelpers.add(name)) return name;
-        int k = ((Type.Str) t.elem()).cap();
-        String full = cString(utf8(" makes more than " + t.cap() + " pieces, the capacity of " + t));
-        // With try_, a list it does not fit is left empty and 0 returned (try_split, try_words), not a trap.
-        helpers.append("static int ").append(name).append("(").append(ct(t)).append(" *r, const uint8_t *s, uint32_t n, ")
-            .append("const uint8_t *sep, uint32_t sn, int words, int try_, int line, int col) {\n")
-            .append("    uint32_t pos = 0, end;\n")
-            .append("    int last = 0;\n")
-            .append("    r->len = 0;\n")
-            .append("    if (!words && sn == 0) AL_TRAP(\"R0013\", \"split separator is empty\", line, col);\n")
-            .append("    for (;;) {\n")
-            .append("        if (words) {\n")
-            .append("            while (pos < n && al_is_space(s[pos])) pos++;\n")
-            .append("            if (pos == n) break;\n")
-            .append("            end = pos;\n")
-            .append("            while (end < n && !al_is_space(s[end])) end++;\n")
-            .append("        } else {\n")
-            .append("            int64_t hit = al_find_bytes(s, n, sep, sn, pos);\n")
-            .append("            last = hit < 0;\n")
-            .append("            end = last ? n : (uint32_t)hit;\n")
-            .append("        }\n")
-            .append("        if (try_ && (r->len >= ").append(t.cap()).append("u || end - pos > ").append(k).append("u)) {\n")
-            .append("            r->len = 0;\n")
-            .append("            return 0;\n")
-            .append("        }\n")
-            .append("        if (r->len >= ").append(t.cap()).append("u) {\n")
-            .append("            al_out e = al_trap_begin(\"R0004\");\n")
-            .append("            if (words) AL_PUTS(&e, \"words\");\n")
-            .append("            else AL_PUTS(&e, \"split\");\n")
-            .append("            AL_PUTS(&e, ").append(full).append(");\n")
-            .append("            al_trap_end(&e, line, col);\n")
-            .append("        }\n")
-            .append("        if (end - pos > ").append(k).append("u) al_piece_trap(words, end - pos, ").append(k).append("u, line, col);\n")
-            .append("        r->v[r->len].len = al_copy_bytes(r->v[r->len].b, s + pos, end - pos);\n")
-            .append("        r->len++;\n")
-            .append("        if (words) {\n")
-            .append("            pos = end;\n")
-            .append("        } else {\n")
-            .append("            if (last) break;\n")
-            .append("            pos = end + sn;\n")
-            .append("        }\n")
-            .append("    }\n")
-            .append("    return 1;\n")
-            .append("}\n\n");
-        return name;
     }
 
     /**
      * The helpers of a map type: find (a binary search, as Stdlib.find), get (R0003 for a missing key), put
      * (adds a new key in its place; R0004 when full) and del. A set has find, ins and del.
      */
-    private String keyedFns(Type t) {
+    String keyedFns(Type t) {
         String m = mangle(t);
         String name = "al_kf_" + m;
         if (!doneHelpers.add(name)) return m;
@@ -5531,53 +3355,14 @@ public final class CGen {
         return m;
     }
 
-    /** chars() into a list of type t: the code points in turn, each checked for room. */
-    private String charsFn(Type.ListT t) {
-        String name = "al_chars_" + mangle(t);
-        if (!doneHelpers.add(name)) return name;
-        String full = cString(utf8("chars makes more than " + t.cap() + " code points, the capacity of " + t));
-        helpers.append("static void ").append(name).append("(").append(ct(t)).append(" *r, const uint8_t *s, uint32_t n, int line, int col) {\n")
-            .append("    uint32_t pos = 0, len;\n")
-            .append("    int ok;\n")
-            .append("    r->len = 0;\n")
-            .append("    while (pos < n) {\n")
-            .append("        uint32_t c = al_utf8_next(s, n, pos, &len, &ok);\n")
-            .append("        if (r->len >= ").append(t.cap()).append("u) AL_TRAP(\"R0004\", ").append(full).append(", line, col);\n")
-            .append("        r->v[r->len++] = c;\n")
-            .append("        pos += len;\n")
-            .append("    }\n")
-            .append("}\n\n");
-        return name;
-    }
-
-    /** join() of an array or list of str, of type parts, into a str of type t. */
-    private String joinFn(Type.Str t, Type parts) {
-        String name = "al_join_" + mangle(t) + "_" + mangle(parts);
-        if (!doneHelpers.add(name)) return name;
-        String n = parts instanceof Type.ArrayT arr ? arr.len() + "u" : "p->len";
-        helpers.append("static void ").append(name).append("(").append(ct(t)).append(" *r, const ").append(ct(parts))
-            .append(" *p, const uint8_t *sep, uint32_t sn, int line, int col) {\n")
-            .append("    uint32_t i;\n")
-            .append("    uint64_t need = 0;\n")
-            .append("    for (i = 0; i < ").append(n).append("; i++) need += p->v[i].len + (i > 0 ? sn : 0);\n")
-            .append("    if (need > ").append(t.cap()).append("u) al_need_trap(\"join\", need, ").append(t.cap()).append("u, line, col);\n")
-            .append("    r->len = 0;\n")
-            .append("    for (i = 0; i < ").append(n).append("; i++) {\n")
-            .append("        if (i > 0) r->len += al_copy_bytes(r->b + r->len, sep, sn);\n")
-            .append("        r->len += al_copy_bytes(r->b + r->len, p->v[i].b, p->v[i].len);\n")
-            .append("    }\n")
-            .append("}\n\n");
-        return name;
-    }
-
     // =================================================================== text helpers
 
-    private String text(Span s) {
+    String text(Span s) {
         String t = (s.file() != null ? s.file() : source).text(s);
         return t.isEmpty() ? "?" : t;
     }
 
-    private static byte[] utf8(String s) {
+    static byte[] utf8(String s) {
         return s.getBytes(StandardCharsets.UTF_8);
     }
 

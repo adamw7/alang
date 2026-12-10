@@ -106,6 +106,11 @@ Every component reports through Diagnostics and may use JSON. The rules, from
   its public methods use only JDK and `alang.api` types.
 - **One value per constant**: the checker evaluates constants with `Interpreter.evalConst`; the C backend
   turns those values into C initializers.
+- **A builtin is a `Builtin` constant and three `BuiltinCalls`**: the constant (in the model) holds its name,
+  signature, documentation and purity; `alang.check.BuiltinCalls` checks a call, `alang.interp.BuiltinCalls`
+  runs it and `alang.cgen.BuiltinCalls` compiles it to C, each keeping to its layer. `BuiltinsTest` (not
+  ArchUnit) fails when one of the three lacks a builtin, or when no program in `tests/run`, which
+  `CBackendTest` runs on both backends, calls it.
 - **ANTLR stays in the parser**; **the AST is written once**, by the parser and the checker.
 - **I/O at the edge**: only the CLI and API touch files, only the CLI stdin or `System.exit`. Nothing reads
   a clock, randomness or the environment, reflects, logs or depends on the locale. The exceptions are in
