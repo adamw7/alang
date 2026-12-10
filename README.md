@@ -189,7 +189,7 @@ vim.lsp.enable('alang')
 
 ## Quick start
 
-In a clone, `bin/alang` builds the jar itself (JDK 25+ and Maven). A C compiler is needed only for `build`.
+In a clone, `bin/alang` builds the jar itself (JDK 25+ and Maven 3.9+). A C compiler is needed only for `build`.
 
 ```sh
 bin/alang run examples/hello.al
