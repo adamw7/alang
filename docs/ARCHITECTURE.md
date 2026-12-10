@@ -112,7 +112,13 @@ Every component reports through Diagnostics and may use JSON. The rules, from
   `serve`: call threads, a `--timeout` watchdog, the `--watch` poller, and `HttpTransport` (clock for logs
   and metrics, random session and task ids, a shutdown hook) and `Tasks` (clock for the timestamps of MCP tasks and
   to forget finished ones). Each call is still one run on one thread, which
-  another can only stop through its `Meter`.
+  another can only stop through its `Meter`. `volatile` fields and `synchronized` methods appear only where
+  threads meet: the server, `HttpTransport`, `Tasks`, `Meter` and `Cancellation`.
+- **Least authority**: only `Hosts` starts a process (the `--hosts` commands), only `HttpTransport` touches
+  the network, and nothing opens an outbound connection. No Java serialization, no native code, no JDK
+  module a compiler has no use for (AWT, SQL, RMI, management).
+- **Traps belong to the interpreter**: only `alang.interp` makes a `Trap`; before a program runs, a problem
+  is a diagnostic. No `assert` statements, which the JVM skips without `-ea`. API classes are final.
 - **One logger**: everything `serve` tells its operator goes through `ServeLog`, the one `McpServer.Log`
   and the one writer of its log: text over stdio, JSON lines over `--http`, stamped with a time that only
   `HttpTransport.jsonLog` supplies. The server's classes and `Main.serve` print nothing themselves; only

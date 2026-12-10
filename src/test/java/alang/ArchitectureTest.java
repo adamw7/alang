@@ -18,6 +18,7 @@ import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
 import com.tngtech.archunit.lang.SimpleConditionEvent;
 import java.io.*;
+import java.net.*;
 import java.nio.charset.Charset;
 import java.util.*;
 import java.util.random.RandomGenerator;
@@ -43,6 +44,14 @@ class ArchitectureTest {
     /** The tasks of an MCP session and its nested classes: they carry timestamps, so they read the clock. */
     private static final String TASKS = "alang\\.cli\\.Tasks(\\$.*)?";
     private static final String GENERATED_PARSER = "alang.parser..";
+    /** What answers host fns over --hosts, nested classes included: the one place that starts a process. */
+    private static final String HOSTS = "alang\\.cli\\.Hosts(\\$.*)?";
+    /**
+     * Where two threads meet: the MCP server, its HTTP transport and its task store, which serve calls side by side,
+     * the Meter that the watchdog stops, and the Cancellation a host sets from a thread of its own.
+     */
+    private static final String SHARED_BETWEEN_THREADS =
+            "alang\\.cli\\.(McpServer|HttpTransport|Tasks)(\\$.*)?|alang\\.interp\\.Meter|alang\\.api\\.Cancellation";
     /** The one logger of `alang serve`. */
     private static final String SERVE_LOG = "alang.cli.ServeLog";
     /** What `serve` runs on, nested classes included: the MCP server, its HTTP transport and what they use to serve. */
@@ -111,6 +120,15 @@ class ArchitectureTest {
                     + "without breaking a host");
 
     @ArchTest
+    static final ArchRule api_classes_are_final = classes()
+            .that().resideInAPackage(API)
+            .and().areNotInterfaces()
+            .and().areNotAnonymousClasses()
+            .should().haveModifier(JavaModifier.FINAL)
+            .because("a host that subclasses an API class depends on how it calls itself, which may change in any "
+                    + "release; the extension point is the Host interface");
+
+    @ArchTest
     static final ArchRule antlr_stays_in_the_parser = noClasses()
             .that().resideOutsideOfPackages("alang.parse..", GENERATED_PARSER)
             .should().dependOnClassesThat().resideInAPackage("org.antlr..")
@@ -174,6 +192,16 @@ class ArchitectureTest {
             .because("Optional models a possibly-absent return value, not a field; a field holds the value "
                     + "itself");
 
+    @ArchTest
+    static final ArchRule only_the_interpreter_traps = noClasses()
+            .that().resideOutsideOfPackage("alang.interp..")
+            .should().callConstructorWhere(target(declaredIn("alang.interp.Trap"))
+                    .or(target(declaredIn("alang.interp.Stopped")))
+                    .as("target is a constructor of Trap or Stopped"))
+            .because("a Trap is what a running program did, with an R code and the span it was at; before the program "
+                    + "runs a problem is a Diagnostic, and alang.cli and alang.api report the Traps they catch "
+                    + "without making their own");
+
     // ---------------------------------------------------------------- I/O and errors only at the boundary
 
     @ArchTest
@@ -185,6 +213,46 @@ class ArchitectureTest {
                     RandomAccessFile.class, ProcessBuilder.class, Process.class)
             .because("the checker, interpreter and C backend receive sources and output streams from "
                     + "alang.cli or alang.api; read or write files there and pass the contents in");
+
+    @ArchTest
+    static final ArchRule only_hosts_starts_processes = noClasses()
+            .that().haveNameNotMatching(HOSTS)
+            .should().dependOnClassesThat().belongToAnyOf(ProcessBuilder.class, Process.class, ProcessHandle.class)
+            .because("a tool reaches nothing but the host fns its host answers: the only commands the toolchain "
+                    + "runs are the ones --hosts names, started, timed and stopped by alang.cli.Hosts");
+
+    @ArchTest
+    static final ArchRule only_the_http_transport_uses_the_network = noClasses()
+            .that().haveNameNotMatching(HTTP_AND_NESTED)
+            .should().dependOnClassesThat(resideInAnyPackage("java.net..", "javax.net..", "com.sun.net..")
+                    .and(not(belongToAnyOf(URI.class, URISyntaxException.class)))
+                    .as("a network class (java.net but URI, javax.net, com.sun.net)"))
+            .because("`serve --http` is the toolchain's one network endpoint; everything else gets its input from "
+                    + "stdin, files, or the host fns a host answers. A URI names a file, as the language server's do");
+
+    @ArchTest
+    static final ArchRule no_outbound_connections = noClasses()
+            .should().dependOnClassesThat().resideInAPackage("java.net.http..")
+            .orShould().dependOnClassesThat().belongToAnyOf(Socket.class, DatagramSocket.class, URL.class,
+                    URLConnection.class)
+            .because("the toolchain never fetches anything: a program reaches the web only through a host fn, which "
+                    + "the host answers, and packages are vendored, not downloaded");
+
+    @ArchTest
+    static final ArchRule no_java_serialization = noClasses()
+            .should().dependOnClassesThat().belongToAnyOf(ObjectInputStream.class, ObjectOutputStream.class,
+                    ObjectInput.class, ObjectOutput.class, Externalizable.class)
+            .because("`serve` reads what a stranger may have written, and Java deserialization runs code chosen by "
+                    + "its input; data crosses the boundary as JSON (alang.util.Json)");
+
+    @ArchTest
+    static final ArchRule only_exceptions_and_enums_are_serializable = classes()
+            .that().areAssignableTo(Serializable.class)
+            .and().areNotInterfaces()
+            .should().beAssignableTo(Throwable.class)
+            .orShould().beAssignableTo(Enum.class)
+            .because("nothing is written with Java serialization (see no_java_serialization), so only the types "
+                    + "that inherit Serializable from the JDK may be");
 
     @ArchTest
     static final ArchRule only_main_exits_or_reads_stdin = noClasses()
@@ -353,6 +421,56 @@ class ArchitectureTest {
                     + "everywhere; heap size, stack depth and GC timing differ between machines, so never "
                     + "read them, catch StackOverflowError or OutOfMemoryError, or wait for a reference. The HTTP "
                     + "transport only adds a shutdown hook, to finish its calls on SIGTERM");
+
+    @ArchTest
+    static final ArchRule threads_meet_only_where_declared = fields()
+            .that().haveModifier(JavaModifier.VOLATILE)
+            .should().beDeclaredInClassesThat().haveNameMatching(SHARED_BETWEEN_THREADS)
+            .because("volatile marks state that another thread reads; outside the server, the Meter and the "
+                    + "Cancellation, the toolchain runs on one thread (see single_threaded)");
+
+    @ArchTest
+    static final ArchRule locks_only_where_threads_meet = methods()
+            .that().haveModifier(JavaModifier.SYNCHRONIZED)
+            .should().beDeclaredInClassesThat().haveNameMatching(SHARED_BETWEEN_THREADS)
+            .because("a lock outside the classes that are shared between threads guards nothing and hides that a "
+                    + "class is meant for one thread (see single_threaded)");
+
+    @ArchTest
+    static final ArchRule no_legacy_synchronized_collections = noClasses()
+            .should().dependOnClassesThat().belongToAnyOf(Vector.class, Hashtable.class, Stack.class,
+                    StringBuffer.class, StringTokenizer.class)
+            .because("these lock on every call, and Hashtable iterates in an order that depends on its history; "
+                    + "use ArrayList, ArrayDeque, HashMap or LinkedHashMap, StringBuilder, and String.split");
+
+    @ArchTest
+    static final ArchRule no_assert_statements = noClasses()
+            .should().accessFieldWhere(target(nameMatching("\\$assertionsDisabled"))
+                    .as("target is $assertionsDisabled (an assert statement)"))
+            .because("the JVM skips assert statements unless it runs with -ea, which bin/alang and `java -jar` do "
+                    + "not pass, so an assert checks nothing where it matters; throw IllegalStateException or "
+                    + "AssertionError");
+
+    @ArchTest
+    static final ArchRule pure_java = noMethods()
+            .should().haveModifier(JavaModifier.NATIVE)
+            .because("the jar runs unchanged on every JVM and OS, and its floats are bit-exact because only Java "
+                    + "computes them; no JNI");
+
+    @ArchTest
+    static final ArchRule no_native_libraries = noClasses()
+            .should().callMethodWhere(calls(System.class, "load|loadLibrary"))
+            .orShould().dependOnClassesThat().resideInAPackage("java.lang.foreign..")
+            .because("the jar runs unchanged on every JVM and OS, and its floats are bit-exact because only Java "
+                    + "computes them; native code is the C backend's output, never part of the toolchain");
+
+    @ArchTest
+    static final ArchRule only_the_jdk_modules_it_needs = noClasses()
+            .should().dependOnClassesThat().resideInAnyPackage("java.awt..", "java.sql..", "java.rmi..",
+                    "java.beans..", "java.lang.management..", "java.lang.instrument..", "java.util.prefs..")
+            .because("the toolchain is a compiler, a runtime and a server: it has no use for a GUI, a database, RMI, "
+                    + "JavaBeans, preferences or the JVM's management interfaces, each of which would read state of "
+                    + "the host or need a JDK module a minimal runtime image leaves out");
 
     @ArchTest
     static final ArchRule no_reflection = noClasses()
