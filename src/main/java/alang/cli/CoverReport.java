@@ -26,6 +26,11 @@ final class CoverReport implements Debugger {
     @Override
     public void trap(Trap t, List<Frame> stack) {}
 
+    @Override
+    public boolean readsScope() {
+        return false;
+    }
+
     /** What one file has: its statements and blocks, and which of them ran. */
     static final class FileCover {
         final Source file;
