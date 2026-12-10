@@ -11,7 +11,7 @@ bin/alang test  prog.al --json    # 2. run every `test "..." { }` (`traps R0006`
 bin/alang cover prog.al           #    which lines the tests never run: write a test for each that matters
 bin/alang fuzz  prog.al           # 3. call each tool fn, and a main that reads input, at its limits
 bin/alang run   prog.al < in.txt  # 4. run fn main(); a fn main(input: str[N]) gets all of stdin
-bin/alang fix   prog.al --write   #    apply every `= fix:`: &&, x++, xs.len(), a missing ;, mut or type
+bin/alang fix   prog.al --write   #    apply every `= fix:`: &&, x++, x--, xs.len(), a missing ;, mut or type
 bin/alang fmt   prog.al --write   #    lay the file out the one way
 bin/alang explain E0215           #    explain any code
 bin/alang check prog.al --memory  #    per-function worst-case stack table
