@@ -155,7 +155,124 @@
         </includes>
       </resource>
     </resources>
+    <!-- The plugins Maven binds to the lifecycle itself, pinned so that a new Maven does not change
+         the build (requirePluginVersions below fails on one left unpinned). -->
+    <pluginManagement>
+      <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-clean-plugin</artifactId>
+          <version>3.5.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-resources-plugin</artifactId>
+          <version>3.5.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>3.5.1</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-install-plugin</artifactId>
+          <version>3.2.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-deploy-plugin</artifactId>
+          <version>3.2.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-site-plugin</artifactId>
+          <version>3.22.0</version>
+        </plugin>
+      </plugins>
+    </pluginManagement>
     <plugins>
+      <!-- Checks the build's own preconditions before anything else runs (the validate phase), so that a
+           wrong JDK, a drifting dependency or a missing file fails at once with a message saying which,
+           not minutes later as a compile error or as a jar without its docs. -D enforcer.skip skips it. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-enforcer-plugin</artifactId>
+        <version>3.7.0</version>
+        <executions>
+          <execution>
+            <id>enforce</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <rules>
+                <!-- The release the compiler targets; an older JDK fails in javac with "invalid target release". -->
+                <requireJavaVersion>
+                  <version>[${maven.compiler.release},)</version>
+                  <message>ALang builds with JDK ${maven.compiler.release} or later.</message>
+                </requireJavaVersion>
+                <!-- .mvn/maven.config sets retries of Maven Resolver 1.9, which Maven 3.9 brought. -->
+                <requireMavenVersion>
+                  <version>[3.9.0,)</version>
+                </requireMavenVersion>
+                <!-- Every plugin, those of the lifecycle included, at a fixed release. -->
+                <requirePluginVersions>
+                  <banLatest>true</banLatest>
+                  <banRelease>true</banRelease>
+                  <banSnapshots>true</banSnapshots>
+                  <banTimestamps>true</banTimestamps>
+                </requirePluginVersions>
+                <!-- No version ranges, LATEST, RELEASE or SNAPSHOT among the dependencies, direct or not:
+                     the same pom resolves the same jars, and the ANTLR runtime shaded into alang.jar is the
+                     one that was tested. -->
+                <banDynamicVersions />
+                <!-- One version of each library on the class path: the one the tests ran against. -->
+                <dependencyConvergence />
+                <requireUpperBoundDeps />
+                <banDuplicatePomDependencyVersions />
+                <!-- The ANTLR tool generates the parser that the runtime runs, and surefire and failsafe share
+                     their provider: each pair moves to a new version together. -->
+                <requireSameVersions>
+                  <plugins>
+                    <plugin>org.antlr:antlr4-maven-plugin</plugin>
+                  </plugins>
+                  <dependencies>
+                    <dependency>org.antlr:antlr4-runtime</dependency>
+                  </dependencies>
+                </requireSameVersions>
+                <requireSameVersions>
+                  <plugins>
+                    <plugin>org.apache.maven.plugins:maven-surefire-plugin</plugin>
+                    <plugin>org.apache.maven.plugins:maven-failsafe-plugin</plugin>
+                  </plugins>
+                </requireSameVersions>
+                <!-- The files the resources and the assembly below pack. A resource include that matches
+                     nothing is skipped without a word, leaving `serve` without its skill or the archives
+                     without their docs. -->
+                <requireFilesExist>
+                  <files>
+                    <file>${project.basedir}/grammar/ALang.g4</file>
+                    <file>${project.basedir}/AGENTS.md</file>
+                    <file>${project.basedir}/README.md</file>
+                    <file>${project.basedir}/docs/SPEC.md</file>
+                    <file>${project.basedir}/docs/ERRORS.md</file>
+                    <file>${project.basedir}/examples/helpers.al</file>
+                    <file>${project.basedir}/examples/tally.al</file>
+                    <file>${project.basedir}/examples/README.md</file>
+                    <file>${project.basedir}/harness/toon.py</file>
+                    <file>${project.basedir}/LICENSE</file>
+                    <file>${project.basedir}/THIRD-PARTY-NOTICES</file>
+                    <file>${project.basedir}/src/main/resources/alang/version.txt</file>
+                    <file>${project.basedir}/src/dist/assembly.xml</file>
+                  </files>
+                </requireFilesExist>
+              </rules>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+
       <!-- Generates the parser from grammar/ALang.g4 on every build. -->
       <plugin>
         <groupId>org.antlr</groupId>
