@@ -114,7 +114,24 @@ jobs:
           merge-multiple: true
 
       - name: Install Cosign
-        uses: sigstore/cosign-installer@v4
+        # sigstore/cosign-installer publishes no major tag past v3 (an old cosign 2), only exact releases, so the
+        # latest cosign is taken from its own GitHub release instead, checked against that release's checksums.
+        run: |
+          case "$(uname -m)" in
+            x86_64) arch=amd64 ;;
+            aarch64 | arm64) arch=arm64 ;;
+            *) echo "::error::No cosign binary for $(uname -m)"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/cosign"
+          mkdir -p "$dir"
+          base=https://github.com/sigstore/cosign/releases/latest/download
+          curl -fsSL --retry 3 -o "$dir/cosign-linux-$arch" "$base/cosign-linux-$arch"
+          curl -fsSL --retry 3 -o "$dir/cosign_checksums.txt" "$base/cosign_checksums.txt"
+          (cd "$dir" && grep -E " cosign-linux-$arch\$" cosign_checksums.txt | sha256sum --check --strict)
+          mv "$dir/cosign-linux-$arch" "$dir/cosign"
+          chmod +x "$dir/cosign"
+          echo "$dir" >> "$GITHUB_PATH"
+          "$dir/cosign" version
 
       - name: Attach the files to the GitHub release
         timeout-minutes: 3
