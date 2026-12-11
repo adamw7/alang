@@ -5,7 +5,6 @@ import alang.diag.Source;
 import alang.diag.Span;
 import alang.interp.Debugger;
 import alang.interp.Frame;
-import alang.interp.Trap;
 import java.util.*;
 
 /**
@@ -21,14 +20,6 @@ final class CoverReport implements Debugger {
     @Override
     public void statement(Stmt s, boolean lineStart, Frame top, int depth) {
         run.add(s.span);
-    }
-
-    @Override
-    public void trap(Trap t, List<Frame> stack) {}
-
-    @Override
-    public boolean readsScope() {
-        return false;
     }
 
     /** What one file has: its statements and blocks, and which of them ran. */

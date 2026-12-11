@@ -81,8 +81,6 @@ final class Skills {
 
     /** Skills that cannot be served, and why. */
     static final class InvalidException extends Exception {
-        private static final long serialVersionUID = 1L;
-
         InvalidException(String message) {
             super(message);
         }

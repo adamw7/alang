@@ -4,7 +4,6 @@ import java.util.List;
 
 /** Thrown by {@link Compilation#program()} for a program that did not compile. */
 public final class CompileException extends RuntimeException {
-    private static final long serialVersionUID = 1L;
     private final transient List<Diagnostic> diagnostics;
 
     CompileException(String message, List<Diagnostic> diagnostics) {

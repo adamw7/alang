@@ -45,7 +45,6 @@ final class Hosts {
      * {@code brief} one that names no command and quotes no output.
      */
     private static final class Failed extends RuntimeException {
-        private static final long serialVersionUID = 1L;
         final String quiet;
         final String brief;
 

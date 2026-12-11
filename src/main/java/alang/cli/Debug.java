@@ -65,7 +65,6 @@ final class Debug implements Debugger {
 
     /** An expression that could not be checked or evaluated: what to say, and how to fix it. */
     private static final class EvalError extends RuntimeException {
-        private static final long serialVersionUID = 1L;
         final String hint;
 
         EvalError(String message, String hint) {
@@ -78,8 +77,6 @@ final class Debug implements Debugger {
     static final long EXPRESSION_STEPS = 10_000_000L;
 
     private static final class Quit extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
         Quit() {
             super(null, null, false, false);
         }
@@ -329,6 +326,11 @@ final class Debug implements Debugger {
             }
         }
         return new EvalError("the expression is not valid", fallback);
+    }
+
+    @Override
+    public boolean readsScope() {
+        return true;
     }
 
     @Override

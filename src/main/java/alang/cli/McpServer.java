@@ -139,21 +139,15 @@ final class McpServer {
     /** Told when each tool call starts and ends, e.g. to log it or count it (see HttpTransport). */
     interface Observer {
         /** A call of {@code tool} starts; what is returned comes back to {@link #ended}. */
-        Object started(String tool);
+        default Object started(String tool) {
+            return null;
+        }
 
         /** The call ended with {@code report}, as `alang call` prints it; null when it was cancelled. */
         void ended(Object token, String tool, Map<String, Object> report);
     }
 
-    private static final Observer NO_OBSERVER = new Observer() {
-        @Override
-        public Object started(String tool) {
-            return null;
-        }
-
-        @Override
-        public void ended(Object token, String tool, Map<String, Object> report) { }
-    };
+    private static final Observer NO_OBSERVER = (token, tool, report) -> { };
 
     /**
      * One client's state: the calls it has waiting or running, by the {@link #key} of their request id, so that
@@ -455,7 +449,6 @@ final class McpServer {
 
     /** A request this server cannot answer with a result: a JSON-RPC error, with its data or null. */
     private static final class RpcException extends RuntimeException {
-        private static final long serialVersionUID = 1L;
         final int code;
         final transient Object data;
 

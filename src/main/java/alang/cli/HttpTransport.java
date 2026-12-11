@@ -1060,9 +1060,4 @@ final class HttpTransport implements McpServer.Observer {
             return null;
         }
     }
-
-    /** For the tests: the ids of the open sessions. */
-    List<String> sessionIds() {
-        return new ArrayList<>(sessions.keySet());
-    }
 }

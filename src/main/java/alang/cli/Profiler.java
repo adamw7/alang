@@ -4,7 +4,6 @@ import alang.ast.Ast.*;
 import alang.interp.Debugger;
 import alang.interp.Frame;
 import alang.interp.Interpreter;
-import alang.interp.Trap;
 import java.util.*;
 
 /**
@@ -57,14 +56,6 @@ final class Profiler implements Debugger {
             c.calls++;
             stack.push(new Active(frames.get(i), c, now));
         }
-    }
-
-    @Override
-    public void trap(Trap t, List<Frame> frames) {}
-
-    @Override
-    public boolean readsScope() {
-        return false;
     }
 
     private void pop(long now) {

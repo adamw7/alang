@@ -6,8 +6,6 @@ import java.util.*;
 
 /** A runtime error. ALang has no undefined behavior: every failure is a trap with a code. */
 public final class Trap extends RuntimeException {
-    private static final long serialVersionUID = 1L;
-
     public final Code code;
     public final Span span;
     /** Call stack, innermost first: "fn name (line:col)". */

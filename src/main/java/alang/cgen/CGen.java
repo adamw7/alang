@@ -129,7 +129,7 @@ public final class CGen {
                 sb.append("    static uint8_t al_text[").append(Interpreter.MAX_JSON_INPUT).append("];\n");
                 sb.append("    static ").append(ct(p.type)).append(" al_input;\n");
                 sb.append("    uint32_t al_text_len;\n    al_json al_j;\n");
-                sb.append("    al_read_json_input(al_text, &al_text_len, ").append(Interpreter.MAX_JSON_INPUT).append("u, ")
+                sb.append("    al_read_input(al_text, &al_text_len, ").append(Interpreter.MAX_JSON_INPUT).append("u, 1, ")
                     .append(cString(utf8(p.name))).append(", ").append(loc(p.span)).append(");\n");
                 sb.append("    al_j.s = al_text;\n    al_j.n = al_text_len;\n    al_j.pos = 0;\n");
                 sb.append("    if (!").append(fn).append("(&al_j, &al_input) || !al_json_end(&al_j)) {\n");
@@ -144,7 +144,7 @@ public final class CGen {
                 LocalVar p = main.paramVars.get(0);
                 Type.Str t = (Type.Str) p.type;
                 sb.append("    static ").append(ct(t)).append(" al_input;\n");
-                sb.append("    al_read_input(al_input.b, &al_input.len, ").append(t.cap()).append("u, ")
+                sb.append("    al_read_input(al_input.b, &al_input.len, ").append(t.cap()).append("u, 0, ")
                     .append(cString(utf8(p.name))).append(", ").append(loc(p.span)).append(");\n");
                 args.add("&al_input");
             }

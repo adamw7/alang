@@ -73,7 +73,6 @@ final class LanguageServer {
     }
 
     private static final class Failure extends RuntimeException {
-        private static final long serialVersionUID = 1L;
         final int code;
 
         Failure(int code, String message) {
