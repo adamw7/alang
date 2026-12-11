@@ -77,8 +77,6 @@ public interface Host {
 
     /** A call that got no reply. */
     final class Failure extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
         public Failure(String message) {
             super(message);
         }

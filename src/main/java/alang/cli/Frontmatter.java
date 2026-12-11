@@ -21,7 +21,6 @@ final class Frontmatter {
 
     /** Frontmatter that this reader does not take, at {@code line} (1-based, within the SKILL.md). */
     static final class FormatException extends Exception {
-        private static final long serialVersionUID = 1L;
         final int line;
 
         FormatException(int line, String message) {
@@ -624,6 +623,14 @@ final class Frontmatter {
             return value(false);
         }
 
+        /** Whether the next character but spaces is {@code end}, which closes a flow collection: if so, it is read. */
+        private boolean closes(char end) {
+            spaces();
+            if (i >= s.length() || s.charAt(i) != end) return false;
+            i++;
+            return true;
+        }
+
         /** The next value; a plain {@code key} is text, as a JSON key is, whatever it looks like. */
         Object value(boolean key) throws FormatException {
             spaces();
@@ -632,11 +639,7 @@ final class Frontmatter {
             if (c == '[') {
                 i++;
                 List<Object> list = new ArrayList<>();
-                spaces();
-                if (i < s.length() && s.charAt(i) == ']') {
-                    i++;
-                    return list;
-                }
+                if (closes(']')) return list;
                 while (true) {
                     spaces();
                     // `[a,,b]` and `[,a]` are not YAML; reading null there would not be what a host reads.
@@ -647,21 +650,13 @@ final class Frontmatter {
                     char d = s.charAt(i++);
                     if (d == ']') return list;
                     if (d != ',') throw error("expected `,` or `]` in a flow sequence");
-                    spaces();
-                    if (i < s.length() && s.charAt(i) == ']') {
-                        i++;
-                        return list;
-                    }
+                    if (closes(']')) return list;
                 }
             }
             if (c == '{') {
                 i++;
                 Map<String, Object> m = new LinkedHashMap<>();
-                spaces();
-                if (i < s.length() && s.charAt(i) == '}') {
-                    i++;
-                    return m;
-                }
+                if (closes('}')) return m;
                 while (true) {
                     spaces();
                     if (s.startsWith("<<", i) && (i + 2 == s.length() || " :".indexOf(s.charAt(i + 2)) >= 0)) throw error(MERGE_KEY);
@@ -677,11 +672,7 @@ final class Frontmatter {
                     char d = s.charAt(i++);
                     if (d == '}') return m;
                     if (d != ',') throw error("expected `,` or `}` in a flow mapping");
-                    spaces();
-                    if (i < s.length() && s.charAt(i) == '}') {
-                        i++;
-                        return m;
-                    }
+                    if (closes('}')) return m;
                 }
             }
             if (c == '"' || c == '\'') {

@@ -253,6 +253,27 @@ static void al_big_inc(al_big *b) {
     }
 }
 
+/* Writes the number in the n > 0 base-10^9 limbs d, least significant first, as decimal digits at out; gives how many. */
+static int al_limbs_decimal(const uint32_t *d, int n, char *out) {
+    uint32_t top = d[n - 1];
+    char tmp[10];
+    int t = 0, len = 0, i, k;
+    do {
+        tmp[t++] = (char)('0' + top % 10);
+        top /= 10;
+    } while (top != 0);
+    while (t > 0) out[len++] = tmp[--t];
+    for (i = n - 2; i >= 0; i--) {
+        uint32_t limb = d[i];
+        for (k = 8; k >= 0; k--) {
+            out[len + k] = (char)('0' + limb % 10);
+            limb /= 10;
+        }
+        len += 9;
+    }
+    return len;
+}
+
 /*
  * Prints d with `decimals` digits after the point (none, and no point, for 0; at most 20): its exact
  * binary value rounded half to even, as the interpreter's Format.formatFixed does. With trim, trailing
@@ -301,23 +322,7 @@ static void al_fmt_dec(al_out *o, double d, int decimals, int trim) {
     if (b.n == 0) {
         digits[len++] = '0';
     } else {
-        uint32_t top = b.d[b.n - 1];
-        char tmp[10];
-        int t = 0;
-        do {
-            tmp[t++] = (char)('0' + top % 10);
-            top /= 10;
-        } while (top != 0);
-        while (t > 0) digits[len++] = tmp[--t];
-        for (i = b.n - 2; i >= 0; i--) {
-            uint32_t limb = b.d[i];
-            int k;
-            for (k = 8; k >= 0; k--) {
-                digits[len + k] = (char)('0' + limb % 10);
-                limb /= 10;
-            }
-            len += 9;
-        }
+        len += al_limbs_decimal(b.d, b.n, digits + len);
     }
     /* at least one digit before the point and `decimals` after it */
     if (len < decimals + 1) {
@@ -352,6 +357,15 @@ static void al_pad(al_out *o, uint8_t fill, int64_t width, uint32_t n) {
 }
 
 static const char al_hex[] = "0123456789abcdef";
+
+/* The n bytes of d as 2n lowercase hexadecimal digits in out. */
+static void al_hex_into(uint8_t *out, const uint8_t *d, uint32_t n) {
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        out[2 * i] = (uint8_t)al_hex[d[i] >> 4];
+        out[2 * i + 1] = (uint8_t)al_hex[d[i] & 15u];
+    }
+}
 
 static void al_fmt_str(al_out *o, const uint8_t *b, uint32_t n, int nested) {
     uint32_t i;
@@ -449,10 +463,11 @@ static void al_puts_c(al_out *o, const char *s) {
 }
 
 /*
- * Reads all of the standard input into the str parameter of fn main, whose name is param. Input that does
- * not fit traps as an append past the capacity does; input that cannot be read ends the program (exit 2).
+ * Reads all of the standard input into the parameter of fn main whose name is param: a str, or (json) up to cap bytes
+ * of JSON for a parameter of another type, read once. Input that does not fit traps as an append past the capacity
+ * does; input that cannot be read ends the program (exit 2).
  */
-static void al_read_input(uint8_t *b, uint32_t *len, uint32_t cap, const char *param, int line, int col) {
+static void al_read_input(uint8_t *b, uint32_t *len, uint32_t cap, int json, const char *param, int line, int col) {
     uint8_t extra;
     *len = 0;
     for (;;) {
@@ -461,30 +476,11 @@ static void al_read_input(uint8_t *b, uint32_t *len, uint32_t cap, const char *p
         if (r == 0) return;
         if (*len == cap) {
             al_out e = al_trap_begin("R0004");
-            AL_PUTS(&e, "standard input exceeds str capacity ");
+            if (json) AL_PUTS(&e, "standard input exceeds ");
+            else AL_PUTS(&e, "standard input exceeds str capacity ");
             al_fmt_u64(&e, cap);
-            AL_PUTS(&e, " of `");
-            al_puts_c(&e, param);
-            AL_PUTS(&e, "`");
-            al_trap_end(&e, line, col);
-        }
-        *len += (uint32_t)r;
-    }
-}
-
-/* The standard input of a fn main(input: T) whose T is not a str: up to cap bytes of JSON, read once. */
-static void al_read_json_input(uint8_t *b, uint32_t *len, uint32_t cap, const char *param, int line, int col) {
-    uint8_t extra;
-    *len = 0;
-    for (;;) {
-        int64_t r = *len < cap ? al_read(0, b + *len, cap - *len) : al_read(0, &extra, 1);
-        if (r < 0) _Exit(2);
-        if (r == 0) return;
-        if (*len == cap) {
-            al_out e = al_trap_begin("R0004");
-            AL_PUTS(&e, "standard input exceeds ");
-            al_fmt_u64(&e, cap);
-            AL_PUTS(&e, " bytes of JSON for `");
+            if (json) AL_PUTS(&e, " bytes of JSON for `");
+            else AL_PUTS(&e, " of `");
             al_puts_c(&e, param);
             AL_PUTS(&e, "`");
             al_trap_end(&e, line, col);
@@ -665,10 +661,12 @@ static uint32_t al_slice(al_pos f, al_pos t, uint32_t len, uint32_t *start, int 
     return al_pos_get(t) - *start;
 }
 
-static uint32_t al_start_pos(al_pos p, uint32_t len, int line, int col) {
+/* The position p of index_of (what is "index_of start") or insert (what is "insert position"): at most len. */
+static uint32_t al_pos_at_most(al_pos p, uint32_t len, const char *what, int line, int col) {
     if (!al_pos_le(p, len)) {
         al_out e = al_trap_begin("R0003");
-        AL_PUTS(&e, "index_of start ");
+        al_puts_c(&e, what);
+        AL_PUTS(&e, " ");
         al_fmt_pos(&e, p);
         AL_PUTS(&e, " is out of range for length ");
         al_fmt_u64(&e, len);
@@ -692,18 +690,6 @@ static bool al_eq_ignore_case(const uint8_t *a, uint32_t an, const uint8_t *b, u
         if (x != y) return false;
     }
     return true;
-}
-
-static uint32_t al_insert_pos(al_pos p, uint32_t len, int line, int col) {
-    if (!al_pos_le(p, len)) {
-        al_out e = al_trap_begin("R0003");
-        AL_PUTS(&e, "insert position ");
-        al_fmt_pos(&e, p);
-        AL_PUTS(&e, " is out of range for length ");
-        al_fmt_u64(&e, len);
-        al_trap_end(&e, line, col);
-    }
-    return al_pos_get(p);
 }
 
 /* ---- math */
@@ -1812,18 +1798,23 @@ static void al_fmt_group(al_out *o, uint64_t mag, int neg, const uint8_t *sep, u
 
 static const char al_b64_chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-static void al_fmt_base64(al_out *o, const uint8_t *d, uint32_t n) {
+/* base64 of d in the 64 characters chars: padded with = to whole groups of 4, or (url) without the padding. */
+static void al_fmt_b64(al_out *o, const uint8_t *d, uint32_t n, const char *chars, int url) {
     uint32_t i;
     for (i = 0; i < n; i += 3) {
         uint32_t k = n - i < 3 ? n - i : 3;
         uint32_t v = (uint32_t)d[i] << 16 | (k > 1 ? (uint32_t)d[i + 1] << 8 : 0u) | (k > 2 ? (uint32_t)d[i + 2] : 0u);
         uint8_t q[4];
-        q[0] = (uint8_t)al_b64_chars[v >> 18 & 63u];
-        q[1] = (uint8_t)al_b64_chars[v >> 12 & 63u];
-        q[2] = k > 1 ? (uint8_t)al_b64_chars[v >> 6 & 63u] : (uint8_t)'=';
-        q[3] = k > 2 ? (uint8_t)al_b64_chars[v & 63u] : (uint8_t)'=';
-        al_put(o, q, 4);
+        q[0] = (uint8_t)chars[v >> 18 & 63u];
+        q[1] = (uint8_t)chars[v >> 12 & 63u];
+        q[2] = k > 1 ? (uint8_t)chars[v >> 6 & 63u] : (uint8_t)'=';
+        q[3] = k > 2 ? (uint8_t)chars[v & 63u] : (uint8_t)'=';
+        al_put(o, q, url ? k + 1 : 4);
     }
+}
+
+static void al_fmt_base64(al_out *o, const uint8_t *d, uint32_t n) {
+    al_fmt_b64(o, d, n, al_b64_chars, 0);
 }
 
 static int al_sextet(uint8_t c) {
@@ -1862,12 +1853,10 @@ static int al_b64_decode(uint8_t *out, uint32_t *len, const uint8_t *s, uint32_t
 }
 
 static void al_fmt_hex(al_out *o, const uint8_t *d, uint32_t n) {
-    static const char hex[] = "0123456789abcdef";
     uint32_t i;
     for (i = 0; i < n; i++) {
         uint8_t q[2];
-        q[0] = (uint8_t)hex[d[i] >> 4];
-        q[1] = (uint8_t)hex[d[i] & 15u];
+        al_hex_into(q, d + i, 1);
         al_put(o, q, 2);
     }
 }
@@ -1963,29 +1952,6 @@ static void al_sha256_block(uint32_t h[8], const uint8_t *p) {
     h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
 }
 
-/* sha256(): the digest of n bytes as 64 lowercase hexadecimal digits in out. */
-static void al_sha256_hex(uint8_t *out, const uint8_t *d, uint32_t n) {
-    static const char hex[] = "0123456789abcdef";
-    uint32_t h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au, 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
-    uint8_t last[128];
-    uint32_t i, rest, total;
-    uint64_t bits = (uint64_t)n * 8u;
-    for (i = 0; i + 64 <= n; i += 64) al_sha256_block(h, d + i);
-    rest = n - i;
-    for (total = 0; total < 128; total++) last[total] = 0;
-    for (total = 0; total < rest; total++) last[total] = d[i + total];
-    last[rest] = 0x80;
-    total = rest + 9 <= 64 ? 64 : 128;
-    for (i = 0; i < 8; i++) last[total - 1 - i] = (uint8_t)(bits >> (8 * i));
-    al_sha256_block(h, last);
-    if (total == 128) al_sha256_block(h, last + 64);
-    for (i = 0; i < 32; i++) {
-        uint8_t byte = (uint8_t)(h[i / 4] >> (24 - 8 * (i % 4)));
-        out[2 * i] = (uint8_t)hex[byte >> 4];
-        out[2 * i + 1] = (uint8_t)hex[byte & 15u];
-    }
-}
-
 /* The SHA-256 digest of pn bytes (a multiple of 64) and then n more, as 32 bytes in out. */
 static void al_sha256_raw(uint8_t *out, const uint8_t *pre, uint32_t pn, const uint8_t *d, uint32_t n) {
     uint32_t h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au, 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
@@ -2005,9 +1971,15 @@ static void al_sha256_raw(uint8_t *out, const uint8_t *pre, uint32_t pn, const u
     for (i = 0; i < 32; i++) out[i] = (uint8_t)(h[i / 4] >> (24 - 8 * (i % 4)));
 }
 
+/* sha256(): the digest of n bytes as 64 lowercase hexadecimal digits in out. */
+static void al_sha256_hex(uint8_t *out, const uint8_t *d, uint32_t n) {
+    uint8_t raw[32];
+    al_sha256_raw(raw, 0, 0, d, n);
+    al_hex_into(out, raw, 32);
+}
+
 /* hmac_sha256(): the HMAC-SHA256 (RFC 2104) of n bytes under a key of kn bytes, as 64 lowercase hexadecimal digits. */
 static void al_hmac_sha256_hex(uint8_t *out, const uint8_t *key, uint32_t kn, const uint8_t *d, uint32_t n) {
-    static const char hex[] = "0123456789abcdef";
     uint8_t k[64], pad[64], inner[32], mac[32];
     uint32_t i;
     for (i = 0; i < 64; i++) k[i] = 0;
@@ -2017,10 +1989,7 @@ static void al_hmac_sha256_hex(uint8_t *out, const uint8_t *key, uint32_t kn, co
     al_sha256_raw(inner, pad, 64u, d, n);
     for (i = 0; i < 64; i++) pad[i] = (uint8_t)(k[i] ^ 0x5cu);
     al_sha256_raw(mac, pad, 64u, inner, 32u);
-    for (i = 0; i < 32; i++) {
-        out[2 * i] = (uint8_t)hex[mac[i] >> 4];
-        out[2 * i + 1] = (uint8_t)hex[mac[i] & 15u];
-    }
+    al_hex_into(out, mac, 32);
 }
 
 /*
@@ -3345,7 +3314,7 @@ static void al_json_quote(al_out *o, const uint8_t *b, uint32_t n, int line, int
 #define AL_JD 900
 static int al_json_digits(uint64_t n, int e2, char *out) {
     uint32_t d[AL_JD / 9 + 2];
-    int len = 0, nd = 0, i;
+    int nd = 0, i;
     while (n != 0) {
         d[nd++] = (uint32_t)(n % 1000000000u);
         n /= 1000000000u;
@@ -3365,26 +3334,7 @@ static int al_json_digits(uint64_t n, int e2, char *out) {
         }
         i -= s;
     }
-    {
-        uint32_t top = d[nd - 1];
-        char tmp[10];
-        int t = 0;
-        do {
-            tmp[t++] = (char)('0' + top % 10);
-            top /= 10;
-        } while (top != 0);
-        while (t > 0) out[len++] = tmp[--t];
-        for (i = nd - 2; i >= 0; i--) {
-            uint32_t limb = d[i];
-            int k;
-            for (k = 8; k >= 0; k--) {
-                out[len + k] = (char)('0' + limb % 10);
-                limb /= 10;
-            }
-            len += 9;
-        }
-    }
-    return len;
+    return al_limbs_decimal(d, nd, out);
 }
 
 /* Compares two whole numbers written as digits without leading zeros. */
@@ -3725,19 +3675,7 @@ static void al_resize_trap(int str, uint32_t n, const char *type, int line, int 
     al_trap_end(&e, line, col);
 }
 
-/* The part of a piece check that does not depend on the list's type: a piece too long for its str. */
-static void al_piece_trap(int words, uint32_t n, uint32_t k, int line, int col) {
-    al_out e = al_trap_begin("R0004");
-    if (words) AL_PUTS(&e, "words");
-    else AL_PUTS(&e, "split");
-    AL_PUTS(&e, " piece of ");
-    al_fmt_u64(&e, n);
-    AL_PUTS(&e, " bytes exceeds str capacity ");
-    al_fmt_u64(&e, k);
-    al_trap_end(&e, line, col);
-}
-
-/* A piece of re_split or split_csv (name) of n bytes, more than the k of the strs of its list. */
+/* A piece of words, split, re_split or split_csv (name) of n bytes, more than the k of the strs of its list. */
 static void al_named_piece_trap(const char *name, uint32_t n, uint32_t k, int line, int col) {
     al_out e = al_trap_begin("R0004");
     al_puts_c(&e, name);
@@ -3746,6 +3684,11 @@ static void al_named_piece_trap(const char *name, uint32_t n, uint32_t k, int li
     AL_PUTS(&e, " bytes exceeds str capacity ");
     al_fmt_u64(&e, k);
     al_trap_end(&e, line, col);
+}
+
+/* The part of a piece check that does not depend on the list's type: a piece too long for its str. */
+static void al_piece_trap(int words, uint32_t n, uint32_t k, int line, int col) {
+    al_named_piece_trap(words ? "words" : "split", n, k, line, col);
 }
 
 /*
@@ -4870,18 +4813,7 @@ static void al_fmt_csv(al_out *o, const uint8_t *s, uint32_t n, uint8_t sep) {
 /* ---- Base64 for URLs */
 
 static void al_fmt_base64url(al_out *o, const uint8_t *d, uint32_t n) {
-    static const char chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    uint32_t i;
-    for (i = 0; i < n; i += 3) {
-        uint32_t k = n - i < 3 ? n - i : 3;
-        uint32_t v = (uint32_t)d[i] << 16 | (k > 1 ? (uint32_t)d[i + 1] << 8 : 0u) | (k > 2 ? (uint32_t)d[i + 2] : 0u);
-        uint8_t q[4];
-        q[0] = (uint8_t)chars[v >> 18 & 63u];
-        q[1] = (uint8_t)chars[v >> 12 & 63u];
-        q[2] = (uint8_t)chars[v >> 6 & 63u];
-        q[3] = (uint8_t)chars[v & 63u];
-        al_put(o, q, k + 1);
-    }
+    al_fmt_b64(o, d, n, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_", 1);
 }
 
 /* base64url_decode(): 1 and the bytes in out, or 0; with or without the = padding. */
@@ -5264,16 +5196,6 @@ static void al_sha512_end(al_sha512_ctx *x, uint8_t *out) {
     for (i = 0; i < 64; i++) out[i] = (uint8_t)(x->h[i / 8] >> (56 - 8 * (i % 8)));
 }
 
-/* The n bytes of d as 2n lowercase hexadecimal digits in out. */
-static void al_hex_into(uint8_t *out, const uint8_t *d, uint32_t n) {
-    static const char hex[] = "0123456789abcdef";
-    uint32_t i;
-    for (i = 0; i < n; i++) {
-        out[2 * i] = (uint8_t)hex[d[i] >> 4];
-        out[2 * i + 1] = (uint8_t)hex[d[i] & 15u];
-    }
-}
-
 /* sha1() (wide 0) or sha512() (wide 1) of n bytes, as hexadecimal digits in out. */
 static void al_sha_hex(uint8_t *out, const uint8_t *d, uint32_t n, int wide) {
     uint8_t raw[64];
@@ -5461,7 +5383,6 @@ static bool al_is_uuid(const uint8_t *b, uint32_t n) {
 
 /* uuid_v5() of the namespace ns, a UUID, and the name: 36 bytes into out. */
 static void al_uuid_v5(uint8_t *out, const uint8_t *ns, const uint8_t *name, uint32_t nn) {
-    static const char hex[] = "0123456789abcdef";
     uint8_t raw[16], h[20];
     uint32_t i, k = 0;
     al_sha1_ctx x;
@@ -5482,7 +5403,7 @@ static void al_uuid_v5(uint8_t *out, const uint8_t *ns, const uint8_t *name, uin
         if (i == 8 || i == 13 || i == 18 || i == 23) {
             out[i] = '-';
         } else {
-            out[i] = (uint8_t)hex[(h[k / 2] >> (k % 2 == 0 ? 4 : 0)) & 15u];
+            out[i] = (uint8_t)al_hex[(h[k / 2] >> (k % 2 == 0 ? 4 : 0)) & 15u];
             k++;
         }
     }

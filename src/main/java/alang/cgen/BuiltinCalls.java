@@ -614,7 +614,7 @@ final class BuiltinCalls {
                 String start = "0";
                 if (args.size() == 3) {
                     String pos = gen.position(args.get(2).expr());
-                    start = gen.tmp(Type.U32, "al_start_pos(" + pos + ", " + (str ? "(" + h + ").len" : CGen.lenOf(xs.type, h)) + ", " + at + ")");
+                    start = gen.tmp(Type.U32, "al_pos_at_most(" + pos + ", " + (str ? "(" + h + ").len" : CGen.lenOf(xs.type, h)) + ", \"index_of start\", " + at + ")");
                 }
                 if (str) {
                     at0 = gen.tmp(Type.I64, "al_find_bytes((" + h + ").b, (" + h + ").len, " + p[0] + ", " + p[1] + ", " + start + ")");
@@ -830,7 +830,7 @@ final class BuiltinCalls {
                 int cap = Type.capacity(t);
                 String kind = t instanceof Type.Str ? "str" : "list";
                 String arr = elems(t, place);
-                String i = gen.tmp(Type.U32, "al_insert_pos(" + pos + ", (" + place + ").len, " + at + ")");
+                String i = gen.tmp(Type.U32, "al_pos_at_most(" + pos + ", (" + place + ").len, \"insert position\", " + at + ")");
                 gen.emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"insert into a full " + kind + " (capacity " + cap + ")\", " + at + ");");
                 String k = gen.fresh();
                 gen.scopedLoop(k, "for (" + k + " = (" + place + ").len; " + k + " > " + i + "; " + k + "--) " + arr + "[" + k + "] = " + arr + "[" + k + " - 1];");

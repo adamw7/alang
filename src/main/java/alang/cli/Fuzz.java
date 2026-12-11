@@ -315,14 +315,6 @@ final class Fuzz {
         public void statement(Stmt s, boolean lineStart, Frame top, int depth) {
             if (reached.add(s.span)) novel = true;
         }
-
-        @Override
-        public void trap(Trap t, List<Frame> stack) {}
-
-        @Override
-        public boolean readsScope() {
-            return false;
-        }
     }
 
     /**

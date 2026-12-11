@@ -120,8 +120,6 @@ public final class JsonValues {
     }
 
     public static final class DecodeException extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
         public DecodeException(String message) {
             super(message);
         }
@@ -129,8 +127,6 @@ public final class JsonValues {
 
     /** A result that JSON cannot represent: NaN, an infinity, or a str that is not UTF-8 text. */
     public static final class EncodeException extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
         /** Where the value is, relative to the one being encoded: "", ".items[2]". */
         private final String path;
         private final String problem;

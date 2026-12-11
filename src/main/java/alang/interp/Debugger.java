@@ -17,13 +17,13 @@ public interface Debugger {
     void statement(Stmt s, boolean lineStart, Frame top, int depth);
 
     /** Where trap {@code t} happened, before the stack unwinds; the run then ends with it. */
-    void trap(Trap t, List<Frame> stack);
+    default void trap(Trap t, List<Frame> stack) {}
 
     /**
      * Whether it reads the variables in scope ({@link Frame#variables()}, {@link Frame#scope()}): the run keeps track of
      * them only then. One that only notes where the run goes, as coverage and profiling do, says no and costs less.
      */
     default boolean readsScope() {
-        return true;
+        return false;
     }
 }

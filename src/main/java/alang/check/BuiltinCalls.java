@@ -301,7 +301,7 @@ final class BuiltinCalls {
                 if (t instanceof Type.Str || t instanceof Type.ListT) return t;
                 return ck.error(Code.E0203, args.get(0).span(), "slice() needs a str, list or array, found " + t);
             }
-            case TRIM, TRIM_START, TRIM_END, CAPITALIZE -> {
+            case TRIM, TRIM_START, TRIM_END, CAPITALIZE, COLLAPSE_SPACE -> {
                 if (!arity(c, 1)) return Type.ERROR;
                 return textArg(b, args.get(0));
             }
@@ -1319,12 +1319,12 @@ final class BuiltinCalls {
                 if (args.size() == 2) byteArg(b, args.get(1), "the separator");
                 return formatted(c, b, expected, asText);
             }
-            case URL_SCHEME, URL_HOST, URL_PATH -> {
+            case URL_SCHEME, URL_HOST, URL_PATH, BASE64URL_DECODE, BASE32_DECODE -> {
                 if (!arity(c, 1)) return Type.ERROR;
                 Type t = textArg(b, args.get(0));
                 return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
             }
-            case URL_PORT -> {
+            case URL_PORT, PARSE_TIME, PARSE_DURATION -> {
                 Type ret = optionOf(Type.I64);
                 if (!arity(c, 1)) return ret;
                 textArg(b, args.get(0));
@@ -1343,26 +1343,11 @@ final class BuiltinCalls {
                 if (args.size() == 3) textArg(b, args.get(2));
                 return t;
             }
-            case COLLAPSE_SPACE -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                return textArg(b, args.get(0));
-            }
-            case BASE64URL_ENCODE -> {
+            case BASE64URL_ENCODE, BASE32_ENCODE -> {
                 boolean asText = ck.ctx.text == c;
                 if (!arity(c, 1)) return Type.ERROR;
                 bytesArg(b, args.get(0));
                 return formatted(c, b, expected, asText);
-            }
-            case BASE64URL_DECODE -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
-            }
-            case PARSE_TIME -> {
-                Type ret = optionOf(Type.I64);
-                if (!arity(c, 1)) return ret;
-                textArg(b, args.get(0));
-                return ret;
             }
             case DAY_OF_YEAR -> {
                 if (!arity(c, 1)) return Type.I64;
@@ -1394,17 +1379,6 @@ final class BuiltinCalls {
                 secretTextArg(b, args.get(0), "the key as Base32 text: a str or a Secret<str[N]>");
                 i64Arg(b, args.get(1));
                 return ret;
-            }
-            case BASE32_ENCODE -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 1)) return Type.ERROR;
-                bytesArg(b, args.get(0));
-                return formatted(c, b, expected, asText);
-            }
-            case BASE32_DECODE -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
             }
             case IS_IP, IS_PUBLIC_IP, IS_UUID -> {
                 if (!arity(c, 1)) return Type.BOOL;
@@ -1480,12 +1454,6 @@ final class BuiltinCalls {
                         + "and one is a " + (s1.cap() < 0 ? s1 : s2) + " of any capacity", "narrow it first: str[256](s)");
                 }
                 return optionOf(new Type.Str((int) Math.min(Integer.MAX_VALUE, (long) s1.cap() + s2.cap() + 1)));
-            }
-            case PARSE_DURATION -> {
-                Type ret = optionOf(Type.I64);
-                if (!arity(c, 1)) return ret;
-                textArg(b, args.get(0));
-                return ret;
             }
             case FORMAT_DURATION -> {
                 boolean asText = ck.ctx.text == c;

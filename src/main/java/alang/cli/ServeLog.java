@@ -67,17 +67,7 @@ final class ServeLog implements McpServer.Log {
 
     /** An observer that logs each call that ends, as a server over stdio does. */
     McpServer.Observer calls() {
-        return new McpServer.Observer() {
-            @Override
-            public Object started(String tool) {
-                return null;
-            }
-
-            @Override
-            public void ended(Object token, String tool, Map<String, Object> report) {
-                call(callEvent(tool, report));
-            }
-        };
+        return (token, tool, report) -> call(callEvent(tool, report));
     }
 
     /**
