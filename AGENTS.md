@@ -280,9 +280,9 @@ return raw bytes as `list[u8; N]`, not `str`.
 for HTTP at `/mcp`; `--tls-cert cert.pem --tls-key key.pem` for HTTPS). Tools reach nothing but the host fns
 the host answers, within a deterministic step budget (one per statement plus about one per 128 bytes
 touched; 100 million by default, a few seconds), backed by `--timeout` (60 s). Beside them it serves this
-guide as the skill `skill://alang/SKILL.md` (with `docs/SPEC.md`, `docs/ERRORS.md` and `examples/helpers.al`
-under `skill://alang/`), so an agent connected to the server can write ALang too; `--no-alang-skill` leaves it
-out.
+guide as the skill `skill://alang/SKILL.md` (with `docs/STDLIB.md`, `docs/PATTERNS.md`, `docs/SPEC.md`,
+`docs/ERRORS.md` and `examples/helpers.al` under `skill://alang/`), so an agent connected to the server can write
+ALang too; `--no-alang-skill` leaves it out.
 
 To tell the calling agent how the tools go together, add `--skills skills/`: each directory there with a
 `SKILL.md` is served by MCP's Skills extension. The `SKILL.md` begins with YAML frontmatter whose `name` is
