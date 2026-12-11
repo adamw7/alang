@@ -152,9 +152,13 @@ def call(path, tool, arguments=None, *, hosts=None, replay=None, timeout=None):
     return _json(invoke("call", path, tool, "-", *options, input=payload, timeout=timeout))
 
 
+GUIDE_FILES = ("AGENTS.md", "docs/STDLIB.md", "docs/PATTERNS.md")
+
+
 def agents_md():
-    """AGENTS.md: the guide for an agent writing ALang, as text."""
-    return (_HERE / "AGENTS.md").read_text(encoding="utf-8")
+    """The guide for an agent writing ALang, as text: AGENTS.md, then the standard library and the patterns it
+    links to (docs/STDLIB.md, docs/PATTERNS.md), so that a system prompt holds all of it."""
+    return "\n".join((_HERE / f).read_text(encoding="utf-8") for f in GUIDE_FILES)
 
 
 def main():

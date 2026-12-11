@@ -127,6 +127,8 @@
         <targetPath>alang/docs</targetPath>
         <includes>
           <include>SPEC.md</include>
+          <include>STDLIB.md</include>
+          <include>PATTERNS.md</include>
           <include>ERRORS.md</include>
         </includes>
       </resource>
@@ -256,6 +258,8 @@
                     <file>${project.basedir}/AGENTS.md</file>
                     <file>${project.basedir}/README.md</file>
                     <file>${project.basedir}/docs/SPEC.md</file>
+                    <file>${project.basedir}/docs/STDLIB.md</file>
+                    <file>${project.basedir}/docs/PATTERNS.md</file>
                     <file>${project.basedir}/docs/ERRORS.md</file>
                     <file>${project.basedir}/examples/helpers.al</file>
                     <file>${project.basedir}/examples/tally.al</file>

@@ -196,7 +196,10 @@ class ApiTest {
     @Test
     void carriesTheVersionAndTheGuide() {
         assertFalse(Alang.version().isBlank());
-        assertTrue(Alang.agentsGuide().contains("ALang"));
+        String guide = Alang.agentsGuide();
+        assertTrue(guide.startsWith("# Writing ALang"), guide.substring(0, 40));
+        // A system prompt has no links to follow: the references AGENTS.md links to come with it.
+        assertTrue(guide.contains("\n# The standard library\n") && guide.contains("\n# Patterns\n"));
     }
 
     @Test

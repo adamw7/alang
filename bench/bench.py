@@ -40,7 +40,8 @@ TASKS_DIR = BENCH / "tasks"
 SELFTEST_DIR = BENCH / "selftest"
 RESULTS_DIR = BENCH / "results"
 JAR = ROOT / "target" / "alang.jar"
-GUIDE = ROOT / "AGENTS.md"
+# The guide in the system prompt: AGENTS.md and the references it links to, as Alang.agentsGuide() gives it.
+GUIDE_FILES = [ROOT / "AGENTS.md", ROOT / "docs" / "STDLIB.md", ROOT / "docs" / "PATTERNS.md"]
 
 LANGS = ("alang", "python")
 LANG_NAME = {"alang": "ALang", "python": "Python"}
@@ -328,7 +329,7 @@ def system_prompt(lang: str) -> str:
         return f"""You write tools in ALang, a small programming language for code written by AI agents. This is its guide:
 
 <alang_guide>
-{GUIDE.read_text().strip()}
+{"\n".join(f.read_text() for f in GUIDE_FILES).strip()}
 </alang_guide>
 
 When you are given a task, reply with one complete ALang program in a single ```alang code block. The program must declare the `tool fn` with exactly the signature given in the task: the same name and the same parameter names and types. Add any helper functions, constants, structs, enums and `test` blocks you need; `fn main()` is not needed. You cannot run the program yourself: after each reply you will be told whether it compiles and whether it returns the expected results for the examples."""
@@ -511,7 +512,7 @@ def solve(task: Task, lang: str, model, max_attempts: int) -> dict:
 def git_revision() -> str:
     try:
         rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
-        dirty = subprocess.run(["git", "status", "--porcelain", "--", "src", "grammar", "AGENTS.md"], cwd=ROOT,
+        dirty = subprocess.run(["git", "status", "--porcelain", "--", "src", "grammar", "AGENTS.md", "docs/STDLIB.md", "docs/PATTERNS.md"], cwd=ROOT,
                                capture_output=True, text=True).stdout.strip()
         return rev.stdout.strip() + ("+dirty" if dirty else "")
     except OSError:

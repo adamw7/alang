@@ -6,6 +6,7 @@ import alang.util.Utf8;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.util.List;
 
 /** The entry point: compiles ALang programs, and gives the toolchain's version and the guide for agents. */
 public final class Alang {
@@ -17,16 +18,29 @@ public final class Alang {
     }
 
     /**
-     * AGENTS.md, the guide to writing ALang that the jar carries: put it in a model's system prompt so the
-     * model can write programs that compile.
+     * The files of the whole guide, in order: AGENTS.md, then the references it links to for the standard
+     * library and for patterns. A skill reader opens the references when it needs them; a system prompt has
+     * no links to follow, so {@link #agentsGuide} gives all three.
+     */
+    static final List<String> GUIDE_FILES = List.of("AGENTS.md", "docs/STDLIB.md", "docs/PATTERNS.md");
+
+    /**
+     * The guide to writing ALang that the jar carries, whole: AGENTS.md followed by docs/STDLIB.md and
+     * docs/PATTERNS.md, which it links to. Put it in a model's system prompt so the model can write programs
+     * that compile.
      */
     public static String agentsGuide() {
-        try (InputStream in = Alang.class.getResourceAsStream("/alang/AGENTS.md")) {
-            if (in == null) throw new IllegalStateException("the jar does not carry /alang/AGENTS.md");
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+        StringBuilder guide = new StringBuilder();
+        for (String file : GUIDE_FILES) {
+            try (InputStream in = Alang.class.getResourceAsStream("/alang/" + file)) {
+                if (in == null) throw new IllegalStateException("the jar does not carry /alang/" + file);
+                if (!guide.isEmpty()) guide.append('\n');
+                guide.append(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
+        return guide.toString();
     }
 
     /** Compiles the program in {@code file}, and the files it imports, with the default options. */

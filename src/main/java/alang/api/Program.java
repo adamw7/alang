@@ -84,9 +84,9 @@ public final class Program {
         }
         Object[] args;
         try {
-            args = Main.toolArguments(f, parsed);
+            args = ToolCalls.toolArguments(f, parsed);
         } catch (JsonValues.DecodeException e) {
-            return new CallResult(Main.badArguments(e.getMessage()));
+            return new CallResult(ToolCalls.badArguments(e.getMessage()));
         }
         Meter meter = new Meter(options.maxSteps());
         Cancellation c = options.cancellation();
@@ -95,7 +95,7 @@ public final class Program {
             ? Timer.WATCHDOG.watch(meter, options.timeoutMillis(), "")
             : () -> { };
         try {
-            return new CallResult(Main.runTool(source, f, args, meter, HostBridge.of(options.host())));
+            return new CallResult(ToolCalls.runTool(source, f, args, meter, HostBridge.of(options.host())));
         } finally {
             alarm.off();
             if (c != null) c.detach(meter);

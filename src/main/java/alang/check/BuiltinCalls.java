@@ -10,6 +10,10 @@ import java.util.*;
  * The checks of calls of builtins ({@link Builtin}): the arguments each one takes, the type of its result,
  * and the diagnostics and fixes for a misuse. Part of the {@link Checker}, which calls {@link #builtin} for
  * every call of a builtin, and which this calls back for expressions, places, names and diagnostics.
+ *
+ * <p>A builtin is implemented once in each backend, in a class of this name: this checks it,
+ * {@code alang.interp.BuiltinCalls} runs it, and {@code alang.cgen.BuiltinCalls} compiles it to C. BuiltinsTest
+ * fails when one of the three lacks a builtin.
  */
 final class BuiltinCalls {
     private final Checker ck;
@@ -932,7 +936,7 @@ final class BuiltinCalls {
                 Type t = ck.expr(args.get(0).expr(), null);
                 Checker.readInPlace(args.get(0).expr());
                 if (Type.isError(t)) return ret;
-                Integer n = t instanceof Type.SetT st ? Checker.flagCount(st.elem()) : null;
+                Integer n = t instanceof Type.SetT st ? Functions.flagCount(st.elem()) : null;
                 if (n == null) {
                     ck.diags.error(Code.E0203, args.get(0).span(), b.name + "() needs a set of an enum whose variants carry no values, found " + t,
                         t instanceof Type.SetT ? "keep the values in a set and test them with contains(s, x)" : null);
@@ -954,7 +958,7 @@ final class BuiltinCalls {
                         Type.isInt(n) ? "convert it: from_bits(u64(" + ck.exprText(args.get(0).expr()) + "))" : null);
                 }
                 Type want = ck.successType(expected);
-                Integer count = want instanceof Type.SetT st ? Checker.flagCount(st.elem()) : null;
+                Integer count = want instanceof Type.SetT st ? Functions.flagCount(st.elem()) : null;
                 if (ck.fallible(expected) != 1 || count == null) {
                     return ck.error(Code.E0201, c.span, "from_bits() takes its type from the Option<set[E]> it is stored in, E an "
                         + "enum whose variants carry no values",
@@ -1774,7 +1778,7 @@ final class BuiltinCalls {
             if (lv != null) return lv.type instanceof Type.FnT ft ? ft.ret() : null;
             FnDecl d = ck.fns.get(n.name);
             if (d == null || d.generic()) return null;
-            ck.signature(d);
+            ck.functions.signature(d);
             return d.ret;
         }
         if (a.expr() instanceof FieldAccess fa && fa.target instanceof Name q && ck.lookupLocal(q.name) == null
@@ -1783,7 +1787,7 @@ final class BuiltinCalls {
             if (d == null || d.generic()) return null;
             int saved = ck.ctx.scope;
             ck.ctx.scope = d.scope;
-            ck.signature(d);
+            ck.functions.signature(d);
             ck.ctx.scope = saved;
             return d.ret;
         }
@@ -2081,12 +2085,12 @@ final class BuiltinCalls {
         }
     }
 
-    /** First argument of push/pop/clear: `mut` list or str. */
     /** The builtins that change a deque: at its ends, or all of it. */
     private static boolean dequeOp(Builtin b) {
         return b == Builtin.PUSH || b == Builtin.PUSH_FRONT || b == Builtin.POP || b == Builtin.POP_FRONT || b == Builtin.CLEAR;
     }
 
+    /** First argument of push/pop/clear: `mut` list or str. */
     private Type collectionArg(Call c, Arg a) {
         if (!a.mut()) {
             Type t = ck.expr(a.expr(), null);

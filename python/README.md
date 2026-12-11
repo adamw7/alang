@@ -38,7 +38,7 @@ alang.tools("prog.al")                              # tool definitions to hand a
 alang.call("prog.al", "word_counts", {"text": "a b a"})
 # {"ok": True, "result": [{"word": "a", "count": 2}, {"word": "b", "count": 1}], "stdout": "", "steps": 45}
 
-guide = alang.agents_md()                           # AGENTS.md: put it in the agent's context
+guide = alang.agents_md()                           # AGENTS.md with its references: put it in the agent's context
 proc = alang.invoke("run", "prog.al", input="1\n2\n")  # any command, as a subprocess.CompletedProcess
 ```
 

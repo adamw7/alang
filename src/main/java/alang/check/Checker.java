@@ -22,9 +22,11 @@ public final class Checker {
      */
     public static final long DEFAULT_MAX_STACK = 8L << 20;
 
-    private final Program program;
-    /** The checks of calls of builtins, which have a file of their own. */
+    final Program program;
+    /** The checks of calls of builtins, of statements and match, and of functions as wholes: each a file of its own. */
     private final BuiltinCalls builtins = new BuiltinCalls(this);
+    final Statements statements = new Statements(this);
+    final Functions functions = new Functions(this);
     /** Where diagnostics go; while an instance is checked, somewhere else (see {@link #instance}). */
     Diagnostics diags;
 
@@ -80,7 +82,7 @@ public final class Checker {
     /** The interfaces, the functions they declare (by name, as a function's), and the impls of them. */
     final Table<InterfaceDecl> interfaces = new Table<>();
     final Table<FnDecl> ops = new Table<>();
-    private final List<ImplDecl> impls = new ArrayList<>();
+    final List<ImplDecl> impls = new ArrayList<>();
     /** The aliases whose types are being resolved, to report one that names itself. */
     private final Set<TypeAlias> resolvingAliases = new HashSet<>();
 
@@ -121,10 +123,10 @@ public final class Checker {
     Ctx ctx = new Ctx();
 
     /** The loop that declares each `for` variable, and every match binding: E0205 hints differ for them. */
-    private final Map<LocalVar, For> loopVars = new HashMap<>();
-    private final Set<LocalVar> matchBindings = new HashSet<>();
+    final Map<LocalVar, For> loopVars = new HashMap<>();
+    final Set<LocalVar> matchBindings = new HashSet<>();
     /** What each let/var was initialized with: E0205 says when a variable is a copy of another's element or field. */
-    private final Map<LocalVar, Expr> letInits = new HashMap<>();
+    final Map<LocalVar, Expr> letInits = new HashMap<>();
 
     /** The memory budget in bytes (0: none), and the bytes of the constants evaluated so far. */
     private final long maxStack;
@@ -162,24 +164,24 @@ public final class Checker {
         }
         boolean recursiveTypes = checkRecursiveTypes();
         for (ConstDecl c : consts.values()) ensureConst(c);
-        for (FnDecl f : fns.values()) signature(f);
-        for (FnDecl op : ops.values()) opSignature(op);
-        for (ImplDecl i : impls) impl(i);
-        untrustedSources();
+        for (FnDecl f : fns.values()) functions.signature(f);
+        for (FnDecl op : ops.values()) functions.opSignature(op);
+        for (ImplDecl i : impls) functions.impl(i);
+        functions.untrustedSources();
         Set<FnDecl> failed = new HashSet<>();
         for (Item item : program.items) {
             int before = diags.errorCount();
             enterScope(item);
-            if (item instanceof FnDecl f && fns.get(f.name) == f) body(f);
-            if (item instanceof TestDecl t) testBody(t);
+            if (item instanceof FnDecl f && fns.get(f.name) == f) functions.body(f);
+            if (item instanceof TestDecl t) functions.testBody(t);
             if (item instanceof FnDecl f && diags.errorCount() != before) failed.add(f);
         }
         checkInstances(failed);
         // The default values of parameters are constants of the program: the C backend and the memory bound count them.
         program.items.addAll(defaultValues);
-        dynamicCallees();
-        boolean recursion = checkRecursion();
-        if (!recursion && !diags.hasErrors()) recursion = checkInstanceRecursion();
+        functions.dynamicCallees();
+        boolean recursion = functions.checkRecursion();
+        if (!recursion && !diags.hasErrors()) recursion = functions.checkInstanceRecursion();
         // Constants computed by functions: only now are the functions checked, and known not to recurse.
         if (!diags.hasErrors() && !recursiveTypes && !recursion) {
             for (ConstDecl c : consts.values()) if (c.computed) compute(c, new HashSet<>());
@@ -364,7 +366,7 @@ public final class Checker {
      * E0109 when {@code d} is private (`priv`) to a file other than the one being checked, where {@code at} uses it; a
      * declaration of a generic struct or function is the one its instances are made from.
      */
-    private void visible(Item d, Span at) {
+    void visible(Item d, Span at) {
         if (d == null || !d.priv || d.span.file() == ctx.file) return;
         String file = d.span.file() == null ? "the main file" : d.span.file().path;
         diags.error(Code.E0109, at, "`" + d.name + "` is private to " + file,
@@ -373,7 +375,7 @@ public final class Checker {
     }
 
     /** Plain names in {@code item}'s code are those of its scope, qualified ones the aliases of its file. */
-    private void enterScope(Item item) {
+    void enterScope(Item item) {
         ctx.scope = item.scope;
         ctx.file = item.span.file();
     }
@@ -387,7 +389,7 @@ public final class Checker {
     /**
      * The scope that the qualifier of `ns.name` names, or null after reporting that ns names no import of this file.
      */
-    private Integer qualifierScope(String alias, Span at) {
+    Integer qualifierScope(String alias, Span at) {
         Integer s = aliasScope(alias);
         if (s == null) {
             Map<String, Integer> m = ctx.file == null ? null : program.aliases.get(ctx.file);
@@ -398,16 +400,16 @@ public final class Checker {
         return s;
     }
 
-    private boolean typeExists(String name) {
+    boolean typeExists(String name) {
         return structs.containsKey(name) || enums.containsKey(name) || aliases.containsKey(name);
     }
 
-    private void duplicate(Span span, String what, String name) {
+    void duplicate(Span span, String what, String name) {
         duplicate(span, what, name, null);
     }
 
     /** A duplicate of the declaration at {@code first}; the message names its file when that is another one. */
-    private void duplicate(Span span, String what, String name, Span first) {
+    void duplicate(Span span, String what, String name, Span first) {
         String also = first == null || first.file() == span.file() || first.file() == null ? ""
             : ": " + first.file().path + " declares it too, at line " + first.line();
         diags.error(Code.E0104, span, "duplicate " + what + " `" + name + "`" + also, "rename or remove one of the declarations");
@@ -480,7 +482,7 @@ public final class Checker {
     }
 
     /** Reports a type parameter named as one before it, or as a type. */
-    private void typeParamName(String t, Span at, boolean duplicate) {
+    void typeParamName(String t, Span at, boolean duplicate) {
         if (duplicate) diags.error(Code.E0105, at, "duplicate type parameter `" + t + "`");
         else if (typeExists(t) || PrimKind.byName(t) != null) {
             diags.error(Code.E0105, at, "type parameter `" + t + "` has the name of a type", "use a name of its own, such as T");
@@ -492,7 +494,7 @@ public final class Checker {
         Generics g = Ast.generics(d);
         for (int i = 0; i < g.params.size(); i++) {
             Type v = new Type.TypeVar(g.params.get(i), i, d);
-            if (types.stream().noneMatch(t -> mentionsType(t, v))) {
+            if (types.stream().noneMatch(t -> Functions.mentionsType(t, v))) {
                 diags.error(Code.E0216, g.paramSpans.get(i), "type parameter `" + g.params.get(i) + "` is in no " + what + "'s type",
                     "use it in one, as in struct Pair<A, B> { first: A, second: B }, or remove it");
             }
@@ -613,10 +615,10 @@ public final class Checker {
         return saved;
     }
 
-    private void ensureConst(ConstDecl c) {
+    void ensureConst(ConstDecl c) {
         if (c.state == State.DONE) return;
         if (c.state == State.IN_PROGRESS) {
-            diags.error(Code.E0209, c.span, constLabel(c) + " depends on itself");
+            diags.error(Code.E0209, c.span, Functions.constLabel(c) + " depends on itself");
             return;
         }
         c.state = State.IN_PROGRESS;
@@ -641,7 +643,7 @@ public final class Checker {
                 // It calls functions of the program, which are checked later: it is evaluated after them (run()).
                 c.computed = true;
             } else if (!isConst(c.init)) {
-                diags.error(Code.E0209, c.init.span, (isDefault ? "" : "the value of ") + constLabel(c)
+                diags.error(Code.E0209, c.init.span, (isDefault ? "" : "the value of ") + Functions.constLabel(c)
                         + " is not a constant expression",
                     isDefault ? "a default value is a constant: it may use literals, other constants, operators, conversions and "
                         + "the builtins that only compute (such as len, pow or split), but not other function calls"
@@ -668,7 +670,7 @@ public final class Checker {
         long size = Layout.size(c.type);
         long need = Layout.add(staticBytes, Layout.add(size, Temporaries.expr(c.init)));
         if (maxStack > 0 && need > maxStack) {
-            diags.error(Code.E0405, c.span, constLabel(c) + " needs up to " + need
+            diags.error(Code.E0405, c.span, Functions.constLabel(c) + " needs up to " + need
                     + " bytes, counting the constants before it and the values its initializer builds; the budget is "
                     + maxStack + " bytes",
                 "make the constant smaller, or build the data at run time in a function; --max-stack sets the budget");
@@ -693,7 +695,7 @@ public final class Checker {
         if (c.value != null) return true;
         if (computeFailed.contains(c)) return false;
         if (!active.add(c)) {
-            diags.error(Code.E0209, c.span, constLabel(c) + " depends on itself, through the functions that compute it",
+            diags.error(Code.E0209, c.span, Functions.constLabel(c) + " depends on itself, through the functions that compute it",
                 "compute it from constants that do not need it");
             computeFailed.add(c);
             return false;
@@ -708,7 +710,7 @@ public final class Checker {
                 try {
                     Object v = Interpreter.evalComputed(c.init, COMPUTE_STEPS, out);
                     if (out.size() > 0) {
-                        diags.error(Code.E0209, c.init.span, "computing " + constLabel(c) + " prints",
+                        diags.error(Code.E0209, c.init.span, "computing " + Functions.constLabel(c) + " prints",
                             "a constant is computed when the program is checked, where nothing is shown: remove the print, "
                                 + "or compute the value at run time in a function");
                         computeFailed.add(c);
@@ -724,8 +726,8 @@ public final class Checker {
                     }
                 } catch (Trap t) {
                     diags.error(Code.E0209, c.init.span, t.code == Code.R0015
-                            ? "computing " + constLabel(c) + " calls a host fn, which only a running program can ask"
-                            : "computing " + constLabel(c) + " failed: " + t.getMessage(),
+                            ? "computing " + Functions.constLabel(c) + " calls a host fn, which only a running program can ask"
+                            : "computing " + Functions.constLabel(c) + " failed: " + t.getMessage(),
                         t.code == Code.R0015 ? "call the host fn at run time, in the function that needs its answer"
                             : "a constant is computed when the program is checked, within " + COMPUTE_STEPS
                                 + " steps; a trap there is an error of the program");
@@ -738,7 +740,7 @@ public final class Checker {
         }
     }
 
-    private Object evalConst(Expr e) {
+    Object evalConst(Expr e) {
         try {
             return Interpreter.evalConst(e);
         } catch (Trap t) {
@@ -768,21 +770,21 @@ public final class Checker {
         return false;
     }
 
-    private Type resolveType(TypeRef ref) {
+    Type resolveType(TypeRef ref) {
         return switch (ref) {
             case PrimRef p -> Type.prim(p.kind());
             case StrRef s -> {
-                int cap = capacity(s.cap(), s.span(), "str[_]", "string capacity");
+                int cap = functions.capacity(s.cap(), s.span(), "str[_]", "string capacity");
                 yield cap == BAD_SIZE ? Type.ERROR : new Type.Str(cap);
             }
             case ListRef l -> {
                 Type elem = resolveType(l.elem());
-                int cap = capacity(l.cap(), l.span(), "list[" + elem + "; _]", "list capacity");
+                int cap = functions.capacity(l.cap(), l.span(), "list[" + elem + "; _]", "list capacity");
                 yield cap == BAD_SIZE || Type.isError(elem) ? Type.ERROR : new Type.ListT(elem, cap);
             }
             case ArrayRef a -> {
                 Type elem = resolveType(a.elem());
-                int len = capacity(a.len(), a.span(), "[" + elem + "; _]", "array length");
+                int len = functions.capacity(a.len(), a.span(), "[" + elem + "; _]", "array length");
                 yield len == BAD_SIZE || Type.isError(elem) ? Type.ERROR : new Type.ArrayT(elem, len);
             }
             case MapRef m -> {
@@ -793,7 +795,7 @@ public final class Checker {
                     yield Type.ERROR;
                 }
                 Type v = resolveType(m.value());
-                int cap = capacity(m.cap(), m.span(), "map[" + k + ", " + v + "; _]", "map capacity");
+                int cap = functions.capacity(m.cap(), m.span(), "map[" + k + ", " + v + "; _]", "map capacity");
                 yield cap == BAD_SIZE || Type.isError(k) || Type.isError(v) ? Type.ERROR : new Type.MapT(k, v, cap);
             }
             case SetRef st -> {
@@ -803,7 +805,7 @@ public final class Checker {
                 }
                 if (st.whole()) {
                     if (Type.isError(e)) yield Type.ERROR;
-                    Integer n = flagCount(e);
+                    Integer n = Functions.flagCount(e);
                     if (n == null) {
                         diags.error(Code.E0210, st.span(), "set[" + e + "] needs a capacity: only a set of an enum whose variants "
                             + "carry no values may leave it out", "write the most values it holds: set[" + e + "; 16]");
@@ -811,12 +813,12 @@ public final class Checker {
                     }
                     yield new Type.SetT(e, n);
                 }
-                int cap = capacity(st.cap(), st.span(), "set[" + e + "; _]", "set capacity");
+                int cap = functions.capacity(st.cap(), st.span(), "set[" + e + "; _]", "set capacity");
                 yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.SetT(e, cap);
             }
             case DequeRef dq -> {
                 Type e = resolveType(dq.elem());
-                int cap = capacity(dq.cap(), dq.span(), "deque[" + e + "; _]", "deque capacity");
+                int cap = functions.capacity(dq.cap(), dq.span(), "deque[" + e + "; _]", "deque capacity");
                 yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.DequeT(e, cap);
             }
             case TupleRef t -> {
@@ -863,10 +865,6 @@ public final class Checker {
         };
     }
 
-    /**
-     * The type that a use of the alias {@code a} names, `Grid` or `Pair<i64>`: its type, resolved where the alias is
-     * declared, with the type arguments given standing for its type parameters.
-     */
     /** The distinct type `type a = distinct t;` declares, of a primitive type t; an error for any other. */
     private Type distinct(TypeAlias a, Type t) {
         if (Type.isError(t) || !a.generics.params.isEmpty()) return Type.ERROR;
@@ -880,6 +878,10 @@ public final class Checker {
         return new Type.Prim(p.kind(), a);
     }
 
+    /**
+     * The type that a use of the alias {@code a} names, `Grid` or `Pair<i64>`: its type, resolved where the alias is
+     * declared, with the type arguments given standing for its type parameters.
+     */
     private Type aliased(TypeAlias a, NamedRef n) {
         visible(a, n.span());
         List<String> params = a.generics.params;
@@ -932,10 +934,10 @@ public final class Checker {
     }
 
     /** What {@link #typeSize} and {@link #anyCapacity} return after reporting an error. */
-    private static final int BAD_SIZE = Integer.MIN_VALUE;
+    static final int BAD_SIZE = Integer.MIN_VALUE;
 
     /** A constant capacity or length of a type, or BAD_SIZE after reporting an error. */
-    private int typeSize(Expr e, String what) {
+    int typeSize(Expr e, String what) {
         int n = constSize(e, what);
         return n < 0 ? BAD_SIZE : n;
     }
@@ -944,7 +946,7 @@ public final class Checker {
      * The `_` of a type: in a parameter's type, the next unknown capacity of the function (see
      * {@link Type#anyCapacity}); anywhere else, an error.
      */
-    private int anyCapacity(Span span, String written) {
+    int anyCapacity(Span span, String written) {
         if (paramCapacities != null) return Type.anyCapacity(paramCapacities[0]++);
         boolean str = written.startsWith("str");
         diags.error(Code.E0217, span, "`_` stands for any capacity only in the type of a function parameter",
@@ -955,10 +957,10 @@ public final class Checker {
     }
 
     /** While a parameter's type is resolved: how many `_`s the function's parameters have so far. */
-    private int[] paramCapacities;
+    int[] paramCapacities;
 
     /** The type parameters of {@code f}: type variables as written, and the types an instance was made for. */
-    private Map<String, Type> typeParamsOf(FnDecl f) {
+    Map<String, Type> typeParamsOf(FnDecl f) {
         Map<String, Type> m = new HashMap<>();
         if (f.iface != null) m.put("Self", new Type.TypeVar("Self", 0, f.iface));
         FnDecl owner = f.origin != null ? f.origin : f;
@@ -1091,1073 +1093,26 @@ public final class Checker {
 
     // =================================================================== functions
 
-    private final Set<FnDecl> signed = new HashSet<>();
-
-    /** Resolves parameter and return types; may run lazily (e.g. from a constant initializer). */
-    void signature(FnDecl f) {
-        if (!signed.add(f)) return;
-        Ctx saved = ctx;
-        splitCapacityParams(f);
-        enterFn(f);
-        if (f.origin == null) checkTypeParams(f);
-        bounds(f);
-        Set<String> names = new HashSet<>();
-        int[] savedCapacities = paramCapacities;
-        paramCapacities = new int[1];
-        for (Param p : f.params) {
-            Type t = resolveType(p.typeRef());
-            if (p.mut() && p.typeRef() instanceof FnRef) {
-                diags.error(Code.E0217, p.span(), "a parameter of a function type cannot be `mut`", "remove `mut`");
-                t = Type.ERROR;
-            }
-            if ((f.tool || f.name.equals("main")) && (hasFunction(t) || Type.hasTypeVar(t))) {
-                diags.error(f.tool ? Code.E0601 : Code.E0602, p.typeRef().span(), (f.tool ? "a tool's" : "`main`'s")
-                    + " parameters have fixed types: no type parameters or functions",
-                    "callers send JSON values; have the tool call a generic function of your own");
-                t = Type.ERROR;
-            }
-            // An instance's parameters have the capacities of the call that made it in place of their `_`s. One the
-            // function as written got wrong, such as a tool's `_` (E0217, reported for it), gives the call no capacity
-            // to put there: it stays wrong.
-            if (f.origin != null) {
-                Type written = f.origin.paramVars.get(f.paramVars.size()).type;
-                t = Type.isError(written) ? Type.ERROR : Type.substitute(t, f.capacities);
-            }
-            if (Type.hasAnyCapacity(t) && (f.tool || f.name.equals("main"))) {
-                diags.error(Code.E0217, p.typeRef().span(), (f.tool ? "a tool's parameters need" : "the input of `main` needs")
-                        + " a constant capacity, not `_`",
-                    f.tool ? "the tool's JSON schema states it (maxLength, maxItems); write the most it accepts, e.g. "
-                        + p.name() + ": " + t.toString().replace("_", t instanceof Type.Str ? "256" : "16")
-                        : "write the most bytes of input the program accepts: " + p.name() + ": str[4096]");
-                t = Type.ERROR;
-            }
-            if (!names.add(p.name())) {
-                diags.error(Code.E0105, p.span(), "duplicate parameter `" + p.name() + "`");
-            } else {
-                checkNameFree(p.name(), p.span());
-            }
-            if (p.name().equals("result") && !f.ensures.isEmpty()) {
-                diags.error(Code.E0105, p.span(), "parameter `result` conflicts with `result` in ensures",
-                    "rename the parameter");
-            }
-            LocalVar v = new LocalVar(p.name(), p.span(), t, p.mut(), p.mut(), f.locals.size());
-            f.locals.add(v);
-            f.paramVars.add(v);
-            if (f.tool && p.mut()) {
-                diags.error(Code.E0601, p.span(), "tool functions cannot take `mut` parameters",
-                    "tools receive JSON arguments; return the new value instead");
-            }
-            if (f.host) hostParam(p, t);
-            if (p.untrusted() && !f.host) {
-                diags.error(Code.E0603, p.untrustedSpan(), "only a host fn's parameter can be marked `untrusted`",
-                    "remove `untrusted`: what an ordinary function does with outside data the checker follows itself; mark the "
-                        + "parameter of the host fn it reaches that takes such data, as in host fn send(body: untrusted str[1024])");
-            }
-        }
-        paramCapacities = savedCapacities;
-        // After the parameters, which give each capacity parameter its `_`: the result may have them too.
-        f.ret = f.retRef == null ? Type.VOID : resolveType(f.retRef);
-        if (f.tool && hasFunction(f.ret)) {
-            diags.error(Code.E0601, f.retRef.span(), "a tool's result is sent as JSON, which holds no functions",
-                "return the data the caller needs, such as the function's name as a str");
-            f.ret = Type.ERROR;
-        }
-        if (f.tool && Type.holdsSecret(f.ret)) {
-            diags.error(Code.E0801, f.retRef.span(), "a tool's result goes back to its caller, so it cannot hold a secret: "
-                + f.ret + " does", "return what the caller needs to know without the secret, such as whether it matched: "
-                    + "secret_eq(a, b), or a signature made with it: hmac_sha256(key, data)");
-            f.ret = Type.ERROR;
-        }
-        if (f.host && (hasFunction(f.ret) || Type.hasAnyCapacity(f.ret))) {
-            diags.error(Code.E0603, f.retRef.span(), "a host fn's result comes back as JSON, of a type with fixed capacities and no "
-                + "functions", "return the data itself, with the most it may hold, e.g. str[256] or list[i64; 64]");
-            f.ret = Type.ERROR;
-        }
-        if (f.host && f.name.equals("main")) {
-            diags.error(Code.E0603, f.nameSpan, "`main` cannot be a host fn", "write fn main() { ... } with a body");
-        }
-        if (f.origin != null) f.ret = Type.substitute(f.ret, f.capacities);
-        for (int i = 0; i < f.capacityParams.size(); i++) {
-            if (f.origin == null && !f.capacityIndex.containsKey(f.capacityParams.get(i))) {
-                diags.error(Code.E0216, f.capacityParamSpans.get(i), "capacity parameter `" + f.capacityParams.get(i)
-                    + "` is in no parameter's type, so a call cannot tell what it stands for",
-                    "use it as the capacity of a parameter, as in fn f<N>(xs: list[i64; N]) -> list[i64; N]");
-            }
-        }
-        defaults(f);
-        if (f.origin == null) {
-            usesClause(f);
-            limitClauses(f);
-            if (f.confirm != null && !f.host) {
-                diags.error(Code.E0603, f.confirm, "only a host fn can be `confirm`: the person approves what is asked of the host",
-                    "put `confirm` on the host fn that acts, as in host fn pay(to: str[32], cents: i64) -> bool confirm;");
-            }
-        }
-        if (f.origin == null && f.paramVars.stream().noneMatch(v -> Type.isError(v.type))) {
-            // A call fixes each type parameter from the arguments, so each must appear in a parameter's type.
-            for (int i = 0; i < f.typeParams.size(); i++) {
-                Type v = ctx.typeParams.get(f.typeParams.get(i));
-                boolean used = false;
-                for (LocalVar pv : f.paramVars) used |= mentionsType(pv.type, v);
-                if (!used) {
-                    diags.error(Code.E0216, f.typeParamSpans.get(i), "type parameter `" + f.typeParams.get(i) + "` is in no parameter's "
-                        + "type, so a call cannot tell what it stands for", "use it in a parameter, as in fn first<T>(xs: list[T; _]) -> T");
-                }
-            }
-        }
-        if (f.name.equals("main") && (f.params.size() > 1 || f.retRef != null)) {
-            diags.error(Code.E0602, f.nameSpan, "`main` must return nothing and take at most one parameter",
-                "declare it as fn main() { ... }, or as fn main(input: str[4096]) { ... } to receive the standard input");
-        } else if (f.name.equals("main") && f.params.size() == 1) {
-            Param p = f.params.get(0);
-            if (!f.paramVars.isEmpty() && holdsWide(f.paramVars.get(0).type)) {
-                diags.error(Code.E0602, p.typeRef().span(), "the JSON input of `main` cannot hold an i128 or u128",
-                    "take the number as a str field and convert it: i128(s)");
-            }
-            if (p.mut()) {
-                diags.error(Code.E0602, p.span(), "the parameter of `main` must be read-only: it receives the standard input",
-                    "declare it as " + p.name() + ": str[4096] (the most bytes of input the program accepts), or as a type "
-                        + "the input is JSON of: " + p.name() + ": Config");
-            }
-        }
-        if (!f.ensures.isEmpty() && !(f.ret instanceof Type.Void)) {
-            f.resultVar = new LocalVar("result", f.nameSpan, f.ret, false, false, f.locals.size());
-            f.locals.add(f.resultVar);
-        }
-        ctx = saved;
-    }
+    final Set<FnDecl> signed = new HashSet<>();
 
     // =================================================================== interfaces
 
-    /** Finds the interfaces each type parameter's bound names, `fn f<T: Priced + Named>` (E0102 for an unknown one). */
-    private void bounds(FnDecl f) {
-        f.boundIfaces.clear();
-        for (int i = 0; i < f.typeParams.size(); i++) {
-            List<InterfaceDecl> found = new ArrayList<>();
-            List<String> names = i < f.bounds.size() ? f.bounds.get(i) : List.of();
-            for (int j = 0; j < names.size(); j++) {
-                InterfaceDecl d = interfaces.get(names.get(j));
-                if (d == null) {
-                    if (f.origin == null) {
-                        String near = didYouMean(names.get(j), interfaces.keySet());
-                        diags.error(Code.E0102, f.boundSpans.get(i).get(j), "unknown interface `" + names.get(j) + "`",
-                            near != null ? near : "declare it: interface " + names.get(j) + " { fn f(x: Self) -> i64; }");
-                    }
-                } else if (!found.contains(d)) {
-                    found.add(d);
-                }
-            }
-            f.boundIfaces.add(found);
-        }
-    }
-
-    /** The interfaces the type parameter {@code v} is bounded by: none for one of a struct or enum. */
-    private static List<InterfaceDecl> boundOf(Type.TypeVar v) {
-        if (v.owner() instanceof FnDecl f) {
-            FnDecl g = f.origin != null ? f.origin : f;
-            if (v.index() < g.boundIfaces.size()) return g.boundIfaces.get(v.index());
-        }
-        return List.of();
-    }
-
-    /** The impl of {@code iface} for the type {@code t}, or null. */
-    private ImplDecl implFor(Type t, InterfaceDecl iface) {
-        for (ImplDecl i : impls) if (i.iface == iface && t.equals(i.forType)) return i;
-        return null;
-    }
-
-    /** Whether values of type {@code t} have the functions of {@code iface}: by an impl, or a bound of a type parameter. */
-    private boolean hasImpl(Type t, InterfaceDecl iface) {
-        if (t instanceof Type.TypeVar v) return boundOf(v).contains(iface);
-        return implFor(t, iface) != null;
-    }
-
-    private void missingImpl(Span at, Type t, InterfaceDecl iface, String what) {
-        if (t instanceof Type.TypeVar v) {
-            diags.error(Code.E0221, at, what + ", and `" + v.name() + "` is not bounded by " + iface.name,
-                "add the bound where `" + v.name() + "` is declared: <" + v.name() + ": " + iface.name + ">");
-        } else {
-            FnDecl op = iface.ops.isEmpty() ? null : iface.ops.get(0);
-            diags.error(Code.E0221, at, what + ", and " + t + " has no impl of " + iface.name,
-                "write one: impl " + iface.name + " for " + t + " { "
-                    + (op == null ? "" : op.name + " = my_" + op.name + "; ") + "}");
-        }
-    }
-
-    /** The type of a function of an interface: its parameters and result with {@code self} for `Self`. */
-    private static Type opType(Type t, FnDecl op, Type self) {
-        return Type.substituteTypes(t, op.iface, Map.of(0, self));
-    }
-
-    /** Resolves the types of a function of an interface, and checks what an interface allows (E0222). */
-    private void opSignature(FnDecl op) {
-        signature(op);
-        Type self = new Type.TypeVar("Self", 0, op.iface);
-        if (op.paramVars.isEmpty() || !self.equals(op.paramVars.get(0).type)) {
-            diags.error(Code.E0222, op.nameSpan, "the first parameter of `" + op.name + "` must be of type Self, the type "
-                + "an impl is for", "write fn " + op.name + "(x: Self" + (op.params.isEmpty() ? "" : ", ...") + ")");
-        }
-        for (int i = 0; i < op.params.size(); i++) {
-            Param p = op.params.get(i);
-            Type t = op.paramVars.get(i).type;
-            String why = p.mut() ? "cannot be `mut`" : p.def() != null ? "cannot have a default" : hasFunction(t)
-                ? "cannot be a function" : Type.hasAnyCapacity(t) ? "needs fixed capacities, not `_`" : p.untrusted()
-                ? "cannot be `untrusted`" : null;
-            if (why != null) {
-                diags.error(Code.E0222, p.span(), "a parameter of an interface's function " + why,
-                    "an interface's functions take read-only values of fixed types, such as " + p.name() + ": Self or "
-                        + p.name() + ": str[64]; one that changes a value returns the new one: fn " + op.name + "(x: Self) -> Self;");
-            }
-        }
-        if (hasFunction(op.ret) || Type.hasAnyCapacity(op.ret)) {
-            diags.error(Code.E0222, op.retRef.span(), "an interface's function returns a value of a fixed type",
-                "write the most it holds, e.g. str[64]");
-        }
-    }
-
-    /** Checks an impl and binds each function of its interface to the function of the program it names. */
-    private void impl(ImplDecl d) {
-        ctx = new Ctx();
-        enterScope(d);
-        ctx.typeParams = new HashMap<>();
-        InterfaceDecl iface = interfaces.get(d.name);
-        if (iface == null) {
-            String near = didYouMean(d.name, interfaces.keySet());
-            diags.error(Code.E0102, d.span, "unknown interface `" + d.name + "`",
-                near != null ? near : "declare it: interface " + d.name + " { fn f(x: Self) -> i64; }");
-            return;
-        }
-        d.iface = iface;
-        visible(iface, d.span);
-        Type t = resolveType(d.forRef);
-        if (Type.isError(t)) return;
-        if (Type.hasAnyCapacity(t) || hasFunction(t)) {
-            diags.error(Code.E0222, d.forRef.span(), "an impl is for a type of fixed capacities", "write the capacity, e.g. str[64]");
-            return;
-        }
-        ImplDecl other = implFor(t, iface);
-        if (other != null) {
-            diags.error(Code.E0222, d.span, t + " has an impl of " + iface.name + " already",
-                "one type has one impl of an interface; remove one of them");
-            return;
-        }
-        d.forType = t;
-        for (ImplBinding b : d.bindings) {
-            FnDecl op = iface.op(b.op());
-            if (op == null) {
-                List<String> names = iface.ops.stream().map(o -> o.name).toList();
-                String near = didYouMean(b.op(), names);
-                diags.error(Code.E0222, b.opSpan(), iface.name + " has no function `" + b.op() + "`",
-                    near != null ? near : "its functions: " + String.join(", ", names));
-                continue;
-            }
-            if (d.fns.containsKey(op)) {
-                diags.error(Code.E0222, b.opSpan(), "`" + b.op() + "` is bound twice", "bind each function once");
-                continue;
-            }
-            FnDecl fn = fns.get(b.fn());
-            if (fn == null) {
-                String near = didYouMean(b.fn(), fns.keySet());
-                diags.error(Code.E0102, b.fnSpan(), "unknown function `" + b.fn() + "`",
-                    near != null ? near : "declare it: " + opText(op, t, b.fn()) + " { ... }");
-                continue;
-            }
-            visible(fn, b.fnSpan());
-            signature(fn);
-            boolean ok = fn.typeParams.isEmpty() && !fn.generic() && fn.params.size() == op.params.size()
-                && opType(op.ret, op, t).equals(fn.ret);
-            for (int i = 0; ok && i < fn.params.size(); i++) {
-                ok = !fn.params.get(i).mut() && opType(op.paramVars.get(i).type, op, t).equals(fn.paramVars.get(i).type);
-            }
-            if (!ok) {
-                diags.error(Code.E0222, b.fnSpan(), "`" + fn.name + "` is not " + iface.name + "'s `" + op.name + "` for " + t,
-                    "it needs exactly this signature: " + opText(op, t, fn.name) + "; found " + signatureText(fn));
-                continue;
-            }
-            d.fns.put(op, fn);
-        }
-        List<String> missing = new ArrayList<>();
-        for (FnDecl op : iface.ops) {
-            if (!d.fns.containsKey(op) && d.bindings.stream().noneMatch(b -> b.op().equals(op.name))) missing.add(op.name);
-        }
-        if (!missing.isEmpty()) {
-            diags.error(Code.E0222, d.span, "impl " + iface.name + " for " + t + " binds no function to " + String.join(", ", missing),
-                "bind each: " + missing.get(0) + " = my_" + missing.get(0) + ";");
-        }
-    }
-
-    /** `fn name(x: Item) -> i64`: the signature a function bound to {@code op} for {@code t} has. */
-    private static String opText(FnDecl op, Type t, String name) {
-        List<String> ps = new ArrayList<>();
-        for (int i = 0; i < op.params.size(); i++) ps.add(op.params.get(i).name() + ": " + opType(op.paramVars.get(i).type, op, t));
-        Type r = opType(op.ret, op, t);
-        return "fn " + name + "(" + String.join(", ", ps) + ")" + (r instanceof Type.Void ? "" : " -> " + r);
-    }
-
-    /**
-     * `cost(x)`, a function of an interface: the function the impl for x's type names; or, with x of a type parameter
-     * bounded by the interface in a function checked as written, a call whose arguments are checked against the
-     * interface (its instances call the impl's function).
-     */
-    private Type opCall(Call c, FnDecl op) {
-        c.op = op;
-        visible(op.iface, c.nameSpan);
-        if (c.args.size() != op.params.size()) {
-            for (Arg a : c.args) expr(a.expr(), null);
-            return error(Code.E0204, c.span, "`" + op.name + "` takes " + op.params.size() + " argument(s) but " + c.args.size()
-                + " were given", "signature: " + opText(op, new Type.TypeVar("Self", 0, op.iface), op.name));
-        }
-        // What the first argument is decides which function runs: found once, quietly, then checked as the call's.
-        Diagnostics saved = diags;
-        diags = new Diagnostics(saved.source());
-        Type self = expr(c.args.get(0).expr(), null);
-        diags = saved;
-        if (Type.isError(self)) {
-            for (Arg a : c.args) expr(a.expr(), null);
-            return Type.ERROR;
-        }
-        if (!(self instanceof Type.TypeVar)) {
-            ImplDecl impl = implFor(self, op.iface);
-            FnDecl target = impl == null ? null : impl.fns.get(op);
-            if (target == null) {
-                for (Arg a : c.args) expr(a.expr(), null);
-                if (impl == null) missingImpl(c.args.get(0).span(), self, op.iface, "`" + op.name + "` is " + op.iface.name + "'s");
-                return Type.ERROR;
-            }
-            Type t = callFunction(c, target);
-            c.op = op;
-            return t;
-        }
-        if (!hasImpl(self, op.iface)) {
-            for (Arg a : c.args) expr(a.expr(), null);
-            missingImpl(c.args.get(0).span(), self, op.iface, "`" + op.name + "` is " + op.iface.name + "'s");
-            return Type.ERROR;
-        }
-        for (int i = 0; i < c.args.size(); i++) {
-            Arg a = c.args.get(i);
-            Type want = opType(op.paramVars.get(i).type, op, self);
-            if (a.mut()) extraMut(a, "parameter `" + op.params.get(i).name() + "` of `" + op.name + "` is not `mut`",
-                "remove `mut`; the value is passed read-only");
-            Type at = expr(a.expr(), argExpected(want, a.expr()));
-            if (!Type.bind(want, at, false, new HashMap<>())) mismatch(a.expr(), at, want);
-        }
-        c.given = c.args.size();
-        checkMutCallPosition(c, op.ret);
-        return opType(op.ret, op, self);
-    }
-
-    /** The constants that hold the default values of parameters, in the order they were made (see {@link #defaults}). */
-    private final List<ConstDecl> defaultValues = new ArrayList<>();
-
-    /**
-     * The default values of {@code f}'s parameters, each a constant of the parameter's type: allowed on read-only
-     * parameters of fixed types, and needed on every parameter after one with a default, since a call leaves out
-     * arguments from the end only. An instance has those of the function it copies.
-     */
-    private void defaults(FnDecl f) {
-        if (f.origin != null) {
-            f.defaults.addAll(f.origin.defaults);
-            return;
-        }
-        Param firstDefault = null;
-        boolean reported = false;
-        for (int i = 0; i < f.params.size(); i++) {
-            Param p = f.params.get(i);
-            LocalVar v = f.paramVars.get(i);
-            if (p.def() == null) {
-                f.defaults.add(null);
-                if (firstDefault != null && !reported) {
-                    reported = true;
-                    diags.error(Code.E0218, p.span(), "parameter `" + p.name() + "` has no default value, but `" + firstDefault.name()
-                            + "` before it has one",
-                        "a call leaves out arguments from the end only: move `" + p.name() + "` before `" + firstDefault.name()
-                            + "`, or give it a default too");
-                }
-                continue;
-            }
-            if (firstDefault == null) firstDefault = p;
-            String bad = null;
-            if (p.mut()) {
-                bad = "a `mut` parameter refers to the caller's variable, so it has no default value";
-            } else if (v.type instanceof Type.FnT) {
-                bad = "a parameter of a function type has no default value";
-            } else if (Type.hasTypeVar(v.type) || Type.hasAnyCapacity(v.type)) {
-                bad = "`" + p.name() + "` has a type that each call fixes (" + v.type + "), so it has no default value";
-            } else if (f.name.equals("main")) {
-                bad = "the parameter of `main` receives the standard input, so it has no default value";
-            }
-            if (bad != null) {
-                diags.error(Code.E0218, p.def().span, bad, "remove ` = " + exprText(p.def()) + "`");
-                f.defaults.add(null);
-                continue;
-            }
-            ConstDecl c = new ConstDecl(p.def().span, p.name(), p.typeRef(), p.def());
-            c.defaultOf = f;
-            c.scope = f.scope;
-            if (Type.isError(v.type)) {
-                // Its type was reported already; a call that leaves it out is no error of its own.
-                c.state = State.DONE;
-            } else {
-                int[] savedCapacities = paramCapacities;
-                paramCapacities = null;
-                ensureConst(c);
-                paramCapacities = savedCapacities;
-            }
-            f.defaults.add(c);
-            defaultValues.add(c);
-        }
-    }
-
-    /** How messages name a constant: `N`, or the default value of a parameter. */
-    private static String constLabel(ConstDecl c) {
-        if (c.fieldOf != null) return "the default value of field `" + c.name + "` of `" + c.fieldOf.name + "`";
-        return c.defaultOf == null ? "constant `" + c.name + "`"
-            : "the default value of parameter `" + c.name + "` of `" + c.defaultOf.name + "`";
-    }
-
-    /** Whether the type variable {@code v} occurs in {@code t}. */
-    private static boolean mentionsType(Type t, Type v) {
-        if (t.equals(v)) return true;
-        return switch (t) {
-            case Type.ListT l -> mentionsType(l.elem(), v);
-            case Type.ArrayT a -> mentionsType(a.elem(), v);
-            case Type.TupleT tt -> tt.elems().stream().anyMatch(e -> mentionsType(e, v));
-            case Type.MapT m -> mentionsType(m.key(), v) || mentionsType(m.value(), v);
-            case Type.SetT st -> mentionsType(st.elem(), v);
-            case Type.DequeT d -> mentionsType(d.elem(), v);
-            case Type.FnT fn -> fn.params().stream().anyMatch(e -> mentionsType(e, v)) || mentionsType(fn.ret(), v);
-            case Type.StructT st -> Type.typeArgs(st).stream().anyMatch(e -> mentionsType(e, v));
-            case Type.EnumT et -> Type.typeArgs(et).stream().anyMatch(e -> mentionsType(e, v));
-            default -> false;
-        };
-    }
-
-    /** The names of a function's type parameters: distinct, and none of them a type's or a constant's. */
-    private void checkTypeParams(FnDecl f) {
-        Set<String> seen = new HashSet<>();
-        for (int i = 0; i < f.typeParams.size(); i++) typeParamName(f.typeParams.get(i), f.typeParamSpans.get(i), !seen.add(f.typeParams.get(i)));
-        if (f.tool && !f.typeParams.isEmpty()) {
-            diags.error(Code.E0601, f.typeParamSpans.get(0), "a tool cannot have type parameters",
-                "callers send JSON values of fixed types; have the tool call a generic function of your own");
-        }
-        if (f.name.equals("main") && !f.typeParams.isEmpty()) {
-            diags.error(Code.E0602, f.typeParamSpans.get(0), "`main` cannot have type parameters");
-        }
-        if (f.priv && (f.tool || f.host || f.name.equals("main"))) {
-            String what = f.tool ? "a tool" : f.host ? "a host fn" : "`main`";
-            diags.error(Code.E0109, f.nameSpan, what + " cannot be `priv`", f.tool
-                ? "a tool is for the agent that calls it, which no file's privacy limits; remove `priv`"
-                : f.host ? "the host answers it for every file; remove `priv`" : "`main` is where a run starts; remove `priv`");
-        }
-    }
-
-    /**
-     * `-> untrusted<web> T` names the one source a host fn's reply is from, and `body: untrusted<web, email> str[N]` the
-     * sources a host fn's parameter takes: each the source of some host fn's reply (E0603).
-     */
-    private void untrustedSources() {
-        Set<String> sources = new TreeSet<>();
-        for (FnDecl f : fns.values()) if (f.host && !f.replySource.isEmpty()) sources.add(f.replySource);
-        for (FnDecl f : fns.values()) {
-            if (f.replySources != null) {
-                diags.error(Code.E0603, f.untrustedReply, "a host fn's reply comes from one source, and this names "
-                    + f.replySources.size() + ": " + String.join(", ", f.replySources),
-                    "name the one it is from, as in -> untrusted<" + f.replySources.get(0) + "> T");
-            }
-            if (!f.host) continue;
-            for (Param p : f.params) {
-                Set<String> seen = new HashSet<>();
-                for (String s : p.sources()) {
-                    if (!seen.add(s)) {
-                        diags.error(Code.E0603, p.untrustedSpan(), "`" + p.name() + "` names source `" + s + "` twice", "name it once");
-                    } else if (!sources.contains(s)) {
-                        String near = didYouMean(s, sources);
-                        diags.error(Code.E0603, p.untrustedSpan(), "`" + p.name() + "` takes outside data from source `" + s
-                                + "`, but no host fn's reply is untrusted<" + s + ">",
-                            near != null ? near : sources.isEmpty()
-                                ? "name the source of a host fn's reply: host fn fetch(url: str[256]) -> untrusted<" + s + "> str[1024];"
-                                : "the sources are " + String.join(", ", sources));
-                    }
-                }
-            }
-        }
-    }
-
-    /** `uses fetch, ns.send`: each name a host fn, listed once; a host fn itself has no such clause (SPEC §10.4). */
-    private void usesClause(FnDecl f) {
-        if (f.uses == null) return;
-        if (f.host) {
-            diags.error(Code.E0804, f.uses.get(0).span(), "a host fn has no `uses` clause: it is what the program's functions use",
-                "remove it, and list host fn " + f.name + " in the `uses` of the tools that may call it");
-            return;
-        }
-        for (UsedFn u : f.uses) {
-            FnDecl h;
-            if (u.qualifier() == null) {
-                h = fns.get(u.name());
-            } else {
-                Integer sc = qualifierScope(u.qualifier(), u.span());
-                if (sc == null) continue;
-                h = fns.in(sc, u.name());
-            }
-            String written = u.qualifier() == null ? u.name() : u.qualifier() + "." + u.name();
-            if (h == null) {
-                List<String> hosts = new ArrayList<>();
-                for (FnDecl g : fns.values()) if (g.host && (g.scope == ctx.scope || u.qualifier() != null)) hosts.add(g.name);
-                String near = didYouMean(u.name(), hosts);
-                diags.error(Code.E0804, u.span(), "`uses` names `" + written + "`, which is no host fn here",
-                    near != null ? near : "list host fns, each declared as host fn " + u.name() + "(...) -> T;");
-            } else if (!h.host) {
-                diags.error(Code.E0804, u.span(), "`" + written + "` is a function of the program, not a host fn",
-                    "`uses` lists only host fns: what the functions it calls reach counts, and they need no listing");
-            } else if (f.usesFns.contains(h)) {
-                diags.error(Code.E0804, u.span(), "`uses` names `" + written + "` twice", "list it once");
-            } else {
-                visible(h, u.span());
-                f.usesFns.add(h);
-            }
-        }
-    }
-
-    /**
-     * `limit calls <= 3` and `limit sum(cents) <= 10000` on a host fn: the most calls one run may make of it, and the most
-     * that the values of an integer parameter, each counted as its absolute value, may add up to over one run.
-     */
-    private void limitClauses(FnDecl f) {
-        boolean calls = false;
-        Set<Integer> summed = new HashSet<>();
-        for (Expr e : f.limits) {
-            if (!f.host) {
-                diags.error(Code.E0805, e.span, "only a host fn has limits: they bound what one run asks of the host",
-                    "put the limit on the host fn this function calls; bound this function's own work with requires");
-                return;
-            }
-            String hint = "write limit calls <= N, or limit sum(p) <= N for an integer parameter p, N a constant";
-            if (!(e instanceof Binary b) || b.op != BinOp.LE) {
-                diags.error(Code.E0805, e.span, "a limit is `calls <= N` or `sum(p) <= N`", hint);
-                continue;
-            }
-            int param;
-            if (b.left instanceof Name n && n.name.equals("calls")) {
-                if (calls) {
-                    diags.error(Code.E0805, e.span, "host fn `" + f.name + "` has two limits on its calls", "keep the smaller one");
-                    continue;
-                }
-                calls = true;
-                param = -1;
-            } else if (b.left instanceof Call c && c.name.equals("sum") && c.args.size() == 1 && c.args.get(0).expr() instanceof Name n
-                && !c.args.get(0).mut()) {
-                param = -1;
-                for (int i = 0; i < f.paramVars.size(); i++) if (f.paramVars.get(i).name.equals(n.name)) param = i;
-                if (param < 0) {
-                    diags.error(Code.E0805, n.span, "host fn `" + f.name + "` has no parameter `" + n.name + "`", hint);
-                    continue;
-                }
-                Type pt = f.paramVars.get(param).type;
-                if (!Type.isInt(pt) || Type.holdsSecret(pt) || wide(pt)) {
-                    if (!Type.isError(pt)) {
-                        diags.error(Code.E0805, n.span, "sum(" + n.name + ") adds up an integer parameter, and `" + n.name + "` is "
-                            + pt, "limit the number of calls instead: limit calls <= N");
-                    }
-                    continue;
-                }
-                if (!summed.add(param)) {
-                    diags.error(Code.E0805, e.span, "host fn `" + f.name + "` has two limits on sum(" + n.name + ")",
-                        "keep the smaller one");
-                    continue;
-                }
-            } else {
-                diags.error(Code.E0805, b.left.span, "a limit bounds `calls` or `sum(p)`, p an integer parameter", hint);
-                continue;
-            }
-            long max = limitValue(b.right);
-            if (max >= 0) f.hostLimits.add(new HostLimit(param, max, e.span));
-        }
-    }
-
-    /** The value of the constant on the right of a limit, from 0 up; -1 after reporting why it is none. */
-    private long limitValue(Expr e) {
-        int before = diags.errorCount();
-        Type t = expr(e, Type.I64);
-        if (diags.errorCount() != before || Type.isError(t)) return -1;
-        if (!Type.isInt(t) || !isConst(e) || wide(t)) {
-            diags.error(Code.E0805, e.span, "a limit is an i64 constant, found " + (Type.isInt(t) ? "a value computed when the program runs" : t),
-                "use an integer literal or a `const`, e.g. const MAX_CALLS: i64 = 3;");
-            return -1;
-        }
-        Object v = evalConst(e);
-        if (v == null) return -1;
-        long n = (Long) v;
-        if (n < 0) {
-            diags.error(Code.E0805, e.span, "a limit is 0 or more, found " + (Type.kind(t) == PrimKind.U64 ? Long.toUnsignedString(n) : n),
-                "write the most the run may ask for");
-            return -1;
-        }
-        return n;
-    }
-
-    /** A host fn's parameter is sent to the host as JSON: read-only, of a type with fixed capacities and no functions. */
-    private void hostParam(Param p, Type t) {
-        if (p.mut()) {
-            diags.error(Code.E0603, p.span(), "a host fn cannot take `mut` parameters",
-                "the host receives a JSON copy of each argument; have the host fn return the new value instead");
-        } else if (hasFunction(t) || Type.hasAnyCapacity(t)) {
-            diags.error(Code.E0603, p.typeRef().span(), "a host fn's parameters are sent as JSON, of types with fixed capacities "
-                + "and no functions", "write the most it may hold, e.g. " + p.name() + ": "
-                + t.toString().replace("_", t instanceof Type.Str ? "256" : "16"));
-        }
-    }
-
-    private void enterFn(FnDecl f) {
-        ctx = new Ctx();
-        enterScope(f);
-        ctx.routine = f;
-        ctx.fn = f;
-        ctx.typeParams = typeParamsOf(f);
-    }
-
-    /**
-     * Moves the names of `fn f<T, N>` that stand for a capacity, those written where a parameter's type has a capacity
-     * or length (`list[T; N]`), from its type parameters to its capacity parameters.
-     */
-    private void splitCapacityParams(FnDecl f) {
-        Set<String> caps = new HashSet<>();
-        for (Param p : f.params) capacityNames(p.typeRef(), caps);
-        if (f.retRef != null) capacityNames(f.retRef, caps);
-        for (int i = f.typeParams.size() - 1; i >= 0; i--) {
-            if (caps.contains(f.typeParams.get(i))) {
-                if (i < f.bounds.size()) {
-                    if (!f.bounds.get(i).isEmpty() && f.origin == null) {
-                        diags.error(Code.E0222, f.boundSpans.get(i).get(0), "`" + f.typeParams.get(i) + "` stands for a "
-                            + "capacity, which has no bound", "a bound is for a type parameter: fn f<T: Priced>(xs: list[T; _])");
-                    }
-                    f.bounds.remove(i);
-                    f.boundSpans.remove(i);
-                }
-                f.capacityParams.add(0, f.typeParams.remove(i));
-                f.capacityParamSpans.add(0, f.typeParamSpans.remove(i));
-            }
-        }
-    }
-
-    /** The number of variants of an enum whose variants carry no values, or null for any other type. */
-    static Integer flagCount(Type t) {
-        if (!(t instanceof Type.EnumT et) || !et.decl().generics.params.isEmpty()) return null;
-        for (Variant v : et.decl().variants) if (!v.payloadRefs.isEmpty()) return null;
-        return et.decl().variants.size();
-    }
-
-    /** The plain names written as a capacity or length anywhere in a type. */
-    private static void capacityNames(TypeRef r, Set<String> out) {
-        java.util.function.Consumer<Expr> cap = e -> {
-            if (e instanceof Name n) out.add(n.name);
-        };
-        switch (r) {
-            case StrRef s -> cap.accept(s.cap());
-            case ListRef l -> {
-                cap.accept(l.cap());
-                capacityNames(l.elem(), out);
-            }
-            case ArrayRef a -> {
-                cap.accept(a.len());
-                capacityNames(a.elem(), out);
-            }
-            case MapRef m -> {
-                cap.accept(m.cap());
-                capacityNames(m.key(), out);
-                capacityNames(m.value(), out);
-            }
-            case SetRef s -> {
-                cap.accept(s.cap());
-                capacityNames(s.elem(), out);
-            }
-            case DequeRef d -> {
-                cap.accept(d.cap());
-                capacityNames(d.elem(), out);
-            }
-            case TupleRef t -> t.elems().forEach(e -> capacityNames(e, out));
-            case FnRef fr -> {
-                fr.params().forEach(e -> capacityNames(e, out));
-                if (fr.ret() != null) capacityNames(fr.ret(), out);
-            }
-            case NamedRef n -> n.args().forEach(e -> capacityNames(e, out));
-            case PrimRef p -> { }
-        }
-    }
-
-    /**
-     * The capacity that the name of a capacity parameter of the function being checked stands for: in an instance, its
-     * value; as written, the `_` it stands for, which the parameters' types give it, the first of them that names it
-     * taking the next. {@link #NOT_CAPACITY} if the name is no capacity parameter here.
-     */
-    private int namedCapacity(String name) {
-        FnDecl f = ctx.fn;
-        if (f == null || !f.capacityParams.contains(name)) return NOT_CAPACITY;
-        Integer i = f.capacityIndex.get(name);
-        if (i == null && paramCapacities != null) {
-            i = Type.anyCapacity(paramCapacities[0]++);
-            f.capacityIndex.put(name, i);
-        }
-        if (i == null) return BAD_SIZE;
-        // In an instance's body the capacities are known; its parameters' types are substituted after they resolve.
-        if (f.origin != null && paramCapacities == null && -1 - i < f.capacities.size()) return f.capacities.get(-1 - i);
-        return i;
-    }
-
-    /**
-     * E0201 for an argument that gives a capacity parameter of {@code f} another value than an argument before it did:
-     * `same(a, b)` with a: str[4] and b: str[8] for fn same<N>(a: str[N], b: str[N]). Whether it was one.
-     */
-    private boolean capacityConflict(FnDecl f, Arg a, Type want, Type at, Map<Integer, Integer> caps) {
-        int[] idx = topCapacity(want);
-        int[] got = topCapacity(at);
-        if (idx == null || got == null || idx[0] >= 0 || got[0] < 0) return false;
-        Integer before = caps.get(-1 - idx[0]);
-        String name = null;
-        for (Map.Entry<String, Integer> e : f.capacityIndex.entrySet()) if (e.getValue() == idx[0]) name = e.getKey();
-        if (before == null || name == null || before == got[0]) return false;
-        diags.error(Code.E0201, a.span(), "capacity parameter `" + name + "` of `" + f.name + "` is " + before
-                + " from an argument before this one, but this one gives it " + got[0],
-            "the arguments must have the same capacity there; widen the smaller with a conversion such as "
-                + at.toString().replace(String.valueOf(got[0]), String.valueOf(Math.max(before, got[0]))) + "(...)");
-        return true;
-    }
-
-    /** The capacity of a str, list, map or set, or the length of an array, as a one-element array; null for others. */
-    private static int[] topCapacity(Type t) {
-        return switch (t) {
-            case Type.Str s -> new int[] {s.cap()};
-            case Type.ListT l -> new int[] {l.cap()};
-            case Type.ArrayT a -> new int[] {a.len()};
-            case Type.MapT m -> new int[] {m.cap()};
-            case Type.SetT s -> new int[] {s.cap()};
-            case Type.DequeT d -> new int[] {d.cap()};
-            default -> null;
-        };
-    }
-
-    /**
-     * The type of the field {@code name} of the struct that the place {@code holder} (a variable, or a field of one) holds,
-     * found without reporting anything; null if it has none.
-     */
-    private Type fieldType(Expr holder, String name) {
-        Type t = null;
-        if (holder instanceof Name n && lookupLocal(n.name) != null) t = lookupLocal(n.name).type;
-        if (holder instanceof FieldAccess f) t = fieldType(f.target, f.name);
-        if (!(t instanceof Type.StructT st)) return null;
-        int i = st.decl().fieldIndex(name);
-        return i < 0 ? null : st.decl().fields.get(i).type;
-    }
-
-    /** `callee(args)`: a call of the function value that callee gives, which the program decides when it runs. */
-    private Type callValue(CallValue c) {
-        if (c.callee instanceof FieldAccess fa && !(fa.target instanceof Name n && lookupLocal(n.name) == null)) {
-            // xs[0].abs(): no field holds a function there, so it reads as a method, which ALang has none of.
-            Type target = expr(fa.target, null);
-            boolean field = target instanceof Type.StructT st && st.decl().fieldIndex(fa.name) >= 0;
-            if (!field) {
-                for (Arg a : c.args) expr(a.expr(), null);
-                if (!Type.isError(target)) {
-                    String receiver = exprText(fa.target);
-                    String mut = modifiesFirstArgument(fa.name) ? "mut " : "";
-                    diags.error(Code.E0102, c.span, "there are no methods: `" + receiver + "." + fa.name + "(...)` is not valid",
-                        "pass the value as the first argument: " + fa.name + "(" + mut + receiver + (c.args.isEmpty() ? "" : ", ...") + ")");
-                }
-                return Type.ERROR;
-            }
-        }
-        Type t = expr(c.callee, null);
-        if (!(t instanceof Type.FnT ft)) {
-            for (Arg a : c.args) expr(a.expr(), null);
-            if (!Type.isError(t)) {
-                diags.error(Code.E0102, c.callee.span, "`" + exprText(c.callee) + "` is a " + t + ", not a function",
-                    "only a function value can be called: a variable, field or element of a type such as fn(i64) -> i64");
-            }
-            return Type.ERROR;
-        }
-        if (fnTypeArgs(c.args, c.span, exprText(c.callee), ft) && ctx.routine != null) ctx.routine.dynamicCalls.add(ft);
-        return ft.ret();
-    }
-
-    /** The arguments of a call (at span) of `name`, a function value of type ft: false after E0204 if there are too few or many. */
-    private boolean fnTypeArgs(List<Arg> args, Span span, String name, Type.FnT ft) {
-        if (args.size() != ft.params().size()) {
-            diags.error(Code.E0204, span, "`" + name + "` takes " + ft.params().size() + " argument(s) but " + args.size()
-                + " were given", "its type: " + ft);
-            for (Arg a : args) expr(a.expr(), null);
-            return false;
-        }
-        for (int i = 0; i < args.size(); i++) {
-            Arg a = args.get(i);
-            noMut(a);
-            Type want = ft.params().get(i);
-            requireAssignable(a.expr(), expr(a.expr(), want), want);
-        }
-        return true;
-    }
-
-    /** E0203 for a builtin that orders values given values with functions in them, which have no order. */
-    private void unordered(Call c, Builtin b) {
-        boolean orders = switch (b) {
-            case SORT, COMPARE, BINARY_SEARCH, LOWER_BOUND, UPPER_BOUND, IS_SORTED, MIN, MAX, MIN_INDEX, MAX_INDEX, NEXT_PERMUTATION,
-                 FREQUENCIES -> true;
-            case HEAP_PUSH, HEAP_POP -> c.fnArg == null && c.fnArgLocal == null;
-            default -> false;
-        };
-        Type t = c.args.isEmpty() ? null : c.args.get(0).expr().type;
-        if (b == Builtin.SORT_BY_KEY) {
-            orders = true;
-            t = c.fnArg != null ? c.fnArg.ret : c.fnArgLocal != null && c.fnArgLocal.type instanceof Type.FnT ft ? ft.ret() : null;
-        }
-        if (orders && t != null && hasFunction(t)) {
-            diags.error(Code.E0203, c.span, b.name + "() orders values, and functions have no order",
-                b == Builtin.SORT_BY_KEY ? "give it a key without functions in it" : "order them with sort_by and a function of your own, "
-                    + "or by something else in them");
-        }
-    }
-
-    private static Type.FnT fnType(FnDecl f) {
-        return f.fnType();
-    }
-
-    /** Notes that the program uses {@code f} as a value: a call of a function value of its type may call it. */
-    private void escape(FnDecl f) {
-        if (f != null && !program.functionValues.contains(f)) program.functionValues.add(f);
-    }
-
-    /**
-     * The function {@code d} as a value at {@code at}, `let f: fn(i64) -> i64 = inc;`: d itself, or for one that takes
-     * any capacity, type or function, its instance for the function type expected there. Null after reporting why it
-     * cannot be one, and in a function checked as written whose types are not known yet.
-     */
-    private FnDecl fnValue(Expr at, FnDecl d, Type expected) {
-        signature(d);
-        if (d.paramVars.stream().anyMatch(v -> v.byRef)) {
-            diags.error(Code.E0201, at.span, "`" + d.name + "` has `mut` parameters, which a function value cannot have",
-                "use a function whose parameters are read-only and that returns its result");
-            return null;
-        }
-        if (!d.generic()) {
-            escape(d);
-            return d;
-        }
-        if (!(expected instanceof Type.FnT want)) {
-            diags.error(Code.E0201, at.span, "`" + d.name + "` takes any capacity, type or function, so as a value it needs a "
-                    + "function type to take", "give it one: let f: fn(list[i64; 8]) -> i64 = " + d.name + ";");
-            return null;
-        }
-        Map<Integer, Integer> caps = new HashMap<>();
-        Map<Integer, Type> types = new HashMap<>();
-        boolean ok = want.params().size() == d.paramVars.size();
-        for (int i = 0; ok && i < want.params().size(); i++) {
-            ok = Type.bind(d.paramVars.get(i).type, want.params().get(i), true, caps, d, types);
-        }
-        ok = ok && Type.bind(d.ret, want.ret(), true, caps, d, types);
-        if (!ok) {
-            diags.error(Code.E0201, at.span, "`" + d.name + "` cannot be " + want);
-            return null;
-        }
-        if (ctx.fn != null && ctx.fn.generic()) return null;
-        List<Integer> known = new ArrayList<>();
-        int nc = anyCapacities(d);
-        for (int i = 0; i < nc; i++) {
-            if (caps.get(i) == null || caps.get(i) < 0) return null;
-            known.add(caps.get(i));
-        }
-        List<Type> typeArgs = new ArrayList<>();
-        for (int i = 0; i < d.typeParams.size(); i++) {
-            if (types.get(i) == null) return null;
-            typeArgs.add(types.get(i));
-        }
-        List<FnDecl> fnArgs = new ArrayList<>(java.util.Collections.nCopies(d.params.size(), (FnDecl) null));
-        FnDecl inst = instance(d, known, typeArgs, fnArgs);
-        escape(inst);
-        return inst;
-    }
+    /** The constants that hold the default values of parameters, in the order they were made (see {@link Functions#defaults}). */
+    final List<ConstDecl> defaultValues = new ArrayList<>();
 
     /** What {@link #functionValue} returns for an argument that is a function value, whose function is known only when it runs. */
     static final FnDecl DYNAMIC = new FnDecl(null, null, "$dynamic", false, List.of(), List.of(), List.of(), null,
         List.of(), List.of(), List.of(), List.of(), null);
 
     /** What {@link #namedCapacity} returns for a name that is no capacity parameter. */
-    private static final int NOT_CAPACITY = Integer.MAX_VALUE;
+    static final int NOT_CAPACITY = Integer.MAX_VALUE;
 
-    /** A capacity or length of a type: `_`, a capacity parameter, or a constant; BAD_SIZE after reporting an error. */
-    private int capacity(Expr cap, Span span, String written, String what) {
-        if (cap == null) return anyCapacity(span, written);
-        if (cap instanceof Name n && lookupLocal(n.name) == null) {
-            int c = namedCapacity(n.name);
-            if (c != NOT_CAPACITY) {
-                n.type = Type.I64;
-                return c;
-            }
-        }
-        return typeSize(cap, what);
-    }
-
-    private void body(FnDecl f) {
-        enterFn(f);
-        Map<String, LocalVar> params = new HashMap<>();
-        for (LocalVar v : f.paramVars) params.putIfAbsent(v.name, v);
-        ctx.scopes.push(params);
-        ctx.inContract = true;
-        for (Expr r : f.requires) condition(r, "requires");
-        ctx.inEnsures = true;
-        for (Expr e : f.ensures) condition(e, "ensures");
-        ctx.inEnsures = false;
-        ctx.inContract = false;
-        boolean jumps = block(f.body);
-        // A host fn has no body to return from: the host's reply is its result.
-        if (!jumps && !f.host && !(f.ret instanceof Type.Void) && !Type.isError(f.ret)) {
-            diags.error(Code.E0301, f.nameSpan, "function `" + f.name + "` does not return a value on every path",
-                "add `return <" + f.ret + ">;` at the end of the function (loops never count as returning)");
-        }
-        ctx.scopes.pop();
-    }
-
-    private void testBody(TestDecl t) {
-        ctx = new Ctx();
-        enterScope(t);
-        ctx.routine = t;
-        hostBindings(t);
-        ctx.scopes.push(new HashMap<>());
-        block(t.body);
-        ctx.scopes.pop();
-    }
-
-    /**
-     * `test "..." with price = fixed_price { }`: each name before `=` is a host fn, bound once, and each after it a
-     * function of the program of exactly its type, which its calls run in this test. The host fn calls it, for the
-     * recursion check: fixed_price may not call back into what calls price.
-     */
-    private void hostBindings(TestDecl t) {
-        for (HostBinding b : t.bindings) {
-            FnDecl h = fns.get(b.host());
-            FnDecl impl = fns.get(b.fn());
-            visible(impl, b.fnSpan());
-            if (h == null || !h.host) {
-                diags.error(Code.E0604, b.hostSpan(), "`" + b.host() + "` is not a host fn",
-                    "`with` binds a function declared `host fn " + b.host() + "(...) -> T;` to one of your own");
-            } else if (t.hosts.containsKey(h)) {
-                diags.error(Code.E0604, b.hostSpan(), "host fn `" + b.host() + "` is bound twice in this test", "bind it once");
-            } else if (impl == null) {
-                diags.error(Code.E0604, b.fnSpan(), "unknown function `" + b.fn() + "`",
-                    "declare fn " + b.fn() + " with the parameters and result of host fn " + h.name + ": " + h.fnType());
-            } else if (impl.host) {
-                diags.error(Code.E0604, b.fnSpan(), "`" + b.fn() + "` is a host fn too, which has no body to run",
-                    "bind `" + b.host() + "` to a function with a body");
-            } else if (!impl.typeParams.isEmpty() || impl.generic() || impl.params.stream().anyMatch(Param::mut)
-                || !impl.fnType().equals(h.fnType())) {
-                diags.error(Code.E0604, b.fnSpan(), "`" + b.fn() + "` has type " + impl.fnType() + ", but host fn `" + h.name
-                    + "` has type " + h.fnType(), "give " + b.fn() + " exactly the parameter types and result of " + h.name
-                    + ", with fixed capacities and no `mut`");
-            } else {
-                t.hosts.put(h, impl);
-                h.callees.add(impl);
-            }
-        }
-    }
-
-    /**
-     * A call of a function value may call any function of its type that the program uses as a value: each is a callee
-     * of the routine that makes such a call, for the recursion check and the memory bound.
-     */
-    /** The callees each routine has only through a call of a function value (see {@link #dynamicCallees}). */
-    private final Map<Routine, Set<FnDecl>> dynamicEdges = new HashMap<>();
-
-    /** ", through a function value" when a step of the cycle is a call of a function value, else "". */
-    private String throughValue(List<FnDecl> cycle) {
-        for (int i = 0; i + 1 < cycle.size(); i++) {
-            Set<FnDecl> d = dynamicEdges.get(cycle.get(i));
-            FnDecl next = cycle.get(i + 1);
-            if (d != null && (d.contains(next) || d.stream().anyMatch(x -> x.origin == next))) return ", through a function value";
-        }
-        return "";
-    }
-
-    private void dynamicCallees() {
-        List<Routine> routines = new ArrayList<>(program.itemsOf(Routine.class));
-        for (FnDecl f : fns.values()) routines.addAll(f.instances.values());
-        for (Routine r : routines) {
-            for (Type.FnT ft : r.dynamicCalls) {
-                for (FnDecl v : program.functionValues) {
-                    if (fnType(v).equals(ft) && r.callees.add(v)) dynamicEdges.computeIfAbsent(r, k -> new HashSet<>()).add(v);
-                }
-            }
-        }
-    }
-
-    private boolean checkRecursion() {
-        Map<FnDecl, Integer> state = new HashMap<>();
-        boolean found = false;
-        for (FnDecl f : fns.values()) {
-            List<FnDecl> cycle = findCycle(f, state, new ArrayList<>(), true);
-            if (cycle != null) {
-                found = true;
-                diags.error(Code.E0401, cycle.get(0).nameSpan,
-                    "recursion is not allowed: " + String.join(" -> ", cycle.stream().map(c -> c.name).toList()) + throughValue(cycle),
-                    "rewrite with a loop; keep pending work in a fixed-capacity list (a stack) if needed");
-            }
-        }
-        return found;
-    }
-
-    /**
-     * Recursion through a function passed as a value, which the functions as written do not show: g passes itself to
-     * apply, whose instance for g calls g. Checked on the functions that run: the plain ones and the instances.
-     */
-    private boolean checkInstanceRecursion() {
-        Map<FnDecl, Integer> state = new HashMap<>();
-        List<FnDecl> nodes = new ArrayList<>();
-        for (FnDecl f : fns.values()) {
-            if (f.generic()) nodes.addAll(f.instances.values());
-            else nodes.add(f);
-        }
-        for (FnDecl f : nodes) {
-            List<FnDecl> cycle = findCycle(f, state, new ArrayList<>(), false);
-            if (cycle != null) {
-                FnDecl first = cycle.get(0).origin != null ? cycle.get(0).origin : cycle.get(0);
-                diags.error(Code.E0401, first.nameSpan,
-                    "recursion is not allowed: " + String.join(" -> ", cycle.stream().map(c -> c.name).toList())
-                        + ", through a function passed as a value",
-                    "rewrite with a loop; keep pending work in a fixed-capacity list (a stack) if needed");
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * DFS that returns a cycle (first element repeated at the end) or null. {@code asWritten}: an instance stands
-     * for the function it copies, as recursion is a property of the functions as written.
-     */
-    private List<FnDecl> findCycle(FnDecl f, Map<FnDecl, Integer> state, List<FnDecl> path, boolean asWritten) {
-        Integer st = state.get(f);
-        if (st != null && st == 2) return null;
-        if (st != null && st == 1) {
-            List<FnDecl> cycle = new ArrayList<>(path.subList(path.indexOf(f), path.size()));
-            cycle.add(f);
-            return cycle;
-        }
-        state.put(f, 1);
-        path.add(f);
-        for (FnDecl callee : f.callees) {
-            FnDecl c = asWritten && callee.origin != null ? callee.origin : callee;
-            List<FnDecl> cycle = findCycle(c, state, path, asWritten);
-            if (cycle != null) {
-                // Mark the rest as done so the same cycle is reported once.
-                for (FnDecl p : path) state.put(p, 2);
-                return cycle;
-            }
-        }
-        path.remove(path.size() - 1);
-        state.put(f, 2);
-        return null;
-    }
+    /** The callees each routine has only through a call of a function value (see {@link Functions#dynamicCallees}). */
+    final Map<Routine, Set<FnDecl>> dynamicEdges = new HashMap<>();
 
     // =================================================================== scopes
 
-    private void checkNameFree(String name, Span span) {
+    void checkNameFree(String name, Span span) {
         if (consts.containsKey(name)) {
             diags.error(Code.E0105, span, "`" + name + "` is already a constant", "choose a different name");
         } else if (typeExists(name)) {
@@ -2165,12 +1120,12 @@ public final class Checker {
         }
     }
 
-    private LocalVar declare(String name, Span span, Type type, boolean mutable) {
+    LocalVar declare(String name, Span span, Type type, boolean mutable) {
         return declare(name, span, type, mutable, false);
     }
 
     /** As {@link #declare(String, Span, Type, boolean)}; {@code byRef} for a name of storage elsewhere (`for x in mut xs`). */
-    private LocalVar declare(String name, Span span, Type type, boolean mutable, boolean byRef) {
+    LocalVar declare(String name, Span span, Type type, boolean mutable, boolean byRef) {
         for (Map<String, LocalVar> scope : ctx.scopes) {
             LocalVar prev = scope.get(name);
             if (prev != null) {
@@ -2203,409 +1158,8 @@ public final class Checker {
 
     // =================================================================== statements
 
-    /** Checks a block in a new scope; returns true if it never completes normally. */
-    private boolean block(Block b) {
-        ctx.scopes.push(new HashMap<>());
-        boolean jumps = stmts(b.stmts());
-        ctx.scopes.pop();
-        return jumps;
-    }
-
-    private boolean stmts(List<Stmt> list) {
-        boolean jumps = false;
-        boolean warned = false;
-        for (Stmt s : list) {
-            if (jumps && !warned) {
-                diags.warning(Code.W0301, s.span, "unreachable statement", "remove it, or move it before the return/break");
-                warned = true;
-            }
-            if (stmt(s)) jumps = true;
-        }
-        return jumps;
-    }
-
-    private boolean stmt(Stmt s) {
-        Stmt outer = ctx.stmt;
-        ctx.stmt = s;
-        try {
-            return checkStmt(s);
-        } finally {
-            ctx.stmt = outer;
-        }
-    }
-
-    private boolean checkStmt(Stmt s) {
-        return switch (s) {
-            case Let l -> {
-                ctx.mutCallAllowed = l.init;
-                ctx.stored = l.init;
-                Type t;
-                if (l.typeRef == null) {
-                    t = missingType(l.mutable, l.name, l.nameSpan, l.init);
-                } else {
-                    t = resolveType(l.typeRef);
-                    Type it = expr(l.init, t);
-                    requireAssignable(l.init, it, t);
-                }
-                ctx.mutCallAllowed = null;
-                ctx.stored = null;
-                l.var = declare(l.name, l.nameSpan, t, l.mutable);
-                letInits.put(l.var, l.init);
-                yield false;
-            }
-            case Assign a -> {
-                assign(a);
-                yield false;
-            }
-            case Destructure d -> {
-                destructure(d);
-                yield false;
-            }
-            case If i -> {
-                boolean all = i.elseBlock != null;
-                for (int k = 0; k < i.conds.size(); k++) {
-                    condition(i.conds.get(k), "if");
-                    if (!block(i.blocks.get(k))) all = false;
-                }
-                yield (i.elseBlock == null || block(i.elseBlock)) && all;
-            }
-            case While w -> {
-                Type lt = expr(w.limit, Type.I64);
-                if (!Type.isInt(lt) && !Type.isError(lt)) {
-                    diags.error(Code.E0201, w.limit.span, "loop limit must be an integer, found " + lt);
-                } else if (wide(lt)) {
-                    notWide(w.limit.span, "a loop limit", lt);
-                }
-                if (w.pattern == null) {
-                    condition(w.cond, "while");
-                    loop(w, w.body);
-                    yield false;
-                }
-                // while let P = e: e is matched before each iteration, and the body sees the names P binds. A call
-                // with `mut` arguments may be the whole of e, as of the right-hand side of a let: next(mut it).
-                ctx.mutCallAllowed = w.cond;
-                Type t = matchSubject(w.cond, List.of(w.pattern));
-                ctx.mutCallAllowed = null;
-                ctx.scopes.push(new HashMap<>());
-                pattern(w.pattern, t, this::matchBinding);
-                if (w.guard != null) condition(w.guard, "while let");
-                loop(w, w.body);
-                ctx.scopes.pop();
-                yield false;
-            }
-            case For f -> {
-                forLoop(f);
-                yield false;
-            }
-            case Match m -> match(m);
-            case Break b -> {
-                if (ctx.loopDepth == 0) {
-                    diags.error(Code.E0302, b.span, "`break` outside of a loop");
-                    if (b.value != null) expr(b.value, null);
-                    yield true;
-                }
-                Loop valued = null;
-                for (Loop l : ctx.loops) {
-                    if (l.valueType != null) {
-                        valued = l;
-                        break;
-                    }
-                }
-                if (b.label != null && valued != null && b.value == null && ctx.loops.stream().noneMatch(l -> b.label.equals(l.label))) {
-                    // break x; inside a loop that gives a value, where no loop is labelled x: the value x.
-                    b.value = new Name(b.labelSpan, b.label);
-                    b.label = null;
-                }
-                if (b.label != null) b.target = labelled(b.label, "break", b.span);
-                Loop to = b.label != null ? b.target : b.value != null ? valued : ctx.loops.peek();
-                if (b.value != null) {
-                    // break v: leaves the innermost loop that gives a value, with v; a call with `mut` arguments may be
-                    // all of v.
-                    Type want = to == null ? null : to.valueType;
-                    if (to == null) {
-                        diags.error(Code.E0311, b.span, "`break` with a value leaves a loop that gives a value, and no loop around it gives one",
-                            "write break; to leave the loop; a loop gives a value as the whole value of a let, var, assignment "
-                                + "or return: let i: i64 = for i, x in xs { if x == 0 { break i; } } else -1;");
-                    }
-                    ctx.mutCallAllowed = b.value;
-                    Type vt = expr(b.value, want);
-                    ctx.mutCallAllowed = null;
-                    if (want != null) requireAssignable(b.value, vt, want);
-                    b.target = to;
-                } else if (to != null && to.valueType != null) {
-                    diags.error(Code.E0311, b.span, "this loop gives a value: leave it with `break value;`",
-                        "the value after `else` is the loop's when it ends without a break; break " + exampleValue(to.valueType)
-                            + "; leaves it with another");
-                }
-                yield true;
-            }
-            case Continue c -> {
-                if (ctx.loopDepth == 0) diags.error(Code.E0302, c.span, "`continue` outside of a loop");
-                else if (c.label != null) c.target = labelled(c.label, "continue", c.span);
-                yield true;
-            }
-            case Return r -> {
-                returnStmt(r);
-                yield true;
-            }
-            case Assert a -> {
-                condition(a.cond, "assert");
-                yield false;
-            }
-            case ExprStmt e -> exprStmt(e);
-        };
-    }
-
-    private void loop(Loop l, Block body) {
-        if (l.label != null) {
-            for (Loop outer : ctx.loops) {
-                if (l.label.equals(outer.label)) {
-                    diags.error(Code.E0105, l.labelSpan, "label `" + l.label + "` is already used by a loop around this one",
-                        "give each nested loop its own label");
-                    break;
-                }
-            }
-        }
-        ctx.loopDepth++;
-        ctx.loops.push(l);
-        block(body);
-        ctx.loops.pop();
-        ctx.loopDepth--;
-    }
-
-    /** A value of type t to show in a hint, as text. */
-    private static String exampleValue(Type t) {
-        if (Type.isBool(t)) return "true";
-        if (Type.isFloat(t)) return "0.0";
-        if (Type.isInt(t)) return "0";
-        if (t instanceof Type.Str) return "\"\"";
-        return "value";
-    }
-
-    /**
-     * `for ... { ... break v; ... } else e`: a loop that gives a value, only as the whole value of a let, var,
-     * assignment or return, whose type it takes: each `break v;` that leaves it and e must have that type.
-     */
-    private Type loopExpr(LoopExpr l, Type expected) {
-        if (ctx.mutCallAllowed != l) {
-            diags.error(Code.E0311, l.span, "a loop gives a value only as the whole value of a let, var, assignment or return",
-                "give it a variable of its own: let found: " + (expected == null ? "T" : expected) + " = for ... { ... } else ...; "
-                    + "and use that");
-        }
-        ctx.mutCallAllowed = null;
-        Type t = expected;
-        if (t == null || Type.isError(t)) {
-            // Without a declared type, the else value says what the loop gives.
-            t = expr(l.otherwise, null);
-            l.loop.valueType = t;
-            checkStmt(l.loop);
-        } else {
-            l.loop.valueType = t;
-            checkStmt(l.loop);
-            Type ot = expr(l.otherwise, t);
-            requireAssignable(l.otherwise, ot, t);
-        }
-        return t;
-    }
-
-    /** The loop around this statement labelled {@code label}, or null after reporting that there is none. */
-    private Loop labelled(String label, String jump, Span at) {
-        List<String> labels = new ArrayList<>();
-        for (Loop l : ctx.loops) {
-            if (label.equals(l.label)) return l;
-            if (l.label != null) labels.add(l.label);
-        }
-        String close = labels.isEmpty() ? null : didYouMean(label, labels);
-        String hint = labels.isEmpty()
-            ? "label the loop to " + jump + ": " + label + ": for x in xs { ... " + jump + " " + label + "; }"
-            : close != null ? close : "the loops around it are labelled " + String.join(", ", labels);
-        diags.error(Code.E0302, at, "`" + jump + " " + label + "` is not inside a loop labelled `" + label + "`", hint);
-        return null;
-    }
-
-    private void condition(Expr e, String what) {
-        Type t = expr(e, Type.BOOL);
-        if (!Type.isBool(t) && !Type.isError(t)) {
-            String hint = Type.isNumeric(t) ? "there is no truthiness; compare explicitly, e.g. x != 0" : null;
-            diags.error(Code.E0211, e.span, "condition of `" + what + "` must be bool, found " + t, hint);
-        }
-    }
-
-    /**
-     * `let (a, b): (T1, T2) = e;`, `let Point(x: px, y: _): Point = p;`: e is a value of that type, and the pattern takes
-     * it apart into new variables; it must match every value of the type (E0306), as a let cannot fail.
-     */
-    private void destructure(Destructure d) {
-        Type t;
-        ctx.mutCallAllowed = d.init;
-        if (d.loopItem) {
-            t = expr(d.init, null);
-        } else if (d.typeRef == null) {
-            t = missingType(d.mutable, exprTextOf(d.pattern.span), d.pattern.span, d.init);
-        } else {
-            t = resolveType(d.typeRef);
-            Type it = expr(d.init, t);
-            requireAssignable(d.init, it, t);
-        }
-        ctx.mutCallAllowed = null;
-        if (d.pattern instanceof TuplePat tp && !Type.isError(t)) {
-            String problem = null;
-            String hint = null;
-            if (!(t instanceof Type.TupleT tt)) {
-                problem = "let (...) takes a tuple apart, but " + t + " is not a tuple";
-                hint = "declare one variable: let x: " + t + " = ...;";
-            } else if (tt.elems().size() != tp.elems.size()) {
-                problem = tp.elems.size() + " names for a tuple of " + tt.elems().size() + " elements";
-                hint = "give one name per element, and _ for one you do not need";
-            }
-            if (problem != null) {
-                diags.error(Code.E0201, d.typeRef == null ? d.pattern.span : d.typeRef.span(), problem, hint);
-                t = Type.ERROR;
-            }
-        }
-        // The else block runs where the pattern did not match, before its names are declared.
-        if (d.elseBlock != null && !block(d.elseBlock)) {
-            diags.error(Code.E0309, d.elseBlock.span(), "the else block of a let must leave: the names of the pattern "
-                + "have no value after it", "end it with return, break, continue or panic(\"...\")");
-        }
-        boolean ok = pattern(d.pattern, t, (b, bt) -> declare(b.name, b.span, bt, d.mutable));
-        if (ok && !Type.isError(t)) {
-            String missing = Coverage.missing(List.of(d.pattern), t);
-            if (d.elseBlock != null) {
-                if (missing == null) {
-                    diags.error(Code.E0307, d.pattern.span, "the pattern always matches, so the else block never runs",
-                        "remove the else block" + (d.pattern instanceof BindPat ? ": let " + exprTextOf(d.pattern.span) + ": "
-                            + t + " = ...;" : ""));
-                }
-            } else if (missing != null) {
-                String what = missing.equals("_") ? "values other than the one it names" : missing;
-                if (d.loopItem) {
-                    diags.error(Code.E0306, d.pattern.span, "the pattern of a for loop does not match every element, of type "
-                        + t + ": missing " + what, "go through the elements with a name, for x in xs { }, and match x in the body");
-                } else {
-                    diags.error(Code.E0306, d.pattern.span, "the pattern of a let does not match every value of " + t + ": missing "
-                        + what, "add an else block that leaves: let " + exprTextOf(d.pattern.span) + ": " + t
-                            + " = ... else { return ...; }; or use match, or if let " + exprTextOf(d.pattern.span) + " = ... { }");
-                }
-            }
-        }
-    }
-
-    private void assign(Assign a) {
-        Name root = rootName(a.target);
-        if (root == null) {
-            diags.error(Code.E0206, a.target.span, "cannot assign to this expression");
-            return;
-        }
-        LocalVar v = lookupLocal(root.name);
-        if (v == null) {
-            if (consts.containsKey(root.name)) {
-                diags.error(Code.E0205, root.span, "cannot assign to constant `" + root.name + "`",
-                    "copy it into a variable first: var x: T = " + root.name + ";");
-            } else if (typeExists(root.name)) {
-                diags.error(Code.E0206, root.span, "cannot assign to `" + root.name + "`, it is a type");
-            } else {
-                unknownName(root);
-            }
-            expr(a.value, null);
-            return;
-        }
-        Type tt = expr(a.target, null);
-        if (!v.mutable) {
-            diags.error(Code.E0205, root.span, "cannot assign to `" + v.name + "`, it is immutable",
-                immutableHint(v, a.target));
-        }
-        ctx.mutCallAllowed = a.value;
-        if (a.op == null) ctx.stored = a.value;
-        Type vt = expr(a.value, tt);
-        ctx.mutCallAllowed = null;
-        ctx.stored = null;
-        if (a.op == null) {
-            if (!Type.assignable(vt, tt) && sameKindUnknownCapacity(tt, vt)) {
-                // Into a parameter's `_` capacity: say how to copy the value into the very variable.
-                String t = exprText(a.target);
-                String value = exprText(a.value);
-                diags.error(Code.E0201, a.value.span, "type mismatch: expected " + tt + ", found " + vt,
-                    tt instanceof Type.Str
-                        ? "the capacity of " + tt + " is not known here, so only an empty str is sure to fit; to copy the "
-                            + "text, clear it and append: clear(mut " + t + "); append(mut " + t + ", " + value + "); "
-                            + "append traps (R0004) if it does not fit"
-                        : "the capacity of " + tt + " is not known here, so only an empty list is sure to fit; to copy the "
-                            + "elements, clear it and push each one: clear(mut " + t + "); for x in " + value + " { push(mut " + t
-                            + ", x); } push traps (R0004) when the list is full");
-                return;
-            }
-            requireAssignable(a.value, vt, tt);
-            return;
-        }
-        if (Type.isError(tt) || Type.isError(vt)) return;
-        if (!Type.isNumeric(tt) || (a.op == BinOp.MOD && !Type.isInt(tt))) {
-            diags.error(Code.E0203, a.span, "operator `" + a.op.text + "=` is not defined for " + tt);
-        } else if (!vt.equals(tt)) {
-            mismatch(a.value, vt, tt);
-        }
-    }
-
-    /** Whether {@code to} is a str or list whose capacity is a parameter's `_`, and {@code from} one of the same kind. */
-    private static boolean sameKindUnknownCapacity(Type to, Type from) {
-        if (to instanceof Type.Str s) return s.cap() < 0 && from instanceof Type.Str;
-        return to instanceof Type.ListT l && l.cap() < 0 && from instanceof Type.ListT f && f.elem().equals(l.elem());
-    }
-
-    /** How to change {@code place}, whose root is the immutable {@code v}; the advice depends on what declared it. */
-    private String immutableHint(LocalVar v, Expr place) {
-        if (ctx.fn != null && ctx.fn.paramVars.contains(v)) {
-            String hint = "parameters are read-only; declare it as `" + v.name + ": mut " + v.type + "` (callers then pass `mut x`)";
-            // A variable cannot have a `_` capacity, so a parameter with one cannot be copied as it is.
-            return Type.hasAnyCapacity(v.type) ? hint : hint + ", or copy it: var " + v.name + "2: " + v.type + " = " + v.name + ";";
-        }
-        For loop = loopVars.get(v);
-        if (loop != null && v == loop.indexVar) {
-            return "`" + v.name + "` is the index of each element, which the loop sets; to count something else, "
-                + "declare a var before the loop: var count: i64 = 0;";
-        }
-        if (loop != null && loop.isRange()) {
-            String from = exprText(loop.from);
-            String to = exprText(loop.to);
-            return "`" + v.name + "` steps through the range by itself; to move it yourself, use a while loop instead: var "
-                + v.name + ": " + v.type + " = " + from + "; while " + v.name + " < " + to + " limit "
-                + (from.equals("0") ? to : "<iterations>") + " { ... " + v.name + " += 1; }";
-        }
-        if (loop != null) {
-            Name coll = rootName(loop.from);
-            if (coll != null && lookupLocal(coll.name) != null) {
-                String items = exprText(loop.from);
-                String index = freshName("i");
-                String text = exprText(place);
-                String rest = text.startsWith(v.name) ? text.substring(v.name.length()) : "";
-                return "`" + v.name + "` is a copy of each element; to change the elements of `" + items
-                    + "`, loop over indexes and write `" + items + "[" + index + "]" + rest + "` instead of `"
-                    + v.name + rest + "`: for " + index + " in 0..len(" + items + ") { }";
-            }
-        }
-        if ((loop != null || matchBindings.contains(v)) && Type.hasAnyCapacity(v.type)) {
-            return "`" + v.name + "` is a read-only copy " + (loop != null ? "of each element" : "of the payload")
-                + "; change the element in place through its index instead";
-        }
-        if (loop != null || matchBindings.contains(v)) {
-            String what = loop != null ? "of each element" : "of the payload";
-            return "`" + v.name + "` is a read-only copy " + what + "; to change it, copy it into a variable: var "
-                + freshName(v.name) + ": " + v.type + " = " + v.name + ";";
-        }
-        Expr init = letInits.get(v);
-        if (init != null && init.isPlace() && Type.isAggregate(init.type) && !(place instanceof Name)) {
-            // `let it: Item = items[0]; it.qty += 1;`: with `var`, the change would be made to the copy and lost.
-            String from = exprText(init);
-            String text = exprText(place);
-            String rest = text.startsWith(v.name) ? text.substring(v.name.length()) : "";
-            return "`" + v.name + "` is a copy of `" + from + "`; to change `" + from + "` itself, write `" + from + rest
-                + "` instead of `" + text + "` (declaring `" + v.name + "` with `var` would change only the copy)";
-        }
-        return "declare it with `var` instead of `let`";
-    }
-
     /** {@code base}, or else base2, base3, ...: the first that names no local in scope, constant, type or function. */
-    private String freshName(String base) {
+    String freshName(String base) {
         String name = base;
         for (int k = 2; lookupLocal(name) != null || consts.containsKey(name) || typeExists(name) || fns.containsKey(name); k++) {
             name = base + k;
@@ -2613,583 +1167,18 @@ public final class Checker {
         return name;
     }
 
-    private void forLoop(For f) {
-        Type varType;
-        if (f.inPlace && f.isRange()) {
-            diags.error(Code.E0212, f.from.span, "a range has no elements to change: `mut` goes before an array, list, str or map",
-                "write for i in " + exprText(f.from) + (f.inclusive ? "..=" : "..") + exprText(f.to) + " { }");
-            f.inPlace = false;
-        }
-        if (f.isRange()) {
-            Type[] ts = sameTypeOperands(f.from, f.to, null);
-            varType = ts[0];
-            if (!Type.isError(ts[0]) && !Type.isError(ts[1])) {
-                if (!Type.isInt(ts[0]) || !Type.isInt(ts[1])) {
-                    diags.error(Code.E0201, f.from.span, "range bounds must be integers, found " + ts[0] + " and " + ts[1]);
-                    varType = Type.ERROR;
-                } else if (!ts[0].equals(ts[1])) {
-                    diags.error(Code.E0201, f.to.span, "range bounds have different types: " + ts[0] + " and " + ts[1],
-                        "convert one bound, e.g. 0..i64(n)");
-                    varType = Type.ERROR;
-                } else if (wide(ts[0])) {
-                    notWide(f.from.span, "a range", ts[0]);
-                    varType = Type.ERROR;
-                }
-            }
-            if (f.step != null) {
-                Type st = expr(f.step, Type.isError(varType) ? Type.I64 : varType);
-                if (!Type.isError(st) && !Type.isError(varType) && !st.equals(varType)) {
-                    diags.error(Code.E0201, f.step.span, "the step of a range of " + varType + " must be " + varType + ", found " + st,
-                        "convert it: step " + varType + "(" + exprText(f.step) + ")");
-                } else if (f.step instanceof IntLit lit && lit.value.signum() <= 0) {
-                    String hint;
-                    if (lit.value.equals(java.math.BigInteger.ONE.negate()) && f.from instanceof IntLit a && f.to instanceof IntLit b) {
-                        // `10..0 step -1` counts 10 down to 1: the same values as rev 1..=10.
-                        java.math.BigInteger low = f.inclusive ? b.value : b.value.add(java.math.BigInteger.ONE);
-                        hint = "to count down from " + a.value + " to " + low + ", go through the range backwards: for " + f.name
-                            + " in rev " + low + "..=" + a.value + " { }";
-                    } else {
-                        hint = "to count down, go through the range backwards: `for i in rev a..b step k` takes the values "
-                            + "of a..b step k, the last one first";
-                    }
-                    diags.error(Code.E0202, f.step.span, "a range's step must be positive, found " + lit.value, hint);
-                }
-            }
-            if (f.indexName != null) {
-                diags.error(Code.E0212, f.indexSpan, "a range has no index: its values are the indexes",
-                    "write for " + f.name + " in " + exprText(f.from) + (f.inclusive ? "..=" : "..") + exprText(f.to) + " { }");
-            }
-        } else if (f.inPlace) {
-            Type ct = mutPlace(f.from);
-            if (rootName(f.from) == null && !Type.isError(ct = f.from.type)) {
-                diags.error(Code.E0206, f.from.span, "`for x in mut` changes the elements of a variable, and `"
-                        + exprText(f.from) + "` is not one",
-                    "copy it into a variable first: var xs: " + ct + " = " + exprText(f.from) + ";");
-                ct = Type.ERROR;
-            }
-            varType = Type.elementOf(ct);
-            if (ct instanceof Type.MapT mt) {
-                varType = mt.value();
-                if (f.indexName == null) {
-                    diags.error(Code.E0212, f.from.span, "the keys of a map stay as they are; `for k, v in mut m` changes each value v",
-                        "write for k, v in mut " + exprText(f.from) + " { }");
-                }
-            }
-            if (varType == null) {
-                if (!Type.isError(ct)) {
-                    diags.error(Code.E0212, f.from.span, "`for x in mut` changes the elements of an array, list or str, or the values "
-                            + "of a map, found " + ct,
-                        ct instanceof Type.SetT ? "the values of a set are kept in order; remove one and insert another" : null);
-                }
-                varType = Type.ERROR;
-            }
-            if (f.name.startsWith("$")) {
-                diags.error(Code.E0212, f.nameSpan, "`for P in mut xs` takes no pattern: a pattern takes copies apart",
-                    "name the element and change its parts: for x in mut " + exprText(f.from) + " { x.0 += 1; }");
-            }
-        } else {
-            // split and words in a for loop make one piece at a time: there is no list for them to take a type from.
-            Builtin b = f.from instanceof Call c ? Builtin.byName(c.name) : null;
-            if (b == Builtin.SPLIT || b == Builtin.WORDS || b == Builtin.CHARS || b == Builtin.WINDOWS || b == Builtin.CHUNKS) {
-                ctx.pieces = (Call) f.from;
-            }
-            Type ct = expr(f.from, null);
-            ctx.pieces = null;
-            varType = Type.elementOf(ct);
-            if (ct instanceof Type.SetT st) varType = st.elem();
-            if (ct instanceof Type.MapT mt) varType = f.indexName != null ? mt.value() : mt.key();
-            if (varType == null) {
-                if (!Type.isError(ct)) {
-                    diags.error(Code.E0212, f.from.span, "cannot iterate over " + ct,
-                        Type.isInt(ct) ? "to count, use a range: for i in 0..n { }" : "iterate over an array, list or str");
-                }
-                varType = Type.ERROR;
-            }
-        }
-        if (f.rev && f.pieces() != null) {
-            diags.error(Code.E0212, f.from.span, "rev goes through a range, array, list or str backwards, not the pieces of "
-                    + f.pieces().name + ", which are made from the front",
-                "store them in a list first: let parts: list[str[32]; 16] = " + exprText(f.from) + "; for p in rev parts { }");
-        }
-        ctx.scopes.push(new HashMap<>());
-        if (f.indexName != null) {
-            // For a map, `for k, v in m` gives each key with its value.
-            Type indexType = f.from.type instanceof Type.MapT mt ? mt.key() : Type.I64;
-            f.indexVar = declare(f.indexName, f.indexSpan, indexType, false);
-            loopVars.put(f.indexVar, f);
-        }
-        Name lentRoot = f.inPlace ? rootName(f.from) : null;
-        f.var = declare(f.name, f.nameSpan, varType, f.inPlace, f.inPlace);
-        if (!f.inPlace) loopVars.put(f.var, f);
-        if (lentRoot != null && lentRoot.local != null) ctx.lent.put(lentRoot.local, f);
-        loop(f, f.body);
-        if (lentRoot != null && lentRoot.local != null) ctx.lent.remove(lentRoot.local);
-        ctx.scopes.pop();
-        if (!f.isRange() && !f.inPlace) {
-            Expr src = f.source();
-            Name root = src.isPlace() ? rootName(src) : null;
-            f.snapshot = root != null && root.local != null && Uses.changes(f.body, root.local);
-            if (src instanceof SliceExpr sl) {
-                // A slice is read where it is, unless the body may change what it is part of.
-                Name sliced = sl.target.isPlace() ? rootName(sl.target) : null;
-                sl.view = sliced == null || sliced.local == null || !Uses.changes(f.body, sliced.local);
-            }
-        }
-    }
-
-    private void returnStmt(Return r) {
-        if (ctx.fn == null) {
-            if (r.value != null) {
-                diags.error(Code.E0303, r.span, "tests cannot return a value");
-                expr(r.value, null);
-            }
-            return;
-        }
-        Type ret = ctx.fn.ret;
-        if (r.value == null) {
-            if (!(ret instanceof Type.Void) && !Type.isError(ret)) {
-                diags.error(Code.E0303, r.span, "function `" + ctx.fn.name + "` must return a value of type " + ret);
-            }
-            return;
-        }
-        if (ret instanceof Type.Void) {
-            diags.error(Code.E0303, r.value.span, "function `" + ctx.fn.name + "` has no return type but returns a value",
-                "add a return type: fn " + ctx.fn.name + "(...) -> T");
-            expr(r.value, null);
-            return;
-        }
-        ctx.mutCallAllowed = r.value;
-        ctx.stored = r.value;
-        Type t = expr(r.value, ret);
-        ctx.mutCallAllowed = null;
-        ctx.stored = null;
-        requireAssignable(r.value, t, ret);
-    }
-
-    /** W0302 for a call, written {@code text}, whose result of type t a statement drops; {@code store} is what to store. */
-    private void unusedResult(Expr call, Type t, String text, String store) {
-        // In a test that expects a trap, a call is often there only to trap.
-        boolean trapTest = ctx.routine instanceof TestDecl td && td.expectedTrap != null;
-        if (!(t instanceof Type.Void) && !Type.isError(t) && !trapTest) {
-            diags.warning(Code.W0302, call.span, "the result of `" + text + "` (" + t + ") is not used",
-                "store it: let value: " + t + " = " + store + ";");
-        }
-    }
-
-    private boolean exprStmt(ExprStmt s) {
-        Expr e = s.expr;
-        if (e instanceof Call c) {
-            ctx.mutCallAllowed = c;
-            Type t = expr(c, null);
-            ctx.mutCallAllowed = null;
-            if (c.builtin == Builtin.PANIC) return true;
-            if (c.builtin != Builtin.POP && c.builtin != Builtin.REMOVE) unusedResult(c, t, c.name, c.name + "(...)");
-            return false;
-        }
-        if (e instanceof CallValue cv) {
-            unusedResult(cv, expr(cv, null), exprText(cv), exprText(cv));
-            return false;
-        }
-        if (e instanceof VariantCall vc) {
-            // ns.f(...) is a call of a function of an imported file.
-            ctx.mutCallAllowed = vc;
-            Type t = expr(vc, null);
-            ctx.mutCallAllowed = null;
-            if (vc.asCall != null || vc.asValueCall != null) {
-                unusedResult(vc, t, exprText(vc), exprText(vc));
-                return false;
-            }
-            if (Type.isError(t)) return false;
-            diags.error(Code.E0305, e.span, "this expression has no effect", "only function calls can be used as statements");
-            return false;
-        }
-        if (e instanceof Try tr && (tr.inner instanceof Call || tr.inner instanceof VariantCall)) {
-            // `check(x)?;`: the call is made for its failure, which `?` returns; its value is not needed.
-            ctx.mutCallAllowed = tr;
-            expr(tr, null);
-            ctx.mutCallAllowed = null;
-            return false;
-        }
-        Type t = expr(e, null);
-        // `xs.push(1);` and `show(n: 1);` are calls written the wrong way. Their own error already says how
-        // to write them, and "only function calls can be used as statements" would mislead.
-        if ((e instanceof VariantCall || e instanceof StructLit) && Type.isError(t)) return false;
-        String hint = "only function calls can be used as statements";
-        if (e instanceof Binary b && b.op == BinOp.EQ) hint = "did you mean assignment `=` instead of `==`?";
-        else if (e instanceof Binary b && b.op.isArith()) hint = "did you mean a compound assignment like x " + b.op.text + "= ...?";
-        diags.error(Code.E0305, e.span, "this expression has no effect", hint);
-        return false;
-    }
-
     // ------------------------------------------------------------------ match
 
-    private boolean match(Match m) {
-        Type t = matchSubject(m.subject, m.arms.stream().map(Arm::pattern).toList());
-        boolean allJump = true;
-        boolean ok = true;
-        for (Arm arm : m.arms) {
-            ctx.scopes.push(new HashMap<>());
-            ok &= pattern(arm.pattern(), t, this::matchBinding);
-            if (arm.guard() != null) condition(arm.guard(), "if");
-            if (!block(arm.body())) allJump = false;
-            ctx.scopes.pop();
-        }
-        if (ok && !Type.isError(t)) {
-            coverage(m.arms.stream().map(Arm::pattern).toList(), m.arms.stream().map(a -> a.guard() != null).toList(), t,
-                m.span, m.ifLet);
-        }
-        return allJump && !m.arms.isEmpty();
-    }
-
-    /** `match e { P => a, ... }` as an expression: the type of its arms' values, which share one, as an if expression's do. */
-    private Type matchExpr(MatchExpr m, Type expected) {
-        Type t = matchSubject(m.subject, m.arms.stream().map(ExprArm::pattern).toList());
-        Expr outer = ctx.stored;
-        boolean ok = true;
-        Type result = null;
-        List<Type> types = new ArrayList<>();
-        for (ExprArm arm : m.arms) {
-            ctx.scopes.push(new HashMap<>());
-            ok &= pattern(arm.pattern(), t, this::matchBinding);
-            if (arm.guard() != null) condition(arm.guard(), "if");
-            ctx.stored = outer == m && typedByTarget(arm.value()) ? arm.value() : null;
-            Type vt = expr(arm.value(), expected != null ? expected : result);
-            ctx.stored = outer;
-            ctx.scopes.pop();
-            if (vt instanceof Type.Void) {
-                return error(Code.E0201, arm.value().span, "an arm of a match expression returns nothing",
-                    "use a match statement: match e { P => { f(); } ... }");
-            }
-            if (Type.isError(vt)) ok = false;
-            types.add(vt);
-            if (!Type.isError(vt)) result = result == null ? vt : widen(result, vt);
-        }
-        if (ok && !Type.isError(t)) {
-            coverage(m.arms.stream().map(ExprArm::pattern).toList(), m.arms.stream().map(a -> a.guard() != null).toList(), t,
-                m.span, false);
-        }
-        if (!ok || result == null) return Type.ERROR;
-        for (int i = 0; i < types.size(); i++) {
-            if (!Type.assignable(types.get(i), result)) {
-                return error(Code.E0201, m.arms.get(i).value().span, "the arms of a match expression have different types: "
-                    + types.get(0) + " and " + types.get(i), Type.isNumeric(types.get(0)) && Type.isNumeric(types.get(i))
-                        ? "convert one: " + types.get(0) + "(" + exprText(m.arms.get(i).value()) + ")" : "give every arm the same type");
-            }
-        }
-        return result;
-    }
-
-    /** The subject of a match, checked: the type its patterns match, or ERROR after reporting one they cannot. */
-    private Type matchSubject(Expr subject, List<Pattern> patterns) {
-        Type t = expr(subject, null);
-        // A str is read where it is unless an arm binds it to a name, which takes a copy.
-        if (t instanceof Type.Str && patterns.stream().allMatch(p -> Ast.allBindings(p).isEmpty())) readInPlace(subject);
-        boolean supported = Type.isError(t) || t instanceof Type.EnumT || Type.isInt(t) || Type.isBool(t)
-            || t instanceof Type.Str || t instanceof Type.TupleT || t instanceof Type.StructT || t instanceof Type.ListT
-            || t instanceof Type.ArrayT;
-        if (!supported) {
-            return error(Code.E0308, subject.span, "cannot match on a value of type " + t,
-                "match works on enums, integers, bool, str, tuples, structs, arrays and lists; use if/else for other types");
-        }
-        return t;
-    }
-
-    /** A name in a match arm's pattern: a new, read-only variable. */
-    private LocalVar matchBinding(BindPat b, Type t) {
-        LocalVar v = declare(b.name, b.span, t, false);
-        matchBindings.add(v);
-        return v;
-    }
-
     /** How the names of a pattern become variables, of the type of the value they take. */
-    private interface Binder {
+    interface Binder {
         LocalVar bind(BindPat b, Type t);
-    }
-
-    /**
-     * Checks a pattern against a value of type {@code t}, and declares its names with {@code binder}. Returns false
-     * after reporting an error (or when t already is one), so that coverage is not checked on top of it.
-     */
-    private boolean pattern(Pattern p, Type t, Binder binder) {
-        if (Type.isError(t)) {
-            for (BindPat b : Ast.bindings(p)) b.var = binder.bind(b, Type.ERROR);
-            return false;
-        }
-        return switch (p) {
-            case WildPat w -> true;
-            case BindPat b -> {
-                b.var = binder.bind(b, t);
-                yield true;
-            }
-            case IntPat i -> {
-                if (!Type.isInt(t)) yield mismatchedPattern(p, "integer pattern", t);
-                if (i.codePoint && Type.kind(t).bits == 8) {
-                    codePointNotByte(p.span, i.value, t);
-                    yield false;
-                }
-                if (!Type.kind(t).fits(i.value)) {
-                    diags.error(Code.E0202, p.span, "pattern " + i.value + " is out of range for " + t);
-                    yield false;
-                }
-                yield true;
-            }
-            case RangePat r -> {
-                if (!Type.isInt(t)) yield mismatchedPattern(p, "range pattern", t);
-                if (r.codePoint && Type.kind(t).bits == 8) {
-                    codePointNotByte(p.span, r.hi, t);
-                    yield false;
-                }
-                for (java.math.BigInteger bound : List.of(r.lo, r.inclusive ? r.hi : r.hi.add(java.math.BigInteger.ONE))) {
-                    if (!Type.kind(t).fits(bound) && !(!r.inclusive && bound.equals(Type.kind(t).max().add(java.math.BigInteger.ONE)))) {
-                        diags.error(Code.E0202, p.span, "bound " + bound + " of the range is out of range for " + t,
-                            t + " holds " + Type.kind(t).min() + ".." + Type.kind(t).max());
-                        yield false;
-                    }
-                }
-                if (r.lo.compareTo(r.hi) > 0) {
-                    diags.error(Code.E0308, p.span, "range pattern " + exprTextOf(p.span) + " matches no value",
-                        "write the smaller bound first, and use ..= to include the second: 1..=5");
-                    yield false;
-                }
-                r.kind = Type.kind(t);
-                yield true;
-            }
-            case StrPat sp -> t instanceof Type.Str || mismatchedPattern(p, "string pattern", t);
-            case BoolPat b -> Type.isBool(t) || mismatchedPattern(p, "bool pattern", t);
-            case VariantPat v -> variantPattern(v, t, binder);
-            case TuplePat tp -> {
-                if (!(t instanceof Type.TupleT tt)) yield mismatchedPattern(p, "tuple pattern", t);
-                if (tt.elems().size() != tp.elems.size()) {
-                    diags.error(Code.E0308, p.span, "a pattern of " + tp.elems.size() + " elements cannot match a tuple of "
-                        + tt.elems().size(), "write one pattern per element, and _ for one you do not need");
-                    for (BindPat b : Ast.bindings(p)) b.var = binder.bind(b, Type.ERROR);
-                    yield false;
-                }
-                boolean ok = true;
-                for (int i = 0; i < tp.elems.size(); i++) ok &= pattern(tp.elems.get(i), tt.elems().get(i), binder);
-                yield ok;
-            }
-            case StructPat sp -> structPattern(sp, t, binder);
-            case OrPat o -> orPattern(o, t, binder);
-            case ListPat lp -> {
-                Type elem = Type.elementOf(t);
-                if (elem == null) {
-                    for (BindPat b : Ast.bindings(p)) b.var = binder.bind(b, Type.ERROR);
-                    yield mismatchedPattern(p, "list pattern", t);
-                }
-                // The most elements a value of t has: an array has exactly its length.
-                int most = t instanceof Type.ArrayT a ? a.len() : Type.capacity(t);
-                boolean ok = true;
-                if (lp.named() > most || t instanceof Type.ArrayT && !lp.rest && lp.named() != most) {
-                    diags.error(Code.E0308, p.span, "a pattern of " + (lp.rest ? "at least " : "") + lp.named() + " element(s) cannot match "
-                            + (t instanceof Type.ArrayT ? "an array of " + most : "a value of " + t + ", which holds at most " + most),
-                        t instanceof Type.ArrayT ? "write one pattern per element, or `..` for the ones you do not need" : null);
-                    ok = false;
-                }
-                for (Pattern e : lp.prefix) ok &= pattern(e, elem, binder);
-                for (Pattern e : lp.suffix) ok &= pattern(e, elem, binder);
-                yield ok;
-            }
-        };
-    }
-
-    /** E0308 for a pattern of the wrong kind; its names are declared all the same, so their uses are no errors. */
-    private boolean mismatchedPattern(Pattern p, String what, Type t) {
-        diags.error(Code.E0308, p.span, what + " cannot match a value of type " + t);
-        return false;
-    }
-
-    private String exprTextOf(Span s) {
-        return (s.file() == null ? diags.source() : s.file()).text(s);
-    }
-
-    private boolean variantPattern(VariantPat v, Type t, Binder binder) {
-        if (!(t instanceof Type.EnumT et)) {
-            for (BindPat b : Ast.bindings(v)) b.var = binder.bind(b, Type.ERROR);
-            return mismatchedPattern(v, "enum pattern", t);
-        }
-        EnumDecl d = et.decl();
-        EnumDecl named = v.qualifier == null ? enums.get(v.enumName)
-            : aliasScope(v.qualifier) == null ? null : enums.in(aliasScope(v.qualifier), v.enumName);
-        visible(named, v.span);
-        Variant variant = v.enumName.equals(d.name) && (named == null || named == Ast.origin(d)) ? d.variant(v.variantName) : null;
-        if (!v.enumName.equals(d.name) || named != null && named != Ast.origin(d)) {
-            diags.error(Code.E0308, v.span, "pattern of enum `" + v.enumName + "` cannot match a value of type " + d.name,
-                "write " + d.name + "." + v.variantName);
-        } else if (variant == null) {
-            diags.error(Code.E0107, v.span, "enum `" + d.name + "` has no variant `" + v.variantName + "`",
-                didYouMean(v.variantName, variantNames(d)));
-        }
-        if (variant == null) {
-            for (BindPat b : Ast.bindings(v)) b.var = binder.bind(b, Type.ERROR);
-            return false;
-        }
-        v.variant = variant;
-        int n = variant.payload.size();
-        if (n == 0 && v.args != null) {
-            diags.error(Code.E0308, v.span, d.name + "." + variant.name + " has no payload",
-                "write " + d.name + "." + variant.name + " without parentheses");
-            for (BindPat b : Ast.bindings(v)) b.var = binder.bind(b, Type.ERROR);
-            return false;
-        }
-        if (n > 0 && (v.args == null || v.args.size() != n)) {
-            diags.error(Code.E0308, v.span, d.name + "." + variant.name + " carries " + n + " value(s); match each one",
-                "write " + d.name + "." + variant.name + "(" + "_, ".repeat(n - 1) + "_) or name them");
-            for (BindPat b : Ast.bindings(v)) b.var = binder.bind(b, Type.ERROR);
-            return false;
-        }
-        boolean ok = true;
-        for (int i = 0; i < n; i++) ok &= pattern(v.args.get(i), variant.payload.get(i), binder);
-        return ok;
-    }
-
-    private boolean structPattern(StructPat sp, Type t, Binder binder) {
-        StructDecl named = sp.qualifier == null ? structs.get(sp.name)
-            : aliasScope(sp.qualifier) == null ? null : structs.in(aliasScope(sp.qualifier), sp.name);
-        visible(named, sp.span);
-        if (!(t instanceof Type.StructT st) || named == null || named != Ast.origin(st.decl())) {
-            for (BindPat b : Ast.bindings(sp)) b.var = binder.bind(b, Type.ERROR);
-            if (named == null && sp.qualifier == null && !structs.containsKey(sp.name)) {
-                diags.error(Code.E0103, sp.span, "unknown struct `" + sp.name + "`", didYouMean(sp.name, new ArrayList<>(structs.keySet())));
-                return false;
-            }
-            return mismatchedPattern(sp, "pattern of struct `" + sp.name + "`", t);
-        }
-        if (Type.isSecret(st)) {
-            for (BindPat b : Ast.bindings(sp)) b.var = binder.bind(b, Type.ERROR);
-            sealedSecret(sp.span, "a pattern cannot open a " + st);
-            return false;
-        }
-        StructDecl d = st.decl();
-        sp.decl = d;
-        sp.fieldIndexes = new int[sp.fields.size()];
-        boolean ok = true;
-        Set<String> seen = new HashSet<>();
-        for (int i = 0; i < sp.fields.size(); i++) {
-            String name = sp.fieldNames.get(i);
-            int idx = d.fieldIndex(name);
-            Pattern fp = sp.fields.get(i);
-            if (idx < 0 || !seen.add(name)) {
-                if (idx < 0) {
-                    diags.error(Code.E0106, sp.fieldSpans.get(i), "struct `" + d.name + "` has no field `" + name + "`",
-                        didYouMean(name, d.fieldNames()));
-                } else {
-                    diags.error(Code.E0213, sp.fieldSpans.get(i), "field `" + name + "` is given twice");
-                }
-                for (BindPat b : Ast.bindings(fp)) b.var = binder.bind(b, Type.ERROR);
-                ok = false;
-                continue;
-            }
-            sp.fieldIndexes[i] = idx;
-            ok &= pattern(fp, d.fields.get(idx).type, binder);
-        }
-        return ok;
-    }
-
-    /**
-     * `p1 | p2`: each alternative is checked against the same type, and binds the same names, of the same types, to the
-     * same variables, those the first alternative declares.
-     */
-    private boolean orPattern(OrPat o, Type t, Binder binder) {
-        boolean ok = pattern(o.alts.get(0), t, binder);
-        Map<String, LocalVar> first = new LinkedHashMap<>();
-        for (BindPat b : Ast.bindings(o.alts.get(0))) if (b.var != null) first.put(b.name, b.var);
-        for (int k = 1; k < o.alts.size(); k++) {
-            Pattern alt = o.alts.get(k);
-            Set<String> bound = new HashSet<>();
-            boolean[] bad = {false};
-            ok &= pattern(alt, t, (b, bt) -> {
-                LocalVar v = first.get(b.name);
-                bound.add(b.name);
-                if (v == null) {
-                    diags.error(Code.E0308, b.span, "`" + b.name + "` is bound in this alternative but not in the first",
-                        "every alternative of `|` binds the same names; use _ here, or an arm of its own");
-                    bad[0] = true;
-                    return null;
-                }
-                if (!Type.isError(bt) && !Type.isError(v.type) && !bt.equals(v.type)) {
-                    diags.error(Code.E0308, b.span, "`" + b.name + "` is " + bt + " here but " + v.type + " in the first alternative",
-                        "every alternative of `|` binds each name to a value of one type");
-                    bad[0] = true;
-                }
-                return v;
-            });
-            for (String name : first.keySet()) {
-                if (!bound.contains(name)) {
-                    diags.error(Code.E0308, alt.span, "this alternative does not bind `" + name + "`, which the first one does",
-                        "every alternative of `|` binds the same names; use an arm of its own for each");
-                    bad[0] = true;
-                }
-            }
-            ok &= !bad[0];
-        }
-        return ok;
-    }
-
-    /**
-     * What the arms of a match cover: none is unreachable (E0307), and together they take every value (E0306), unless
-     * one takes every value at the top. Guarded arms cover nothing. An `if let` (see {@link Match#ifLet}) has the
-     * pattern and a final `_`, which is unreachable only when the pattern always matches.
-     */
-    private void coverage(List<Pattern> patterns, List<Boolean> guarded, Type t, Span at, boolean ifLet) {
-        List<Pattern> rows = new ArrayList<>();
-        Pattern all = null;
-        for (int i = 0; i < patterns.size(); i++) {
-            Pattern p = patterns.get(i);
-            if (ifLet && i == 1) {
-                if (!Coverage.useful(rows, p, t)) {
-                    Pattern given = patterns.get(0);
-                    diags.error(Code.E0307, given.span, "this `if let` always matches: its pattern takes every value of " + t,
-                        "take the value apart with a let: let " + exprTextOf(given.span) + ": " + t + " = ...;");
-                }
-                break;
-            }
-            String dup = all == null ? duplicate(rows, p, t) : null;
-            if (all != null) {
-                diags.error(Code.E0307, p.span, "unreachable arm: `" + (all instanceof BindPat b ? b.name : "_")
-                    + "` above already matches everything", "move `" + (all instanceof BindPat b ? b.name : "_") + " => { }` to the end");
-            } else if (dup != null) {
-                diags.error(Code.E0307, p.span, "duplicate pattern" + (dup.isEmpty() ? "" : " " + dup));
-            } else if (!Coverage.useful(rows, p, t)) {
-                diags.error(Code.E0307, p.span, "unreachable arm: the arms above already match every value it does",
-                    "remove it, or move it above the arms that take its values");
-            }
-            if (!guarded.get(i)) {
-                rows.add(p);
-                if (all == null && Coverage.takesAll(p)) all = p;
-            }
-        }
-        if (ifLet || all != null) return;
-        String missing = missingVariants(rows, t);
-        if (missing == null) {
-            String w = Coverage.missing(rows, t);
-            if (w != null) missing = w.equals("_") ? "values other than the listed ones" : w;
-        }
-        if (missing != null) {
-            diags.error(Code.E0306, at, "match is not exhaustive: missing " + missing, "add arms for them, or add `_ => { }` as the last arm");
-        }
-    }
-
-    /**
-     * The variants of an enum that no arm names at its top, as the message lists them, or null when there are none: then
-     * the arms may still miss a value inside a variant, which {@link Coverage#missing} finds.
-     */
-    private static String missingVariants(List<Pattern> rows, Type t) {
-        if (!(t instanceof Type.EnumT et)) return null;
-        Set<Variant> named = new HashSet<>();
-        for (Pattern p : rows) {
-            for (Pattern alt : p instanceof OrPat o ? o.alts : List.of(p)) if (alt instanceof VariantPat v) named.add(v.variant);
-        }
-        List<String> names = new ArrayList<>();
-        for (Variant v : et.decl().variants) if (!named.contains(v)) names.add(et.decl().name + "." + v.name);
-        return names.isEmpty() ? null : String.join(", ", names);
     }
 
     /**
      * For a pattern an earlier arm repeats exactly, a literal or a variant whose payload it takes whole: the text the
      * message names it by ("" for a str), else null.
      */
-    private static String duplicate(List<Pattern> rows, Pattern p, Type t) {
+    static String duplicate(List<Pattern> rows, Pattern p, Type t) {
         for (Pattern r : rows) {
             switch (p) {
                 case IntPat i when r instanceof IntPat ri && ri.value.equals(i.value) -> {
@@ -3201,7 +1190,7 @@ public final class Checker {
                 case BoolPat b when r instanceof BoolPat rb && rb.value == b.value -> {
                     return String.valueOf(b.value);
                 }
-                case VariantPat v when r instanceof VariantPat rv && rv.variant == v.variant && takesPayload(v) && takesPayload(rv)
+                case VariantPat v when r instanceof VariantPat rv && rv.variant == v.variant && Statements.takesPayload(v) && Statements.takesPayload(rv)
                     && t instanceof Type.EnumT et -> {
                     return et.decl().name + "." + v.variant.name;
                 }
@@ -3209,14 +1198,6 @@ public final class Checker {
             }
         }
         return null;
-    }
-
-    private static boolean takesPayload(VariantPat v) {
-        return v.args == null || v.args.stream().allMatch(Coverage::takesAll);
-    }
-
-    private static List<String> variantNames(EnumDecl d) {
-        return d.variants.stream().map(v -> v.name).toList();
     }
 
     // =================================================================== expressions
@@ -3255,20 +1236,20 @@ public final class Checker {
             case ArrayLit a -> arrayLit(a, expected);
             case Repeat r -> repeat(r, expected);
             case IfExpr i -> ifExpr(i, expected);
-            case MatchExpr m -> matchExpr(m, expected);
+            case MatchExpr m -> statements.matchExpr(m, expected);
             case TupleLit t -> tupleLit(t, expected);
-            case LoopExpr l -> loopExpr(l, expected);
-            case CallValue c -> callValue(c);
+            case LoopExpr l -> statements.loopExpr(l, expected);
+            case CallValue c -> functions.callValue(c);
             case SliceExpr s -> sliceExpr(s);
         };
     }
 
     /** A character beyond ASCII where a byte (a u8 or i8) is wanted: its code point takes more than one byte in UTF-8. */
-    private void codePointNotByte(Span at, java.math.BigInteger cp, Type t) {
-        diags.error(Code.E0202, at, exprTextOf(at) + " is the code point U+" + String.format(java.util.Locale.ROOT, "%04X", cp)
+    void codePointNotByte(Span at, java.math.BigInteger cp, Type t) {
+        diags.error(Code.E0202, at, statements.exprTextOf(at) + " is the code point U+" + String.format(java.util.Locale.ROOT, "%04X", cp)
                 + ", not a byte, and cannot be a " + t,
             "a character beyond ASCII takes more than one byte in UTF-8; compare it with the u32 code points of chars(s), "
-                + "or add it to a str with push_char(mut s, " + exprTextOf(at) + ")");
+                + "or add it to a str with push_char(mut s, " + statements.exprTextOf(at) + ")");
     }
 
     private Type intLit(IntLit i, Type expected) {
@@ -3331,7 +1312,7 @@ public final class Checker {
         if (v != null && v.type instanceof Type.FnT && boundFunction(v) != null) {
             // A parameter that an instance was given a function by name for, used as a value: that function.
             n.function = boundFunction(v);
-            escape(n.function);
+            functions.escape(n.function);
             return v.type;
         }
         if (v != null) {
@@ -3349,11 +1330,11 @@ public final class Checker {
         if (fd != null) {
             // A function used as a value.
             visible(fd, n.span);
-            FnDecl got = fnValue(n, fd, expected);
+            FnDecl got = functions.fnValue(n, fd, expected);
             n.function = got;
-            return got == null ? Type.ERROR : fnType(got);
+            return got == null ? Type.ERROR : Functions.fnType(got);
         }
-        int cap = namedCapacity(n.name);
+        int cap = functions.namedCapacity(n.name);
         // One in no parameter's type was reported where it is declared.
         if (cap == BAD_SIZE) return Type.ERROR;
         if (cap != NOT_CAPACITY) {
@@ -3380,7 +1361,7 @@ public final class Checker {
         return Type.ERROR;
     }
 
-    private void unknownName(Name n) {
+    void unknownName(Name n) {
         if (n.name.equals("result")) {
             diags.error(Code.E0501, n.span, "`result` can only be used in `ensures` of a function that returns a value");
             return;
@@ -3422,10 +1403,10 @@ public final class Checker {
                 visible(d, f.span);
                 int saved = ctx.scope;
                 ctx.scope = d.scope;
-                FnDecl got = fnValue(f, d, expected);
+                FnDecl got = functions.fnValue(f, d, expected);
                 ctx.scope = saved;
                 f.function = got;
-                return got == null ? Type.ERROR : fnType(got);
+                return got == null ? Type.ERROR : Functions.fnType(got);
             }
             if (c == null) return error(Code.E0101, f.span, "`" + n.name + "` has no constant `" + f.name + "`");
             visible(c, f.span);
@@ -3507,7 +1488,7 @@ public final class Checker {
             if (diags.errorCount() == errors) dequeArgs(c, b);
             if (diags.errorCount() == errors) wideArgs(c, b, t);
             secretArgs(c, b, mark);
-            unordered(c, b);
+            functions.unordered(c, b);
             checkMutCallPosition(c, t);
             Name swapped = b == Builtin.SWAP && !c.args.isEmpty() ? rootName(c.args.get(0).expr()) : null;
             checkAliasing(c.args, swapped == null ? null : "to exchange two elements of one list, array or str, use swap(mut "
@@ -3515,7 +1496,7 @@ public final class Checker {
             return t;
         }
         FnDecl f = fns.get(c.name);
-        if (f == null && ops.get(c.name) != null && lookupLocal(c.name) == null) return opCall(c, ops.get(c.name));
+        if (f == null && ops.get(c.name) != null && lookupLocal(c.name) == null) return functions.opCall(c, ops.get(c.name));
         if (f == null) {
             LocalVar fv = lookupLocal(c.name);
             if (fv != null && fv.type instanceof Type.FnT ft) {
@@ -3601,7 +1582,7 @@ public final class Checker {
     }
 
     /** Whether a value of type {@code t} holds an i128 or u128 anywhere. */
-    private static boolean holdsWide(Type t) {
+    static boolean holdsWide(Type t) {
         return switch (t) {
             case Type.Prim p -> p.kind().wide();
             case Type.ListT l -> holdsWide(l.elem());
@@ -3616,7 +1597,7 @@ public final class Checker {
         };
     }
 
-    private void notWide(Span at, String what, Type t) {
+    void notWide(Span at, String what, Type t) {
         diags.error(Code.E0203, at, what + " takes an i64 or a narrower integer, found " + t,
             "convert it: i64(x) (it traps if the value does not fit)");
     }
@@ -3664,7 +1645,7 @@ public final class Checker {
         c.fnParam = fv;
         if (ctx.routine != null) ctx.routine.dynamicCalls.add(ft);
         checkMutCallPosition(c, ft.ret());
-        if (fnTypeArgs(c.args, c.span, c.name, ft)) checkAliasing(c.args);
+        if (functions.fnTypeArgs(c.args, c.span, c.name, ft)) checkAliasing(c.args);
         return ft.ret();
     }
 
@@ -3673,9 +1654,9 @@ public final class Checker {
         return isUntyped(e) || isArrayLiteral(e);
     }
 
-    private Type callFunction(Call c, FnDecl f) {
+    Type callFunction(Call c, FnDecl f) {
         c.fn = f;
-        signature(f);
+        functions.signature(f);
         checkMutCallPosition(c, f.ret);
         // Checked again (an argument's type is worked out twice in some places): the defaults added last time go.
         if (c.given >= 0) c.args.subList(c.given, c.args.size()).clear();
@@ -3741,7 +1722,7 @@ public final class Checker {
                     }
                     Type at = expr(a.expr(), argExpected(want, a.expr()));
                     if (!Type.bind(want, at, false, caps, f, types)) {
-                        if (!capacityConflict(f, a, want, at, caps)) mismatch(a.expr(), at, want);
+                        if (!functions.capacityConflict(f, a, want, at, caps)) mismatch(a.expr(), at, want);
                     }
                 }
             }
@@ -3758,7 +1739,7 @@ public final class Checker {
         for (int i = 0; i < f.typeParams.size(); i++) {
             // One in no parameter's type was reported where it is declared.
             Type v = new Type.TypeVar(f.typeParams.get(i), i, f);
-            boolean inParams = f.paramVars.stream().anyMatch(pv -> mentionsType(pv.type, v));
+            boolean inParams = f.paramVars.stream().anyMatch(pv -> Functions.mentionsType(pv.type, v));
             if (!types.containsKey(i) && inParams && diags.errorCount() == before) {
                 diags.error(Code.E0216, c.span, "cannot tell from the arguments what type `" + f.typeParams.get(i) + "` of `"
                     + f.name + "` stands for", "signature: " + signatureText(f));
@@ -3769,7 +1750,7 @@ public final class Checker {
                 Type t = types.get(i);
                 if (t == null || Type.isError(t)) continue;
                 for (InterfaceDecl need : f.boundIfaces.get(i)) {
-                    if (!hasImpl(t, need)) missingImpl(c.span, t, need, "`" + f.name + "` takes a " + f.typeParams.get(i) + " that is " + need.name);
+                    if (!functions.hasImpl(t, need)) functions.missingImpl(c.span, t, need, "`" + f.name + "` takes a " + f.typeParams.get(i) + " that is " + need.name);
                 }
             }
         }
@@ -3881,7 +1862,7 @@ public final class Checker {
                 }
                 return null;
             }
-            signature(d);
+            functions.signature(d);
             if (d.generic()) {
                 diags.error(Code.E0201, a.span(), "`" + d.name + "` takes any capacity, type or function, so it has no single "
                     + "type to pass", "pass a function with fixed types, which may call " + d.name + ": fn " + d.name
@@ -3906,7 +1887,7 @@ public final class Checker {
             // fn(i64) -> i64;`: the parser makes no copy of `apply` for each function it is given, so the function
             // goes to it as a value, as it would through a variable.
             n.function = fn;
-            escape(fn);
+            functions.escape(fn);
         }
         return fn;
     }
@@ -3928,7 +1909,7 @@ public final class Checker {
      * The type an argument is checked against: the parameter's, or for one with `_`s, the type a list or array
      * literal gets from it with its own length in place of the `_`. Other arguments have a type of their own.
      */
-    private Type argExpected(Type param, Expr arg) {
+    Type argExpected(Type param, Expr arg) {
         if (!Type.hasAnyCapacity(param)) return param;
         if (!isArrayLiteral(arg)) return null;
         return Type.hasTypeVar(param) ? literalExpectedShallow(param, arg) : literalExpected(param, arg);
@@ -4042,14 +2023,14 @@ public final class Checker {
     }
 
     /** How many `_`s the parameters' types of {@code f} have. */
-    private static int anyCapacities(FnDecl f) {
+    static int anyCapacities(FnDecl f) {
         int n = 0;
         for (LocalVar p : f.paramVars) n = Math.max(n, anyCapacities(p.type));
         return n;
     }
 
     /** One more than the highest index of a `_` in {@code t}, or 0. */
-    private static int anyCapacities(Type t) {
+    static int anyCapacities(Type t) {
         return switch (t) {
             case Type.Str s -> Math.max(0, -s.cap());
             case Type.ListT l -> Math.max(Math.max(0, -l.cap()), anyCapacities(l.elem()));
@@ -4070,7 +2051,7 @@ public final class Checker {
      * made on its first call with them, and checked later, after every function of the program. The interpreter,
      * the memory bound and the C backend see only instances, all of whose types are known.
      */
-    private FnDecl instance(FnDecl g, List<Integer> caps, List<Type> typeArgs, List<FnDecl> fnArgs) {
+    FnDecl instance(FnDecl g, List<Integer> caps, List<Type> typeArgs, List<FnDecl> fnArgs) {
         List<Object> key = new ArrayList<>(caps);
         key.add("types");
         key.addAll(typeArgs);
@@ -4089,7 +2070,7 @@ public final class Checker {
         // What the signature reports, it reported for `g` already.
         Diagnostics saved = diags;
         diags = new Diagnostics(saved.source());
-        signature(inst);
+        functions.signature(inst);
         diags = saved;
         pendingInstances.add(inst);
         return inst;
@@ -4105,7 +2086,7 @@ public final class Checker {
             if (failed.contains(inst.origin)) continue;
             Diagnostics saved = diags;
             diags = new Diagnostics(saved.source());
-            body(inst);
+            functions.body(inst);
             Diagnostics found = diags;
             diags = saved;
             for (Diagnostic d : found.all()) {
@@ -4127,235 +2108,15 @@ public final class Checker {
 
     private String functionHint(String name) {
         // Names of builtins never get here: they are calls of the builtin (or E0108 when declared).
-        return switch (name) {
-            case "println", "printf", "printLn", "puts", "console_log", "echo" -> "use print(values...)";
-            case "length", "size", "strlen" -> "use len(x)";
-            case "capacity" -> "use cap(x)";
-            case "to_string", "str", "string", "toString", "itoa", "String" ->
-                "convert a number or bool to text with the str type: let s: str[24] = str[24](n);";
-            case "format", "sprintf", "concat", "str_cat", "strcat" ->
-                "build strings with append(mut s, values...) into a str[N] variable; join lists with extend(mut xs, ys)";
-            case "hex", "to_hex", "toHex", "bin", "to_bin", "oct", "radix", "to_radix", "format_int", "toString_radix" ->
-                "use to_base(n, base): to_base(255, 16) is \"ff\"; pad_left(to_base(n, 16), 2, '0') pads it";
-            case "add", "append_item", "push_back" -> "use push(mut xs, value)";
-            case "insert_at", "add_at" -> "use insert(mut xs, i, value)";
-            case "remove_at", "delete", "erase", "pop_at" -> "use remove(mut xs, i), which returns the element";
-            case "exit", "abort", "fail", "error", "throw", "raise" -> "use panic(\"message\")";
-            case "range" -> "use a range loop: for i in 0..n { }, for i in 0..=n step 2 { }, or backwards: for i in rev 0..n { }";
-            case "sorted", "order_by" ->
-                "sort a list in place with sort(mut xs), and reverse(mut xs) for descending; for an order of your own, "
-                    + "sort_by(mut xs, before) with fn before(a: T, b: T) -> bool";
-            case "reversed", "rev" -> "go through it backwards with for x in rev xs { }, or reverse it in place with reverse(mut xs)";
-            case "implode", "join_with", "joined", "concat_with" -> "use join(parts, sep): let line: str[64] = join(parts, \", \");";
-            case "includes", "has" -> "use contains(xs, x)";
-            case "find", "indexOf", "index", "position", "search" -> "use index_of(xs, x), which is -1 when x is absent; find_index(xs, f) finds the first x with f(x) true";
-            case "startswith", "startsWith", "has_prefix" -> "use starts_with(s, prefix)";
-            case "endswith", "endsWith", "has_suffix" -> "use ends_with(s, suffix)";
-            case "substr", "substring", "sub", "mid", "subslice" -> "slice it: s[from..to], s[from..] or s[..to]";
-            case "strip" -> "use trim(s), which removes ASCII whitespace at both ends";
-            case "re_sub", "regex_replace", "gsub", "replace_regex", "re_gsub" ->
-                "use re_replace(s, pattern, to), stored in a typed str: let t: str[64] = re_replace(s, r\"\\d+\", \"#\");";
-            case "regex_split", "split_regex", "re_splitn" -> "use re_split(s, pattern), stored in a typed list of strs";
-            case "re_search", "regex_find", "search_regex" -> "use re_find(s, pattern): Option.Some((start, end)) of the first match";
-            case "regex_match", "re_fullmatch", "is_match" -> "use re_match(s, pattern), true when the pattern matches all of s";
-            case "dumps", "stringify", "json_encode", "encode_json", "toJSON", "to_json_string", "serialize" ->
-                "use to_json(v): print(to_json(v)); or let j: str[256] = to_json(v);";
-            case "loads", "json_decode", "decode_json", "parse_json", "deserialize" ->
-                "use from_json(s), stored in an Option of the type: let v: Option<Config> = from_json(s);";
-            case "csv_split", "parse_csv", "split_csv_line", "csv_fields" ->
-                "use try_split_csv(mut fields, line), false when the record does not fit, or split_csv(line)";
-            case "name_of", "enum_name", "variant_of", "nameof" -> "use variant_name(e): variant_name(Color.Red) is \"Red\"";
-            case "value_of", "valueOf", "enum_from_str", "parse_enum", "from_name" ->
-                "use parse_variant(s), stored in an Option of the enum: let c: Option<Color> = parse_variant(s);";
-            case "fromisoformat", "parse_iso_date", "date_parse", "to_date" ->
-                "use parse_date(s) for YYYY-MM-DD: Option.Some(days since 1970-01-01)";
-            case "days_between", "date_diff", "datediff", "days_since" ->
-                "subtract two days_from_date(y, m, d) values: the days between the dates";
-            case "isoweekday", "day_of_week", "dayofweek", "weekday_of" -> "use weekday(days): 1 for Monday to 7 for Sunday";
-            case "lstrip", "trim_left", "trimStart", "trimLeft", "ltrim" -> "use trim_start(s), which removes ASCII whitespace at the start";
-            case "rstrip", "trim_right", "trimEnd", "trimRight", "rtrim" -> "use trim_end(s), which removes ASCII whitespace at the end";
-            case "upper", "uppercase", "toUpperCase", "toupper" -> "use to_upper(x), for a u8 byte or a str";
-            case "lower", "lowercase", "toLowerCase", "tolower" -> "use to_lower(x), for a u8 byte or a str";
-            case "capitalize" -> "change the first byte of a var: s[0] = to_upper(s[0]);";
-            case "split_whitespace", "split_words", "splitlines", "lines", "tokenize", "strtok" ->
-                "use words(s) to split on whitespace, or split(s, sep): let parts: list[str[32]; 16] = split(s, '\\n');";
-            case "int", "float", "double", "long", "short", "usize", "isize" ->
-                "convert with the target type's name: i64(x), f64(x), u8(x); i64(s) and f64(s) also read a number from text";
-            case "parse", "parse_int", "parseInt", "parse_i32", "atoi", "atol", "stoi", "strtol", "to_int",
-                 "toInt", "to_i64", "to_number", "number", "Number" -> Hints.PARSE_NUMBER;
-            case "parse_float", "parse_f32", "atof", "parseFloat", "strtod", "to_float", "toFloat" ->
-                "use parse_f64(trim(s)), an Option<f64> that is Option.None for text that is not a decimal number";
-            case "powf", "powi", "fpow" -> "use pow(x, y): on floats it takes a float exponent, pow(2.0, 0.5)";
-            case "exp2" -> "use pow(2.0, x)";
-            case "ln" -> "use log(x), the natural logarithm";
-            case "sinh", "cosh" -> "write it with exp: sinh(x) is (exp(x) - exp(-x)) / 2.0; tanh(x) is a builtin";
-            case "parse_url", "urlparse", "url_parse", "urlsplit", "url_host_of", "get_host" ->
-                "use url_scheme(s), url_host(s), url_port(s), url_path(s) and query_get(s, key), each an Option";
-            case "parse_qs", "query_param", "get_param", "query_value", "searchParams" -> "use query_get(url, key), an Option";
-            case "escape_html", "htmlspecialchars", "html_encode", "htmlescape" -> "use html_escape(s)";
-            case "csv_escape", "csv_quote", "quote_csv", "escape_csv" -> "use csv_field(s), or csv_field(s, ';') for another separator";
-            case "json_pointer", "json_path", "jsonpath", "json_extract", "json_lookup", "json_query" ->
-                "use json_get(s, \"/items/0/name\"), an Option of the value's text";
-            case "parse_money", "parse_cents", "to_cents", "parse_amount", "parse_fixed" -> "use parse_decimal(s, 2): cents, exactly, as an Option";
-            case "format_money", "format_cents", "format_amount", "cents_to_str" -> "use format_decimal(cents, 2): 1999 is \"19.99\"";
-            case "round_div", "div_round_half", "rounded_div", "divide_round" -> "use div_round(a, b), halves away from zero";
-            case "split_evenly", "distribute", "apportion", "split_amount" -> "use allocate(total, weights): parts that add up to total";
-            case "quantile", "percentile_cont", "nanpercentile" -> "use percentile(xs, p), p from 0.0 to 100.0";
-            case "most_common", "statistics_mode", "argmax_count" -> "use mode(xs) for integers, or frequencies(xs) for other values";
-            case "isocalendar", "week_number", "weeknum", "iso_week_number", "isoweek" -> "use iso_week(days): (year, week)";
-            case "yday", "dayofyear", "day_of_the_year", "ordinal_day" -> "use day_of_year(days): 1 to 366";
-            case "parse_hhmm", "time_parse", "strptime_time" -> "use parse_time(s): seconds since midnight of HH:MM or HH:MM:SS";
-            case "collapse_whitespace", "normalize_space", "normalize_whitespace", "squeeze", "squish" -> "use collapse_space(s)";
-            case "ellipsize", "shorten", "abbreviate", "truncate_bytes" -> "use truncate(s, max, \"...\"), which never splits a character";
-            case "urlsafe_b64encode", "base64_url_encode", "b64url_encode" -> "use base64url_encode(data)";
-            case "urlsafe_b64decode", "base64_url_decode", "b64url_decode" -> "use base64url_decode(s), an Option";
-            case "levenshtein", "levenshtein_distance", "lev_distance", "string_distance" -> "use edit_distance(a, b)";
-            case "fnmatch", "glob", "wildcard_match", "match_glob", "globmatch" -> "use glob_match(s, \"src/**/*.al\")";
-            case "uuid5", "uuid_from_name", "name_uuid" -> "use uuid_v5(namespace, name); is_uuid(s) checks one";
-            case "uuid4", "uuid_v4", "random_uuid", "new_uuid" -> "there is no randomness: use uuid_v5(namespace, name), the same for the same name";
-            case "ip_address", "is_ip_address", "is_valid_ip", "parse_ip", "inet_pton" -> "use is_ip(s), or is_public_ip(s) to refuse private ones";
-            case "is_private_ip", "is_private", "is_loopback", "is_internal_ip", "is_global" -> "use is_public_ip(s), false for private and local addresses";
-            case "ip_in_network", "ip_network", "in_cidr", "cidr_match", "subnet_contains" -> "use cidr_contains(\"10.0.0.0/8\", ip)";
-            case "sha1sum", "sha1_hex", "sha512sum", "sha512_hex" -> "use sha1(data) or sha512(data): lowercase hex";
-            case "b32encode", "base32encode" -> "use base32_encode(data)";
-            case "b32decode", "base32decode" -> "use base32_decode(s), an Option";
-            case "otp", "hotp", "totp_now", "one_time_password" -> "use totp(key, time): six digits, the key in Base32";
-            case "timedelta", "parse_timedelta", "duration", "duration_from_str" -> "use parse_duration(\"1h30m\"): seconds, an Option";
-            case "humanize_duration", "duration_str", "fmt_duration" -> "use format_duration(seconds): 5400 is \"1h30m\"";
-            case "strftime_time", "format_hms", "seconds_to_time", "time_str" -> "use format_time(seconds): HH:MM:SS";
-            case "json_array_len", "json_length", "json_count" -> "use json_len(s, \"/items\"), an Option";
-            case "json_object_keys", "json_members" -> "use json_keys(s, \"\") stored in an Option<list[str[K]; M]>";
-            case "urljoin", "url_resolve", "resolve_url", "join_url" -> "use url_join(base, href), an Option";
-            case "urlencode", "add_query", "set_query", "with_query", "query_add" -> "use query_set(url, key, value), which encodes both";
-            case "try_from", "try_into", "checked_cast", "try_cast", "narrow" -> "use try_convert(x) stored in an Option<T>";
-            case "bswap", "byteswap", "swap_endian", "reverse_bytes", "htonl", "ntohl", "htons", "ntohs" ->
-                "use swap_bytes(x), or read_be and push_be for the network order";
-            case "unpack", "from_le_bytes", "from_be_bytes", "read_u32", "read_u16", "get_u32" ->
-                "use read_le(data, i) or read_be(data, i), stored in a typed variable: let n: u32 = read_le(data, i);";
-            case "pack", "to_le_bytes", "to_be_bytes", "write_u32", "put_u32" -> "use push_le(mut data, u32(n)) or push_be";
-            case "fabs" -> "use abs(x)";
-            case "fmin", "fmax" -> "use " + name.substring(1) + "(a, b)";
-            case "isdigit", "isDigit" -> "use is_digit(c) on a u8 byte";
-            case "isalpha", "isAlpha", "is_letter" -> "use is_alpha(c) on a u8 byte";
-            case "isalnum", "is_alphanumeric" -> "use is_alnum(c) on a u8 byte";
-            case "isspace", "is_whitespace" -> "use is_space(c) on a u8 byte";
-            case "isupper" -> "use is_upper(c) on a u8 byte";
-            case "islower" -> "use is_lower(c) on a u8 byte";
-            case "isnan" -> "use is_nan(x)";
-            case "isfinite" -> "use is_finite(x)";
-            case "rfind", "rindex", "lastIndexOf", "last_index", "find_last", "rposition" ->
-                "use last_index_of(xs, x), which is -1 when x is absent";
-            case "unique", "uniq", "distinct", "dedupe", "dedup_by" -> "sort(mut xs); then dedup(mut xs); leaves every value once";
-            case "binarySearch", "binsearch", "bsearch" ->
-                "use binary_search(xs, x) on a sorted list: the position of an element equal to x, or -1";
-            case "bisect", "bisect_left", "partition_point", "insertion_point", "searchsorted" ->
-                "use lower_bound(xs, x) on a sorted list: the first position whose element is not before x, or len(xs)";
-            case "bisect_right" -> "use upper_bound(xs, x) on a sorted list: the first position whose element comes after x";
-            case "push_all", "extend_from_slice", "addAll", "add_all_from", "append_all", "chain" ->
-                "use extend(mut xs, ys), which appends every element of ys to the list xs";
-            case "prod", "multiply_all" -> "use product(xs) on an array or list of numbers";
-            case "issorted", "isSorted", "is_sorted_by" -> "use is_sorted(xs): whether it is in the order sort gives";
-            case "issubset", "isSubset", "is_subset_of", "containsAll", "contains_all", "issuperset" ->
-                "use is_subset(a, b) on two sets: whether every value of a is in b";
-            case "symmetricDifference", "sym_diff", "symmetric_diff", "xor_set" ->
-                "use symmetric_difference(a, b) on two sets";
-            case "firstKey", "first_entry", "min_key", "lastKey", "last_entry", "max_key" ->
-                "use first_key(m) or last_key(m): the smallest or largest key of a map or set, an Option";
-            case "floorKey", "floor_entry", "ceilingKey", "ceiling_key", "ceil_entry", "higher_key", "lower_key" ->
-                "use floor_key(m, k) or ceil_key(m, k): the key at or before (after) k in a map or set, an Option";
-            case "minimum", "maximum", "min_of", "max_of", "min_element", "max_element", "amin", "amax" ->
-                "use min(xs) or max(xs) on an array or list of numbers";
-            case "total", "add_all", "accumulate" -> "use sum(xs) on an array or list of numbers";
-            case "filter", "keep_if", "remove_if", "retain_if", "filter_in_place", "removeIf" ->
-                "use retain(mut xs, keep) with fn keep(x: T) -> bool: it keeps the elements for which keep is true";
-            case "some", "any_of", "anyMatch", "exists" -> "use any(xs, f) with fn f(x: T) -> bool";
-            case "every", "all_of", "allMatch", "forall" -> "use all(xs, f) with fn f(x: T) -> bool";
-            case "count_where", "countIf", "count_by", "count_matching" -> "use count_if(xs, f) with fn f(x: T) -> bool";
-            case "find_if", "findIndex", "index_where", "find_first", "indexWhere" ->
-                "use find_index(xs, f) with fn f(x: T) -> bool: the first position where f is true, or -1";
-            case "sortBy", "sort_by_key", "sorted_by", "sort_with", "sortWith", "sort_by_cmp", "stable_sort" ->
-                "use sort_by(mut xs, before) with fn before(a: T, b: T) -> bool, true when a must come first";
-            case "mod", "modulo", "floor_mod", "floorMod", "rem", "euclid_mod", "pymod", "positive_mod" ->
-                "use rem_euclid(a, m), which is never negative: rem_euclid(-1, 5) is 4, where -1 % 5 is -1";
-            case "floor_div", "floorDiv", "div_floor", "floordiv", "euclid_div" ->
-                "use div_euclid(a, m), which goes with rem_euclid: div_euclid(-7, 2) is -4";
-            case "mulmod", "mod_mul", "modmul", "mul_mod_u64", "mulmod64" -> "use mul_mod(a, b, m): (a * b) mod m without overflow";
-            case "overflowing_add", "try_add", "add_checked", "safe_add", "overflowing_sub", "try_sub", "safe_sub",
-                 "overflowing_mul", "try_mul", "safe_mul", "mul_checked" ->
-                "use checked_add(a, b), checked_sub(a, b) or checked_mul(a, b): Option.None when the result does not fit";
-            case "map", "collect", "map_list", "mapped", "select" ->
-                "use transform(xs, f) with fn f(x: T) -> U: a list of f(x) for each element, of the capacity of xs";
-            case "reduce", "foldl", "inject", "aggregate", "fold_left" ->
-                "use fold(xs, start, f) with fn f(acc: A, x: T) -> A; for a total, sum(xs)";
-            case "zip_with", "zipWith", "izip" -> "use zip(xs, ys), a list of pairs: for (x, y) in zip(xs, ys) { }";
-            case "fill_with", "memset", "assign_all" -> "use fill(mut xs, value)";
-            case "rotate_list", "rotated" -> "use rotate(mut xs, k): k places toward the front, wrapping around";
-            case "foreach", "for_each", "forEach", "each" -> "write the loop: for x in xs { f(x); }";
-            case "sign", "signum", "sgn" -> "use compare(x, 0): -1, 0 or 1";
-            case "isqrt", "int_sqrt", "integer_sqrt" ->
-                "use i64(floor(sqrt(f64(n)))), exact for n below 2^52; above that, correct it by one with a check of r * r";
-            case "char", "to_char", "from_char_code", "fromCharCode", "char_from" ->
-                "a character is a u8 byte: to make a str of it, var s: str[4] = \"\"; push(mut s, c); and push_char(mut s, c) "
-                    + "for a Unicode code point";
-            case "unwrap", "expect", "get_value", "value_or", "or_else", "unwrap_or_default", "getOrElse", "orElse" ->
-                "use unwrap_or(o, default), match it: if let Option.Some(v) = o { }, or take the value out with `o?` in a "
-                    + "function that returns an Option or Result";
-            case "isSome", "is_present", "isPresent", "has_value", "is_null", "isNone", "is_empty_option" ->
-                "use is_some(o) or is_none(o); for a Result, is_ok(r) or is_err(r)";
-            case "removeprefix", "trim_prefix", "lstrip_prefix", "remove_prefix", "strip_start" ->
-                "use strip_prefix(s, prefix), which leaves s unchanged without it";
-            case "removesuffix", "trim_suffix", "remove_suffix", "strip_end" -> "use strip_suffix(s, suffix)";
-            case "partition", "split_at_first", "split1", "cut", "splitn" ->
-                "use split_once(s, sep): Option.Some((before, after)), or Option.None without sep";
-            case "rsplit_once", "rpartition" ->
-                "find the last sep with last_index_of(s, sep), then slice: s[..i] and s[i + len(sep)..]";
-            case "times", "replicate", "repeat_str", "str_repeat", "multiply" -> "use repeat(s, n): repeat(\"ab\", 3) is \"ababab\"";
-            case "intersect", "set_union", "union_with", "intersect_with", "set_difference", "minus", "except", "subtract" ->
-                "use union(a, b), intersection(a, b) or difference(a, b) on two sets";
-            case "argmin", "argmax", "index_of_min", "index_of_max", "position_min", "position_max" ->
-                "use min_index(xs) or max_index(xs): the position of the first smallest (largest) element";
-            case "min_by_key", "max_by_key", "minBy", "maxBy" ->
-                "use min_by(xs, before) or max_by(xs, before) with fn before(a: T, b: T) -> bool, true when a comes first";
-            case "popleft", "pop_left", "shift", "dequeue", "poll", "pop_first", "remove_first" ->
-                "use pop_front(mut xs), which removes and returns the first element";
-            case "pop_back", "remove_last" -> "use pop(mut xs), which removes and returns the last element";
-            case "push_front", "unshift", "appendleft", "prepend" -> "use insert(mut xs, 0, value)";
-            case "assert_equal", "assertEquals", "assertEqual", "expect_eq", "check_eq", "assert_equals", "assert_ne" ->
-                "use assert_eq(a, b), or assert a == b; (assert a != b; for the opposite): a failure shows both values";
-            case "mem_swap", "swap_elements", "swap_items", "iter_swap" ->
-                "use swap(mut xs, i, j) for two elements of one list, or swap(mut a, mut b) for two variables";
-            case "enumerate" -> "for i, x in xs { } gives each element with its index";
-            case "ord" -> "a character is already a byte: s[i] and 'a' are u8 values; use i64(c) for its number";
-            case "chr" -> "push(mut s, u8(n)) adds the byte n to a str";
-            case "dict", "HashMap", "hashmap", "Map", "Set", "HashSet", "BTreeMap", "TreeMap" -> Hints.COLLECTIONS;
-            case "getOrDefault", "get_or_default" -> "use get_or(m, key, default), or get(m, key), an Option";
-            case "items", "entries" -> "go through a map in key order: for k, v in m { }; keys(m) and values(m) are lists";
-            case "popcount", "bit_count", "bitCount", "countOnes", "count_bits", "popcnt" -> "use count_ones(x)";
-            case "clz", "countLeadingZeros", "numberOfLeadingZeros" -> "use leading_zeros(x)";
-            case "ctz", "countTrailingZeros", "numberOfTrailingZeros" -> "use trailing_zeros(x)";
-            case "rotate_left", "rol", "rotateLeft", "rotate_bits_left" -> "rotate the bits of an integer with rotl(x, n)";
-            case "rotate_right", "ror", "rotateRight", "rotate_bits_right" -> "rotate the bits of an integer with rotr(x, n)";
-            case "hashCode", "hash_code", "fnv", "fnv1a", "crc32", "digest" -> "use hash(s): the 64-bit FNV-1a hash of a str's bytes";
-            case "enum_values", "all_variants", "variant_list", "iter_variants" -> "use variants(E): every variant of the enum E, in order";
-            case "input", "read", "read_line", "readline", "readLine", "scanf", "gets", "getline", "open", "fopen",
-                 "read_file", "readFile", "write_file", "writeFile", "fetch", "get_env", "getenv", "env" ->
-                "there is no input, file, network or environment access; a program's only inputs are its tool "
-                + "arguments: declare `tool fn f(text: str[1024])` and call it with `alang call`";
-            case "random", "rand", "randint", "rand_int", "random_int" ->
-                "there is no randomness; take a seed as an argument and compute the next value from it: "
-                + "seed = (seed * 1103515245 + 12345) % 2147483648; with seed: i64 below 2147483648";
-            case "time", "now", "clock", "sleep", "timestamp", "time_now", "current_time" ->
-                "there is no clock; take the time as an argument";
-            default -> {
-                List<String> names = new ArrayList<>(fns.keySet());
-                for (Builtin b : Builtin.values()) names.add(b.name);
-                names.addAll(structs.keySet());
-                yield didYouMean(name, names);
-            }
-        };
+        String hint = FunctionHints.forName(name);
+        if (hint != null) return hint;
+        List<String> names = new ArrayList<>(fns.keySet());
+        for (Builtin b : Builtin.values()) names.add(b.name);
+        names.addAll(structs.keySet());
+        return didYouMean(name, names);
     }
 
-    private String signatureText(FnDecl f) {
+    String signatureText(FnDecl f) {
         List<String> ps = new ArrayList<>();
         for (int i = 0; i < f.params.size(); i++) {
             LocalVar v = f.paramVars.get(i);
@@ -4371,7 +2132,7 @@ public final class Checker {
      * type that is the one meant, the diagnostic writes it in; a str or collection literal does not say what capacity
      * the variable needs, so it only asks for one. Returns the type the variable then has, so the rest is checked too.
      */
-    private Type missingType(boolean mutable, String name, Span nameSpan, Expr init) {
+    Type missingType(boolean mutable, String name, Span nameSpan, Expr init) {
         int mark = diags.mark();
         Type it = expr(init, null);
         // `let xs = [];`: that its type cannot be inferred is this diagnostic's to say.
@@ -4468,7 +2229,7 @@ public final class Checker {
      * A name that occurs nowhere in {@code text}, so it is new in the function, and that no other E0215 of this round
      * has used: {@code base}, else base2, base3...
      */
-    private String freshName(String text, String base) {
+    String freshName(String text, String base) {
         for (int i = 1; ; i++) {
             String name = i == 1 ? base : base + i;
             if (!hoistedNames.contains(name) && !java.util.regex.Pattern.compile("\\b" + name + "\\b").matcher(text).find()) {
@@ -4478,7 +2239,7 @@ public final class Checker {
         }
     }
 
-    private void checkMutCallPosition(Call c, Type result) {
+    void checkMutCallPosition(Call c, Type result) {
         if (c.hasMutArg() && ctx.mutCallAllowed != c) {
             List<Edit> fix = hoist(c, result);
             // Without a fix, the hint still names a variable the function does not declare already, nor another
@@ -4517,12 +2278,12 @@ public final class Checker {
         }
         if (!v.mutable) {
             diags.error(Code.E0205, root.span, "`" + v.name + "` is immutable and cannot be passed as `mut`",
-                immutableHint(v, place));
+                statements.immutableHint(v, place));
         }
         return t;
     }
 
-    private static Name rootName(Expr e) {
+    static Name rootName(Expr e) {
         while (true) {
             switch (e) {
                 case Name n -> {
@@ -4688,7 +2449,7 @@ public final class Checker {
     }
 
     /** E0802: code that would open a Secret<T> other than with declassify, or make one other than with seal. */
-    private void sealedSecret(Span at, String what) {
+    void sealedSecret(Span at, String what) {
         diags.error(Code.E0802, at, what, "make a secret with seal(x), and read one, where that is intended, with declassify(s)");
     }
 
@@ -4732,7 +2493,7 @@ public final class Checker {
     }
 
     /** E0207 for `mut` on a read-only argument; the fix deletes it. */
-    private void extraMut(Arg a, String message, String hint) {
+    void extraMut(Arg a, String message, String hint) {
         Span at = a.span();
         Span value = a.expr().span;
         List<Edit> fix = value.line() == at.line() && value.col() > at.col()
@@ -4751,7 +2512,7 @@ public final class Checker {
     }
 
     /** Whether `name(...)` takes its first argument as `mut`: push, pop, clear, append, or a function declared so. */
-    private boolean modifiesFirstArgument(String name) {
+    boolean modifiesFirstArgument(String name) {
         Builtin b = Builtin.byName(name);
         if (b != null) return b.modifiesFirst();
         FnDecl f = fns.get(name);
@@ -4765,7 +2526,7 @@ public final class Checker {
         Expr holder = v.qualifier != null && aliasScope(v.qualifier) == null && lookupLocal(v.qualifier) != null
             ? new FieldAccess(v.span, new Name(v.span, v.qualifier), v.enumName, v.span)
             : v.qualifier == null && lookupLocal(v.enumName) != null ? new Name(v.span, v.enumName) : null;
-        if (holder != null && fieldType(holder, v.variantName) instanceof Type.FnT) {
+        if (holder != null && functions.fieldType(holder, v.variantName) instanceof Type.FnT) {
             v.asValueCall = new CallValue(v.span, new FieldAccess(v.span, holder, v.variantName, v.span), v.args);
             return expr(v.asValueCall, expected);
         }
@@ -4828,7 +2589,7 @@ public final class Checker {
         if (variant == null) {
             for (Arg a : v.args) expr(a.expr(), null);
             return error(Code.E0107, v.span, "enum `" + d.name + "` has no variant `" + v.variantName + "`",
-                didYouMean(v.variantName, variantNames(d)));
+                didYouMean(v.variantName, Statements.variantNames(d)));
         }
         v.variant = variant;
         if (v.args.size() != variant.payload.size()) {
@@ -4866,15 +2627,11 @@ public final class Checker {
         return new Type.EnumT(d);
     }
 
-    /**
-     * `Enum.Variant` without a payload, as a value: of an enum with type parameters, the instance the expected type
-     * names, as nothing else says what they stand for (E0216).
-     */
     /** f, Enum.Variant (written after {@code prefix}, an import's name and a dot, or nothing): a variant with no values. */
     private Type variantRef(FieldAccess f, EnumDecl d, String prefix, Type expected) {
         Variant v = d.variant(f.name);
         if (v == null) {
-            return error(Code.E0107, f.nameSpan, "enum `" + d.name + "` has no variant `" + f.name + "`", didYouMean(f.name, variantNames(d)));
+            return error(Code.E0107, f.nameSpan, "enum `" + d.name + "` has no variant `" + f.name + "`", didYouMean(f.name, Statements.variantNames(d)));
         }
         if (!v.payload.isEmpty()) {
             diags.error(Code.E0204, f.span, d.name + "." + v.name + " needs " + v.payload.size() + " value(s)",
@@ -4883,6 +2640,10 @@ public final class Checker {
         return unitVariant(f, d, v, expected);
     }
 
+    /**
+     * `Enum.Variant` without a payload, as a value: of an enum with type parameters, the instance the expected type
+     * names, as nothing else says what they stand for (E0216).
+     */
     private Type unitVariant(FieldAccess f, EnumDecl d, Variant v, Type expected) {
         if (d.generics.generic()) {
             if (!(expected instanceof Type.EnumT et && Ast.origin(et.decl()) == d && ownTypeVarsOnly(expected))) {
@@ -5513,7 +3274,7 @@ public final class Checker {
     }
 
     /** The smaller of two str (or list) types widened to the larger capacity; otherwise {@code a}. */
-    private static Type widen(Type a, Type b) {
+    static Type widen(Type a, Type b) {
         if (a instanceof Type.Str x && b instanceof Type.Str y) return y.cap() > x.cap() ? y : x;
         if (a instanceof Type.ListT x && b instanceof Type.ListT y && x.elem().equals(y.elem())) return y.cap() > x.cap() ? y : x;
         return a;
@@ -5552,7 +3313,7 @@ public final class Checker {
      * to the larger capacity. What split, join and the like build takes the type the whole expression is stored as.
      */
     private Type ifExpr(IfExpr i, Type expected) {
-        condition(i.cond, "if");
+        statements.condition(i.cond, "if");
         Expr outer = ctx.stored;
         Type[] ts;
         if (outer == i && (typedByTarget(i.then) || typedByTarget(i.otherwise))) {
@@ -5590,7 +3351,7 @@ public final class Checker {
     }
 
     /** Whether {@code e} is a call of split, words, chars, join, replace or a formatter, which takes its type from where it is stored. */
-    private static boolean typedByTarget(Expr e) {
+    static boolean typedByTarget(Expr e) {
         return e instanceof Call c && Builtin.byName(c.name) != null && Builtin.byName(c.name).typedByTarget();
     }
 
@@ -5686,7 +3447,7 @@ public final class Checker {
         mismatch(e, from, to);
     }
 
-    private void mismatch(Expr e, Type from, Type to) {
+    void mismatch(Expr e, Type from, Type to) {
         String hint = null;
         String charFix = null;
         if (e instanceof StrLit s && s.value.length == 1 && Type.isInt(to)) {

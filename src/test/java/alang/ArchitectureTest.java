@@ -37,6 +37,8 @@ class ArchitectureTest {
     private static final String CLI = "alang.cli..";
     private static final String API = "alang.api..";
     private static final String MAIN = "alang.cli.Main";
+    /** Where `alang serve` reads its options and starts the server. */
+    private static final String SERVE_COMMAND = "alang.cli.ToolCommands";
     /** The HTTP transport of `serve --http`: the one class that serves the network, so it may read the clock. */
     private static final String HTTP = "alang.cli.HttpTransport";
     /** It and its nested classes, such as the HttpsConfigurator that turns on TLS 1.3. */
@@ -306,7 +308,7 @@ class ArchitectureTest {
 
     @ArchTest
     static final ArchRule serve_reports_only_through_the_logger = noCodeUnits()
-            .that().areDeclaredInClassesThat().haveFullyQualifiedName(MAIN)
+            .that().areDeclaredInClassesThat().haveFullyQualifiedName(SERVE_COMMAND)
             .and().haveNameMatching("serve|lambda\\$serve\\$.*")
             .should(printOnAPrintStream())
             .because("once `alang serve` has read its options, stderr is the operator's log: give what it reports, "
