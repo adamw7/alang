@@ -55,8 +55,9 @@ Most library names are the familiar ones, called as functions (table below). The
 
 ## By area
 
-Builtins work on any type and capacity; their names are reserved. [examples/helpers.al](../examples/helpers.al)
-adds tested helpers (an insertion-ordered map, ...).
+Builtins work on any type and capacity; no function of your own may take a builtin's name (E0108),
+though a variable may. [examples/helpers.al](../examples/helpers.al) adds tested helpers (an
+insertion-ordered map, ...).
 
 | Area | Functions |
 |------|-----------|
