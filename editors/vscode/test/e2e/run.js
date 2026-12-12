@@ -90,16 +90,20 @@ async function main() {
     '#!/bin/sh',
     `REAL=${shQuote(real)}`,
     `CALLS=${shQuote(calls)}`,
-    // Number each call: mkdir is atomic, so two checks running at once never take the same number.
+    // Number each call: mkdir is atomic, so two checks running at once should never take the same number. Each
+    // call's files are named by its process too (N-PID.args), so that even two calls that did take the same number
+    // (as once a Run and the check its save started did, the Run then printing the check's JSON) cannot write
+    // over each other's arguments and output.
     'n=0',
     'while ! mkdir "$CALLS/$n.lock" 2>/dev/null; do n=$((n + 1)); done',
-    'printf "%s\\n%s\\n" "$PWD" "$*" > "$CALLS/$n.args"',
-    '"$REAL" "$@" > "$CALLS/$n.tmp" 2> "$CALLS/$n.err"',
+    'id="$CALLS/$n-$$"',
+    'printf "%s\\n%s\\n" "$PWD" "$*" > "$id.args"',
+    '"$REAL" "$@" > "$id.tmp" 2> "$id.err"',
     'status=$?',
-    'cat "$CALLS/$n.tmp"',
-    'cat "$CALLS/$n.err" >&2',
-    'printf "\\nexit %s\\n" "$status" >> "$CALLS/$n.tmp"',
-    'mv "$CALLS/$n.tmp" "$CALLS/$n.out"',
+    'cat "$id.tmp"',
+    'cat "$id.err" >&2',
+    'printf "\\nexit %s\\n" "$status" >> "$id.tmp"',
+    'mv "$id.tmp" "$id.out"',
     'exit $status',
     '',
   ].join('\n'), { mode: 0o755 });
