@@ -240,8 +240,8 @@ test "counts repeated words" {
 ## The standard library
 
 Most library names are the familiar ones, called as functions: `len(xs)`, `push(mut xs, v)`, `trim(s)`,
-`sort(mut xs)`, `contains(xs, x)`, `min(a, b)`. Builtins work on any type and capacity, and their names are
-reserved. Before writing a helper of your own, look it up:
+`sort(mut xs)`, `contains(xs, x)`, `min(a, b)`. Builtins work on any type and capacity; no function of your
+own may take a builtin's name (E0108), though a variable may. Before writing a helper of your own, look it up:
 
 - [docs/STDLIB.md](docs/STDLIB.md): every builtin by area (math, text, parsing, regular expressions, JSON,
   dates, lists, maps, sets, secrets), and a table that turns familiar habits into ALang: `d.get(k, 0)` is

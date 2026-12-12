@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Highlighting, hovers and completion know the new builtins for regex groups and for moving between `Option`
+  and `Result` (`re_captures`, `ok_or`, `ok`); `re_find`'s hover describes its optional starting position.
 - Highlighting, hovers and completion know the new keywords (`priv`, `distinct`, `interface`, `impl`, `uses`,
   `confirm`, and `prints` after a test's name) and types (`i128`, `u128`, `deque`, `Self`).
 - Highlighting, hovers and completion know the new builtins for addresses, hashes, UUIDs, globs and bytes

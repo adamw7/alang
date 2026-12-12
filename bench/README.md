@@ -101,9 +101,12 @@ solutions play the model.
 | `--tasks`, `--langs` | all | comma-separated subsets |
 | `--jobs` | 4 | conversations in parallel |
 | `--no-fallbacks` | off | see below |
+| `--out` | `bench/results/<time>-<model>.jsonl` | where to write the results |
+| `--resume` | | a results file to continue, skipping the conversations it has finished |
 
 **Cost.** One sample of the full set is 40 conversations of one to three replies. ALang conversations also
-send the language guide ([AGENTS.md](../AGENTS.md), about 31 KB); the harness caches the prompt
+send the language guide ([AGENTS.md](../AGENTS.md) with [docs/STDLIB.md](../docs/STDLIB.md) and
+[docs/PATTERNS.md](../docs/PATTERNS.md), which it links to: about 40 KB); the harness caches the prompt
 prefix, so later replies read it from the cache. The report shows input and output tokens per language.
 Run a single task first and scale from there.
 
@@ -129,7 +132,7 @@ guide, because no model knows ALang otherwise.
   memory limit, but as you, with access to your files: run the benchmark in a container or VM. ALang
   calls need no sandbox: they cannot reach the host, and stop deterministically after 10 million
   steps, a second or two of work.
-- **ALang is version 0.6.** The guide and diagnostics will change; the results file records the revision
+- **ALang is not yet 1.0.** The guide and diagnostics will change; the results file records the revision
   as `alang_revision`.
 
 ## Files

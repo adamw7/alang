@@ -517,7 +517,7 @@ idioms: generics, a work stack in place of recursion, reading input line by line
 | `profile FILE [--test NAME \| --call TOOL JSON]` | Run `fn main` (or a test, or a tool call) and show, per function, its calls, its own steps and its steps with its callees' |
 | `lsp` | A Language Server Protocol server on stdin and stdout: diagnostics, definition, references, rename, symbols, hover |
 | `deps FILE [--lock]` | List the packages `alang.json` declares; `--lock` pins each to the SHA-256 of its files |
-| `explain CODE \| --all \| --markdown` | Explain a diagnostic or trap code |
+| `explain CODE \| --all \| markdown` | Explain a diagnostic or trap code; `--all` explains every one, `markdown` writes the catalog in docs/ERRORS.md |
 | `version`, `grammar` | Print the version, or the path of the ANTLR grammar |
 
 Most commands take `--json`, `--max-steps N` and `--max-stack B`; `alang --help` lists every option and the
@@ -600,7 +600,7 @@ tasks (Claude Code does) gets a task for a call that runs longer than a second, 
 and `subscriptions/listen` come back as event streams (closing one cancels it), and with sessions for older
 ones (which hear no change notifications), bearer auth (`--token-file`;
 without it, loopback only, open to every local process and user, and only to requests addressed to localhost or a
-loopback address, against DNS rebinding), HTTPS with TLS 1.3 or newer (`--tls-cert`, `--tls-key`: PEM; post-quantum key exchange first on Java 27 or newer,
+loopback address, against DNS rebinding), requests from a browser origin refused unless `--allow-origin` names it or both are local, HTTPS with TLS 1.3 or newer (`--tls-cert`, `--tls-key`: PEM; post-quantum key exchange first on Java 27 or newer,
 `--tls-pq-only` to require it), `/health`, Prometheus
 `/metrics`, a JSON log line per request, call and reload, and graceful SIGTERM. A client has 30 seconds to send its
 request (`JAVA_TOOL_OPTIONS=-Dsun.net.httpserver.maxReqTime=S` changes it, for the jar); a long call, once sent, is not cut off:
@@ -880,12 +880,16 @@ steps: 113
 ## Documentation
 
 - [AGENTS.md](AGENTS.md): the guide for agents writing ALang (start here)
+- [docs/STDLIB.md](docs/STDLIB.md): every builtin by area, and familiar habits translated into ALang
+- [docs/PATTERNS.md](docs/PATTERNS.md): idioms: generics, a work stack in place of recursion, reading input,
+  contracts, packages
 - [docs/SPEC.md](docs/SPEC.md): the language specification
 - [docs/ERRORS.md](docs/ERRORS.md): every diagnostic and trap code (generated)
 - [docs/SECURITY.md](docs/SECURITY.md): the security model, what enforces each guarantee, and its limits
 - [docs/COMPARISON.md](docs/COMPARISON.md): ALang beside other languages
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): C4 diagrams of the toolchain
 - [examples/](examples), with [helpers.al](examples/helpers.al) for what the standard library leaves out
+- [editors/vscode](editors/vscode): the VS Code extension; [python/](python): the `alang-toolchain` package
 - [bench/](bench): do models write more correct tools in ALang or in Python?
 
 Tests: `tests/run/` (golden `.out`, `.trap`, `.in`), `tests/errors/` (expected `.err`), `tests/stack/`
