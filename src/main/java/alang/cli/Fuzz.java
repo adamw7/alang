@@ -304,16 +304,16 @@ final class Fuzz {
 
     /** Notes the statements a call runs in {@code reached}, the statements every call so far has run. */
     private static final class Reach implements Debugger {
-        private final Set<Span> reached;
+        private final StatementsRun reached;
         boolean novel;
 
         Reach(Set<Span> reached) {
-            this.reached = reached;
+            this.reached = new StatementsRun(reached);
         }
 
         @Override
         public void statement(Stmt s, boolean lineStart, Frame top, int depth) {
-            if (reached.add(s.span)) novel = true;
+            if (reached.add(s)) novel = true;
         }
     }
 
