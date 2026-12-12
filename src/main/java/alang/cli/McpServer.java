@@ -143,11 +143,19 @@ final class McpServer {
             return null;
         }
 
-        /** The call ended with {@code report}, as `alang call` prints it; null when it was cancelled. */
-        void ended(Object token, String tool, Map<String, Object> report);
+        /**
+         * The call of request {@code id} ended with {@code report}, as `alang call` prints it; null when it was
+         * cancelled.
+         */
+        void ended(Object token, String tool, Object id, Map<String, Object> report);
     }
 
-    private static final Observer NO_OBSERVER = (token, tool, report) -> { };
+    private static final Observer NO_OBSERVER = (token, tool, id, report) -> { };
+
+    /** The tool call a worker thread is running, and the id of its request: what a withheld failure belongs to. */
+    private record Running(String tool, Object id) { }
+
+    private static final ThreadLocal<Running> RUNNING = new ThreadLocal<>();
 
     /**
      * One client's state: the calls it has waiting or running, by the {@link #key} of their request id, so that
@@ -380,8 +388,19 @@ final class McpServer {
      *
      * <p>One line of text, its line breaks escaped: a command's standard error or reply can repeat what a caller sent,
      * or a page anyone wrote, which must not add lines that pass for the server's own.
+     *
+     * <p>Withheld while a tool call runs on this thread, such as a host command's failure, it names that call: the
+     * event gets its "tool" and request "id" (unless it has them) and, if it named no tool, the text begins
+     * {@code call `t`: }, so that, among calls in flight, the operator can tell which one failed.
      */
     void withhold(Map<String, Object> event, String text) {
+        Running running = RUNNING.get();
+        if (running != null) {
+            event = new java.util.LinkedHashMap<>(event);
+            if (event.putIfAbsent("tool", running.tool()) == null) text = "call `" + running.tool() + "`: " + text;
+            Object id = ServeLog.loggedId(running.id());
+            if (id != null) event.putIfAbsent("id", id);
+        }
         log.log(event, "alang: " + ServeLog.printable(text, false) + "\n");
     }
 
@@ -986,7 +1005,7 @@ final class McpServer {
             args = ToolCalls.toolArguments(f, arguments);
         } catch (JsonValues.DecodeException e) {
             Map<String, Object> report = ToolCalls.badArguments(e.getMessage());
-            o.ended(o.started(f.name), f.name, report);
+            o.ended(o.started(f.name), f.name, id, report);
             return Json.obj("jsonrpc", "2.0", "id", id, "result", result(f, report, modern));
         }
         Meter meter = new Meter(maxSteps);
@@ -1000,6 +1019,7 @@ final class McpServer {
                 // waiting for an answer that never comes; such an error still ends the worker thread.
                 Map<String, Object> answer = error(id, INTERNAL_ERROR, "the server failed to run the call");
                 Map<String, Object> report = null;
+                RUNNING.set(new Running(f.name, id));
                 try {
                     Watchdog.Alarm alarm = watchdog.watch(meter);
                     try {
@@ -1016,7 +1036,8 @@ final class McpServer {
                 } finally {
                     // Before the answer, so that the client can use the id again as soon as it has the answer.
                     session.calls.remove(key, meter);
-                    o.ended(token, f.name, report);
+                    RUNNING.remove();
+                    o.ended(token, f.name, id, report);
                     Tasks.Task task;
                     synchronized (run) {
                         run.done = true;
@@ -1031,7 +1052,7 @@ final class McpServer {
             }
         } catch (RejectedExecutionException e) {
             session.calls.remove(key, meter);
-            o.ended(token, f.name, Json.obj("ok", false, "error", Json.obj("code", "busy", "message", "server busy")));
+            o.ended(token, f.name, id, Json.obj("ok", false, "error", Json.obj("code", "busy", "message", "server busy")));
             return error(id, SERVER_BUSY, "the server is busy: " + workers + " calls are running and " + maxQueued
                 + " are waiting; try again later");
         }

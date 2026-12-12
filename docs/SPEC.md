@@ -1304,13 +1304,17 @@ go to stderr, the only other output.
 Once its options are read (a usage error is still a line of text, exit 2), stderr is the operator's log.
 Over stdio it is text: the program's diagnostics, `alang: serving 2 tool(s) of bill.al over stdio`, a line per
 call (``alang: call `split_bill`: ok, 16 steps``, ``alang: call `split_bill`: R0006 at line 2: precondition of
-`split_bill` failed: ...``, or `bad_arguments`, `busy`, `cancelled`), each reload, and `alang: stdin ended;
-stopped`. Over `--http` it is one JSON object per line and nothing else, each with `"time"` and `"event"`:
+`split_bill` failed: ...``, or `bad_arguments`, `busy`, `cancelled`; ``, 2 host calls`` after the steps of one
+that asked the host), each reload, and `alang: stdin ended; stopped`. Over `--http` it is one JSON object per
+line and nothing else, each with `"time"` and `"event"`:
 `"check_failed"` (a program with errors: `"errors"` and `"diagnostics"` as `check --json` gives them),
-`"warnings"`, `"start_failed"` (`"detail"`), `"listening"`, `"request"`, `"call"` (`"tool"`, `"outcome"`,
-`"steps"`, `"ms"`, and for an error `"message"` and `"line"`), `"reloaded"` (`"file"`, `"tools"`,
+`"warnings"`, `"start_failed"` (`"detail"`), `"listening"`, `"request"` (`"method"`, `"path"`, `"status"`, `"ms"`,
+and for JSON-RPC `"rpc"`, `"id"`, `"session"`), `"call"` (`"tool"`, `"id"`, `"outcome"`, `"steps"`, `"host_calls"`
+when it asked the host, `"ms"`, and for an error `"message"` and `"line"`), `"reloaded"` (`"file"`, `"tools"`,
 `"tools_changed"`, `"warnings"`), `"reload_failed"` (`"errors"` and `"diagnostics"`, or `"detail"`),
-`"skills_reloaded"`, `"skills_reload_failed"`, `"host_failure"`, `"internal_error"` and `"stopped"`.
+`"skills_reloaded"`, `"skills_reload_failed"`, `"host_failure"`, `"internal_error"` and `"stopped"`. A call's
+`"id"` is its request's, so the two can be matched (a caller's id longer than 64 characters is cut short, ending
+in `…`).
 
 The caller of a served tool is not its operator, so it is told what went wrong but not what the server holds:
 a trap's error has its `code`, `message`, `line`, `column`, `trace` and `hint`, but no `source_line`, and a
@@ -1319,7 +1323,8 @@ trap in an imported file names that file by its name alone (`"file": "text.al"`)
 says more)`, that names no command and quotes none of its output; and a call the server fails to run is -32603
 `the server failed to run the call`. What was held back goes to stderr: a line ``alang: host fn `stock` failed:
 ...`` (``alang: tool `t` failed inside the server: ...``), and over `--http` a JSON log line with `"event":
-"host_failure"` (`"fn"`, `"detail"`) or `"internal_error"` (`"tool"`, `"detail"`).
+"host_failure"` (`"fn"`, `"detail"`) or `"internal_error"` (`"tool"`, `"detail"`). Each names the call it
+happened in: a `"tool"` and `"id"`, and over stdio a line that begins ``alang: call `t`: host fn `stock` failed``.
 
 `--watch` polls the program's files (imports included, even missing ones) and serves a new version once
 two polls 0.3 s apart agree and it compiles; each request uses the version current when read.

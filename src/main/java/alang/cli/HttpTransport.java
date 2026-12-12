@@ -479,6 +479,9 @@ final class HttpTransport implements McpServer.Observer {
             entry.put("tool", tool);
         }
         Object rid = message instanceof Map<?, ?> m ? m.get("id") : null;
+        // So that a call's entry, which has the same "id", can be matched with the request that asked for it.
+        Object loggedId = ServeLog.loggedId(rid);
+        if (loggedId != null) entry.put("id", loggedId);
         Object params = message instanceof Map<?, ?> m ? m.get("params") : null;
         String version = ex.getRequestHeaders().getFirst("MCP-Protocol-Version");
         if (version != null && !McpServer.PROTOCOL_VERSIONS.contains(version)) {
@@ -958,9 +961,9 @@ final class HttpTransport implements McpServer.Observer {
     }
 
     @Override
-    public void ended(Object token, String tool, Map<String, Object> report) {
+    public void ended(Object token, String tool, Object id, Map<String, Object> report) {
         long nanos = System.nanoTime() - (Long) token;
-        Map<String, Object> e = ServeLog.callEvent(tool, report);
+        Map<String, Object> e = ServeLog.callEvent(tool, id, report);
         String outcome = (String) e.get("outcome");
         calls.computeIfAbsent(label("tool", tool) + "," + label("outcome", outcome), k -> new LongAdder()).increment();
         callNanos.computeIfAbsent(label("tool", tool), k -> new LongAdder()).add(nanos);

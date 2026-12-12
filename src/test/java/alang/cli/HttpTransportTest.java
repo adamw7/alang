@@ -253,6 +253,7 @@ class HttpTransportTest {
         Map<?, ?> callEvent = callEvents.get(0);
         assertEquals("split_bill", callEvent.get("tool"));
         assertEquals("ok", callEvent.get("outcome"));
+        assertEquals(2, ((Number) callEvent.get("id")).intValue());
         assertNotNull(callEvent.get("time"));
         assertNull(callEvent.get("message"));
         // A trap says what and where, for the operator; arguments that do not decode say why.
@@ -265,6 +266,8 @@ class HttpTransportTest {
         Map<?, ?> request = events.stream().filter(e -> "tools/call".equals(e.get("rpc"))).findFirst().orElseThrow();
         assertEquals(session, request.get("session"));
         assertEquals(200, ((Number) request.get("status")).intValue());
+        // The request and its call have the same id, so the one can be found from the other.
+        assertEquals(2, ((Number) request.get("id")).intValue());
     }
 
     @Test

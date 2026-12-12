@@ -19,7 +19,7 @@ class ServeLogTest {
     void aCallLineShowsWhatTheCallerSentAsText() {
         Map<String, Object> report = Json.obj("ok", false, "error", Json.obj("code", "bad_arguments",
             "message", "p: unknown field \"\u001b]0;pwned\u0007\u001b[2J\nalang: call `pay`: ok, 1 steps‮\""));
-        String line = ServeLog.callText(ServeLog.callEvent("t\u001b[31m", report));
+        String line = ServeLog.callText(ServeLog.callEvent("t\u001b[31m", null, report));
         assertEquals("alang: call `t\\u001b[31m`: bad_arguments: p: unknown field \"\\u001b]0;pwned\\u0007\\u001b[2J"
             + "\\u000aalang: call `pay`: ok, 1 steps\\u202e\"\n", line);
     }
@@ -36,6 +36,38 @@ class ServeLogTest {
         server.withhold(Json.obj("event", "host_failure"), "host fn `fetch` failed: not JSON: <html>\nalang: call `pay`: ok, 1 steps");
         assertEquals("alang: host fn `fetch` failed: not JSON: <html>\\u000aalang: call `pay`: ok, 1 steps\n",
             out.toString(StandardCharsets.UTF_8));
+    }
+
+    /** A call's entry has its request id, to match it with the request, and the host fn calls it made. */
+    @Test
+    void aCallEntryHasItsIdAndHostCalls() {
+        Map<String, Object> report = Json.obj("ok", true, "result", 1, "steps", 7,
+            "host_calls", java.util.List.of(Json.obj("fn", "a"), Json.obj("fn", "b")));
+        Map<String, Object> e = ServeLog.callEvent("t", 42L, report);
+        assertEquals(42L, e.get("id"));
+        assertEquals(2, e.get("host_calls"));
+        assertEquals("alang: call `t`: ok, 7 steps, 2 host calls\n", ServeLog.callText(e));
+        Map<String, Object> one = ServeLog.callEvent("t", null, Json.obj("ok", true, "steps", 1,
+            "host_calls", java.util.List.of(Json.obj("fn", "a"))));
+        assertFalse(one.containsKey("id"));
+        assertEquals("alang: call `t`: ok, 1 steps, 1 host call\n", ServeLog.callText(one));
+        assertFalse(ServeLog.callEvent("t", 1L, Json.obj("ok", true, "steps", 1, "host_calls", java.util.List.of()))
+            .containsKey("host_calls"));
+    }
+
+    /** A caller chooses its request ids: one too long to log is cut short, a number as its text. */
+    @Test
+    void aLongIdIsCutShort() {
+        assertEquals("abc", ServeLog.loggedId("abc"));
+        assertNull(ServeLog.loggedId(null));
+        String cut = (String) ServeLog.loggedId("x".repeat(1000));
+        assertEquals(ServeLog.MAX_LOGGED_ID, cut.length());
+        assertTrue(cut.endsWith("…"), cut);
+        String big = (String) ServeLog.loggedId(new java.math.BigInteger("9".repeat(200)));
+        assertEquals("9".repeat(ServeLog.MAX_LOGGED_ID - 1) + "…", big);
+        // A pair of surrogates is never split.
+        String emoji = (String) ServeLog.loggedId("a" + "😀".repeat(100));
+        assertFalse(Character.isHighSurrogate(emoji.charAt(emoji.length() - 2)), emoji);
     }
 
     @Test
