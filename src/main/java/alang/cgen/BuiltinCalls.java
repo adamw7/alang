@@ -978,13 +978,15 @@ final class BuiltinCalls {
             case RE_MATCH, RE_FIND -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String p = gen.lowerLvalue(args.get(1).expr());
+                String pos = args.size() == 3 ? gen.position(args.get(2).expr()) : null;
                 String re = gen.fresh(), from = gen.fresh(), to = gen.fresh(), ok = gen.fresh();
                 gen.emit("uint32_t " + from + " = 0, " + to + " = 0;");
                 gen.emit("int " + ok + ";");
                 gen.open("{");
                 compileRegex(c, re, p, at);
-                gen.emit(ok + " = al_re_run(&" + re + ", (" + v + ").b, (" + v + ").len, " + (c.builtin == Builtin.RE_MATCH ? 1 : 0) + ", 0u, -1, &"
-                    + from + ", &" + to + ");");
+                String begin = pos == null ? "0u" : "al_pos_at_most(" + pos + ", (" + v + ").len, \"re_find start\", " + at + ")";
+                gen.emit(ok + " = al_re_run(&" + re + ", (" + v + ").b, (" + v + ").len, " + (c.builtin == Builtin.RE_MATCH ? 1 : 0) + ", "
+                    + begin + ", -1, &" + from + ", &" + to + ");");
                 gen.close("}");
                 if (c.builtin == Builtin.RE_MATCH) return gen.tmp(Type.BOOL, "(" + ok + " != 0)");
                 Type pair = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
@@ -992,6 +994,87 @@ final class BuiltinCalls {
                 gen.emit(r + ".e0 = (int64_t)" + from + ";");
                 gen.emit(r + ".e1 = (int64_t)" + to + ";");
                 return optionValue(c.type, ok + " != 0", r);
+            }
+            case RE_CAPTURES -> {
+                String v = gen.lowerLvalue(args.get(0).expr());
+                String p = gen.lowerLvalue(args.get(1).expr());
+                String pos = args.size() == 3 ? gen.position(args.get(2).expr()) : null;
+                Type.ListT lt = (Type.ListT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+                int k = ((Type.Str) lt.elem()).cap();
+                String re = gen.fresh(), from = gen.fresh(), to = gen.fresh(), caps = gen.fresh(), buf = gen.fresh(), g = gen.fresh();
+                String r = gen.tmp(lt, "{0}");
+                String ok = gen.tmp(Type.BOOL, "0");
+                gen.open("{");
+                gen.emit("al_re " + re + ";");
+                gen.emit("uint32_t " + buf + "[AL_RE_CAPS_WORDS(" + alang.interp.Regex.captureSlots(lt.cap()) + ")];");
+                gen.emit("uint32_t " + from + " = 0, " + to + " = 0, *" + caps + " = NULL, " + g + ";");
+                gen.open("if (al_re_compile_as(&" + re + ", (" + p + ").b, (" + p + ").len, 1) < 0) {");
+                gen.emit("al_out al_e = al_trap_begin(\"R0013\");");
+                gen.emit("AL_PUTS(&al_e, \"re_captures() pattern is not valid: \");");
+                gen.emit("al_puts_c(&al_e, " + re + ".why);");
+                gen.emit("if (" + re + ".esc != 0) { char al_c = (char)" + re + ".esc; al_put(&al_e, &al_c, 1); }");
+                gen.emit("AL_PUTS(&al_e, \" at byte \");");
+                gen.emit("al_fmt_u64(&al_e, " + re + ".at);");
+                gen.emit("al_trap_end(&al_e, " + at + ");");
+                gen.close("}");
+                String begin = pos == null ? "0u" : "al_pos_at_most(" + pos + ", (" + v + ").len, \"re_captures start\", " + at + ")";
+                gen.emit(from + " = " + begin + ";");
+                gen.open("if (" + re + ".groups + 1 > " + lt.cap() + ") {");
+                gen.emit("al_out al_e = al_trap_begin(\"R0004\");");
+                gen.emit("AL_PUTS(&al_e, \"re_captures makes \");");
+                gen.emit("al_fmt_u64(&al_e, (uint64_t)" + re + ".groups + 1u);");
+                gen.emit("AL_PUTS(&al_e, \" pieces, the match and its \");");
+                gen.emit("al_fmt_u64(&al_e, (uint64_t)" + re + ".groups);");
+                gen.emit("al_puts_c(&al_e, " + CGen.cString(CGen.utf8(" group(s), more than the capacity of " + lt)) + ");");
+                gen.emit("al_trap_end(&al_e, " + at + ");");
+                gen.close("}");
+                gen.emit(ok + " = al_re_captures(&" + re + ", (" + v + ").b, (" + v + ").len, " + from + ", " + buf + ", &" + from + ", &" + to
+                    + ", &" + caps + ") != 0;");
+                gen.open("if (" + ok + ") {");
+                gen.open("for (" + g + " = 0; " + g + " <= (uint32_t)" + re + ".groups; " + g + "++) {");
+                gen.emit("uint32_t al_a = " + g + " == 0 ? " + from + " : " + caps + "[2 * (" + g + " - 1)];");
+                gen.emit("uint32_t al_b = " + g + " == 0 ? " + to + " : " + caps + "[2 * (" + g + " - 1) + 1];");
+                gen.emit("if (al_a == UINT32_MAX || al_b == UINT32_MAX || al_b < al_a) al_a = al_b = 0;");
+                gen.emit("if (al_b - al_a > " + k + "u) al_named_piece_trap(\"re_captures\", al_b - al_a, " + k + "u, " + at + ");");
+                gen.emit(r + ".v[" + r + ".len].len = al_copy_bytes(" + r + ".v[" + r + ".len].b, (" + v + ").b + al_a, al_b - al_a);");
+                gen.emit(r + ".len++;");
+                gen.close("}");
+                gen.close("}");
+                gen.close("}");
+                return optionValue(c.type, ok, r);
+            }
+            case OK_OR -> {
+                Expr o = args.get(0).expr();
+                String v = gen.lowerLvalue(o);
+                Expr d = args.get(1).expr();
+                Type.EnumT rt = (Type.EnumT) c.type;
+                Variant okV = rt.decl().variants.get(0), errV = rt.decl().variants.get(1);
+                String dv = gen.coerce(gen.lower(d), d.type, errV.payload.get(0));
+                Variant some = CGen.success(o.type);
+                String r = gen.tmp(c.type, "{0}");
+                gen.open("if ((" + v + ").tag == " + some.index + "u) {");
+                gen.emit(r + ".tag = " + okV.index + "u;");
+                gen.emit(r + ".u.v_" + okV.name + ".p0 = " + gen.coerce("(" + v + ").u.v_" + some.name + ".p0", some.payload.get(0),
+                    okV.payload.get(0)) + ";");
+                gen.close("}");
+                gen.open("if ((" + v + ").tag != " + some.index + "u) {");
+                gen.emit(r + ".tag = " + errV.index + "u;");
+                gen.emit(r + ".u.v_" + errV.name + ".p0 = " + dv + ";");
+                gen.close("}");
+                return r;
+            }
+            case OK -> {
+                Expr o = args.get(0).expr();
+                String v = gen.lowerLvalue(o);
+                Variant okV = CGen.success(o.type);
+                Variant some = ((Type.EnumT) c.type).decl().variants.get(1);
+                String r = gen.tmp(c.type, "{0}");
+                gen.open("if ((" + v + ").tag == " + okV.index + "u) {");
+                gen.emit(r + ".tag = " + some.index + "u;");
+                gen.emit(r + ".u.v_" + some.name + ".p0 = " + gen.coerce("(" + v + ").u.v_" + okV.name + ".p0", okV.payload.get(0),
+                    some.payload.get(0)) + ";");
+                gen.close("}");
+                return r;
             }
             case RE_REPLACE, RE_SPLIT -> {
                 CGen.Into target = gen.takeInto();

@@ -793,10 +793,14 @@ static uint64_t al_fnv1a(const uint8_t *b, uint32_t n) {
 #define AL_RE_CLASSES 64
 #define AL_RE_DEPTH 32
 #define AL_RE_REPEAT 100
+#define AL_RE_GROUPS 9
 #define AL_RE_NODES (2 * AL_RE_PATTERN + 2)
+/* The words re_captures keeps for s capture slots a thread: those of each place of the stack, of the two lists of
+   threads, and of the match (see al_re_captures). */
+#define AL_RE_CAPS_WORDS(s) ((4 * AL_RE_PROGRAM + 2) * (s))
 
-enum { AL_RC_CHAR, AL_RC_ANY, AL_RC_CLASS, AL_RC_SPLIT, AL_RC_JMP, AL_RC_MATCH, AL_RC_BOL, AL_RC_EOL };
-enum { AL_RN_LIT, AL_RN_ANY, AL_RN_CLASS, AL_RN_BOL, AL_RN_EOL, AL_RN_CAT, AL_RN_ALT, AL_RN_REPEAT, AL_RN_EMPTY };
+enum { AL_RC_CHAR, AL_RC_ANY, AL_RC_CLASS, AL_RC_SPLIT, AL_RC_JMP, AL_RC_MATCH, AL_RC_BOL, AL_RC_EOL, AL_RC_SAVE };
+enum { AL_RN_LIT, AL_RN_ANY, AL_RN_CLASS, AL_RN_BOL, AL_RN_EOL, AL_RN_CAT, AL_RN_ALT, AL_RN_REPEAT, AL_RN_EMPTY, AL_RN_GROUP };
 
 typedef struct {
     const uint8_t *p;
@@ -811,6 +815,8 @@ typedef struct {
     int nodes;
     uint64_t classes[AL_RE_CLASSES][4];
     int nclasses;
+    /* Whether groups that capture are compiled to record where they match (re_captures), and how many there are. */
+    int captures, groups;
     uint8_t op[AL_RE_PROGRAM];
     uint16_t x[AL_RE_PROGRAM], y[AL_RE_PROGRAM];
     int n;
@@ -950,14 +956,21 @@ static int al_re_atom(al_re *r) {
     int c = r->p[r->pos++];
     switch (c) {
     case '(': {
-        int inner;
+        int inner, capture, group = 0;
         if (++r->depth > AL_RE_DEPTH) return al_re_fail(r, "groups nested more than 32 deep", at);
+        capture = !(r->pos + 1 < r->len && r->p[r->pos] == '?' && r->p[r->pos + 1] == ':');
+        if (capture) {
+            group = ++r->groups;
+            if (r->captures && group > AL_RE_GROUPS) return al_re_fail(r, "more than 9 groups that capture", at);
+        } else {
+            r->pos += 2;
+        }
         inner = al_re_alt(r);
         if (inner < 0) return -1;
         if (r->pos >= r->len || r->p[r->pos] != ')') return al_re_fail(r, "missing )", at);
         r->pos++;
         r->depth--;
-        return inner;
+        return r->captures && capture ? al_re_node(r, AL_RN_GROUP, inner, group) : inner;
     }
     case ')': return al_re_fail(r, "unmatched )", at);
     case '*': case '+': case '?': case '{': return al_re_fail(r, "nothing to repeat", at);
@@ -1089,6 +1102,9 @@ static int al_re_code(al_re *r, int k) {
     case AL_RN_CLASS: return al_re_emit(r, AL_RC_CLASS, r->a[k], 0) < 0 ? -1 : 0;
     case AL_RN_BOL: return al_re_emit(r, AL_RC_BOL, 0, 0) < 0 ? -1 : 0;
     case AL_RN_EOL: return al_re_emit(r, AL_RC_EOL, 0, 0) < 0 ? -1 : 0;
+    case AL_RN_GROUP:
+        return al_re_emit(r, AL_RC_SAVE, 2 * (r->b[k] - 1), 0) < 0 || al_re_code(r, r->a[k]) < 0
+            || al_re_emit(r, AL_RC_SAVE, 2 * (r->b[k] - 1) + 1, 0) < 0 ? -1 : 0;
     case AL_RN_CAT: return al_re_code(r, r->a[k]) < 0 || al_re_code(r, r->b[k]) < 0 ? -1 : 0;
     case AL_RN_ALT:
         split = al_re_emit(r, AL_RC_SPLIT, 0, 0);
@@ -1124,9 +1140,12 @@ static int al_re_code(al_re *r, int k) {
     }
 }
 
-/* Compiles a pattern into r; 0, or -1 with r->why, r->at (and r->esc) saying why it is not valid. */
-static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len) {
+/* Compiles a pattern into r, with captures for re_captures (see Regex.compile); 0, or -1 with r->why, r->at (and
+   r->esc) saying why it is not valid. */
+static int al_re_compile_as(al_re *r, const uint8_t *p, uint32_t len, int captures) {
     int root;
+    r->captures = captures;
+    r->groups = 0;
     r->why = NULL;
     r->at = 0;
     r->esc = 0;
@@ -1140,6 +1159,10 @@ static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len) {
     if (r->pos < len) return al_re_fail(r, "unmatched )", r->pos);
     if (al_re_code(r, root) < 0 || al_re_emit(r, AL_RC_MATCH, 0, 0) < 0) return -1;
     return 0;
+}
+
+static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len) {
+    return al_re_compile_as(r, p, len, 0);
 }
 
 /* Whether the instruction at pc is the split of a loop x*: the jump just before where it leaves goes back to it. */
@@ -1230,6 +1253,110 @@ static int al_re_run(al_re *r, const uint8_t *s, uint32_t len, int whole, uint32
         }
         tp = cpc; cpc = npc; npc = tp;
         ts = cstart; cstart = nstart; nstart = ts;
+        cn = nn;
+        if (matched && cn == 0) break;
+    }
+    return matched;
+}
+
+/* al_re_add with the capture slots of the thread, k of them, in caps; each place of the stack has its own in scaps, and
+   each thread added to the list takes those of its place in lcaps (see Regex.addCaptures). */
+static uint32_t al_re_add_caps(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32_t *lcaps, uint32_t ln, int pc0, uint32_t start,
+                               const uint32_t *caps, uint32_t *scaps, int k, uint32_t pos, uint32_t len) {
+    uint32_t gen = pos + 1;
+    int sp = 0, j;
+    for (j = 0; j < k; j++) scaps[j] = caps[j];
+    r->stack[sp++] = (uint16_t)pc0;
+    while (sp > 0) {
+        int pc = r->stack[--sp];
+        uint32_t *cur = scaps + (size_t)sp * (size_t)k;
+        if (r->op[pc] == AL_RC_SAVE) {
+            cur[r->x[pc]] = pos;
+            r->stack[sp++] = (uint16_t)(pc + 1);
+            continue;
+        }
+        if (r->op[pc] == AL_RC_JMP) {
+            if (r->mark[pc] == gen && r->walked[pc] == r->entered) continue;
+            r->mark[pc] = gen;
+            r->walked[pc] = r->entered;
+            r->stack[sp++] = r->x[pc] < pc && r->mark[r->x[pc]] == gen ? r->y[r->x[pc]] : r->x[pc];
+            continue;
+        }
+        if (r->mark[pc] == gen) {
+            if (al_re_loop_at(r, pc)) r->stack[sp++] = r->y[pc];
+            continue;
+        }
+        r->mark[pc] = gen;
+        switch (r->op[pc]) {
+        case AL_RC_SPLIT:
+            if (al_re_loop_at(r, pc)) r->entered++;
+            r->stack[sp++] = r->y[pc];
+            for (j = 0; j < k; j++) cur[k + j] = cur[j];
+            r->stack[sp++] = r->x[pc];
+            break;
+        case AL_RC_BOL: if (pos == 0) r->stack[sp++] = (uint16_t)(pc + 1); break;
+        case AL_RC_EOL: if (pos == len) r->stack[sp++] = (uint16_t)(pc + 1); break;
+        default:
+            lpc[ln] = (uint16_t)pc;
+            lstart[ln] = start;
+            for (j = 0; j < k; j++) lcaps[(size_t)ln * (size_t)k + j] = cur[j];
+            ln++;
+        }
+    }
+    return ln;
+}
+
+/* Runs the program of r, compiled with captures, on s as al_re_run does from begin: whether it matches, and where the
+   match and each group that captures start and end, in *from, *to and the 2 * r->groups words at *caps (UINT32_MAX for
+   a group that took no part). buf holds AL_RE_CAPS_WORDS(2 * r->groups) words at least (see Regex.captures). */
+static int al_re_captures(al_re *r, const uint8_t *s, uint32_t len, uint32_t begin, uint32_t *buf, uint32_t *from, uint32_t *to,
+                          uint32_t **caps) {
+    int k = 2 * r->groups, j;
+    uint16_t *cpc = r->cpc, *npc = r->npc, *tp;
+    uint32_t *cstart = r->cstart, *nstart = r->nstart, *ts;
+    uint32_t *scaps = buf, *ccaps = buf + (size_t)(2 * AL_RE_PROGRAM + 1) * (size_t)k;
+    uint32_t *ncaps = ccaps + (size_t)AL_RE_PROGRAM * (size_t)k, *best = ncaps + (size_t)AL_RE_PROGRAM * (size_t)k, *tc;
+    uint32_t none[2 * AL_RE_GROUPS];
+    uint32_t cn = 0, pos, i;
+    int matched = 0;
+    for (j = 0; j < k; j++) none[j] = UINT32_MAX;
+    for (i = 0; i < (uint32_t)r->n; i++) r->mark[i] = r->walked[i] = 0;
+    r->entered = 0;
+    *caps = best;
+    for (pos = begin; pos <= len; pos++) {
+        uint32_t nn = 0;
+        if (!matched) cn = al_re_add_caps(r, cpc, cstart, ccaps, cn, 0, pos, none, scaps, k, pos, len);
+        if (cn == 0) {
+            if (matched) break;
+            continue;
+        }
+        for (i = 0; i < cn; i++) {
+            int pc = cpc[i], next = -1;
+            int c = pos < len ? s[pos] : -1;
+            switch (r->op[pc]) {
+            case AL_RC_MATCH:
+                *from = cstart[i];
+                *to = pos;
+                for (j = 0; j < k; j++) best[j] = ccaps[(size_t)i * (size_t)k + j];
+                matched = 1;
+                i = cn;
+                break;
+            case AL_RC_CHAR:
+                if (c == r->x[pc]) next = pc + 1;
+                break;
+            case AL_RC_ANY:
+                if (c >= 0 && c != '\n') next = pc + 1;
+                break;
+            default:
+                if (c >= 0 && ((r->classes[r->x[pc]][c >> 6] >> (c & 63)) & 1)) next = pc + 1;
+            }
+            if (next >= 0) {
+                nn = al_re_add_caps(r, npc, nstart, ncaps, nn, next, cstart[i], ccaps + (size_t)i * (size_t)k, scaps, k, pos + 1, len);
+            }
+        }
+        tp = cpc; cpc = npc; npc = tp;
+        ts = cstart; cstart = nstart; nstart = ts;
+        tc = ccaps; ccaps = ncaps; ncaps = tc;
         cn = nn;
         if (matched && cn == 0) break;
     }

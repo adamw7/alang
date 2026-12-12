@@ -85,6 +85,16 @@ final class BuiltinCalls {
         }
     }
 
+    /** The position from of re_find and re_captures in the str s; traps (R0003) unless 0 <= from <= len(s). */
+    static int regexFrom(Call c, Object from, StrV s) {
+        long f = (Long) from;
+        PrimKind fk = Type.kind(c.args.get(2).expr().type);
+        if (!Stdlib.within(f, s.len) || fk == PrimKind.U64 && f < 0) {
+            throw new Trap(Code.R0003, c.span, c.name + " start " + IntOps.toString(fk, f) + " is out of range for length " + s.len);
+        }
+        return (int) f;
+    }
+
     /** Writes n bytes of src at need in out, as many as fit, and returns need + n: the length of all the text. */
     static long put(byte[] out, long need, byte[] src, int from, int n) {
         for (int i = 0; i < n && need + i < out.length; i++) out[(int) need + i] = src[from + i];
@@ -858,12 +868,70 @@ final class BuiltinCalls {
             }
             case RE_MATCH, RE_FIND -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                Regex.Program prog = regex(c, (StrV) interp.eval(args.get(1).expr(), slots));
-                long r = Regex.run(prog, s.b, s.len, c.builtin == Builtin.RE_MATCH, interp.meter);
+                StrV p = (StrV) interp.eval(args.get(1).expr(), slots);
+                Object f = args.size() == 3 ? interp.eval(args.get(2).expr(), slots) : null;
+                Regex.Program prog = regex(c, p);
+                int from = f == null ? 0 : regexFrom(c, f, s);
+                long r = Regex.run(prog, s.b, s.len, c.builtin == Builtin.RE_MATCH, from, -1, interp.meter);
                 if (c.builtin == Builtin.RE_MATCH) yield r >= 0;
                 if (r < 0) yield option(null);
                 interp.meter.elements(1);
                 yield option(new StructV(new Object[] {r >>> 32, r & 0xFFFFFFFFL}));
+            }
+            case RE_CAPTURES -> {
+                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV p = (StrV) interp.eval(args.get(1).expr(), slots);
+                Object f = args.size() == 3 ? interp.eval(args.get(2).expr(), slots) : null;
+                Regex.Program prog;
+                try {
+                    interp.meter.bytes(p.len);
+                    prog = Regex.compile(p.b, p.len, true);
+                } catch (Regex.BadPattern e) {
+                    throw new Trap(Code.R0013, c.span, "re_captures() pattern is not valid: " + e.getMessage() + " at byte " + e.at);
+                }
+                int from = f == null ? 0 : regexFrom(c, f, s);
+                Type.ListT lt = (Type.ListT) optionPayload(c);
+                if (prog.groups + 1 > lt.cap()) {
+                    throw new Trap(Code.R0004, c.span, "re_captures makes " + (prog.groups + 1) + " pieces, the match and its "
+                        + prog.groups + " group(s), more than the capacity of " + lt, TrapHints.pieces("re_captures"));
+                }
+                int[] m = Regex.captures(prog, s.b, s.len, from, interp.meter);
+                if (m == null) yield option(null);
+                interp.meter.slots(lt.cap());
+                ListV parts = new ListV(new Object[lt.cap()], 0);
+                int k = ((Type.Str) lt.elem()).cap();
+                for (int g = 0; g <= prog.groups; g++) {
+                    int a = g == 0 ? m[0] : m[2 * g];
+                    int b = g == 0 ? m[1] : m[2 * g + 1];
+                    if (a < 0 || b < a) {
+                        a = 0;
+                        b = 0;
+                    }
+                    Stdlib.piece("re_captures", parts, s, a, b, k, lt, false, c.span, interp.meter);
+                }
+                yield option(parts);
+            }
+            case OK_OR -> {
+                Expr o = args.get(0).expr();
+                EnumV e = (EnumV) interp.eval(o, slots);
+                Expr d = args.get(1).expr();
+                Object err = interp.eval(d, slots);
+                Type.EnumT rt = (Type.EnumT) c.type;
+                if (Interpreter.succeeded(o.type, e)) {
+                    Object v = e.payload[0];
+                    if (Interpreter.stored(o)) v = Values.copy(v, interp.meter);
+                    yield new EnumV(0, new Object[] {Values.coerce(v, rt.decl().variants.get(0).payload.get(0), interp.meter)});
+                }
+                if (Interpreter.stored(d)) err = Values.copy(err, interp.meter);
+                yield new EnumV(1, new Object[] {Values.coerce(err, rt.decl().variants.get(1).payload.get(0), interp.meter)});
+            }
+            case OK -> {
+                Expr o = args.get(0).expr();
+                EnumV e = (EnumV) interp.eval(o, slots);
+                if (!Interpreter.succeeded(o.type, e)) yield option(null);
+                Object v = e.payload[0];
+                if (Interpreter.stored(o)) v = Values.copy(v, interp.meter);
+                yield option(Values.coerce(v, optionPayload(c), interp.meter));
             }
             case SPLIT_ONCE -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);

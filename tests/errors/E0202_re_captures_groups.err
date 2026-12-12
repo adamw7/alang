@@ -1,0 +1,7 @@
+error[E0202]: this pattern has 2 group(s) that capture, and with the whole match they need a list of capacity 3, but list[str[8]; 2] holds 2
+ --> tests/errors/E0202_re_captures_groups.al:3:61
+  |
+3 |     let m: Option<list[str[8]; 2]> = re_captures("2026-12", r"(\d+)-(\d+)");
+  |                                                             ^^^^^^^^^^^^^^
+  = hint: store it in an Option<list[str[8]; 3]>, or make a group that only groups capture nothing: (?:...)
+

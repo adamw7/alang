@@ -731,11 +731,67 @@ final class BuiltinCalls {
                 return expected;
             }
             case RE_MATCH, RE_FIND -> {
-                if (!arity(c, 2)) return Type.ERROR;
+                boolean from = b == Builtin.RE_FIND && args.size() == 3;
+                if (!from && !arity(c, 2)) return Type.ERROR;
                 textArg(b, args.get(0));
                 Type pt = regexArg(b, args.get(1));
+                if (from) indexArg(b, args.get(2));
                 if (Type.isError(pt)) return b == Builtin.RE_MATCH ? Type.BOOL : Type.ERROR;
                 return b == Builtin.RE_MATCH ? Type.BOOL : optionOf(new Type.TupleT(List.of(Type.I64, Type.I64)));
+            }
+            case RE_CAPTURES -> {
+                boolean from = args.size() == 3;
+                if (!from && !arity(c, 2)) return Type.ERROR;
+                textArg(b, args.get(0));
+                regexArg(b, args.get(1));
+                if (from) indexArg(b, args.get(2));
+                Type want = ck.successType(expected);
+                if (ck.fallible(expected) != 1 || !(want instanceof Type.ListT lt && lt.elem() instanceof Type.Str st)
+                    || lt.cap() < 0 || st.cap() < 0) {
+                    return ck.error(Code.E0201, c.span, "re_captures() takes its type from the Option<list[str[K]; M]> it is stored in",
+                        "store it in a variable of that type, with room for the match and each group: let m: Option<list[str[32]; 3]> = "
+                            + ck.exprText(c) + ";");
+                }
+                if (args.get(1).expr() instanceof StrLit lit) {
+                    int groups = groupsOf(lit);
+                    if (groups >= 0 && groups + 1 > lt.cap()) {
+                        return ck.error(Code.E0202, lit.span, "this pattern has " + groups + " group(s) that capture, and with the whole "
+                                + "match they need a list of capacity " + (groups + 1) + ", but " + lt + " holds " + lt.cap(),
+                            "store it in an Option<list[" + st + "; " + (groups + 1) + "]>, or make a group that only groups "
+                                + "capture nothing: (?:...)");
+                    }
+                }
+                return expected;
+            }
+            case OK_OR -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                ck.noMut(args.get(0), args.get(1));
+                Type t = ck.expr(args.get(0).expr(), null);
+                Type want = ck.fallible(expected) == 2 ? expected : null;
+                Type wantErr = want == null ? null : ((Type.EnumT) want).decl().variants.get(1).payload.get(0);
+                Type e = ck.expr(args.get(1).expr(), wantErr);
+                if (Type.isError(t) || Type.isError(e)) return Type.ERROR;
+                if (ck.fallible(t) != 1) {
+                    return ck.error(Code.E0203, args.get(0).span(), "ok_or() needs an Option, found " + t,
+                        ck.fallible(t) == 2 ? "it is a Result already" : null);
+                }
+                if (e instanceof Type.Void) return ck.error(Code.E0201, args.get(1).span(), "ok_or() needs an error value, found a call that returns nothing");
+                Type inner = ck.successType(t);
+                if (want != null && Type.assignable(inner, ck.successType(want)) && Type.assignable(e, wantErr)) return want;
+                return resultOf(inner, e);
+            }
+            case OK -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                ck.noMut(args.get(0));
+                Type t = ck.expr(args.get(0).expr(), null);
+                if (Type.isError(t)) return Type.ERROR;
+                if (ck.fallible(t) != 2) {
+                    return ck.error(Code.E0203, args.get(0).span(), "ok() needs a Result, found " + t,
+                        ck.fallible(t) == 1 ? "it is an Option already" : null);
+                }
+                Type inner = ck.successType(t);
+                if (ck.fallible(expected) == 1 && Type.assignable(inner, ck.successType(expected))) return expected;
+                return optionOf(inner);
             }
             case RE_REPLACE, RE_SPLIT -> {
                 if (!arity(c, b == Builtin.RE_REPLACE ? 3 : 2)) return Type.ERROR;
@@ -1584,17 +1640,28 @@ final class BuiltinCalls {
         }
     }
 
+    /** The number of groups that capture in a literal pattern of re_captures, or -1 if it is not valid (reported already). */
+    private static int groupsOf(StrLit lit) {
+        try {
+            return alang.interp.Regex.compile(lit.value, lit.value.length, true).groups;
+        } catch (alang.interp.Regex.BadPattern e) {
+            return -1;
+        }
+    }
+
     /** An integer argument, such as a width or a number of decimals. */
     /** A regular expression: a str, compiled now when it is written out, so that a mistake in it is an error, not a trap. */
     private Type regexArg(Builtin b, Arg a) {
         Type t = textArg(b, a);
         if (a.expr() instanceof StrLit lit) {
             try {
-                alang.interp.Regex.compile(lit.value, lit.value.length);
+                alang.interp.Regex.compile(lit.value, lit.value.length, b == Builtin.RE_CAPTURES);
             } catch (alang.interp.Regex.BadPattern e) {
+                boolean groups = e.getMessage().startsWith("more than " + alang.interp.Regex.MAX_GROUPS + " groups");
                 ck.diags.error(Code.E0202, lit.span, "this pattern is not a valid regular expression: " + e.getMessage()
                         + " at byte " + e.at,
-                    "special characters are . [ ] ( ) | * + ? { } ^ $ and \\; put a \\ before one to match it, and "
+                    groups ? "write a group that only groups as (?:...), which captures nothing"
+                        : "special characters are . [ ] ( ) | * + ? { } ^ $ and \\; put a \\ before one to match it, and "
                         + "write the pattern as a raw string, r\"...\", so that each \\ reaches it as it is");
             }
         }
@@ -1692,7 +1759,7 @@ final class BuiltinCalls {
      */
     static boolean takesSecrets(Builtin b, int args) {
         return switch (b) {
-            case LEN, CAP, PUSH, PUSH_FRONT, POP, CLEAR, UNWRAP_OR, IS_SOME, IS_NONE, IS_OK, IS_ERR, INSERT, REMOVE, POP_FRONT, SWAP, EXTEND,
+            case LEN, CAP, PUSH, PUSH_FRONT, POP, CLEAR, UNWRAP_OR, OK_OR, OK, IS_SOME, IS_NONE, IS_OK, IS_ERR, INSERT, REMOVE, POP_FRONT, SWAP, EXTEND,
                  FILL, ROTATE, REVERSE, FIRST, LAST, ZIP, GET, GET_OR, KEYS, VALUES, SLICE, SHUFFLE, TRANSFORM, FOLD, ANY, ALL,
                  COUNT_IF, FIND_INDEX, RETAIN, MIN_BY, MAX_BY, SORT_BY, SORT_BY_KEY, WINDOWS, CHUNKS, FIRST_KEY, LAST_KEY,
                  FLOOR_KEY, CEIL_KEY, SEAL, DECLASSIFY, SECRET_EQ, HMAC_SHA256, HMAC_SHA1, HMAC_SHA512, TOTP, TRUST -> true;
@@ -1700,6 +1767,12 @@ final class BuiltinCalls {
             case HEAP_POP -> args == 2;
             default -> false;
         };
+    }
+
+    /** Result<t, e>: the instance of the built-in Result for t and e. */
+    private Type resultOf(Type t, Type e) {
+        Item made = ck.instantiate(ck.enums.get("Result"), List.of(t, e));
+        return made == null ? Type.ERROR : Checker.typeOf(made);
     }
 
     /** Option<t>: the instance of the built-in Option for t. */

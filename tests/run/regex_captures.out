@@ -1,0 +1,15 @@
+width -> 42 | depth -> 7 | no match
+Option.Some(["2026-12-12", "2026", "12", "12"])
+Option.None
+Option.Some(["123"])
+Option.Some(["ac", "", "c"]) Option.Some(["abcd", "d"]) Option.Some(["xb", "", "b"]) Option.Some(["ab12", "ab", "a", "b", "12"])
+Option.Some(["a", "a"]) Option.Some(["", ""]) Option.Some(["a", ""]) Option.Some(["b", "", "b"]) Option.Some((0, 1))
+Option.Some(["bo@test", "bo", "test"])
+Option.Some(["yz", "z"])
+["1", "22", "333"] []
+Option.Some((2, 4)) Option.None Option.Some((2, 2)) Option.None
+Option.Some((5, 6))
+Result.Ok(8080) Result.Err("not a number") Result.Err("out of range")
+Result.Ok(12) Result.Err("bad") Option.Some(12) Option.None
+Result.Ok("ann") Result.Err(5)
+Option.Some("ann")

@@ -225,7 +225,8 @@ test "counts repeated words" {
 18. **No exceptions, no null.** `Option<T>` (`Option.Some(x)`, `Option.None`) for a value that may be absent,
     `Result<T, E>` (`Result.Ok(x)`, `Result.Err(why)`) for one that can fail. `let n: i64 = parse_i64(s)?;`
     returns the `Option.None` (`Result.Err`) from a function returning an `Option` (a `Result` whose error
-    type holds the callee's). `panic("...")` and `assert` are for bugs.
+    type holds the callee's); in a function returning a `Result`, `ok_or(parse_i64(s), "not a number")?` says why,
+    and `ok(r)` turns a `Result` into an `Option`. `panic("...")` and `assert` are for bugs.
 19. **Input arrives whole; nothing else is read.** `fn main(input: str[4096])` gets all of stdin (more traps);
     a `tool fn` gets JSON; what else the program needs, it asks for with a [`host fn`](#reaching-outside-data-host-fns).
     Go through input with `for line in split(input, '\n') { }` (never a trap on a long line) and split a line

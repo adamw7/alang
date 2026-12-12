@@ -1,0 +1,7 @@
+error[E0203]: ok_or() needs an Option, found Result<i64, str[8]>
+ --> tests/errors/E0203_ok_or_result.al:4:17
+  |
+4 |     print(ok_or(r, "none"));
+  |                 ^
+  = hint: it is a Result already
+

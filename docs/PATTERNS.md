@@ -102,6 +102,35 @@ fn main(input: str[65536]) {
 
 The loop builds no list, so the input can be as large as `fn main` accepts (up to 1 MiB).
 
+A line with a shape is read with the groups of a regular expression, `re_captures`; `ok_or` turns the
+`Option` of a failed match or parse into a `Result` that says why, and `?` passes that on:
+
+```alang
+struct Setting {
+    key: str[32],
+    value: i64,
+}
+
+// "name = 42": the name and the number, or why the line is not one.
+fn parse_setting(line: str[64]) -> Result<Setting, str[48]> {
+    let m: Option<list[str[64]; 3]> = re_captures(line, r"^\s*(\w{1,32})\s*=\s*(-?\d+)\s*$");
+    let parts: list[str[64]; 3] = ok_or(m, "expected name = number")?;
+    let value: i64 = ok_or(parse_i64(parts[2]), "number out of range")?;
+    return Result.Ok(Setting(key: str[32](parts[1]), value: value));
+}
+
+fn main() {
+    print(parse_setting("retries = 3"), " ", parse_setting("retries: 3"));
+}
+
+test "reads a setting, and says why one is not" {
+    assert parse_setting(" width=80 ") == Result.Ok(Setting(key: "width", value: 80));
+    assert parse_setting("width = 99999999999999999999") == Result.Err("number out of range");
+}
+```
+
+The pieces are as wide as the line, so a long group cannot trap; `\w{1,32}` bounds the name before it is narrowed.
+
 ## Contracts
 
 Contracts check intent: `requires` before the body, `ensures` (about `result`) after.

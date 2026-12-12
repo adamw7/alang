@@ -1,0 +1,7 @@
+error[E0202]: this pattern is not a valid regular expression: more than 9 groups that capture at byte 27
+ --> tests/errors/E0202_re_captures_too_many.al:3:56
+  |
+3 |     let m: Option<list[str[8]; 16]> = re_captures("a", "(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)");
+  |                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: write a group that only groups as (?:...), which captures nothing
+
