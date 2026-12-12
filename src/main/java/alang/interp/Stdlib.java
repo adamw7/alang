@@ -598,14 +598,18 @@ final class Stdlib {
         return k;
     }
 
-    /** trim (both ends), trim_start (only the start) or trim_end (only the end). */
-    static StrV trim(StrV s, boolean front, boolean back, Meter cost) {
+    /**
+     * trim (both ends), trim_start (only the start) or trim_end (only the end). With {@code compact}, for a caller that
+     * only reads the result (see Interpreter#evalRead), its bytes come in an array of just their length rather than one
+     * of the capacity of s, which costs the same steps but need not be allocated and zeroed in full.
+     */
+    static StrV trim(StrV s, boolean front, boolean back, boolean compact, Meter cost) {
         cost.bytes((long) s.b.length + s.len);
         int start = 0;
         int end = s.len;
         while (front && start < end && isSpace(s.b[start] & 0xFF)) start++;
         while (back && end > start && isSpace(s.b[end - 1] & 0xFF)) end--;
-        byte[] b = new byte[s.b.length];
+        byte[] b = new byte[compact ? end - start : s.b.length];
         System.arraycopy(s.b, start, b, 0, end - start);
         return new StrV(b, end - start);
     }
