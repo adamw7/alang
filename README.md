@@ -52,6 +52,14 @@ $ bin/alang call bill.al split_bill '{"total_cents": 1000, "people": 3}'
 {"ok": true, "result": [334, 333, 333], "stdout": "", "steps": 16}
 ```
 
+**Contents:** [Get started](#get-started) · [Why](#why) · [Security](#security) · [Install](#install) ·
+[Your first program](#your-first-program) · [The language at a glance](#the-language-at-a-glance) ·
+[Commands](#commands) · [Standard library](#standard-library) ·
+[Diagnostics](#diagnostics-built-for-agents) · [Tools in an agent host](#tools-in-an-agent-host) ·
+[Reaching outside data](#reaching-outside-data) · [Embedding](#embedding-in-a-jvm-host) ·
+[Troubleshooting](#troubleshooting) · [Documentation](#documentation) · [Development](#development) ·
+[Status](#status)
+
 ## Get started
 
 ```sh
@@ -66,7 +74,10 @@ echo '{"jsonrpc": "2.0", "id": 1, "method": "skills/list"}' | alang serve expens
                                          # skill://alang/SKILL.md, how to write ALang
 ```
 
-Then hand your agent [AGENTS.md](AGENTS.md) (installed as `~/.alang/AGENTS.md`) and ask it for a tool; serve
+To learn the language yourself, follow [Your first program](#your-first-program), then read
+[The language at a glance](#the-language-at-a-glance) and the [examples](examples/README.md).
+
+To have an agent write it, hand it [AGENTS.md](AGENTS.md) (installed as `~/.alang/AGENTS.md`) and ask it for a tool; serve
 what it writes to any MCP client with `alang serve prog.al`, and the [skills](#skills-instructions-that-ship-with-the-tools)
 that say how to use it with `--skills` ([how](#tools-in-an-agent-host)). The server hands over AGENTS.md too, as
 the [built-in skill](#the-built-in-skill-how-to-write-alang) `skill://alang/SKILL.md`, so an agent connected to
@@ -144,7 +155,11 @@ pip install alang-toolchain                                                     
 curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh   # Linux, macOS
 ```
 
-`pip` installs the `alang` command and a Python module ([below](#embedding-in-a-python-host)). Linux x64/arm64
+`pip` installs the `alang` command and a Python module ([below](#embedding-in-a-python-host)). Until
+`alang-toolchain` is published on PyPI, `pip` answers `No matching distribution found`: install the wheel for
+your platform from the [latest release](https://github.com/adamw7/alang/releases/latest) instead, e.g.
+`pip install alang_toolchain-0.9.0-py3-none-manylinux_2_35_x86_64.whl` (the `py3-none-any` wheel runs on any
+OS with Java 25+). Linux x64/arm64
 (glibc 2.35+), Apple-silicon macOS and Windows x64 get the native binary; elsewhere the jar, which needs Java
 25+ (`pip install "alang-toolchain[java]"` brings a Java runtime too). With Java, `bin/alang` starts about a
 third faster from the second run on: the first writes an AOT cache of the JVM's start-up, one per JVM
@@ -176,6 +191,26 @@ native binaries (`alang-{linux-x64,linux-arm64,macos-arm64}.tar.gz`, `alang-wind
 and AGENTS.md at <https://github.com/adamw7/alang/releases/latest/download/AGENTS.md>. For JVM hosts the jar is
 in GitHub Packages as `io.github.adamw7:alang`.
 
+Check the install with `alang version`. If something goes wrong, see [Troubleshooting](#troubleshooting).
+
+### From a clone
+
+In a clone, `bin/alang` builds the jar itself on first use, and again whenever the sources change (JDK 25+ and
+Maven 3.9+). A C compiler is needed only for `build`.
+
+```sh
+bin/alang run examples/hello.al
+bin/alang test examples/rpn_calculator.al
+bin/alang check examples/maze_bfs.al --memory
+bin/alang tools examples/text_tools.al
+bin/alang call examples/inventory.al place_order '{"sku": "B-200", "quantity": 2}'
+bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -o shapes && ./shapes
+```
+
+[examples/README.md](examples/README.md) says what each example shows.
+
+### Editors
+
 For VS Code, [editors/vscode](editors/vscode) adds highlighting, `alang check` diagnostics with quick fixes,
 formatting, builtin hovers, and Run / Run test / Debug lenses. Any other editor that speaks the Language
 Server Protocol (Neovim, Helix, Emacs, Zed, ...) runs `alang lsp`: diagnostics as you type, go to definition,
@@ -187,35 +222,297 @@ vim.lsp.config('alang', {cmd = {'alang', 'lsp'}, filetypes = {'alang'}, root_mar
 vim.lsp.enable('alang')
 ```
 
-## Quick start
+## Your first program
 
-In a clone, `bin/alang` builds the jar itself (JDK 25+ and Maven 3.9+). A C compiler is needed only for `build`.
+This walk-through writes one tool, the way the toolchain expects you (or an agent) to work: check, fix, test,
+fuzz, then call it. Every output below is real (long ones are cut short with `...`). Save this as `average.al`; `scores.len()` in it is a habit from
+other languages:
 
-```sh
-bin/alang run examples/hello.al
-bin/alang test examples/rpn_calculator.al
-bin/alang check examples/maze_bfs.al --memory
-bin/alang tools examples/text_tools.al
-bin/alang call examples/inventory.al place_order '{"sku": "B-200", "quantity": 2}'
-bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -o shapes && ./shapes
+```text
+/// The mean of some scores, rounded down.
+tool fn average(scores: list[i64; 8]) -> i64 {
+    var sum: i64 = 0;
+    for s in scores {
+        sum += s;
+    }
+    return sum / scores.len();
+}
 ```
+
+**1. Check.** `alang check` reports every problem with a stable code, its place and a hint; `--json` gives the
+same as data for an agent:
+
+```
+$ alang check average.al
+error[E0102]: there are no methods: `scores.len(...)` is not valid
+ --> average.al:7:18
+  |
+7 |     return sum / scores.len();
+  |                  ^^^^^^^^^^^^
+  = hint: pass the value as the first argument: len(scores)
+  = fix: replace `scores.len()` with `len(scores)`
+
+check failed: 1 error(s), 0 warning(s); `alang fix average.al --write` fixes the 1 marked `= fix:`
+```
+
+Fix the first diagnostic first and check again. A diagnostic marked `= fix:` is mechanical:
+`alang fix average.al --write` applies every such fix, here turning the line into `return sum / len(scores);`.
+`alang explain E0102` says more about any code.
+
+**2. Run and test.** Add a `main` and a test below the tool:
+
+```text
+fn main() {
+    print(average([90, 75, 60]));
+}
+
+test "averages three scores" {
+    assert average([90, 75, 60]) == 75;
+}
+```
+
+```
+$ alang run average.al
+75
+$ alang test average.al
+test "averages three scores" ... ok
+
+1 test(s): 1 passed, 0 failed
+```
+
+**3. Fuzz.** The test passes, but a caller can send anything that fits the parameter types. `alang fuzz` calls
+the tool with arguments at their limits and reports each trap with the smallest arguments that hit it:
+
+```
+$ alang fuzz average.al
+tool average: 209 call(s), 2 trap(s)
+trap[R0002]: division by zero
+ --> average.al:7:12
+  ...
+  = hint: check `len(scores) != 0` first, or require it of the caller with `requires len(scores) != 0`
+  = arguments: {"scores": []}
+
+trap[R0001]: integer overflow: result of `+` does not fit in i64
+ --> average.al:5:9
+  ...
+  = arguments: {"scores": [1, 9223372036854775807]}
+```
+
+A trap stops the call with a fixed code, the same on every run: never a wrong answer, never undefined
+behavior. Say what the tool accepts with `requires`; a call that breaks it is the caller's fault (R0006),
+which the calling model sees, and `fuzz` no longer counts:
+
+```alang
+fn is_score(s: i64) -> bool {
+    return s >= 0 and s <= 100;
+}
+
+/// The mean of some scores, rounded down.
+tool fn average(scores: list[i64; 8]) -> i64
+    requires len(scores) > 0
+    requires all(scores, is_score)
+{
+    var sum: i64 = 0;
+    for s in scores {
+        sum += s;
+    }
+    return sum / len(scores);
+}
+
+fn main() {
+    print(average([90, 75, 60]));
+}
+
+test "averages three scores" {
+    assert average([90, 75, 60]) == 75;
+}
+
+test "refuses an empty list" traps R0006 {
+    average([]);
+}
+```
+
+```
+$ alang fuzz average.al
+tool average: 208 call(s), no traps
+fuzz: no traps in 208 call(s)
+```
+
+**4. Call it as a tool.** A `tool fn` takes JSON and returns JSON. `alang tools` prints the definition a model
+sees, built from the `///` comment, the types, the `requires` clauses and the tests' calls:
+
+```
+$ alang call average.al average '{"scores": [90, 75, 60]}'
+{"ok": true, "result": 75, "stdout": "", "steps": 12}
+$ alang call average.al average '{"scores": []}'
+{"ok": false, "error": {"code": "R0006", "title": "precondition failed", "message": "precondition of `average` failed: requires len(scores) > 0", ...}, "stdout": "", "steps": 0}
+$ alang tools average.al
+[{"name": "average", "description": "The mean of some scores, rounded down.\nRequires: len(scores) > 0\nRequires: all(scores, is_score)\nReturns i64.", "input_schema": {"type": "object", "properties": {"scores": {"type": "array", ..., "maxItems": 8, "minItems": 1}}, ...}, "input_examples": [{"scores": [90, 75, 60]}]}]
+```
+
+**5. Serve it.** `alang serve average.al` offers the tool to any MCP client, such as Claude Code or Claude
+Desktop ([Tools in an agent host](#tools-in-an-agent-host)).
+
+Along the way:
+
+- `alang cover average.al` lists the lines no test runs (here `main`'s); `--min 90` fails below 90%.
+- `alang debug` stops at a line, a function or a condition and shows the variables, instead of adding `print`s:
+
+  ```
+  $ printf 'run\nlocals\nprint sum + s\n' | alang debug average.al --break "12 if s == 75"
+  breakpoint 1 at average.al:12 if s == 75
+  (alang) run
+  stopped at breakpoint 1 in fn average, average.al:12:9
+    12 |         sum += s;
+  (alang) locals
+    scores: list[i64; 8] = [90, 75, 60]
+    sum: i64 = 90
+    s: i64 = 75
+  (alang) print sum + s
+  sum + s: i64 = 165
+  75
+  program exited normally after 14 step(s)
+  ```
+
+  `--test NAME` or `--call TOOL '{...}'` debugs a test or a tool call; `help` lists the commands
+  ([SPEC.md §13](docs/SPEC.md#13-the-debugger)).
+- `alang fmt average.al --write` lays the file out the one way.
+- `alang build average.al -o average.c` compiles it to C99 that uses no heap and prints the same bytes:
+  `cc -std=c99 -O2 average.c -lm -o average && ./average`.
+
+## The language at a glance
+
+ALang looks like a small Rust or Swift with every convenience that hides a bug taken out. Coming from another
+language, these are the differences you will meet first; the checker answers each habit with the ALang
+spelling:
+
+| Instead of | Write | Why |
+|------------|-------|-----|
+| `let x = 5` | `let x: i64 = 5;` (`var` if it changes) | every variable has a type and a value |
+| `a && b`, `!x` | `a and b`, `not x` | one spelling |
+| `a & 4 != 0` | `(a & 4) != 0` | mixing operators other than `* / %` over `+ -` needs parentheses |
+| `xs.len()`, `xs.push(v)` | `len(xs)`, `push(mut xs, v)` | no methods: functions, and `mut` at the call |
+| `Color::Red`, `Point { x: 1 }` | `Color.Red`, `Point(x: 1, y: 2)` | named arguments for structs |
+| `Vec<T>`, `String` | `list[T; 16]`, `str[64]` | every value has a fixed capacity; overflow traps |
+| `null`, exceptions | `Option<T>`, `Result<T, E>`, `?` | no hidden failure paths |
+| `while cond { }` | `while cond limit 1000 { }` | every loop ends |
+| recursion | a loop over a `list` used as a stack | bounded stack, checked before the run |
+| `f"total: {x}"` | `append(mut s, "total: ", x);` | no format strings |
+
+A whole program, using most of it:
+
+```alang
+// Constants live at the top level; every variable has a type.
+const MAX_ITEMS: i64 = 8;
+
+/// A line of an order. `qty` has a default, so `Item(sku: "tea", cents: 350)` is enough.
+struct Item {
+    sku: str[16],
+    cents: i64,
+    qty: i64 = 1,
+}
+
+/// What a discount code is worth.
+enum Discount {
+    Percent(i64),
+    Cents(i64),
+    None,
+}
+
+/// A discount code, or why it is not one. `Result` and `Option` replace exceptions and null.
+fn parse_code(code: str[16]) -> Result<Discount, str[32]> {
+    if code == "" {
+        return Result.Ok(Discount.None);
+    }
+    if starts_with(code, "PCT") {
+        let pct: i64 = unwrap_or(parse_i64(slice(code, 3, len(code))), -1);
+        if pct < 1 or pct > 50 {
+            return Result.Err("percent out of range");
+        }
+        return Result.Ok(Discount.Percent(pct));
+    }
+    return Result.Err("unknown code");
+}
+
+/// The total in cents: `match` must cover every variant.
+fn total(items: list[Item; MAX_ITEMS], discount: Discount) -> i64 {
+    var sum: i64 = 0;
+    for it in items {
+        sum += it.cents * it.qty;
+    }
+    let off: i64 = match discount {
+        Discount.Percent(p) => sum * p / 100,
+        Discount.Cents(c) => min(c, sum),
+        Discount.None => 0,
+    };
+    return sum - off;
+}
+
+/// Adds an item, or one more of it: `mut` on the parameter and at the call.
+fn add(items: mut list[Item; MAX_ITEMS], sku: str[16], cents: i64) -> bool {
+    for i in 0..len(items) {
+        if items[i].sku == sku {
+            items[i].qty += 1;
+            return true;
+        }
+    }
+    if len(items) == cap(items) {
+        return false;
+    }
+    push(mut items, Item(sku: sku, cents: cents));
+    return true;
+}
+
+/// The total of an order after its discount code: `?` passes an error on to the caller.
+tool fn checkout(skus: list[str[16]; MAX_ITEMS], code: str[16]) -> Result<i64, str[32]> {
+    let discount: Discount = parse_code(code)?;
+    var items: list[Item; MAX_ITEMS] = [];
+    for sku in skus {
+        // A call with a `mut` argument is a statement of its own, or the whole right side of a `let`.
+        let added: bool = add(mut items, sku, 250);
+        assert added;
+    }
+    return Result.Ok(total(items, discount));
+}
+
+fn main() {
+    print(checkout(["tea", "tea", "cake"], "PCT10"));
+}
+
+test "applies a percentage" {
+    assert checkout(["tea", "tea", "cake"], "PCT10") == Result.Ok(675);
+}
+
+test "refuses an unknown code" {
+    assert checkout(["tea"], "FREE") == Result.Err("unknown code");
+}
+```
+
+```
+$ alang run shop.al
+Result.Ok(675)
+```
+
+The 20 rules in [AGENTS.md](AGENTS.md#rules-to-remember) cover the rest in two pages;
+[docs/SPEC.md](docs/SPEC.md) is the full definition, and [docs/PATTERNS.md](docs/PATTERNS.md) shows the
+idioms: generics, a work stack in place of recursion, reading input line by line, contracts and packages.
 
 ## Commands
 
 | Command | Purpose |
 |---------|---------|
 | `check FILE [--json] [--memory]` | Type-check; diagnostics and the static memory bound |
-| `run FILE` | Run `fn main()`; `fn main(input: str[N])` gets all of stdin |
+| `run FILE` | Run `fn main()`; `fn main(input: str[N])` gets all of stdin; `--hosts FILE` or `--replay FILE` answers its host fns, `--approve NAMES` approves calls of `confirm` host fns |
 | `test FILE [--filter TEXT]` | Run the `test` blocks (`test "..." traps R0006 { }` must trap; `test "..." prints "hi\n" { }` must print exactly that) |
 | `cover FILE [--filter TEXT] [--min PERCENT]` | Run the tests and report the statements of the functions they run, and the blocks (branches, arms, loop bodies) they enter; the lines never run; `--min` fails below that share |
 | `tools FILE` | JSON tool definitions for every `tool fn` |
-| `call FILE TOOL [JSON \| -] [--timeout S]` | Call a tool; `-` reads the arguments from stdin; `--hosts FILE` or `--replay FILE` answers its host fns; `--approve NAMES` approves calls of `confirm` host fns |
+| `call FILE TOOL [JSON \| -] [--timeout S]` | Call a tool; `-` reads the arguments from stdin, and none means `{}`; `--hosts FILE` or `--replay FILE` answers its host fns; `--approve NAMES` approves calls of `confirm` host fns |
 | `fuzz FILE` | Call every tool, and a `main` that reads input, with arguments at their limits, then with changes of the inputs that reached new code; report each trap, with the smallest arguments found that hit it, and each result JSON cannot hold (`bad_result`) |
-| `serve FILE [--watch] [--http ADDR] [--skills DIR] [--no-alang-skill]` | Serve every tool, the built-in skill `skill://alang/SKILL.md` and the skills in DIR, over MCP |
+| `serve FILE [--watch] [--http ADDR] [--skills DIR] [--no-alang-skill]` | Serve every tool, the built-in skill `skill://alang/SKILL.md` and the skills in DIR, over MCP; `--hosts` and `--approve` as for `call` ([more](#tools-in-an-agent-host)) |
 | `build FILE [-o out.c]` | Compile to heap-free C99 |
 | `fix FILE [--write]` | Apply every diagnostic's mechanical `= fix:` |
 | `fmt FILE [--write \| --check]` | Lay the file out the one way |
-| `debug FILE [--break LOC]... [--test NAME \| --call TOOL] [--json]` | Debugger driven by commands on stdin ([SPEC.md §13](docs/SPEC.md#13-the-debugger)) |
+| `debug FILE [--break LOC]... [--test NAME \| --call TOOL] [--json]` | Debugger driven by commands on stdin: `run`, `step`, `next`, `finish`, `continue`, `where`, `frame N`, `locals`, `print EXPR`, `help`; `LOC` is a line, `file:line`, a function or `"12 if i == 3"`; `--input FILE` is the stdin of a `main` that reads it ([SPEC.md §13](docs/SPEC.md#13-the-debugger)) |
 | `doc FILE [-o FILE]` | The reference of the file's tools, functions, host fns, types and constants, as Markdown (`--json`: as data), from their `///` comments and signatures |
 | `profile FILE [--test NAME \| --call TOOL JSON]` | Run `fn main` (or a test, or a tool call) and show, per function, its calls, its own steps and its steps with its callees' |
 | `lsp` | A Language Server Protocol server on stdin and stdout: diagnostics, definition, references, rename, symbols, hover |
@@ -223,7 +520,8 @@ bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -
 | `explain CODE \| --all \| --markdown` | Explain a diagnostic or trap code |
 | `version`, `grammar` | Print the version, or the path of the ANTLR grammar |
 
-Most commands take `--json`, `--max-steps N` and `--max-stack B`. Exit codes: `0` success, `1` errors,
+Most commands take `--json`, `--max-steps N` and `--max-stack B`; `alang --help` lists every option and the
+commands that take it. Exit codes: `0` success, `1` errors,
 traps or failing tests, `2` usage errors. `call` always answers in JSON; its error codes are `usage_error`,
 `compile_error`, `bad_tool`, `bad_json`, `bad_arguments`, `bad_result`, `timeout` and the trap codes.
 
@@ -562,6 +860,23 @@ stdout: ""
 steps: 113
 ```
 
+## Troubleshooting
+
+| Symptom | What to do |
+|---------|------------|
+| `alang: command not found` after `install.sh` | The installer links `~/.local/bin/alang`: add `~/.local/bin` to `PATH`, or re-run it with `ALANG_MODIFY_PATH=1` to have it do so. |
+| `alang: needs Java 25 or newer, and ... is Java 21` | The jar needs Java 25+: point `JAVA_HOME` at one, or install the native binary (`install.sh`, or a release's `alang-<os>-<arch>` archive), which needs no Java. |
+| `pip install alang-toolchain`: `No matching distribution found` | The package is not on PyPI yet: install the wheel for your platform from the [latest release](https://github.com/adamw7/alang/releases/latest) ([Install](#install)). |
+| `cosign is not on PATH` during install | The download is still checked against `SHA256SUMS`; install [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) to check the signature too, or verify by hand ([Install](#install)). |
+| JSON arguments mangled on Windows | Put them in a file and pass them on stdin: `alang call prog.al tool - < args.json`. |
+| `error[E....]` you do not understand | `alang explain E0215` (any code), or [docs/ERRORS.md](docs/ERRORS.md); fix the first diagnostic first, and try `alang fix prog.al --write`. |
+| `error[E0402]: fn main needs up to ... bytes of stack` | The worst case of its fixed capacities is over the 8 MiB budget: `alang check --memory` shows which functions; shrink capacities, pass large values as `mut` parameters, or raise `--max-stack`. |
+| `trap[R0011]: step budget of ... steps exhausted` | The run did more work than `--max-steps` (100 million by default) allows: raise it, or bound the input with `requires`. |
+| `trap[R0008]: loop limit exceeded` | A `while` ran past its `limit`: raise the limit, or make sure the loop makes progress. |
+| `trap[R0015]: host call failed` | Nothing answered a `host fn`: in a test, bind it with `test "..." with name = some_fn { }`; for `run`, `call` and `serve`, pass `--hosts hosts.json` or `--replay report.json` ([Reaching outside data](#reaching-outside-data)). |
+| `trap[R0018]: call not approved` | A call of a `confirm` host fn was declined, or nobody could be asked (no terminal, or an MCP client without elicitation): approve it beforehand with `--approve NAME`. |
+| An MCP client shows no tools | `alang serve` does not start on a program that does not compile: run `alang check prog.al`, and `alang tools prog.al` to see what it serves; give absolute paths to `alang` and the program in the client's configuration. |
+
 ## Documentation
 
 - [AGENTS.md](AGENTS.md): the guide for agents writing ALang (start here)
@@ -600,12 +915,16 @@ tooling; keep the Java code plain and the dependency list short.
 
 ## Status
 
-Version 0.7: host fns for outside data, with recorded and replayable calls; `Option` as `null` or its value in
-JSON. Imports, vendored packages pinned by hash, generics, `Option`/`Result`, function values, tuples, maps, sets, slices, labelled
-loops, nested patterns with guards, `if let`, `while let`, `let ... else`, patterns in `for`, the `?` operator on
-`Option`/`Result`, `match` and `if` expressions, default parameters and
-struct fields, struct update (`P(..p, x: 1)`), UTF-8 text, base-N text (`to_base`, `parse_i64(s, 16)`), bit
-functions, wrapping/saturating arithmetic and bit-identical float functions.
+Version 0.9 ([releases](https://github.com/adamw7/alang/releases), with what changed in each). The language has
+host fns for outside data, with recorded and replayable calls; `Secret<T>` and `untrusted` data, checked by the
+compiler; capabilities (`uses`), call and sum limits, and `confirm` on host fns that act; imports, vendored
+packages pinned by hash, generics with interfaces, distinct types, `Option`/`Result`, function values, tuples,
+maps, sets, slices, labelled loops, nested patterns with guards, `if let`, `while let`, `let ... else`, patterns
+in `for`, the `?` operator, `match` and `if` expressions, default parameters and struct fields, struct update
+(`P(..p, x: 1)`), UTF-8 text, base-N text (`to_base`, `parse_i64(s, 16)`), 128-bit integers, bit functions,
+wrapping/saturating arithmetic and bit-identical float functions. The toolchain serves tools and skills over
+MCP (stdio and HTTP), and has a debugger, a fuzzer, coverage, a profiler, a formatter, a language server and a
+C99 backend.
 
 ## License
 
