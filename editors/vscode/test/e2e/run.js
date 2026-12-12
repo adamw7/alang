@@ -143,11 +143,18 @@ async function main() {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
-  if (failed) process.exit(1);
+  process.exit(failed ? 1 : 0);
 }
 
 function shQuote(s) {
   return `'${s.replace(/'/g, "'\\''")}'`;
 }
 
-main();
+// Leave as soon as the run is over, rather than when nothing is left that could keep Node running: a download
+// that @vscode/test-electron gave up on and tried again ("Error downloading, retrying ...: aborted") can leave
+// the tar and gzip of its extraction running, holding their pipes open, and the job then waited for them until
+// its time ran out, after every test had passed.
+main().catch((err) => {
+  console.error(err && err.stack ? err.stack : err);
+  process.exit(1);
+});
