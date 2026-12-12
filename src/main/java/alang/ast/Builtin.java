@@ -25,6 +25,13 @@ public enum Builtin {
     IS_NONE(Group.CORE, true, "is_none", "is_none(o) -> bool", "Whether an Option is Option.None."),
     IS_OK(Group.CORE, true, "is_ok", "is_ok(r) -> bool", "Whether a Result is Result.Ok."),
     IS_ERR(Group.CORE, true, "is_err", "is_err(r) -> bool", "Whether a Result is Result.Err."),
+    OK_OR(Group.CORE, true, "ok_or", "ok_or(o, err) -> Result<T, E>",
+        "The Option<T> o as a Result: Result.Ok(v) for Option.Some(v), and Result.Err(err) for Option.None, so that ? "
+            + "can pass on why it failed: let n: i64 = ok_or(parse_i64(s), \"not a number\")?; in a function that returns a "
+            + "Result. E is the type of err, or that of the Result the call is stored in when err fits it."),
+    OK(Group.CORE, true, "ok", "ok(r) -> Option<T>",
+        "The Result<T, E> r as an Option, leaving out why it failed: Option.Some(v) for Result.Ok(v), and Option.None for "
+            + "Result.Err(e), so that ? can pass it on in a function that returns an Option."),
 
     // ---- math
     ABS(Group.MATH, true, "abs", "abs(x) -> T", "Absolute value of a signed integer or float. Traps on overflow (abs of the minimum integer)."),
@@ -236,12 +243,15 @@ public enum Builtin {
     RE_MATCH(Group.TEXT, true, "re_match", "re_match(s, pattern) -> bool",
         "Whether the regular expression pattern matches all of the str s: re_match(s, r\"\\d{3}-\\d{4}\"). The syntax: a "
             + "byte matches itself; . any byte but a newline; [abc], [a-z], [^...] a class; \\d \\w \\s (and \\D \\W \\S) "
-            + "digits, word characters and spaces; ^ and $ the start and end; ( ) a group; | alternatives; * + ? and {m}, "
+            + "digits, word characters and spaces; ^ and $ the start and end; ( ) a group, (?: ) one that captures nothing (see re_captures); | alternatives; * + ? and {m}, "
             + "{m,}, {m,n} (up to 100) repetition, greedy; \\ before a symbol the symbol. It runs in time linear in the "
             + "length of s. Traps (R0013) if the pattern is not valid, or longer than 256 bytes."),
     RE_FIND(Group.TEXT, true, "re_find", "re_find(s, pattern) -> Option<(i64, i64)>",
         "Where the regular expression pattern (see re_match) first matches in the str s: Option.Some((start, end)), the "
-            + "byte positions of the match, s[start..end], or Option.None. Of the matches that start there it takes "
+            + "byte positions of the match, s[start..end], or Option.None. re_find(s, pattern, from) looks for a match "
+            + "that starts at from or after it, and still counts from the start of s (^ matches only at 0): to go through "
+            + "every match, look again from end, or from end + 1 after an empty one. Traps (R0003) unless "
+            + "0 <= from <= len(s). Of the matches that start there it takes "
             + "the one Perl does: the left alternative first, each repetition as long as it can be, and a repetition "
             + "ends at an iteration that matches the empty text (in \"a\", (|a)* finds (0, 0); in \"ab\", (a*|b)* "
             + "finds (0, 1)). Two cases differ: a later copy of {m,n} is tried after an earlier one matched the empty "
@@ -260,6 +270,15 @@ public enum Builtin {
             + "pieces included: re_split(\"a, b;c\", r\"[,;] *\") is [\"a\", \"b\", \"c\"]. Its type is that of the "
             + "variable it is stored in. Traps (R0013) if the pattern is not valid, and (R0004) if a piece or the count does "
             + "not fit."),
+    RE_CAPTURES(Group.TEXT, true, "re_captures", "re_captures(s, pattern) -> Option<list[str[K]; M]>",
+        "The text of the first match of the regular expression pattern (see re_match) in the str s, the match re_find "
+            + "finds, and of each of its groups: Option.Some of a list whose element 0 is the whole match and element i what "
+            + "the i-th group, counted by its (, matched; \"\" for a group that took no part, and for a repeated group what "
+            + "its last iteration matched. (?:...) is a group that captures nothing. Option.None if it does not match. The "
+            + "list type is that of the Option it is stored in: let m: Option<list[str[16]; 3]> = re_captures(line, "
+            + "r\"(\\w+)=(\\d+)\");. re_captures(s, pattern, from) looks from the position from on, as re_find does. Traps "
+            + "(R0013) if the pattern is not valid or has more than 9 groups that capture, (R0003) unless 0 <= from <= len(s), "
+            + "and (R0004) if the list cannot hold the match and every group, or a piece does not fit its str."),
     TO_JSON(Group.TEXT, true, "to_json", "to_json(v) -> str[N]",
         "The JSON text of the value v, on one line, in the forms tool results and from_json use: numbers, bools, strs as "
             + "strings (\" \\ and control bytes escaped), arrays, lists, sets and tuples as arrays, structs as objects, "

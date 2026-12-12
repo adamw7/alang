@@ -370,7 +370,7 @@ public enum Code {
         "let z: i32 = 1 / n;  // trap when n == 0"),
     R0003("index out of bounds",
         "An index is negative or not smaller than the length of the array, list or string; or a position given to "
-            + "slice, insert or index_of is outside 0 to the length; or read_le or read_be reads past the end of the bytes.",
+            + "slice, insert, index_of, re_find or re_captures is outside 0 to the length; or read_le or read_be reads past the end of the bytes.",
         "let a: [i32; 3] = [1, 2, 3];\nlet x: i32 = a[3];  // trap"),
     R0004("capacity exceeded",
         "A push/append does not fit in the list or string capacity, a union of sets does not fit in the capacity of the "
@@ -413,8 +413,8 @@ public enum Code {
             + "replace or count, an empty list for min(xs), max(xs), min_index, max_index, min_by or max_by, a count below "
             + "0 or text over 1048576 bytes for repeat, a width over 1048576 for pad_left or pad_right, decimals outside 0 "
             + "to 20 for fixed, a modulus that is not above 0 for mul_mod, a number that is not a Unicode code point for "
-            + "push_char, a base outside 2 to 36 for to_base or parse_i64, a pattern that is not valid for re_match or "
-            + "re_find, an exponent below 0 or a modulus not above 0 for pow_mod, lo > hi for random_int, an empty list for "
+            + "push_char, a base outside 2 to 36 for to_base or parse_i64, a pattern that is not valid for re_match, "
+            + "re_find, re_replace, re_split or re_captures (or has more than 9 groups that capture, for re_captures), an exponent below 0 or a modulus not above 0 for pow_mod, lo > hi for random_int, an empty list for "
             + "mean, median, variance, stddev, percentile or mode, a percentile outside 0.0 to 100.0, decimals outside 0 "
             + "to 18 for parse_decimal or format_decimal, a negative weight or none above 0 for allocate, a max below the "
             + "length of the suffix for truncate, a size below 1 for windows or chunks, more positions than n for "

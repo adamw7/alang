@@ -254,6 +254,13 @@ final class Temporaries {
             }
             // The compiled pattern and the state of the machine that runs it: one al_re of the C prelude.
             case RE_MATCH, RE_FIND, RE_REPLACE, RE_SPLIT -> RE_STATE;
+            // One al_re, the capture slots of every thread and stack place (AL_RE_CAPS_WORDS in the C prelude), and the
+            // list of pieces made.
+            case RE_CAPTURES -> {
+                Type pieces = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
+                yield Layout.add(RE_STATE, Layout.add(Layout.mul(4L * (4 * alang.interp.Regex.MAX_PROGRAM + 2), alang.interp.Regex.captureSlots(((Type.ListT) pieces).cap())),
+                    Layout.size(pieces)));
+            }
             // The exact decimal digits of a float and of the midpoints to its neighbours (al_json_float).
             case TO_JSON -> 8192;
             // The value read, and an element of each set or map in it on its way in: at most the value again.

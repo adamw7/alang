@@ -1,0 +1,7 @@
+error[E0201]: re_captures() takes its type from the Option<list[str[K]; M]> it is stored in
+ --> tests/errors/E0201_re_captures_untyped.al:3:11
+  |
+3 |     print(re_captures("k=v", "(\\w)=(\\w)"));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: store it in a variable of that type, with room for the match and each group: let m: Option<list[str[32]; 3]> = re_captures("k=v", "(\\w)=(\\w)");
+

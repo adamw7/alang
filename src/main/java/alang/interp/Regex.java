@@ -8,7 +8,8 @@ package alang.interp;
  *
  * <p>The syntax: a byte matches itself; `.` any byte but '\n'; `[abc]`, `[a-z]`, `[^...]` a class; `\d \w \s` and
  * `\D \W \S` the usual classes (ASCII); `\n \t \r \0` and `\` before any other character that is not a letter or a
- * digit that character; `^` and `$` the start and end of the text; `( )` a group; `|` alternatives; `*`, `+`, `?`
+ * digit that character; `^` and `$` the start and end of the text; `( )` a group, `(?: )` one that captures nothing
+ * (the groups are numbered by their `(` for re_captures); `|` alternatives; `*`, `+`, `?`
  * and `{m}`, `{m,}`, `{m,n}` (m and n at most 100) repetition, greedy. A match is leftmost, and among the matches
  * that start there the one that prefers the left alternative and repeats as often as it can, as in Perl; as in
  * Perl, too, an iteration that matches the empty text ends its repetition ({@code (a*|b)*} finds 0..1 in "ab").
@@ -29,6 +30,8 @@ public final class Regex {
     public static final int MAX_DEPTH = 32;
     /** The largest count of a repetition {m,n}. */
     public static final int MAX_REPEAT = 100;
+    /** The most groups that capture in a pattern of re_captures. */
+    public static final int MAX_GROUPS = 9;
 
     // Instructions.
     static final int CHAR = 0;
@@ -39,6 +42,16 @@ public final class Regex {
     static final int MATCH = 5;
     static final int BOL = 6;
     static final int EOL = 7;
+    /**
+     * The capture slots the C backend gives each thread of re_captures stored in a list of capacity {@code listCap}: two
+     * for each group the list has room for besides the whole match, up to {@link #MAX_GROUPS}, and at least one.
+     */
+    public static int captureSlots(int listCap) {
+        return Math.max(1, 2 * (int) Math.min(listCap - 1L, MAX_GROUPS));
+    }
+
+    /** Records the position in the capture slot x: only in a program compiled for re_captures. */
+    static final int SAVE = 8;
 
     // Nodes of the parsed pattern.
     private static final int N_LIT = 0;
@@ -50,6 +63,8 @@ public final class Regex {
     private static final int N_ALT = 6;
     private static final int N_REPEAT = 7;
     private static final int N_EMPTY = 8;
+    /** A group that captures, compiled for re_captures: a, the group inside; b, its number from 1. */
+    private static final int N_GROUP = 9;
 
     /** A pattern that is not valid: why, and the byte of the pattern where that was found. */
     public static final class BadPattern extends RuntimeException {
@@ -61,20 +76,25 @@ public final class Regex {
         }
     }
 
-    /** A compiled pattern: its instructions (op, x, y) and its classes, 256 bits each. */
+    /**
+     * A compiled pattern: its instructions (op, x, y), its classes, 256 bits each, and the number of its groups that
+     * capture (counted whether or not it was compiled to record them).
+     */
     public static final class Program {
         final int[] op;
         final int[] x;
         final int[] y;
         final int n;
         final long[][] classes;
+        public final int groups;
 
-        Program(int[] op, int[] x, int[] y, int n, long[][] classes) {
+        Program(int[] op, int[] x, int[] y, int n, long[][] classes, int groups) {
             this.op = op;
             this.x = x;
             this.y = y;
             this.n = n;
             this.classes = classes;
+            this.groups = groups;
         }
     }
 
@@ -102,10 +122,14 @@ public final class Regex {
         int nodes;
         final long[][] classes = new long[MAX_CLASSES][];
         int nclasses;
+        /** Whether groups that capture become N_GROUP nodes (for re_captures), and how many there are. */
+        final boolean captures;
+        int groups;
 
-        Parser(byte[] p, int len) {
+        Parser(byte[] p, int len, boolean captures) {
             this.p = p;
             this.len = len;
+            this.captures = captures;
             int cap = 2 * len + 2;
             kind = new int[cap];
             a = new int[cap];
@@ -119,6 +143,7 @@ public final class Regex {
             kind[nodes] = k;
             a[nodes] = na;
             b[nodes] = nb;
+            // A group that captures records where it matched, even the empty text: never blank.
             blank[nodes] = k == N_EMPTY || k == N_CAT && blank[na] && blank[nb] || k == N_REPEAT && blank[na];
             return nodes++;
         }
@@ -212,11 +237,19 @@ public final class Regex {
             return switch (c) {
                 case '(' -> {
                     if (++depth > MAX_DEPTH) throw new BadPattern("groups nested more than " + MAX_DEPTH + " deep", at);
+                    boolean capture = !(pos + 1 < len && p[pos] == '?' && p[pos + 1] == ':');
+                    int group = 0;
+                    if (capture) {
+                        group = ++groups;
+                        if (captures && group > MAX_GROUPS) throw new BadPattern("more than " + MAX_GROUPS + " groups that capture", at);
+                    } else {
+                        pos += 2;
+                    }
                     int inner = alt();
                     if (pos >= len || p[pos] != ')') throw new BadPattern("missing )", at);
                     pos++;
                     depth--;
-                    yield inner;
+                    yield captures && capture ? node(N_GROUP, inner, group) : inner;
                 }
                 case ')' -> throw new BadPattern("unmatched )", at);
                 case '*', '+', '?', '{' -> throw new BadPattern("nothing to repeat", at);
@@ -361,6 +394,11 @@ public final class Regex {
                 case N_CLASS -> emit(CLASS, t.a[k], 0);
                 case N_BOL -> emit(BOL, 0, 0);
                 case N_EOL -> emit(EOL, 0, 0);
+                case N_GROUP -> {
+                    emit(SAVE, 2 * (t.b[k] - 1), 0);
+                    node(t.a[k]);
+                    emit(SAVE, 2 * (t.b[k] - 1) + 1, 0);
+                }
                 case N_CAT -> {
                     node(t.a[k]);
                     node(t.b[k]);
@@ -400,14 +438,23 @@ public final class Regex {
 
     /** Compiles the first {@code len} bytes of a pattern, or throws why it is not valid. */
     public static Program compile(byte[] p, int len) {
+        return compile(p, len, false);
+    }
+
+    /**
+     * Compiles the first {@code len} bytes of a pattern, or throws why it is not valid; with {@code captures}, for
+     * {@link #captures}: each group that captures is written out between two SAVE instructions, and there may be at
+     * most {@link #MAX_GROUPS} of them.
+     */
+    public static Program compile(byte[] p, int len, boolean captures) {
         if (len > MAX_PATTERN) throw new BadPattern("longer than " + MAX_PATTERN + " bytes", 0);
-        Parser parser = new Parser(p, len);
+        Parser parser = new Parser(p, len, captures);
         int root = parser.alt();
         if (parser.pos < len) throw new BadPattern("unmatched )", parser.pos);
         Emitter e = new Emitter(parser);
         e.node(root);
         e.emit(MATCH, 0, 0);
-        return new Program(e.op, e.x, e.y, e.n, parser.classes);
+        return new Program(e.op, e.x, e.y, e.n, parser.classes, parser.groups);
     }
 
     // ------------------------------------------------------------------ matching
@@ -485,6 +532,146 @@ public final class Regex {
         }
         if (whole) return matched ? 1 : -1;
         return best;
+    }
+
+    /**
+     * Runs a program compiled for captures on the first {@code len} bytes of {@code s}, as {@link #run} does looking for
+     * a match that starts at {@code begin} or after it: the same match, as SAVE instructions only record positions.
+     * Returns null for none, or its start, its end, then for each group that captures where it started and ended, -1 and
+     * -1 when it took no part; a group repeated holds what its last iteration matched. Each thread costs an element of
+     * the meter, and so does each SAVE it passes. The C prelude's al_re_captures runs the same machine.
+     */
+    public static int[] captures(Program prog, byte[] s, int len, int begin, Meter meter) {
+        int n = prog.n;
+        int slots = 2 * prog.groups;
+        int[] cpc = new int[n];
+        int[] cstart = new int[n];
+        int[] npc = new int[n];
+        int[] nstart = new int[n];
+        int[][] ccaps = new int[n][slots];
+        int[][] ncaps = new int[n][slots];
+        int[] mark = new int[n];
+        int[] walked = new int[n + 1];
+        int[] stack = new int[2 * n + 1];
+        // The slots of the thread on each place of the stack: a thread keeps its place when it goes on alone.
+        int[][] scaps = new int[2 * n + 1][slots];
+        int[] none = new int[slots];
+        java.util.Arrays.fill(none, -1);
+        int[] best = null;
+        int cn = 0;
+        for (int pos = begin; pos <= len; pos++) {
+            if (best == null) cn = addCaptures(prog, cpc, cstart, ccaps, cn, 0, pos, none, pos, len, mark, walked, stack, scaps, meter);
+            if (cn == 0) {
+                if (best != null) break;
+                continue;
+            }
+            int nn = 0;
+            for (int i = 0; i < cn; i++) {
+                int pc = cpc[i];
+                meter.elements(1);
+                int next = -1;
+                switch (prog.op[pc]) {
+                    case MATCH -> {
+                        best = new int[2 + slots];
+                        best[0] = cstart[i];
+                        best[1] = pos;
+                        System.arraycopy(ccaps[i], 0, best, 2, slots);
+                        // The threads after this one have lower priority: drop them.
+                        i = cn;
+                    }
+                    case CHAR -> {
+                        if (pos < len && (s[pos] & 0xFF) == prog.x[pc]) next = pc + 1;
+                    }
+                    case ANY -> {
+                        if (pos < len && s[pos] != '\n') next = pc + 1;
+                    }
+                    default -> {
+                        int c = pos < len ? s[pos] & 0xFF : -1;
+                        if (c >= 0 && (prog.classes[prog.x[pc]][c >> 6] >>> (c & 63) & 1) != 0) next = pc + 1;
+                    }
+                }
+                if (next >= 0) {
+                    nn = addCaptures(prog, npc, nstart, ncaps, nn, next, cstart[i], ccaps[i], pos + 1, len, mark, walked, stack, scaps,
+                        meter);
+                }
+            }
+            int[] t = cpc;
+            cpc = npc;
+            npc = t;
+            t = cstart;
+            cstart = nstart;
+            nstart = t;
+            int[][] tc = ccaps;
+            ccaps = ncaps;
+            ncaps = tc;
+            cn = nn;
+            if (best != null && cn == 0) break;
+        }
+        return best;
+    }
+
+    /**
+     * {@link #add}, with the capture slots {@code caps} of the thread: a SAVE records {@code pos} in its slot and goes on
+     * to the next instruction, taking no mark, so that the same instructions are reached in the same order as by the
+     * program without them; each thread added to the list takes the slots of the path that reached it.
+     */
+    private static int addCaptures(Program prog, int[] lpc, int[] lstart, int[][] lcaps, int ln, int pc0, int start, int[] caps,
+                                   int pos, int len, int[] mark, int[] walked, int[] stack, int[][] scaps, Meter meter) {
+        int gen = pos + 1;
+        int entered = prog.n;
+        int slots = caps.length;
+        int sp = 0;
+        System.arraycopy(caps, 0, scaps[0], 0, slots);
+        stack[sp++] = pc0;
+        while (sp > 0) {
+            int pc = stack[--sp];
+            int[] cur = scaps[sp];
+            if (prog.op[pc] == SAVE) {
+                meter.elements(1);
+                cur[prog.x[pc]] = pos;
+                stack[sp++] = pc + 1;
+                continue;
+            }
+            if (prog.op[pc] == JMP) {
+                if (mark[pc] == gen && walked[pc] == walked[entered]) continue;
+                mark[pc] = gen;
+                walked[pc] = walked[entered];
+                meter.elements(1);
+                int to = prog.x[pc];
+                stack[sp++] = to < pc && mark[to] == gen ? prog.y[to] : to;
+                continue;
+            }
+            if (mark[pc] == gen) {
+                if (loopAt(prog, pc)) {
+                    meter.elements(1);
+                    stack[sp++] = prog.y[pc];
+                }
+                continue;
+            }
+            mark[pc] = gen;
+            meter.elements(1);
+            switch (prog.op[pc]) {
+                case SPLIT -> {
+                    if (loopAt(prog, pc)) walked[entered]++;
+                    stack[sp++] = prog.y[pc];
+                    System.arraycopy(cur, 0, scaps[sp], 0, slots);
+                    stack[sp++] = prog.x[pc];
+                }
+                case BOL -> {
+                    if (pos == 0) stack[sp++] = pc + 1;
+                }
+                case EOL -> {
+                    if (pos == len) stack[sp++] = pc + 1;
+                }
+                default -> {
+                    lpc[ln] = pc;
+                    lstart[ln] = start;
+                    System.arraycopy(cur, 0, lcaps[ln], 0, slots);
+                    ln++;
+                }
+            }
+        }
+        return ln;
     }
 
     /**

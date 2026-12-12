@@ -1612,7 +1612,7 @@ public final class Checker {
         Builtin.EXTEND, Builtin.CONTAINS, Builtin.INDEX_OF, Builtin.FIRST, Builtin.LAST, Builtin.SWAP, Builtin.MIN,
         Builtin.MAX, Builtin.ABS, Builtin.TO_JSON, Builtin.FROM_JSON, Builtin.GET, Builtin.GET_OR, Builtin.KEYS, Builtin.VALUES,
         Builtin.IS_SORTED, Builtin.BINARY_SEARCH, Builtin.UNIQUE, Builtin.DEDUP, Builtin.ANY, Builtin.ALL, Builtin.COUNT_IF,
-        Builtin.FIND_INDEX, Builtin.TRANSFORM, Builtin.FOLD, Builtin.RETAIN, Builtin.UNWRAP_OR, Builtin.IS_SOME,
+        Builtin.FIND_INDEX, Builtin.TRANSFORM, Builtin.FOLD, Builtin.RETAIN, Builtin.UNWRAP_OR, Builtin.OK_OR, Builtin.OK, Builtin.IS_SOME,
         Builtin.IS_NONE, Builtin.IS_OK, Builtin.IS_ERR);
 
     /** E0203 for an i128 or u128 given to a builtin that does not take one. */
