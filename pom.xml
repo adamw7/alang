@@ -404,6 +404,11 @@
             <param>alang.FuzzTest</param>
             <!-- They run the packaged jar in JVMs of their own, which never hold a mutant. -->
             <param>alang.it.*</param>
+            <!-- It fuzzes every example, up to two million statements a call: 45 s in all with PIT's flags,
+                 30 s for nbody.al alone with coverage on, which the run of 2026-12-12 failed on before any
+                 mutant ran. Every interpreter mutant the other tests let live would run all of it. It still
+                 runs in `mvn verify`, and CliTest's fuzz tests reach the fuzzer. -->
+            <param>alang.cli.ExamplesFuzzTest</param>
           </excludedTestClasses>
           <!-- The four HttpTransportTest tests that wait on a real clock (HttpTransportTest.WAITS), 1.5 to 4 s
                each. They reach most of the interpreter through the tool they call, so every interpreter
