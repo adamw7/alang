@@ -76,14 +76,22 @@ async function open(name) {
   return doc;
 }
 
-/** The toolchain calls so far, oldest first: { dir, args, out } (out once the call has finished). */
+/** The number of the call that left file `f` (N-PID.args, N-PID.out, N.lock, ...). */
+function callNumber(f) {
+  return Number(f.split(/[-.]/)[0]);
+}
+
+/**
+ * The toolchain calls so far, oldest first: { n, dir, args, out } (out once the call has finished). Each call's files
+ * are N-PID.*: N orders the calls, and the process id keeps two calls' files apart.
+ */
 function toolchainCalls() {
   return fs.readdirSync(calls).filter((f) => f.endsWith('.args'))
-    .map((f) => Number(f.slice(0, -5))).sort((a, b) => a - b)
-    .map((n) => {
-      const [dir, args] = fs.readFileSync(path.join(calls, `${n}.args`), 'utf8').split('\n');
-      const outFile = path.join(calls, `${n}.out`);
-      return { n, dir, args, out: fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8') : undefined };
+    .map((f) => f.slice(0, -5)).sort((a, b) => callNumber(a) - callNumber(b) || a.localeCompare(b))
+    .map((id) => {
+      const [dir, args] = fs.readFileSync(path.join(calls, `${id}.args`), 'utf8').split('\n');
+      const outFile = path.join(calls, `${id}.out`);
+      return { n: callNumber(id), dir, args, out: fs.existsSync(outFile) ? fs.readFileSync(outFile, 'utf8') : undefined };
     });
 }
 
@@ -103,7 +111,7 @@ function finishedCall(since, args, what) {
 function callsSince(since) {
   const calls_ = toolchainCalls().filter((c) => c.n >= since)
     .map((c) => ({ n: c.n, args: c.args, out: c.out === undefined ? null : c.out.slice(0, 80) }));
-  const files = fs.readdirSync(calls).filter((f) => Number(f.split('.')[0]) >= since).sort();
+  const files = fs.readdirSync(calls).filter((f) => callNumber(f) >= since).sort();
   return JSON.stringify({ calls: calls_, files });
 }
 

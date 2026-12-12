@@ -980,7 +980,8 @@ public final class Interpreter {
     }
 
     private int match(Match m, Object[] slots) {
-        Object v = eval(m.subject, slots);
+        Object v = isTrim(m.subject) && m.arms.stream().allMatch(a -> bindsNothing(a.pattern())) ? evalRead(m.subject, slots)
+            : eval(m.subject, slots);
         for (Arm arm : m.arms) {
             if (matches(arm.pattern(), v, slots) && (arm.guard() == null || (Boolean) eval(arm.guard(), slots))) {
                 return execBlock(arm.body(), slots);
@@ -1155,6 +1156,35 @@ public final class Interpreter {
     // =================================================================== expressions
 
 
+    /**
+     * Evaluates {@code e} for a caller that only reads the value, its length and bytes, and keeps nothing of it: as
+     * {@link #eval}, but trim(s), trim_start(s) and trim_end(s) give their bytes without a str of the capacity of s,
+     * which `len(trim(line))` or `parse_i64(trim(field))` would otherwise make and zero in full for each line of a large
+     * input. The value and the steps are the same.
+     */
+    Object evalRead(Expr e, Object[] slots) {
+        if (!isTrim(e)) return eval(e, slots);
+        Call c = (Call) e;
+        return Stdlib.trim((StrV) eval(c.args.get(0).expr(), slots), c.builtin != Builtin.TRIM_END, c.builtin != Builtin.TRIM_START,
+            true, meter);
+    }
+
+    /** Whether e is a call of trim, trim_start or trim_end, which {@link #evalRead} gives compactly. */
+    private static boolean isTrim(Expr e) {
+        return e instanceof Call c && c.asExpr == null
+            && (c.builtin == Builtin.TRIM || c.builtin == Builtin.TRIM_START || c.builtin == Builtin.TRIM_END);
+    }
+
+    /** Whether pattern p only compares the value it matches with literals, binding no name to it or a part of it. */
+    private static boolean bindsNothing(Pattern p) {
+        return switch (p) {
+            case WildPat w -> true;
+            case StrPat s -> true;
+            case OrPat o -> o.alts.stream().allMatch(Interpreter::bindsNothing);
+            default -> false;
+        };
+    }
+
     /** Evaluates an expression to a value that the caller may store (aggregates are copied). */
     Object owned(Expr e, Object[] slots) {
         Object v = eval(e, slots);
@@ -1234,8 +1264,8 @@ public final class Interpreter {
                 for (int i = 0; i < fields.length; i++) fields[i] = Values.coerce(given[s.order[i]], s.decl.fields.get(i).type, meter);
                 yield new StructV(fields);
             }
-            case Convert c -> convert(c, eval(c.arg, slots));
-            case Resize r -> resize(r, eval(r.arg, slots));
+            case Convert c -> convert(c, evalRead(c.arg, slots));
+            case Resize r -> resize(r, evalRead(r.arg, slots));
             case Unary u -> {
                 Object v = eval(u.operand, slots);
                 yield switch (u.op) {
@@ -1281,7 +1311,8 @@ public final class Interpreter {
             }
             case IfExpr i -> Values.coerce(owned((Boolean) eval(i.cond, slots) ? i.then : i.otherwise, slots), i.type, meter);
             case MatchExpr m -> {
-                Object v = eval(m.subject, slots);
+                Object v = isTrim(m.subject) && m.arms.stream().allMatch(a -> bindsNothing(a.pattern())) ? evalRead(m.subject, slots)
+                    : eval(m.subject, slots);
                 for (ExprArm arm : m.arms) {
                     if (matches(arm.pattern(), v, slots) && (arm.guard() == null || (Boolean) eval(arm.guard(), slots))) {
                         yield Values.coerce(owned(arm.value(), slots), m.type, meter);

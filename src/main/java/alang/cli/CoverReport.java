@@ -16,10 +16,11 @@ import java.util.*;
 final class CoverReport implements Debugger {
     /** Where each statement that started begins: a statement's span, the same in every copy of a generic function. */
     private final Set<Span> run = new HashSet<>();
+    private final StatementsRun started = new StatementsRun(run);
 
     @Override
     public void statement(Stmt s, boolean lineStart, Frame top, int depth) {
-        run.add(s.span);
+        started.add(s);
     }
 
     /** What one file has: its statements and blocks, and which of them ran. */

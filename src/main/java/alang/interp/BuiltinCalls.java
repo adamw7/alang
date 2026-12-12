@@ -111,7 +111,7 @@ final class BuiltinCalls {
                 interp.meter.release();
                 yield null;
             }
-            case LEN -> (long) length(interp.eval(args.get(0).expr(), slots));
+            case LEN -> (long) length(interp.evalRead(args.get(0).expr(), slots));
             case CAP -> {
                 // The capacity is the type's, but the argument is evaluated all the same, as every argument is: cap(xs[9])
                 // traps on a bad index, and cap(m[k]) on a missing key, in both backends.
@@ -345,13 +345,13 @@ final class BuiltinCalls {
             }
             case MUL_MOD -> Stdlib.mulMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span);
             case PARSE_I64 -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = (StrV) interp.evalRead(args.get(0).expr(), slots);
                 if (args.size() == 1) yield option(Stdlib.parseIntOrNull(s, interp.meter));
                 long base = (Long) interp.eval(args.get(1).expr(), slots);
                 int radix = radix(c, args.get(1).expr().type, base);
                 yield option(Stdlib.parseIntOrNull(s, radix, interp.meter));
             }
-            case PARSE_F64 -> option(Stdlib.parseFloatOrNull((StrV) interp.eval(args.get(0).expr(), slots), interp.meter));
+            case PARSE_F64 -> option(Stdlib.parseFloatOrNull((StrV) interp.evalRead(args.get(0).expr(), slots), interp.meter));
             case ANY, ALL, COUNT_IF, FIND_INDEX -> {
                 Object xs = interp.eval(args.get(0).expr(), slots);
                 Object[] items = items(xs);
@@ -539,7 +539,7 @@ final class BuiltinCalls {
             }
             case TRIM, TRIM_START, TRIM_END -> {
                 yield Stdlib.trim((StrV) interp.eval(args.get(0).expr(), slots), c.builtin != Builtin.TRIM_END,
-                    c.builtin != Builtin.TRIM_START, interp.meter);
+                    c.builtin != Builtin.TRIM_START, false, interp.meter);
             }
             case IS_UTF8 -> Stdlib.isUtf8((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
             case CHAR_COUNT -> Stdlib.charCount((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
@@ -620,8 +620,8 @@ final class BuiltinCalls {
                 }
                 yield interp.text(c, out);
             }
-            case IS_FLOAT -> Stdlib.isFloat((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
-            case IS_INT -> Stdlib.isInt((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
+            case IS_FLOAT -> Stdlib.isFloat((StrV) interp.evalRead(args.get(0).expr(), slots), interp.meter);
+            case IS_INT -> Stdlib.isInt((StrV) interp.evalRead(args.get(0).expr(), slots), interp.meter);
             case SPLIT, WORDS -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 byte[] sep = c.builtin == Builtin.SPLIT ? Stdlib.pattern(interp.eval(args.get(1).expr(), slots), interp.meter) : null;
@@ -1408,7 +1408,7 @@ final class BuiltinCalls {
                 return new ListV(out, n);
             }
             case PARSE_DECIMAL -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = (StrV) interp.evalRead(args.get(0).expr(), slots);
                 int places = Money.places(c.name, Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
                 return option(Money.parseDecimal(s, places, interp.meter));
             }
