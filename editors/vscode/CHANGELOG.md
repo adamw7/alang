@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Highlighting, hovers and completion know the new keywords (`priv`, `distinct`, `interface`, `impl`, `uses`,
+  `confirm`, and `prints` after a test's name) and types (`i128`, `u128`, `deque`, `Self`).
+- Highlighting, hovers and completion know the new builtins for addresses, hashes, UUIDs, globs and bytes
+  (`is_ip`, `is_public_ip`, `cidr_contains`, `sha1`, `sha512`, `hmac_sha1`, `hmac_sha512`, `totp`,
+  `base32_encode`, `base32_decode`, `is_uuid`, `uuid_v5`, `glob_match`, `edit_distance`, `json_len`,
+  `json_keys`, `query_set`, `url_join`, `parse_duration`, `format_duration`, `format_time`, `try_convert`,
+  `swap_bytes`, `read_le`, `read_be`, `push_le`, `push_be`).
+- Highlighting, hovers and completion know the new builtins for money, URLs, JSON, escaping, text, statistics
+  and dates (`format_decimal`, `parse_decimal`, `allocate`, `div_round`, `url_scheme`, `url_host`, `url_port`,
+  `url_path`, `query_get`, `json_get`, `html_escape`, `base64url_encode`, `base64url_decode`, `csv_field`,
+  `collapse_space`, `truncate`, `mode`, `percentile`, `cbrt`, `hypot`, `tanh`, `parse_time`, `day_of_year`,
+  `iso_week`), those of deques (`push_front`) and those of flag sets (`complement`, `to_bits`, `from_bits`).
 - Highlighting, hovers and completion know `Secret<T>` and its builtins (`seal`, `declassify`, `secret_eq`,
   `hmac_sha256`).
 - Highlighting, hovers and completion know the new list, map and set builtins (`extend`, `fill`, `rotate`,
