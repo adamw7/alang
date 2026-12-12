@@ -902,6 +902,9 @@ class McpServerTest {
         assertEquals(1, withheld.size(), withheld.toString());
         assertEquals("host_failure", withheld.get(0).get("event"));
         assertEquals("stock", withheld.get(0).get("fn"));
+        // It names the call it failed in, which is not always the only one in flight.
+        assertEquals("in_stock", withheld.get(0).get("tool"));
+        assertEquals(1, ((Number) withheld.get(0).get("id")).intValue());
         assertTrue(((String) withheld.get(0).get("detail")).contains("no-such-secret-inventory-db --password hunter2"),
             withheld.toString());
     }

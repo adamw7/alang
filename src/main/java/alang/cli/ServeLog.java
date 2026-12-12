@@ -2,6 +2,7 @@ package alang.cli;
 
 import alang.util.Json;
 import java.io.PrintStream;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -67,15 +68,35 @@ final class ServeLog implements McpServer.Log {
 
     /** An observer that logs each call that ends, as a server over stdio does. */
     McpServer.Observer calls() {
-        return (token, tool, report) -> call(callEvent(tool, report));
+        return (token, tool, id, report) -> call(callEvent(tool, id, report));
+    }
+
+    /** The longest request id logged whole; a longer one, which a caller chooses, is cut to this many characters. */
+    static final int MAX_LOGGED_ID = 64;
+
+    /**
+     * Request {@code id} as the log gives it: a number or string as it came, but one longer than {@link #MAX_LOGGED_ID}
+     * cut short and ending in "…", so that a caller cannot make each entry huge; null for none (a notification).
+     */
+    static Object loggedId(Object id) {
+        if (id == null) return null;
+        String written = id instanceof String s ? s : Json.write(id);
+        if (written.length() <= MAX_LOGGED_ID) return id;
+        int end = MAX_LOGGED_ID - 1;
+        if (Character.isHighSurrogate(written.charAt(end - 1))) end--;
+        return written.substring(0, end) + "…";
     }
 
     /**
-     * The log entry of a call of {@code tool} that ended with {@code report} (null: cancelled): its "outcome", "ok"
-     * or the error's code, the steps it ran, and for an error its message and where it happened.
+     * The log entry of a call of {@code tool}, for the request {@code id}, that ended with {@code report} (null:
+     * cancelled): its "id" (as {@link #loggedId} gives it), so that it can be matched with its request; its "outcome",
+     * "ok" or the error's code; the steps it ran and the host fn calls it made; and for an error its message and
+     * where it happened.
      */
-    static Map<String, Object> callEvent(String tool, Map<String, Object> report) {
+    static Map<String, Object> callEvent(String tool, Object id, Map<String, Object> report) {
         Map<String, Object> e = Json.obj("event", "call", "tool", tool);
+        Object logged = loggedId(id);
+        if (logged != null) e.put("id", logged);
         if (report == null) {
             e.put("outcome", "cancelled");
             return e;
@@ -91,11 +112,13 @@ final class ServeLog implements McpServer.Log {
             e.put("outcome", "error");
         }
         if (report.get("steps") instanceof Number n) e.put("steps", n);
+        if (report.get("host_calls") instanceof List<?> calls && !calls.isEmpty()) e.put("host_calls", calls.size());
         return e;
     }
 
     /**
-     * {@link #callEvent} as one line of text: {@code alang: call `t`: R0004 at line 5: push to a full list, 8 steps}.
+     * {@link #callEvent} as one line of text: {@code alang: call `t`: R0004 at line 5: push to a full list, 8 steps},
+     * then {@code , 2 host calls} if it made any. It leaves out the request id, which the log of JSON has.
      * Its message can quote the caller's arguments, so a line break in it is escaped too: a caller cannot add lines.
      */
     static String callText(Map<String, Object> event) {
@@ -108,6 +131,9 @@ final class ServeLog implements McpServer.Log {
         }
         if (event.get("message") != null) sb.append(": ").append(printable(String.valueOf(event.get("message")), false));
         if (event.get("steps") != null) sb.append(", ").append(event.get("steps")).append(" steps");
+        if (event.get("host_calls") instanceof Number n) {
+            sb.append(", ").append(n).append(n.longValue() == 1 ? " host call" : " host calls");
+        }
         if (event.get("ms") != null) sb.append(", ").append(event.get("ms")).append(" ms");
         return sb.append('\n').toString();
     }
