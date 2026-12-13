@@ -107,4 +107,56 @@ class JsonTest {
         assertThrows(NumberFormatException.class, () -> new BigDecimal(zeros + "e-2147483648"));
         assertEquals(new BigDecimal(zeros + "e2147483647").doubleValue(), ((BigDecimal) Json.parse(zeros + "e2147483647")).doubleValue());
     }
+
+    @Test
+    void short_numbers_read_as_big_integer_and_big_decimal_read_their_text() {
+        String[] texts = {"0", "-0", "7", "-12", "123456789012345678", "1234567890123456789", "-9223372036854775808",
+            "18446744073709551615", "123456789012345678901234567890123456", "1234567890123456789012345678901234567",
+            "0.0", "0.000", "1.50", "-1.25e-7", "1e5", "1E+5", "0e10", "3.000000000000000000001",
+            "0.123456789012345678901234567890123456", "123456789012345678.123456789012345678", "1e999999999",
+            "1e-999999999", "1.5e0000000001"};
+        for (String t : texts) {
+            boolean isFloat = t.contains(".") || t.contains("e") || t.contains("E");
+            assertEquals(isFloat ? new BigDecimal(t) : new BigInteger(t), Json.parse(t), t);
+        }
+        for (int i = 0; i < 20000; i++) {
+            StringBuilder sb = new StringBuilder();
+            if (next(2) == 0) sb.append('-');
+            sb.append((char) ('1' + next(9)));
+            digits(sb, next(20), next(2) == 0);
+            boolean isFloat = next(2) == 0;
+            if (isFloat) {
+                sb.append('.');
+                digits(sb, 1 + next(20), next(2) == 0);
+                if (next(2) == 0) sb.append('e').append(next(2) == 0 ? "-" : "").append(next(400));
+            }
+            String t = sb.toString();
+            // equals compares the scale too: 1.50 is not 1.5.
+            assertEquals(isFloat ? new BigDecimal(t) : new BigInteger(t), Json.parse(t), t);
+        }
+        assertEquals(-0.0, Json.parse("-0.000e5"));
+        assertEquals(BigInteger.ZERO, Json.parse("-0"));
+    }
+
+    @Test
+    void strings_without_escapes_and_with_them_read_the_same_characters() {
+        assertEquals("plain", Json.parse("\"plain\""));
+        assertEquals("", Json.parse("\"\""));
+        assertEquals("a\"b\\c/d\be\ff\ng\rh\ti", Json.parse("\"a\\\"b\\\\c\\/d\\be\\ff\\ng\\rh\\ti\""));
+        assertEquals("caf\u00e9 \ud83d\ude00 x", Json.parse("\"caf\\u00e9 \\ud83d\\ude00 x\""));
+        assertEquals("zażółć \ud83d\ude00", Json.parse("\"zażółć \ud83d\ude00\""));
+        assertEquals(java.util.List.of("ab", "c\nd", "e"), Json.parse("[\"ab\", \"c\\nd\", \"e\"]"));
+        assertEquals("control character U+0001 in a string must be escaped at offset 3",
+                assertThrows(Json.ParseException.class, () -> Json.parse("\"ab\u0001\"")).getMessage());
+        assertEquals("unpaired surrogate at offset 2",
+                assertThrows(Json.ParseException.class, () -> Json.parse("\"a\ud83d\"")).getMessage());
+        assertEquals("unpaired surrogate at offset 2",
+                assertThrows(Json.ParseException.class, () -> Json.parse("\"a\ude00\ud83d\"")).getMessage());
+        assertEquals("unterminated string at offset 6",
+                assertThrows(Json.ParseException.class, () -> Json.parse("\"a\\nbc")).getMessage());
+        assertEquals("unterminated escape at offset 3",
+                assertThrows(Json.ParseException.class, () -> Json.parse("\"a\\")).getMessage());
+        assertEquals("bad escape at offset 4",
+                assertThrows(Json.ParseException.class, () -> Json.parse("\"a\\x\"")).getMessage());
+    }
 }

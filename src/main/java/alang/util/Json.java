@@ -128,17 +128,21 @@ public final class Json {
         static final int MAX_DEPTH = 256;
 
         final String s;
+        /** The characters of s: reading an array is faster than String.charAt. */
+        final char[] cs;
         int pos;
         int depth;
 
         Reader(String s) {
             this.s = s;
+            this.cs = s.toCharArray();
         }
 
         /** JSON whitespace only: Character.isWhitespace would also skip form feeds and Unicode spaces. */
         void skipWs() {
-            while (pos < s.length()) {
-                char c = s.charAt(pos);
+            final char[] cs = this.cs;
+            while (pos < cs.length) {
+                char c = cs[pos];
                 if (c != ' ' && c != '\t' && c != '\n' && c != '\r') return;
                 pos++;
             }
@@ -149,8 +153,8 @@ public final class Json {
         }
 
         Object value() {
-            if (pos >= s.length()) throw error("unexpected end of JSON");
-            char c = s.charAt(pos);
+            if (pos >= cs.length) throw error("unexpected end of JSON");
+            char c = cs[pos];
             if (c == '{' || c == '[') {
                 if (++depth > MAX_DEPTH) throw error("values nested more than " + MAX_DEPTH + " levels deep");
                 Object v = c == '{' ? object() : array();
@@ -217,56 +221,85 @@ public final class Json {
             }
         }
 
+        /** The ASCII characters that end a run of a string: a quote, a backslash and the control characters. */
+        private static final boolean[] STOPS = new boolean[128];
+
+        static {
+            for (int c = 0; c < 0x20; c++) STOPS[c] = true;
+            STOPS['"'] = true;
+            STOPS['\\'] = true;
+        }
+
+        /**
+         * A string. Runs of characters that need no decoding are copied at once, and a string without an escape is a
+         * single copy of its characters: most strings, keys above all, have none.
+         */
         String string() {
             expect('"');
-            StringBuilder sb = new StringBuilder();
+            final char[] cs = this.cs;
+            final int n = cs.length;
+            StringBuilder sb = null;
+            int run = pos;
+            int p = pos;
             while (true) {
-                if (pos >= s.length()) throw error("unterminated string");
-                char c = s.charAt(pos++);
-                if (c == '"') return sb.toString();
+                if (p >= n) {
+                    pos = p;
+                    throw error("unterminated string");
+                }
+                char c = cs[p];
+                if (c < 128 ? !STOPS[c] : c < Character.MIN_SURROGATE || c > Character.MAX_SURROGATE) {
+                    p++;
+                    continue;
+                }
+                if (c == '"') {
+                    pos = p + 1;
+                    return sb == null ? new String(cs, run, p - run) : sb.append(cs, run, p - run).toString();
+                }
                 if (c < 0x20) {
-                    pos--;
+                    pos = p;
                     throw error("control character U+00" + HEX[c >> 4] + HEX[c & 15] + " in a string must be escaped");
                 }
-                if (c == '\\') {
-                    if (pos >= s.length()) throw error("unterminated escape");
-                    char e = s.charAt(pos++);
-                    switch (e) {
-                        case '"' -> sb.append('"');
-                        case '\\' -> sb.append('\\');
-                        case '/' -> sb.append('/');
-                        case 'b' -> sb.append('\b');
-                        case 'f' -> sb.append('\f');
-                        case 'n' -> sb.append('\n');
-                        case 'r' -> sb.append('\r');
-                        case 't' -> sb.append('\t');
-                        case 'u' -> {
-                            char unit = hex4();
-                            if (Character.isHighSurrogate(unit)) {
-                                // A pair is written as two escapes, a high then a low surrogate.
-                                if (!s.startsWith("\\u", pos)) throw error("unpaired surrogate escape");
-                                pos += 2;
-                                char low = hex4();
-                                if (!Character.isLowSurrogate(low)) throw error("unpaired surrogate escape");
-                                sb.append(unit).append(low);
-                            } else if (Character.isLowSurrogate(unit)) {
-                                throw error("unpaired surrogate escape");
-                            } else {
-                                sb.append(unit);
-                            }
-                        }
-                        default -> throw error("bad escape");
-                    }
-                } else if (Character.isSurrogate(c)) {
+                if (c != '\\') {
                     // Text that reached Java with a lone surrogate would become "?" in UTF-8.
-                    if (!Character.isHighSurrogate(c) || pos >= s.length() || !Character.isLowSurrogate(s.charAt(pos))) {
-                        pos--;
+                    if (!Character.isHighSurrogate(c) || p + 1 >= n || !Character.isLowSurrogate(cs[p + 1])) {
+                        pos = p;
                         throw error("unpaired surrogate");
                     }
-                    sb.append(c).append(s.charAt(pos++));
-                } else {
-                    sb.append(c);
+                    p += 2;
+                    continue;
                 }
+                if (sb == null) sb = new StringBuilder(p - run + 16);
+                sb.append(cs, run, p - run);
+                pos = p + 1;
+                if (pos >= n) throw error("unterminated escape");
+                char e = cs[pos++];
+                switch (e) {
+                    case '"' -> sb.append('"');
+                    case '\\' -> sb.append('\\');
+                    case '/' -> sb.append('/');
+                    case 'b' -> sb.append('\b');
+                    case 'f' -> sb.append('\f');
+                    case 'n' -> sb.append('\n');
+                    case 'r' -> sb.append('\r');
+                    case 't' -> sb.append('\t');
+                    case 'u' -> {
+                        char unit = hex4();
+                        if (Character.isHighSurrogate(unit)) {
+                            // A pair is written as two escapes, a high then a low surrogate.
+                            if (!s.startsWith("\\u", pos)) throw error("unpaired surrogate escape");
+                            pos += 2;
+                            char low = hex4();
+                            if (!Character.isLowSurrogate(low)) throw error("unpaired surrogate escape");
+                            sb.append(unit).append(low);
+                        } else if (Character.isLowSurrogate(unit)) {
+                            throw error("unpaired surrogate escape");
+                        } else {
+                            sb.append(unit);
+                        }
+                    }
+                    default -> throw error("bad escape");
+                }
+                run = p = pos;
             }
         }
 
@@ -297,23 +330,32 @@ public final class Json {
             int start = pos;
             boolean negative = peek() == '-';
             if (negative) pos++;
+            int intStart = pos;
             if (peek() == '0') {
                 pos++;
                 if (isDigit(peek())) throw error("bad number: leading zeros are not allowed");
             } else {
                 digits();
             }
+            int intEnd = pos;
+            int fracStart = pos;
             boolean isFloat = false;
             if (peek() == '.') {
                 isFloat = true;
-                pos++;
+                fracStart = ++pos;
                 digits();
             }
+            int fracEnd = pos;
+            int expStart = -1;
             if (peek() == 'e' || peek() == 'E') {
                 isFloat = true;
                 pos++;
                 if (peek() == '+' || peek() == '-') pos++;
+                expStart = pos;
                 digits();
+            }
+            if (intEnd - intStart + fracEnd - fracStart <= MAX_FAST_DIGITS && (expStart < 0 || pos - expStart <= 9)) {
+                return shortNumber(negative, isFloat, intStart, intEnd, fracStart, fracEnd, expStart);
             }
             if (pos - start > MAX_DIGITS) return longNumber(start, negative, isFloat);
             String t = s.substring(start, pos);
@@ -327,6 +369,43 @@ public final class Json {
                 // An exponent beyond the range of int; no ALang type holds such a number.
                 throw error("bad number '" + t + "'");
             }
+        }
+
+        /** The most digits of a number read without parsing its text: two longs of 18 digits, as 10^18 - 1 fits one. */
+        static final int MAX_FAST_DIGITS = 36;
+
+        private static final long TEN_TO_18 = 1_000_000_000_000_000_000L;
+        private static final BigInteger BIG_TEN_TO_18 = BigInteger.valueOf(TEN_TO_18);
+
+        /**
+         * A number of at most MAX_FAST_DIGITS digits and an exponent of at most 9 digits, which fits an int: the same
+         * value, and for a float the same scale, as new BigInteger(text) and new BigDecimal(text) give, without the
+         * cost of their parsing of the text.
+         */
+        Object shortNumber(boolean negative, boolean isFloat, int intStart, int intEnd, int fracStart, int fracEnd,
+                int expStart) {
+            int intLen = intEnd - intStart;
+            int total = intLen + (fracEnd - fracStart);
+            // The digits, integer then fraction, as high * 10^18 + low.
+            int split = Math.max(0, total - 18);
+            long high = 0;
+            for (int k = 0; k < split; k++) high = high * 10 + (digitAt(k, intStart, intLen, fracStart) - '0');
+            long low = 0;
+            for (int k = split; k < total; k++) low = low * 10 + (digitAt(k, intStart, intLen, fracStart) - '0');
+            if (negative) {
+                if (isFloat && high == 0 && low == 0) return -0.0;
+                high = -high;
+                low = -low;
+            }
+            BigInteger big = high == 0 ? null : BigInteger.valueOf(high).multiply(BIG_TEN_TO_18).add(BigInteger.valueOf(low));
+            if (!isFloat) return big == null ? BigInteger.valueOf(low) : big;
+            int exp = 0;
+            if (expStart >= 0) {
+                for (int i = expStart; i < pos; i++) exp = exp * 10 + (cs[i] - '0');
+                if (cs[expStart - 1] == '-') exp = -exp;
+            }
+            int scale = fracEnd - fracStart - exp;
+            return big == null ? BigDecimal.valueOf(low, scale) : new BigDecimal(big, scale);
         }
 
         /**
@@ -394,16 +473,16 @@ public final class Json {
 
         /** The k-th digit of a number: its integer digits, then its fraction digits. */
         char digitAt(int k, int intStart, int intLen, int fracStart) {
-            return k < intLen ? s.charAt(intStart + k) : s.charAt(fracStart + k - intLen);
+            return k < intLen ? cs[intStart + k] : cs[fracStart + k - intLen];
         }
 
         char peek() {
-            return pos < s.length() ? s.charAt(pos) : '\0';
+            return pos < cs.length ? cs[pos] : '\0';
         }
 
         char next() {
-            if (pos >= s.length()) throw error("unexpected end of JSON");
-            return s.charAt(pos++);
+            if (pos >= cs.length) throw error("unexpected end of JSON");
+            return cs[pos++];
         }
 
         void expect(char c) {
