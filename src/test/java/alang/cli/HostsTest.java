@@ -1,5 +1,6 @@
 package alang.cli;
 
+import static alang.cli.CliRun.run;
 import static org.junit.jupiter.api.Assertions.*;
 
 import alang.util.Json;
@@ -17,16 +18,6 @@ import org.junit.jupiter.api.io.TempDir;
 class HostsTest {
     @TempDir
     Path dir;
-
-    private record Result(int code, String out, String err) {}
-
-    private static Result run(String... args) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int code = new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8))
-            .run(args);
-        return new Result(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
-    }
 
     private Path write(String name, String text) throws IOException {
         Path p = dir.resolve(name);
@@ -94,7 +85,7 @@ class HostsTest {
         return write("shop.al", SHOP);
     }
 
-    private static Map<?, ?> report(Result r) {
+    private static Map<?, ?> report(CliRun r) {
         return (Map<?, ?>) Json.parse(r.out());
     }
 
@@ -102,7 +93,7 @@ class HostsTest {
     void commandsAnswerAndEveryCallIsRecorded() throws IOException {
         Path p = program();
         String hosts = dir.resolve("hosts.json").toString();
-        Result r = run("call", p.toString(), "total", "{\"skus\": [\"tea\", \"gold\"]}", "--hosts", hosts);
+        CliRun r = run("call", p.toString(), "total", "{\"skus\": [\"tea\", \"gold\"]}", "--hosts", hosts);
         assertEquals(0, r.code(), r.out() + r.err());
         Map<?, ?> j = report(r);
         assertEquals(List.of("ok", "result", "host_calls", "stdout", "steps"), List.copyOf(j.keySet()));
@@ -112,17 +103,17 @@ class HostsTest {
 
         // The report answers the same calls again, without the command, and gives the same report.
         Path recording = write("recording.json", r.out());
-        Result again = run("call", p.toString(), "total", "{\"skus\": [\"tea\", \"gold\"]}", "--replay", recording.toString());
+        CliRun again = run("call", p.toString(), "total", "{\"skus\": [\"tea\", \"gold\"]}", "--replay", recording.toString());
         assertEquals(r.out(), again.out());
 
         // Another call than the one recorded gets no answer.
-        Result other = run("call", p.toString(), "total", "{\"skus\": [\"cake\"]}", "--replay", recording.toString());
+        CliRun other = run("call", p.toString(), "total", "{\"skus\": [\"cake\"]}", "--replay", recording.toString());
         Map<?, ?> error = (Map<?, ?>) report(other).get("error");
         assertEquals("R0015", error.get("code"));
         assertEquals("host fn `price` failed: call 1 is price({\"sku\": \"cake\"}), but the recording has "
             + "price({\"sku\": \"tea\"})", error.get("message"));
 
-        Result main = run("run", p.toString(), "--hosts", hosts);
+        CliRun main = run("run", p.toString(), "--hosts", hosts);
         assertEquals("350\n", main.out(), main.err());
     }
 
@@ -193,14 +184,14 @@ class HostsTest {
         Path noCommand = write("bad.json", "{\"price\": {\"run\": \"x\"}}");
         Path badTimeout = write("timeout.json", "{\"price\": {\"command\": [\"x\"], \"timeout\": 0}}");
         for (Path f : List.of(empty, noCommand, badTimeout)) {
-            Result r = run("run", p.toString(), "--hosts", f.toString());
+            CliRun r = run("run", p.toString(), "--hosts", f.toString());
             assertEquals(2, r.code(), f + ": " + r.out() + r.err());
             assertTrue(r.err().contains("--hosts " + f), r.err());
         }
-        Result both = run("run", p.toString(), "--hosts", empty.toString(), "--replay", empty.toString());
+        CliRun both = run("run", p.toString(), "--hosts", empty.toString(), "--replay", empty.toString());
         assertEquals(2, both.code());
         assertTrue(both.err().contains("--hosts and --replay cannot be combined"), both.err());
-        Result notForTests = run("test", p.toString(), "--hosts", empty.toString());
+        CliRun notForTests = run("test", p.toString(), "--hosts", empty.toString());
         assertEquals(2, notForTests.code(), notForTests.err());
     }
 
@@ -211,7 +202,7 @@ class HostsTest {
         Path number = write("number.json", "3");
         Path missing = dir.resolve("missing.json");
         for (Path f : List.of(notJson, number, missing)) {
-            Result r = run("run", p.toString(), "--replay", f.toString());
+            CliRun r = run("run", p.toString(), "--replay", f.toString());
             assertEquals(2, r.code(), f + ": " + r.out() + r.err());
             assertTrue(r.err().contains("--replay"), r.err());
         }
@@ -226,7 +217,7 @@ class HostsTest {
         Path p = write("shop.al", SHOP);
         String calls = "[{\"fn\": \"price\", \"args\": {\"sku\": \"tea\"}, \"result\": 350}]";
         Path report = write("report.json", "{\"ok\": true, \"result\": 350, \"host_calls\": " + calls + "}");
-        Result r = run("call", p.toString(), "total", "{\"skus\": [\"tea\"]}", "--replay", report.toString());
+        CliRun r = run("call", p.toString(), "total", "{\"skus\": [\"tea\"]}", "--replay", report.toString());
         assertEquals(0, r.code(), r.out() + r.err());
         assertEquals(350, ((Number) report(r).get("result")).intValue());
         assertEquals(calls, Json.write(report(r).get("host_calls")));
@@ -245,7 +236,7 @@ class HostsTest {
     @Test
     void fuzzRepliesWithEveryValueOfTheResultType() throws IOException {
         Path p = write("shop.al", SHOP);
-        Result r = run("fuzz", p.toString(), "--json");
+        CliRun r = run("fuzz", p.toString(), "--json");
         assertEquals(1, r.code(), r.out());
         Map<?, ?> tool = (Map<?, ?>) ((List<?>) report(r).get("entries")).get(0);
         Map<?, ?> trap = (Map<?, ?>) ((List<?>) tool.get("traps")).get(0);
@@ -261,7 +252,7 @@ class HostsTest {
         Path p = write("shop.al", SHOP.replace("host fn price(sku: str[8]) -> Option<i64>;", """
             host fn price(sku: str[8]) -> Option<i64>
                 ensures unwrap_or(result, 0) >= 0 and unwrap_or(result, 0) < 1000000;"""));
-        Result r = run("fuzz", p.toString());
+        CliRun r = run("fuzz", p.toString());
         assertEquals(0, r.code(), r.out());
     }
 
@@ -300,7 +291,7 @@ class HostsTest {
                 return true;
             }
             """);
-        Result r = run("call", p.toString(), "page", "{\"url\": \"/a\"}", "--hosts", hosts.toString());
+        CliRun r = run("call", p.toString(), "page", "{\"url\": \"/a\"}", "--hosts", hosts.toString());
         assertEquals(0, r.code(), r.out() + r.err());
         // The host got the key: its answer says so. The report never shows it.
         assertEquals("authorized", report(r).get("result"));
@@ -318,7 +309,7 @@ class HostsTest {
             + "recording has fetch({\"url\": \"/a\", \"key\": {\"secret\": \"redacted\"}})", other.get("message"));
 
         // A reply that does not fit a secret's type is not quoted, in the trap or the record: it may be the secret.
-        Result bad = run("call", p.toString(), "ask", "{}", "--hosts", hosts.toString());
+        CliRun bad = run("call", p.toString(), "ask", "{}", "--hosts", hosts.toString());
         assertFalse(bad.out().contains("sk-live"), bad.out());
         assertEquals("host fn `pin` replied with JSON that is not Secret<u8>: reply: not the JSON of u8 (the value is secret)",
             ((Map<?, ?>) report(bad).get("error")).get("message"));
@@ -372,18 +363,18 @@ class HostsTest {
             """);
         String withheld = "(its output is not shown, as the call holds a secret: run the command by hand to see it)";
         // A reply that is not JSON, to a host fn whose result is a secret: it may be the secret, bare.
-        Result bare = run("call", p.toString(), "read_key", "{}", "--hosts", hosts.toString());
+        CliRun bare = run("call", p.toString(), "read_key", "{}", "--hosts", hosts.toString());
         assertFalse(bare.out().contains("sk-live"), bare.out());
         String message = (String) ((Map<?, ?>) report(bare).get("error")).get("message");
         assertTrue(message.startsWith("host fn `bare_key` failed: `") && message.endsWith("` replied with text that is not JSON "
             + withheld), message);
         // A standard error that repeats the request, a secret argument included.
-        Result echoed = run("call", p.toString(), "page", "{\"url\": \"/a\"}", "--hosts", hosts.toString());
+        CliRun echoed = run("call", p.toString(), "page", "{\"url\": \"/a\"}", "--hosts", hosts.toString());
         assertFalse(echoed.out().contains("sk-live"), echoed.out());
         message = (String) ((Map<?, ?>) report(echoed).get("error")).get("message");
         assertTrue(message.startsWith("host fn `fetch` failed: `") && message.endsWith("` exited with status 2 " + withheld), message);
         // A call that holds no secret still says what the command wrote, so that it can be put right.
-        Result plain = run("call", p.toString(), "read_note", "{}", "--hosts", hosts.toString());
+        CliRun plain = run("call", p.toString(), "read_note", "{}", "--hosts", hosts.toString());
         assertTrue(plain.out().contains("replied with text that is not JSON (") && plain.out().contains("sk-live-5678"), plain.out());
 
         // serve keeps the command's output from its callers anyway, and from its log too where a secret may be in it.
@@ -393,13 +384,9 @@ class HostsTest {
                 Json.obj("name", "read_key", "arguments", Json.obj()))) + "\n"
             + Json.write(Json.obj("jsonrpc", "2.0", "id", 3, "method", "tools/call", "params",
                 Json.obj("name", "page", "arguments", Json.obj("url", "/a")))) + "\n";
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
-        new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
-            new ByteArrayInputStream(session.getBytes(StandardCharsets.UTF_8)))
-            .run(new String[] {"serve", p.toString(), "--hosts", hosts.toString()});
-        String served = out.toString(StandardCharsets.UTF_8);
-        String log = err.toString(StandardCharsets.UTF_8);
+        CliRun r = CliRun.withInput(session, "serve", p.toString(), "--hosts", hosts.toString());
+        String served = r.out();
+        String log = r.err();
         assertTrue(served.contains("host fn `bare_key` failed: the host command replied with text that is not JSON"), served);
         assertTrue(log.contains("replied with text that is not JSON " + withheld), log);
         assertTrue(log.contains("exited with status 2 " + withheld), log);

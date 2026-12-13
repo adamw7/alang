@@ -1,5 +1,6 @@
 package alang.cli;
 
+import static alang.cli.CliRun.run;
 import static org.junit.jupiter.api.Assertions.*;
 
 import alang.ast.Ast.*;
@@ -19,21 +20,11 @@ class ToolsTest {
     @TempDir
     Path dir;
 
-    private record Result(int code, String out, String err) {}
-
-    private static Result run(String... args) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int code = new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8))
-            .run(args);
-        return new Result(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
-    }
-
     /** The definitions `alang tools` prints for {@code program}, checked to be one line of JSON. */
     private String tools(String program) throws IOException {
         Path p = dir.resolve("tools.al");
         Files.writeString(p, program, StandardCharsets.UTF_8);
-        Result r = run("tools", p.toString());
+        CliRun r = run("tools", p.toString());
         assertEquals(0, r.code(), r.err());
         assertEquals("", r.err());
         return r.out();
@@ -410,7 +401,7 @@ class ToolsTest {
                 assert spin(1000) == 499500;
             }
             """, StandardCharsets.UTF_8);
-        Result r = run("tools", p.toString());
+        CliRun r = run("tools", p.toString());
         assertEquals("[{\"n\": 1000}]", Json.write(((Map<?, ?>) ((List<?>) Json.parse(r.out())).get(0)).get("input_examples")));
         r = run("tools", p.toString(), "--max-steps", "100");
         assertEquals(0, r.code(), r.err());
@@ -457,7 +448,7 @@ class ToolsTest {
             Json.write(tool.get("input_examples")));
         Path p = dir.resolve("tools.al");
         // Four statements, and the float fixed() writes, which costs about as long as 22 more.
-        Result r = run("call", p.toString(), "distance", "{\"meters\": 1.5}");
+        CliRun r = run("call", p.toString(), "distance", "{\"meters\": 1.5}");
         assertEquals("{\"ok\": true, \"result\": \"1.5 m\", \"stdout\": \"\", \"steps\": 27}\n", r.out());
         r = run("call", p.toString(), "distance", "{\"meters\": 1.5, \"decimals\": 2}");
         assertEquals(0, r.code(), r.out());
@@ -608,7 +599,7 @@ class ToolsTest {
         Map<?, ?> tool = (Map<?, ?>) ((List<?>) Json.parse(tools(program))).get(0);
         assertEquals(List.of(), tool.get("input_examples") == null ? List.of() : tool.get("input_examples"));
         Path p = dir.resolve("tools.al");
-        Result r = run("call", p.toString(), "login", "{\"user\": \"ann\", \"password\": \"hunter2\"}");
+        CliRun r = run("call", p.toString(), "login", "{\"user\": \"ann\", \"password\": \"hunter2\"}");
         assertEquals("{\"ok\": true, \"result\": true, \"stdout\": \"\", \"steps\": 1}\n", r.out());
     }
 
@@ -634,7 +625,7 @@ class ToolsTest {
         assertTrue(param(program, "tries").contains("\"default\": 2"), param(program, "tries"));
         assertTrue(param(program, "account").contains("\"default\": 3"), param(program, "account"));
         // Left out, each still takes its default.
-        Result r = run("call", dir.resolve("tools.al").toString(), "sign_in", "{\"account\": {}}");
+        CliRun r = run("call", dir.resolve("tools.al").toString(), "sign_in", "{\"account\": {}}");
         assertEquals("{\"ok\": true, \"result\": false, \"stdout\": \"\", \"steps\": 1}\n", r.out());
     }
 }

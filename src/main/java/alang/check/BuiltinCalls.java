@@ -33,8 +33,7 @@ final class BuiltinCalls {
             case LEN, CAP -> {
                 if (!arity(c, 1)) return Type.I64;
                 Arg a = args.get(0);
-                Type t = ck.value(a, null);
-                Checker.readInPlace(a.expr());
+                Type t = readArg(a);
                 boolean keyed = t instanceof Type.MapT || t instanceof Type.SetT;
                 boolean ok = keyed || (b == Builtin.LEN ? Type.elementOf(t) != null
                     : (t instanceof Type.ListT || t instanceof Type.Str || t instanceof Type.DequeT));
@@ -416,8 +415,7 @@ final class BuiltinCalls {
                 Type ret = b == Builtin.ANY || b == Builtin.ALL ? Type.BOOL : Type.I64;
                 if (!arity(c, 2)) return ret;
                 Arg xs = args.get(0);
-                Type t = ck.value(xs, null);
-                Checker.readInPlace(xs.expr());
+                Type t = readArg(xs);
                 if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
                     if (!Type.isError(t)) {
                         ck.diags.error(Code.E0203, xs.span(), b.name + "() needs an array or list, found " + t,
@@ -552,15 +550,7 @@ final class BuiltinCalls {
                 return new Type.TupleT(List.of(Type.I64, Type.I64, Type.I64));
             }
             case HASH -> {
-                if (!arity(c, 1)) return Type.U64;
-                Type t = readArg(args.get(0));
-                boolean bytes = t instanceof Type.Str
-                    || (t instanceof Type.ListT || t instanceof Type.ArrayT) && Type.U8.equals(Type.elementOf(t));
-                if (!bytes && !Type.isError(t)) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), "hash() needs a str or an array or list of u8, found " + t,
-                        Type.isInt(t) ? "hash its text: var s: str[24] = \"\"; append(mut s, " + ck.exprText(args.get(0).expr())
-                            + "); then hash(s)" : null);
-                }
+                if (arity(c, 1)) bytesArg(b, args.get(0));
                 return Type.U64;
             }
             case VARIANTS -> {
@@ -824,8 +814,7 @@ final class BuiltinCalls {
             case MIN_BY, MAX_BY -> {
                 if (!arity(c, 2)) return Type.ERROR;
                 Arg xs = args.get(0);
-                Type t = ck.value(xs, null);
-                Checker.readInPlace(xs.expr());
+                Type t = readArg(xs);
                 if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
                     ck.expr(args.get(1).expr(), null);
                     if (!Type.isError(t)) ck.diags.error(Code.E0203, xs.span(), b.name + "() needs an array or list, found " + t);
@@ -1272,8 +1261,7 @@ final class BuiltinCalls {
             case PREFIX_SUMS -> {
                 if (!arity(c, 1)) return Type.ERROR;
                 Arg a = args.get(0);
-                Type t = ck.value(a, null);
-                Checker.readInPlace(a.expr());
+                Type t = readArg(a);
                 if (Type.isError(t)) return t;
                 Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
                 if (elem == null || !Type.isNumeric(elem)) {
@@ -1340,8 +1328,7 @@ final class BuiltinCalls {
             case MODE -> {
                 if (!arity(c, 1)) return Type.ERROR;
                 Arg a = args.get(0);
-                Type t = ck.value(a, null);
-                Checker.readInPlace(a.expr());
+                Type t = readArg(a);
                 if (Type.isError(t)) return t;
                 Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
                 if (elem == null || !Type.isInt(elem)) {
@@ -1526,8 +1513,7 @@ final class BuiltinCalls {
             case TRY_CONVERT -> {
                 if (!arity(c, 1)) return Type.ERROR;
                 Arg a = args.get(0);
-                Type x = ck.value(a, null);
-                Checker.readInPlace(a.expr());
+                Type x = readArg(a);
                 Type want = ck.successType(expected);
                 if (ck.fallible(expected) != 1 || want == null) {
                     return ck.error(Code.E0201, c.span, "try_convert() takes its type from the Option<T> it is stored in",
@@ -1696,7 +1682,7 @@ final class BuiltinCalls {
             || (t instanceof Type.ListT || t instanceof Type.ArrayT) && Type.U8.equals(Type.elementOf(t));
         if (!bytes && !Type.isError(t)) {
             ck.diags.error(Code.E0203, a.span(), b.name + "() needs a str or an array or list of u8, found " + t,
-                Type.isInt(t) ? "use its text: var s: str[24] = \"\"; append(mut s, " + ck.exprText(a.expr()) + "); then "
+                Type.isInt(t) ? (b == Builtin.HASH ? "hash" : "use") + " its text: var s: str[24] = \"\"; append(mut s, " + ck.exprText(a.expr()) + "); then "
                     + b.name + "(s)" : null);
         }
     }
@@ -1960,8 +1946,7 @@ final class BuiltinCalls {
 
     /** A read-only str argument; returns its type, or ERROR after reporting another type. */
     private Type textArg(Builtin b, Arg a) {
-        Type t = ck.value(a, null);
-        Checker.readInPlace(a.expr());
+        Type t = readArg(a);
         if (Type.isError(t) || t instanceof Type.Str) return t;
         return ck.error(Code.E0203, a.span(), b.name + "() needs a str, found " + t);
     }
@@ -2050,8 +2035,7 @@ final class BuiltinCalls {
 
     /** The numbers of mean, median, variance, stddev and percentile: an array or list of them. */
     private void statsArg(Builtin b, Arg a) {
-        Type t = ck.value(a, null);
-        Checker.readInPlace(a.expr());
+        Type t = readArg(a);
         Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
         if ((elem == null || !Type.isNumeric(elem)) && !Type.isError(t)) {
             ck.diags.error(Code.E0203, a.span(), b.name + "() needs an array or list of numbers, found " + t);

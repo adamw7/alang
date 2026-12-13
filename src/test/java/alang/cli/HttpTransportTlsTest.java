@@ -346,9 +346,6 @@ class HttpTransportTlsTest {
     }
 
     private static int cli(String... args) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
-        return new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
-            new ByteArrayInputStream(new byte[0])).run(args);
+        return CliRun.withInput("", args).code();
     }
 }

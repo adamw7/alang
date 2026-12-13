@@ -474,64 +474,9 @@ public final class Regex {
      * thread that made it is dropped, so the match of the next priority, or one further on, is found instead.
      */
     public static long run(Program prog, byte[] s, int len, boolean whole, int begin, int noEmptyAt, Meter meter) {
-        int n = prog.n;
-        int[] cpc = new int[n];
-        int[] cstart = new int[n];
-        int[] npc = new int[n];
-        int[] nstart = new int[n];
-        int[] mark = new int[n];
-        // For each jump, how many loops had been entered when it was last followed (see add); walked[n] counts them.
-        int[] walked = new int[n + 1];
-        int[] stack = new int[2 * n + 1];
-        long best = -1;
-        boolean matched = false;
-        int cn = 0;
-        for (int pos = begin; pos <= len; pos++) {
-            if (!matched && (!whole || pos == 0)) cn = add(prog, cpc, cstart, cn, 0, pos, pos, len, mark, walked, stack, meter);
-            if (cn == 0) {
-                if (matched || whole) break;
-                continue;
-            }
-            int nn = 0;
-            for (int i = 0; i < cn; i++) {
-                int pc = cpc[i];
-                meter.elements(1);
-                switch (prog.op[pc]) {
-                    case MATCH -> {
-                        if (whole && pos != len) continue;
-                        if (pos == noEmptyAt && cstart[i] == pos) continue;
-                        best = ((long) cstart[i] << 32) | pos;
-                        matched = true;
-                        // The threads after this one have lower priority: drop them.
-                        i = cn;
-                    }
-                    case CHAR -> {
-                        if (pos < len && (s[pos] & 0xFF) == prog.x[pc]) {
-                            nn = add(prog, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len, mark, walked, stack, meter);
-                        }
-                    }
-                    case ANY -> {
-                        if (pos < len && s[pos] != '\n') nn = add(prog, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len, mark, walked, stack, meter);
-                    }
-                    default -> {
-                        int c = pos < len ? s[pos] & 0xFF : -1;
-                        if (c >= 0 && (prog.classes[prog.x[pc]][c >> 6] >>> (c & 63) & 1) != 0) {
-                            nn = add(prog, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len, mark, walked, stack, meter);
-                        }
-                    }
-                }
-            }
-            int[] t = cpc;
-            cpc = npc;
-            npc = t;
-            t = cstart;
-            cstart = nstart;
-            nstart = t;
-            cn = nn;
-            if (matched && cn == 0) break;
-        }
-        if (whole) return matched ? 1 : -1;
-        return best;
+        int[] m = exec(prog, s, len, whole, begin, noEmptyAt, 0, meter);
+        if (whole) return m != null ? 1 : -1;
+        return m == null ? -1 : ((long) m[0] << 32) | m[1];
     }
 
     /**
@@ -542,8 +487,12 @@ public final class Regex {
      * the meter, and so does each SAVE it passes. The C prelude's al_re_captures runs the same machine.
      */
     public static int[] captures(Program prog, byte[] s, int len, int begin, Meter meter) {
+        return exec(prog, s, len, false, begin, -1, 2 * prog.groups, meter);
+    }
+
+    /** The machine of {@link #run} and {@link #captures}: the match, as {@link #captures} gives it, with {@code slots} capture slots. */
+    private static int[] exec(Program prog, byte[] s, int len, boolean whole, int begin, int noEmptyAt, int slots, Meter meter) {
         int n = prog.n;
-        int slots = 2 * prog.groups;
         int[] cpc = new int[n];
         int[] cstart = new int[n];
         int[] npc = new int[n];
@@ -551,6 +500,7 @@ public final class Regex {
         int[][] ccaps = new int[n][slots];
         int[][] ncaps = new int[n][slots];
         int[] mark = new int[n];
+        // For each jump, how many loops had been entered when it was last followed (see add); walked[n] counts them.
         int[] walked = new int[n + 1];
         int[] stack = new int[2 * n + 1];
         // The slots of the thread on each place of the stack: a thread keeps its place when it goes on alone.
@@ -560,9 +510,11 @@ public final class Regex {
         int[] best = null;
         int cn = 0;
         for (int pos = begin; pos <= len; pos++) {
-            if (best == null) cn = addCaptures(prog, cpc, cstart, ccaps, cn, 0, pos, none, pos, len, mark, walked, stack, scaps, meter);
+            if (best == null && (!whole || pos == 0)) {
+                cn = add(prog, cpc, cstart, ccaps, cn, 0, pos, none, pos, len, mark, walked, stack, scaps, meter);
+            }
             if (cn == 0) {
-                if (best != null) break;
+                if (best != null || whole) break;
                 continue;
             }
             int nn = 0;
@@ -572,6 +524,8 @@ public final class Regex {
                 int next = -1;
                 switch (prog.op[pc]) {
                     case MATCH -> {
+                        if (whole && pos != len) continue;
+                        if (pos == noEmptyAt && cstart[i] == pos) continue;
                         best = new int[2 + slots];
                         best[0] = cstart[i];
                         best[1] = pos;
@@ -591,8 +545,7 @@ public final class Regex {
                     }
                 }
                 if (next >= 0) {
-                    nn = addCaptures(prog, npc, nstart, ncaps, nn, next, cstart[i], ccaps[i], pos + 1, len, mark, walked, stack, scaps,
-                        meter);
+                    nn = add(prog, npc, nstart, ncaps, nn, next, cstart[i], ccaps[i], pos + 1, len, mark, walked, stack, scaps, meter);
                 }
             }
             int[] t = cpc;
@@ -611,12 +564,17 @@ public final class Regex {
     }
 
     /**
-     * {@link #add}, with the capture slots {@code caps} of the thread: a SAVE records {@code pos} in its slot and goes on
-     * to the next instruction, taking no mark, so that the same instructions are reached in the same order as by the
-     * program without them; each thread added to the list takes the slots of the path that reached it.
+     * Adds the thread at {@code pc0} that started at {@code start}, with the capture slots {@code caps}, to the list of
+     * position {@code pos}, following jumps, splits (the first branch first) and anchors, and leaving a loop whose
+     * iteration matched the empty text; returns the list's new length. Each split, anchor and consuming instruction is
+     * taken at most once per position. A jump is followed again once a loop has been entered at this position since it
+     * last was ({@code walked[pc]} against the count in {@code walked[n]}), as only then can it lead somewhere new: out
+     * of that loop. A SAVE records {@code pos} in its slot and goes on to the next instruction, taking no mark, so that
+     * the same instructions are reached in the same order as by the program without them; each thread added to the
+     * list takes the slots of the path that reached it.
      */
-    private static int addCaptures(Program prog, int[] lpc, int[] lstart, int[][] lcaps, int ln, int pc0, int start, int[] caps,
-                                   int pos, int len, int[] mark, int[] walked, int[] stack, int[][] scaps, Meter meter) {
+    private static int add(Program prog, int[] lpc, int[] lstart, int[][] lcaps, int ln, int pc0, int start, int[] caps,
+                           int pos, int len, int[] mark, int[] walked, int[] stack, int[][] scaps, Meter meter) {
         int gen = pos + 1;
         int entered = prog.n;
         int slots = caps.length;
@@ -632,63 +590,6 @@ public final class Regex {
                 stack[sp++] = pc + 1;
                 continue;
             }
-            if (prog.op[pc] == JMP) {
-                if (mark[pc] == gen && walked[pc] == walked[entered]) continue;
-                mark[pc] = gen;
-                walked[pc] = walked[entered];
-                meter.elements(1);
-                int to = prog.x[pc];
-                stack[sp++] = to < pc && mark[to] == gen ? prog.y[to] : to;
-                continue;
-            }
-            if (mark[pc] == gen) {
-                if (loopAt(prog, pc)) {
-                    meter.elements(1);
-                    stack[sp++] = prog.y[pc];
-                }
-                continue;
-            }
-            mark[pc] = gen;
-            meter.elements(1);
-            switch (prog.op[pc]) {
-                case SPLIT -> {
-                    if (loopAt(prog, pc)) walked[entered]++;
-                    stack[sp++] = prog.y[pc];
-                    System.arraycopy(cur, 0, scaps[sp], 0, slots);
-                    stack[sp++] = prog.x[pc];
-                }
-                case BOL -> {
-                    if (pos == 0) stack[sp++] = pc + 1;
-                }
-                case EOL -> {
-                    if (pos == len) stack[sp++] = pc + 1;
-                }
-                default -> {
-                    lpc[ln] = pc;
-                    lstart[ln] = start;
-                    System.arraycopy(cur, 0, lcaps[ln], 0, slots);
-                    ln++;
-                }
-            }
-        }
-        return ln;
-    }
-
-    /**
-     * Adds the thread at {@code pc} that started at {@code start} to the list of position {@code pos}, following jumps,
-     * splits (the first branch first) and anchors, and leaving a loop whose iteration matched the empty text; returns
-     * the list's new length. Each split, anchor and consuming instruction is taken at most once per position. A jump
-     * is followed again once a loop has been entered at this position since it last was ({@code walked[pc]} against
-     * the count in {@code walked[n]}), as only then can it lead somewhere new: out of that loop.
-     */
-    private static int add(Program prog, int[] lpc, int[] lstart, int ln, int pc0, int start, int pos, int len, int[] mark,
-                           int[] walked, int[] stack, Meter meter) {
-        int gen = pos + 1;
-        int entered = prog.n;
-        int sp = 0;
-        stack[sp++] = pc0;
-        while (sp > 0) {
-            int pc = stack[--sp];
             if (prog.op[pc] == JMP) {
                 // A jump back is the end of an iteration of x*. If its loop was already entered at this position,
                 // this iteration matched the empty text: as in Perl, the loop ends here, so the thread goes on after
@@ -721,8 +622,9 @@ public final class Regex {
             switch (prog.op[pc]) {
                 case SPLIT -> {
                     if (loopAt(prog, pc)) walked[entered]++;
-                    // The second branch waits under the first, which is followed first.
+                    // The second branch waits under the first, which is followed first, with a copy of its slots.
                     stack[sp++] = prog.y[pc];
+                    System.arraycopy(cur, 0, scaps[sp], 0, slots);
                     stack[sp++] = prog.x[pc];
                 }
                 case BOL -> {
@@ -734,6 +636,7 @@ public final class Regex {
                 default -> {
                     lpc[ln] = pc;
                     lstart[ln] = start;
+                    System.arraycopy(cur, 0, lcaps[ln], 0, slots);
                     ln++;
                 }
             }

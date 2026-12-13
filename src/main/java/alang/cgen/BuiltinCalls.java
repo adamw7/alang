@@ -181,15 +181,9 @@ final class BuiltinCalls {
                     gen.emit("uint32_t al_before = " + sp + "->len;");
                     gen.emit("al_out al_o = {0, " + sp + "->b, " + cap + "u, " + sp + "->len};");
                     vals.get(i).accept("&al_o");
-                    gen.open("if (al_o.len > " + cap + "u) {");
-                    gen.emit("al_out al_e = al_trap_begin(\"R0004\");");
-                    gen.emit("AL_PUTS(&al_e, \"append exceeds str capacity " + cap + " (length \");");
-                    gen.emit("al_fmt_u64(&al_e, al_before);");
-                    gen.emit("AL_PUTS(&al_e, \", appending \");");
-                    gen.emit("al_fmt_u64(&al_e, al_o.len - al_before);");
-                    gen.emit("AL_PUTS(&al_e, \" bytes)\");");
-                    gen.emit("al_trap_end(&al_e, " + at + ");");
-                    gen.close("}");
+                    gen.trapIf("al_o.len > " + cap + "u", "R0004", at, CGen.puts("append exceeds str capacity " + cap + " (length "),
+                        "al_fmt_u64(&al_e, al_before);", CGen.puts(", appending "), "al_fmt_u64(&al_e, al_o.len - al_before);",
+                        CGen.puts(" bytes)"));
                     gen.emit(sp + "->len = al_o.len;");
                     gen.close("}");
                 }
@@ -433,14 +427,8 @@ final class BuiltinCalls {
                 String x = gen.tmp(c.type, gen.lower(args.get(0).expr()));
                 String lo = gen.tmp(c.type, gen.lower(args.get(1).expr()));
                 String hi = gen.tmp(c.type, gen.lower(args.get(2).expr()));
-                gen.open("if (!(" + lo + " <= " + hi + ")) {");
-                gen.emit("al_out al_e = al_trap_begin(\"R0013\");");
-                gen.emit("AL_PUTS(&al_e, \"clamp needs lo <= hi, found lo \");");
-                gen.emit(gen.fmtStmt(c.type, "&al_e", lo, "0"));
-                gen.emit("AL_PUTS(&al_e, \" and hi \");");
-                gen.emit(gen.fmtStmt(c.type, "&al_e", hi, "0"));
-                gen.emit("al_trap_end(&al_e, " + at + ");");
-                gen.close("}");
+                gen.trapIf("!(" + lo + " <= " + hi + ")", "R0013", at, CGen.puts("clamp needs lo <= hi, found lo "),
+                    gen.fmtStmt(c.type, "&al_e", lo, "0"), CGen.puts(" and hi "), gen.fmtStmt(c.type, "&al_e", hi, "0"));
                 return gen.tmp(c.type, x + " < " + lo + " ? " + lo + " : (" + x + " > " + hi + " ? " + hi + " : " + x + ")");
             }
             case POW -> {
@@ -1005,29 +993,14 @@ final class BuiltinCalls {
                 String r = gen.tmp(lt, "{0}");
                 String ok = gen.tmp(Type.BOOL, "0");
                 gen.open("{");
-                gen.emit("al_re " + re + ";");
+                compileRegex(c, re, p, at);
                 gen.emit("uint32_t " + buf + "[AL_RE_CAPS_WORDS(" + alang.interp.Regex.captureSlots(lt.cap()) + ")];");
                 gen.emit("uint32_t " + from + " = 0, " + to + " = 0, *" + caps + " = NULL, " + g + ";");
-                gen.open("if (al_re_compile_as(&" + re + ", (" + p + ").b, (" + p + ").len, 1) < 0) {");
-                gen.emit("al_out al_e = al_trap_begin(\"R0013\");");
-                gen.emit("AL_PUTS(&al_e, \"re_captures() pattern is not valid: \");");
-                gen.emit("al_puts_c(&al_e, " + re + ".why);");
-                gen.emit("if (" + re + ".esc != 0) { char al_c = (char)" + re + ".esc; al_put(&al_e, &al_c, 1); }");
-                gen.emit("AL_PUTS(&al_e, \" at byte \");");
-                gen.emit("al_fmt_u64(&al_e, " + re + ".at);");
-                gen.emit("al_trap_end(&al_e, " + at + ");");
-                gen.close("}");
                 String begin = pos == null ? "0u" : "al_pos_at_most(" + pos + ", (" + v + ").len, \"re_captures start\", " + at + ")";
                 gen.emit(from + " = " + begin + ";");
-                gen.open("if (" + re + ".groups + 1 > " + lt.cap() + ") {");
-                gen.emit("al_out al_e = al_trap_begin(\"R0004\");");
-                gen.emit("AL_PUTS(&al_e, \"re_captures makes \");");
-                gen.emit("al_fmt_u64(&al_e, (uint64_t)" + re + ".groups + 1u);");
-                gen.emit("AL_PUTS(&al_e, \" pieces, the match and its \");");
-                gen.emit("al_fmt_u64(&al_e, (uint64_t)" + re + ".groups);");
-                gen.emit("al_puts_c(&al_e, " + CGen.cString(CGen.utf8(" group(s), more than the capacity of " + lt)) + ");");
-                gen.emit("al_trap_end(&al_e, " + at + ");");
-                gen.close("}");
+                gen.trapIf(re + ".groups + 1 > " + lt.cap(), "R0004", at, CGen.puts("re_captures makes "),
+                    "al_fmt_u64(&al_e, (uint64_t)" + re + ".groups + 1u);", CGen.puts(" pieces, the match and its "),
+                    "al_fmt_u64(&al_e, (uint64_t)" + re + ".groups);", CGen.puts(" group(s), more than the capacity of " + lt));
                 gen.emit(ok + " = al_re_captures(&" + re + ", (" + v + ").b, (" + v + ").len, " + from + ", " + buf + ", &" + from + ", &" + to
                     + ", &" + caps + ") != 0;");
                 gen.open("if (" + ok + ") {");
@@ -1301,15 +1274,8 @@ final class BuiltinCalls {
                 gen.open("{");
                 gen.emit(gen.ct(t) + " *" + sp + " = &(" + place + ");");
                 gen.emit("uint32_t " + i + ";");
-                gen.open("if (" + n + " > " + cap + "u - " + sp + "->len) {");
-                gen.emit("al_out al_e = al_trap_begin(\"R0004\");");
-                gen.emit("AL_PUTS(&al_e, \"extend exceeds list capacity " + cap + " (length \");");
-                gen.emit("al_fmt_u64(&al_e, " + sp + "->len);");
-                gen.emit("AL_PUTS(&al_e, \", adding \");");
-                gen.emit("al_fmt_u64(&al_e, " + n + ");");
-                gen.emit("AL_PUTS(&al_e, \")\");");
-                gen.emit("al_trap_end(&al_e, " + at + ");");
-                gen.close("}");
+                gen.trapIf(n + " > " + cap + "u - " + sp + "->len", "R0004", at, CGen.puts("extend exceeds list capacity " + cap + " (length "),
+                    "al_fmt_u64(&al_e, " + sp + "->len);", CGen.puts(", adding "), "al_fmt_u64(&al_e, " + n + ");", CGen.puts(")"));
                 gen.open("for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
                 Type from = Type.elementOf(ys.type);
                 gen.emit(sp + "->v[" + sp + "->len++] = " + gen.coerce("(" + h + ").v[" + i + "]", from, elem) + ";");
@@ -1700,12 +1666,7 @@ final class BuiltinCalls {
             case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
             case PANIC -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
-                gen.open("{");
-                gen.emit("al_out al_e = al_trap_begin(\"R0010\");");
-                gen.emit("AL_PUTS(&al_e, \"panic: \");");
-                gen.emit("al_fmt_str(&al_e, (" + v + ").b, (" + v + ").len, 0);");
-                gen.emit("al_trap_end(&al_e, " + at + ");");
-                gen.close("}");
+                gen.trapIf(null, "R0010", at, CGen.puts("panic: "), "al_fmt_str(&al_e, (" + v + ").b, (" + v + ").len, 0);");
                 return null;
             }
             default -> {
@@ -1761,12 +1722,8 @@ final class BuiltinCalls {
                 String r = gen.tmp(c.type, pct ? "0.0" : "0");
                 long cap = Math.max(1, xs.type instanceof Type.ArrayT arr ? arr.len() : Type.capacity(xs.type));
                 if (pct) {
-                    gen.open("if (!(" + p + " >= 0.0 && " + p + " <= 100.0)) {");
-                    gen.emit("al_out al_e = al_trap_begin(\"R0013\");");
-                    gen.emit("AL_PUTS(&al_e, \"percentile() needs a percentile from 0.0 to 100.0, found \");");
-                    gen.emit(gen.fmtStmt(Type.F64, "&al_e", p, "0"));
-                    gen.emit("al_trap_end(&al_e, " + at + ");");
-                    gen.close("}");
+                    gen.rangeTrap("!(" + p + " >= 0.0 && " + p + " <= 100.0)", "percentile() needs a percentile from 0.0 to 100.0, found ",
+                        Type.F64, p, at);
                 }
                 gen.open("{");
                 gen.emit(gen.ct(bt) + " " + buf + "[" + cap + "];");
@@ -1838,14 +1795,8 @@ final class BuiltinCalls {
                 boolean noSuffix = args.size() < 3;
                 String big = signed ? "(int64_t)(" + max + ") < " + (noSuffix ? "0" : "(int64_t)" + suffix[1])
                     : noSuffix ? "0" : "(uint64_t)(" + max + ") < (uint64_t)" + suffix[1];
-                gen.open("if (" + big + ") {");
-                gen.emit("al_out al_e = al_trap_begin(\"R0013\");");
-                gen.emit("AL_PUTS(&al_e, \"truncate() needs at least len(suffix), \");");
-                gen.emit("al_fmt_u64(&al_e, (uint64_t)" + suffix[1] + ");");
-                gen.emit("AL_PUTS(&al_e, \", bytes, found \");");
-                gen.emit(gen.fmtStmt(mt, "&al_e", max, "0"));
-                gen.emit("al_trap_end(&al_e, " + at + ");");
-                gen.close("}");
+                gen.trapIf(big, "R0013", at, CGen.puts("truncate() needs at least len(suffix), "),
+                    "al_fmt_u64(&al_e, (uint64_t)" + suffix[1] + ");", CGen.puts(", bytes, found "), gen.fmtStmt(mt, "&al_e", max, "0"));
                 String r = gen.tmp(c.type, "{0}");
                 String fits = signed ? "(int64_t)(" + v + ").len <= (int64_t)(" + max + ")" : "(uint64_t)(" + v + ").len <= (uint64_t)(" + max + ")";
                 gen.open("if (" + fits + ") {");
@@ -1970,12 +1921,7 @@ final class BuiltinCalls {
                 gen.open("{");
                 gen.emit("al_glob al_g;");
                 gen.emit("const char *al_why = al_glob_compile(&al_g, (" + p + ").b, (" + p + ").len);");
-                gen.open("if (al_why != 0) {");
-                gen.emit("al_out al_e = al_trap_begin(\"R0013\");");
-                gen.emit("AL_PUTS(&al_e, \"glob_match() pattern is not valid: \");");
-                gen.emit("al_puts_c(&al_e, al_why);");
-                gen.emit("al_trap_end(&al_e, " + at + ");");
-                gen.close("}");
+                gen.trapIf("al_why != 0", "R0013", at, CGen.puts("glob_match() pattern is not valid: "), "al_puts_c(&al_e, al_why);");
                 gen.emit(r + " = al_glob_match(&al_g, (" + s + ").b, (" + s + ").len);");
                 gen.close("}");
                 yield r;
@@ -2082,14 +2028,8 @@ final class BuiltinCalls {
                 String bad = (Type.kind(it).signed ? "(int64_t)(" + i + ") < 0 || " + n + " < " + size + "u || (int64_t)(" + i
                     + ") > (int64_t)(" + n + " - " + size + "u)" : n + " < " + size + "u || (uint64_t)(" + i + ") > (uint64_t)(" + n + " - "
                     + size + "u)");
-                gen.open("if (" + bad + ") {");
-                gen.emit("al_out al_e = al_trap_begin(\"R0003\");");
-                gen.emit("AL_PUTS(&al_e, " + CGen.cString(CGen.utf8(c.name + "() reads " + size + " bytes from position ")) + ");");
-                gen.emit(gen.fmtStmt(it, "&al_e", i, "0"));
-                gen.emit("AL_PUTS(&al_e, \", but the data has \");");
-                gen.emit("al_fmt_u64(&al_e, (uint64_t)" + n + ");");
-                gen.emit("al_trap_end(&al_e, " + at + ");");
-                gen.close("}");
+                gen.trapIf(bad, "R0003", at, CGen.puts(c.name + "() reads " + size + " bytes from position "), gen.fmtStmt(it, "&al_e", i, "0"),
+                    CGen.puts(", but the data has "), "al_fmt_u64(&al_e, (uint64_t)" + n + ");");
                 yield gen.tmp(c.type, "(" + CGen.cPrim(k) + ")al_read_bytes(" + d[0] + " + (uint32_t)(" + i + "), " + size + ", "
                     + (c.builtin == Builtin.READ_LE ? 1 : 0) + ")");
             }
@@ -2101,13 +2041,8 @@ final class BuiltinCalls {
                 int size = Type.kind(x.type).bits / 8;
                 int cap = Type.capacity(t);
                 String data = elems(t, place);
-                gen.open("if (" + cap + "u - (" + place + ").len < " + size + "u) {");
-                gen.emit("al_out al_e = al_trap_begin(\"R0004\");");
-                gen.emit("AL_PUTS(&al_e, " + CGen.cString(CGen.utf8(c.name + "() adds " + size + " bytes to ")) + ");");
-                gen.emit("al_fmt_u64(&al_e, (uint64_t)(" + place + ").len);");
-                gen.emit("AL_PUTS(&al_e, " + CGen.cString(CGen.utf8(" of capacity " + cap)) + ");");
-                gen.emit("al_trap_end(&al_e, " + at + ");");
-                gen.close("}");
+                gen.trapIf(cap + "u - (" + place + ").len < " + size + "u", "R0004", at, CGen.puts(c.name + "() adds " + size + " bytes to "),
+                    "al_fmt_u64(&al_e, (uint64_t)(" + place + ").len);", CGen.puts(" of capacity " + cap));
                 gen.emit("al_write_bytes(" + data + " + (" + place + ").len, (uint64_t)(" + v + "), " + size + ", "
                     + (c.builtin == Builtin.PUSH_LE ? 1 : 0) + ");");
                 gen.emit("(" + place + ").len += " + size + "u;");
@@ -2162,18 +2097,16 @@ final class BuiltinCalls {
         return optionValue(c.type, ok, out);
     }
 
-    /** Declares the al_re re in the block open now and compiles the pattern in the lvalue p into it; traps if it is not valid. */
+    /**
+     * Declares the al_re re in the block open now and compiles the pattern in the lvalue p into it, with captures for
+     * re_captures; traps if it is not valid.
+     */
     void compileRegex(Call c, String re, String p, String at) {
         gen.emit("al_re " + re + ";");
-        gen.open("if (al_re_compile(&" + re + ", (" + p + ").b, (" + p + ").len) < 0) {");
-        gen.emit("al_out al_e = al_trap_begin(\"R0013\");");
-        gen.emit("AL_PUTS(&al_e, \"" + c.name + "() pattern is not valid: \");");
-        gen.emit("al_puts_c(&al_e, " + re + ".why);");
-        gen.emit("if (" + re + ".esc != 0) { char al_c = (char)" + re + ".esc; al_put(&al_e, &al_c, 1); }");
-        gen.emit("AL_PUTS(&al_e, \" at byte \");");
-        gen.emit("al_fmt_u64(&al_e, " + re + ".at);");
-        gen.emit("al_trap_end(&al_e, " + at + ");");
-        gen.close("}");
+        gen.trapIf("al_re_compile(&" + re + ", (" + p + ").b, (" + p + ").len, " + (c.builtin == Builtin.RE_CAPTURES ? 1 : 0) + ") < 0",
+            "R0013", at, CGen.puts(c.name + "() pattern is not valid: "), "al_puts_c(&al_e, " + re + ".why);",
+            "if (" + re + ".esc != 0) { char al_c = (char)" + re + ".esc; al_put(&al_e, &al_c, 1); }", CGen.puts(" at byte "),
+            "al_fmt_u64(&al_e, " + re + ".at);");
     }
 
     /**

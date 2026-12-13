@@ -1248,16 +1248,10 @@ public final class CGen {
             for (Expr e : f.ensures) {
                 open("{");
                 String c = lower(e);
-                open("if (!(" + c + ")) {");
-                emit("al_out al_e = al_trap_begin(\"R0007\");");
-                emit("AL_PUTS(&al_e, " + cString(utf8("postcondition of `" + f.name + "` failed: ensures " + text(e.span))) + ");");
-                if (f.resultVar != null) {
-                    emit("AL_PUTS(&al_e, \" (result = \");");
-                    emit(fmtStmt(f.ret, "&al_e", cName(f.resultVar), "1"));
-                    emit("AL_PUTS(&al_e, \")\");");
-                }
-                emit("al_trap_end(&al_e, " + loc(e.span) + ");");
-                close(2);
+                String failed = puts("postcondition of `" + f.name + "` failed: ensures " + text(e.span));
+                if (f.resultVar == null) trapIf("!(" + c + ")", "R0007", loc(e.span), failed);
+                else trapIf("!(" + c + ")", "R0007", loc(e.span), failed, puts(" (result = "), fmtStmt(f.ret, "&al_e", cName(f.resultVar), "1"), puts(")"));
+                close("}");
             }
             if (f.resultVar != null) emit("return " + cName(f.resultVar) + ";");
         } else if (!(f.ret instanceof Type.Void)) {
@@ -1757,13 +1751,8 @@ public final class CGen {
                 emit("if (!(" + g + ")) break;");
             }
         }
-        open("if (" + count + " >= " + lim + ") {");
-        emit("al_out al_e = al_trap_begin(\"R0008\");");
-        emit("AL_PUTS(&al_e, \"while loop exceeded its limit of \");");
-        emit((unsigned ? "al_fmt_u64(&al_e, " : "al_fmt_i64(&al_e, ") + lim + ");");
-        emit("AL_PUTS(&al_e, \" iterations\");");
-        emit("al_trap_end(&al_e, " + loc(w.span) + ");");
-        close("}");
+        trapIf(count + " >= " + lim, "R0008", loc(w.span), puts("while loop exceeded its limit of "),
+            (unsigned ? "al_fmt_u64(&al_e, " : "al_fmt_i64(&al_e, ") + lim + ");", puts(" iterations"));
         emit(count + "++;");
         bind(binds);
         // The body goes straight into the loop: a block of its own made each while loop three brackets
@@ -2148,16 +2137,8 @@ public final class CGen {
             String l = lowerLvalue(b.left);
             String r = lowerLvalue(b.right);
             String ok = compare(b, l, r);
-            open("if (!(" + ok + ")) {");
-            emit("al_out al_e = al_trap_begin(\"R0005\");");
-            emit("AL_PUTS(&al_e, " + prefix + ");");
-            emit("AL_PUTS(&al_e, \" (left: \");");
-            emit(fmtStmt(b.left.type, "&al_e", l, "1"));
-            emit("AL_PUTS(&al_e, \", right: \");");
-            emit(fmtStmt(b.right.type, "&al_e", r, "1"));
-            emit("AL_PUTS(&al_e, \")\");");
-            emit("al_trap_end(&al_e, " + loc(a.span) + ");");
-            close("}");
+            trapIf("!(" + ok + ")", "R0005", loc(a.span), "AL_PUTS(&al_e, " + prefix + ");", puts(" (left: "),
+                fmtStmt(b.left.type, "&al_e", l, "1"), puts(", right: "), fmtStmt(b.right.type, "&al_e", r, "1"), puts(")"));
             return;
         }
         String v = lower(c);
@@ -2974,12 +2955,24 @@ public final class CGen {
 
     /** Traps (R0013) when {@code cond} holds, with {@code message} and then the value {@code v} of type {@code t}. */
     void rangeTrap(String cond, String message, Type t, String v, String at) {
-        open("if (" + cond + ") {");
-        emit("al_out al_e = al_trap_begin(\"R0013\");");
-        emit("AL_PUTS(&al_e, " + cString(utf8(message)) + ");");
-        emit(fmtStmt(t, "&al_e", v, "0"));
+        trapIf(cond, "R0013", at, puts(message), fmtStmt(t, "&al_e", v, "0"));
+    }
+
+    /**
+     * Emits a trap with the code at {@code at} if cond holds (always, for a null cond): its message is what the statements
+     * {@code message} write to al_e.
+     */
+    void trapIf(String cond, String code, String at, String... message) {
+        open(cond == null ? "{" : "if (" + cond + ") {");
+        emit("al_out al_e = al_trap_begin(\"" + code + "\");");
+        for (String m : message) emit(m);
         emit("al_trap_end(&al_e, " + at + ");");
         close("}");
+    }
+
+    /** The statement that writes text to al_e, the message of a trap. */
+    static String puts(String text) {
+        return "AL_PUTS(&al_e, " + cString(utf8(text)) + ");";
     }
 
     private String binary(Binary b) {

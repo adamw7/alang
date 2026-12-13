@@ -1142,7 +1142,7 @@ static int al_re_code(al_re *r, int k) {
 
 /* Compiles a pattern into r, with captures for re_captures (see Regex.compile); 0, or -1 with r->why, r->at (and
    r->esc) saying why it is not valid. */
-static int al_re_compile_as(al_re *r, const uint8_t *p, uint32_t len, int captures) {
+static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len, int captures) {
     int root;
     r->captures = captures;
     r->groups = 0;
@@ -1161,108 +1161,17 @@ static int al_re_compile_as(al_re *r, const uint8_t *p, uint32_t len, int captur
     return 0;
 }
 
-static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len) {
-    return al_re_compile_as(r, p, len, 0);
-}
-
 /* Whether the instruction at pc is the split of a loop x*: the jump just before where it leaves goes back to it. */
 static int al_re_loop_at(const al_re *r, int pc) {
     int back = r->y[pc] - 1;
     return r->op[pc] == AL_RC_SPLIT && back > pc && r->op[back] == AL_RC_JMP && r->x[back] == pc;
 }
 
-static uint32_t al_re_add(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32_t ln, int pc0, uint32_t start, uint32_t pos, uint32_t len) {
-    uint32_t gen = pos + 1;
-    int sp = 0;
-    r->stack[sp++] = (uint16_t)pc0;
-    while (sp > 0) {
-        int pc = r->stack[--sp];
-        if (r->op[pc] == AL_RC_JMP) {
-            /* The end of an iteration of x* whose loop was already entered here matched empty: leave the loop. A
-               jump is followed again once a loop has been entered here since it last was (see Regex.add). */
-            if (r->mark[pc] == gen && r->walked[pc] == r->entered) continue;
-            r->mark[pc] = gen;
-            r->walked[pc] = r->entered;
-            r->stack[sp++] = r->x[pc] < pc && r->mark[r->x[pc]] == gen ? r->y[r->x[pc]] : r->x[pc];
-            continue;
-        }
-        if (r->mark[pc] == gen) {
-            /* A loop already entered here, reached again from in front: go on after it (see Regex.add). */
-            if (al_re_loop_at(r, pc)) r->stack[sp++] = r->y[pc];
-            continue;
-        }
-        r->mark[pc] = gen;
-        switch (r->op[pc]) {
-        case AL_RC_SPLIT:
-            if (al_re_loop_at(r, pc)) r->entered++;
-            r->stack[sp++] = r->y[pc];
-            r->stack[sp++] = r->x[pc];
-            break;
-        case AL_RC_BOL: if (pos == 0) r->stack[sp++] = (uint16_t)(pc + 1); break;
-        case AL_RC_EOL: if (pos == len) r->stack[sp++] = (uint16_t)(pc + 1); break;
-        default:
-            lpc[ln] = (uint16_t)pc;
-            lstart[ln] = start;
-            ln++;
-        }
-    }
-    return ln;
-}
-
-/* Runs the program of r on s: with whole, 1 if it matches all of s, else 0; otherwise whether it matches somewhere,
-   at begin or after it, and where its leftmost match starts and ends; an empty match at no_empty_at is passed over. */
-static int al_re_run(al_re *r, const uint8_t *s, uint32_t len, int whole, uint32_t begin, int64_t no_empty_at, uint32_t *from,
-                     uint32_t *to) {
-    uint16_t *cpc = r->cpc, *npc = r->npc, *tp;
-    uint32_t *cstart = r->cstart, *nstart = r->nstart, *ts;
-    uint32_t cn = 0, pos, i;
-    int matched = 0;
-    for (i = 0; i < (uint32_t)r->n; i++) r->mark[i] = r->walked[i] = 0;
-    r->entered = 0;
-    for (pos = begin; pos <= len; pos++) {
-        uint32_t nn = 0;
-        if (!matched && (!whole || pos == 0)) cn = al_re_add(r, cpc, cstart, cn, 0, pos, pos, len);
-        if (cn == 0) {
-            if (matched || whole) break;
-            continue;
-        }
-        for (i = 0; i < cn; i++) {
-            int pc = cpc[i];
-            int c = pos < len ? s[pos] : -1;
-            switch (r->op[pc]) {
-            case AL_RC_MATCH:
-                if (whole && pos != len) continue;
-                /* re_replace and re_split pass over an empty match where the last one ended empty (see Regex.run). */
-                if ((int64_t)pos == no_empty_at && cstart[i] == pos) continue;
-                *from = cstart[i];
-                *to = pos;
-                matched = 1;
-                i = cn;
-                break;
-            case AL_RC_CHAR:
-                if (c == r->x[pc]) nn = al_re_add(r, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len);
-                break;
-            case AL_RC_ANY:
-                if (c >= 0 && c != '\n') nn = al_re_add(r, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len);
-                break;
-            default:
-                if (c >= 0 && ((r->classes[r->x[pc]][c >> 6] >> (c & 63)) & 1)) {
-                    nn = al_re_add(r, npc, nstart, nn, pc + 1, cstart[i], pos + 1, len);
-                }
-            }
-        }
-        tp = cpc; cpc = npc; npc = tp;
-        ts = cstart; cstart = nstart; nstart = ts;
-        cn = nn;
-        if (matched && cn == 0) break;
-    }
-    return matched;
-}
-
-/* al_re_add with the capture slots of the thread, k of them, in caps; each place of the stack has its own in scaps, and
-   each thread added to the list takes those of its place in lcaps (see Regex.addCaptures). */
-static uint32_t al_re_add_caps(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32_t *lcaps, uint32_t ln, int pc0, uint32_t start,
-                               const uint32_t *caps, uint32_t *scaps, int k, uint32_t pos, uint32_t len) {
+/* Adds the thread at pc0 that started at start, with the capture slots of the thread, k of them, in caps, to the list
+   of position pos (see Regex.add); each place of the stack has its own slots in scaps, and each thread added to the
+   list takes those of its place in lcaps. */
+static uint32_t al_re_add(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32_t *lcaps, uint32_t ln, int pc0, uint32_t start,
+                          const uint32_t *caps, uint32_t *scaps, int k, uint32_t pos, uint32_t len) {
     uint32_t gen = pos + 1;
     int sp = 0, j;
     for (j = 0; j < k; j++) scaps[j] = caps[j];
@@ -1276,6 +1185,8 @@ static uint32_t al_re_add_caps(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32
             continue;
         }
         if (r->op[pc] == AL_RC_JMP) {
+            /* The end of an iteration of x* whose loop was already entered here matched empty: leave the loop. A
+               jump is followed again once a loop has been entered here since it last was (see Regex.add). */
             if (r->mark[pc] == gen && r->walked[pc] == r->entered) continue;
             r->mark[pc] = gen;
             r->walked[pc] = r->entered;
@@ -1283,6 +1194,7 @@ static uint32_t al_re_add_caps(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32
             continue;
         }
         if (r->mark[pc] == gen) {
+            /* A loop already entered here, reached again from in front: go on after it (see Regex.add). */
             if (al_re_loop_at(r, pc)) r->stack[sp++] = r->y[pc];
             continue;
         }
@@ -1306,12 +1218,11 @@ static uint32_t al_re_add_caps(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32
     return ln;
 }
 
-/* Runs the program of r, compiled with captures, on s as al_re_run does from begin: whether it matches, and where the
-   match and each group that captures start and end, in *from, *to and the 2 * r->groups words at *caps (UINT32_MAX for
-   a group that took no part). buf holds AL_RE_CAPS_WORDS(2 * r->groups) words at least (see Regex.captures). */
-static int al_re_captures(al_re *r, const uint8_t *s, uint32_t len, uint32_t begin, uint32_t *buf, uint32_t *from, uint32_t *to,
-                          uint32_t **caps) {
-    int k = 2 * r->groups, j;
+/* The machine of al_re_run and al_re_captures (see Regex.exec), with k capture slots a thread kept in buf, which holds
+   AL_RE_CAPS_WORDS(k) words at least. */
+static int al_re_exec(al_re *r, const uint8_t *s, uint32_t len, int whole, uint32_t begin, int64_t no_empty_at, int k,
+                      uint32_t *buf, uint32_t *from, uint32_t *to, uint32_t **caps) {
+    int j;
     uint16_t *cpc = r->cpc, *npc = r->npc, *tp;
     uint32_t *cstart = r->cstart, *nstart = r->nstart, *ts;
     uint32_t *scaps = buf, *ccaps = buf + (size_t)(2 * AL_RE_PROGRAM + 1) * (size_t)k;
@@ -1325,9 +1236,9 @@ static int al_re_captures(al_re *r, const uint8_t *s, uint32_t len, uint32_t beg
     *caps = best;
     for (pos = begin; pos <= len; pos++) {
         uint32_t nn = 0;
-        if (!matched) cn = al_re_add_caps(r, cpc, cstart, ccaps, cn, 0, pos, none, scaps, k, pos, len);
+        if (!matched && (!whole || pos == 0)) cn = al_re_add(r, cpc, cstart, ccaps, cn, 0, pos, none, scaps, k, pos, len);
         if (cn == 0) {
-            if (matched) break;
+            if (matched || whole) break;
             continue;
         }
         for (i = 0; i < cn; i++) {
@@ -1335,6 +1246,9 @@ static int al_re_captures(al_re *r, const uint8_t *s, uint32_t len, uint32_t beg
             int c = pos < len ? s[pos] : -1;
             switch (r->op[pc]) {
             case AL_RC_MATCH:
+                if (whole && pos != len) continue;
+                /* re_replace and re_split pass over an empty match where the last one ended empty (see Regex.run). */
+                if ((int64_t)pos == no_empty_at && cstart[i] == pos) continue;
                 *from = cstart[i];
                 *to = pos;
                 for (j = 0; j < k; j++) best[j] = ccaps[(size_t)i * (size_t)k + j];
@@ -1351,7 +1265,7 @@ static int al_re_captures(al_re *r, const uint8_t *s, uint32_t len, uint32_t beg
                 if (c >= 0 && ((r->classes[r->x[pc]][c >> 6] >> (c & 63)) & 1)) next = pc + 1;
             }
             if (next >= 0) {
-                nn = al_re_add_caps(r, npc, nstart, ncaps, nn, next, cstart[i], ccaps + (size_t)i * (size_t)k, scaps, k, pos + 1, len);
+                nn = al_re_add(r, npc, nstart, ncaps, nn, next, cstart[i], ccaps + (size_t)i * (size_t)k, scaps, k, pos + 1, len);
             }
         }
         tp = cpc; cpc = npc; npc = tp;
@@ -1361,6 +1275,22 @@ static int al_re_captures(al_re *r, const uint8_t *s, uint32_t len, uint32_t beg
         if (matched && cn == 0) break;
     }
     return matched;
+}
+
+/* Runs the program of r on s: with whole, 1 if it matches all of s, else 0; otherwise whether it matches somewhere,
+   at begin or after it, and where its leftmost match starts and ends; an empty match at no_empty_at is passed over. */
+static int al_re_run(al_re *r, const uint8_t *s, uint32_t len, int whole, uint32_t begin, int64_t no_empty_at, uint32_t *from,
+                     uint32_t *to) {
+    uint32_t buf[1], *caps;
+    return al_re_exec(r, s, len, whole, begin, no_empty_at, 0, buf, from, to, &caps);
+}
+
+/* Runs the program of r, compiled with captures, on s as al_re_run does from begin: whether it matches, and where the
+   match and each group that captures start and end, in *from, *to and the 2 * r->groups words at *caps (UINT32_MAX for
+   a group that took no part). buf holds AL_RE_CAPS_WORDS(2 * r->groups) words at least (see Regex.captures). */
+static int al_re_captures(al_re *r, const uint8_t *s, uint32_t len, uint32_t begin, uint32_t *buf, uint32_t *from, uint32_t *to,
+                          uint32_t **caps) {
+    return al_re_exec(r, s, len, 0, begin, -1, 2 * r->groups, buf, from, to, caps);
 }
 
 /*
