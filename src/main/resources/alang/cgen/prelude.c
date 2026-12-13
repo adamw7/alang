@@ -1142,7 +1142,7 @@ static int al_re_code(al_re *r, int k) {
 
 /* Compiles a pattern into r, with captures for re_captures (see Regex.compile); 0, or -1 with r->why, r->at (and
    r->esc) saying why it is not valid. */
-static int al_re_compile_as(al_re *r, const uint8_t *p, uint32_t len, int captures) {
+static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len, int captures) {
     int root;
     r->captures = captures;
     r->groups = 0;
@@ -1159,10 +1159,6 @@ static int al_re_compile_as(al_re *r, const uint8_t *p, uint32_t len, int captur
     if (r->pos < len) return al_re_fail(r, "unmatched )", r->pos);
     if (al_re_code(r, root) < 0 || al_re_emit(r, AL_RC_MATCH, 0, 0) < 0) return -1;
     return 0;
-}
-
-static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len) {
-    return al_re_compile_as(r, p, len, 0);
 }
 
 /* Whether the instruction at pc is the split of a loop x*: the jump just before where it leaves goes back to it. */
