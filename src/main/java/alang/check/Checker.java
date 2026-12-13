@@ -3504,22 +3504,28 @@ public final class Checker {
      */
     private String nestedCapacityHint(Expr e, Type from, Type inner, Type want) {
         String declare = "or declare the target as " + from;
+        // The part may be smaller than the one wanted, as url_host(s) of a str[32] stored as an Option<str[64]>:
+        // then the value it is made from is widened, which a plain assignment does and nothing traps.
+        boolean widen = Type.capacity(inner) < Type.capacity(want);
         if (e instanceof Call c) {
             for (Arg a : c.args) {
                 if (!a.mut() && a.expr() instanceof Name n && n.local != null && sameKind(n.local.type, inner)
                         && Type.capacity(n.local.type) == Type.capacity(inner)) {
+                    Type resized = n.local.type instanceof Type.Str ? new Type.Str(Type.capacity(want)) : withCapacity(n.local.type, Type.capacity(want));
+                    String held = "`" + n.name + "` is a " + n.local.type + ", so the result holds a " + inner + " where " + want + " is wanted; ";
+                    if (widen) {
+                        return held + "widen it first, let " + n.name + "_wide: " + resized + " = " + n.name + ";, and pass that, " + declare;
+                    }
                     String unit = inner instanceof Type.Str ? "longer than " + Type.capacity(want) + " bytes"
                         : "has more than " + Type.capacity(want) + " elements";
-                    Type narrowed = n.local.type instanceof Type.Str ? new Type.Str(Type.capacity(want)) : withCapacity(n.local.type, Type.capacity(want));
-                    return "`" + n.name + "` is a " + n.local.type + ", so the result holds a " + inner + " where " + want
-                        + " is wanted; narrow it first, let " + n.name + "_short: " + narrowed + " = " + narrowed + "(" + n.name
+                    return held + "narrow it first, let " + n.name + "_short: " + resized + " = " + resized + "(" + n.name
                         + ");, and pass that (it traps (R0004) if `" + n.name + "` is " + unit + ", so check len(" + n.name
                         + ") first), " + declare;
                 }
             }
         }
-        return "the two differ only in capacity: " + from + " holds a " + inner + " where " + want + " is wanted; narrow the"
-            + " value it is made from first, " + declare;
+        return "the two differ only in capacity: " + from + " holds a " + inner + " where " + want + " is wanted; "
+            + (widen ? "widen" : "narrow") + " the value it is made from first, " + declare;
     }
 
     private static boolean sameKind(Type a, Type b) {

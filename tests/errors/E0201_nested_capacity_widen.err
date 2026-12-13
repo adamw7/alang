@@ -1,0 +1,14 @@
+error[E0201]: type mismatch: expected Option<str[64]>, found Option<str[32]>
+ --> tests/errors/E0201_nested_capacity_widen.al:4:33
+  |
+4 |     let host: Option<str[64]> = url_host(url);
+  |                                 ^^^^^^^^^^^^^
+  = hint: `url` is a str[32], so the result holds a str[32] where str[64] is wanted; widen it first, let url_wide: str[64] = url;, and pass that, or declare the target as Option<str[32]>
+
+error[E0201]: type mismatch: expected Option<str[64]>, found Option<str[22]>
+ --> tests/errors/E0201_nested_capacity_widen.al:6:35
+  |
+6 |     let joined: Option<str[64]> = url_join("https://a.com/x/y", "../z");
+  |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: the two differ only in capacity: Option<str[22]> holds a str[22] where str[64] is wanted; widen the value it is made from first, or declare the target as Option<str[22]>
+
