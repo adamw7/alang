@@ -282,10 +282,7 @@ class SkillsTest {
                 String args = m.group(1);
                 Path replay = write(dir.resolve(e.getKey() + "-" + seen + ".json"), Json.write(
                     Map.of("host_calls", e.getValue().hostCalls().apply((Map<?, ?>) Json.parse(args)))));
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(OutputStream.nullOutputStream()))
-                    .run(new String[] {"call", program.toString(), e.getValue().tool(), args, "--replay", replay.toString()});
-                String report = out.toString(StandardCharsets.UTF_8);
+                String report = CliRun.run("call", program.toString(), e.getValue().tool(), args, "--replay", replay.toString()).out();
                 Map<?, ?> r = (Map<?, ?>) Json.parse(report);
                 String where = e.getKey() + ", example " + seen + ": " + report;
                 Object expected = Json.parse(m.group(3));

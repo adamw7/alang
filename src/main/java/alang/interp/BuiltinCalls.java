@@ -75,11 +75,11 @@ final class BuiltinCalls {
         return (int) base;
     }
 
-    /** The compiled pattern of a regular expression builtin; traps (R0013) if it is not valid. */
+    /** The compiled pattern of a regular expression builtin, with captures for re_captures; traps (R0013) if it is not valid. */
     Regex.Program regex(Call c, StrV p) {
         try {
             interp.meter.bytes(p.len);
-            return Regex.compile(p.b, p.len);
+            return Regex.compile(p.b, p.len, c.builtin == Builtin.RE_CAPTURES);
         } catch (Regex.BadPattern e) {
             throw new Trap(Code.R0013, c.span, c.name + "() pattern is not valid: " + e.getMessage() + " at byte " + e.at);
         }
@@ -882,13 +882,7 @@ final class BuiltinCalls {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 StrV p = (StrV) interp.eval(args.get(1).expr(), slots);
                 Object f = args.size() == 3 ? interp.eval(args.get(2).expr(), slots) : null;
-                Regex.Program prog;
-                try {
-                    interp.meter.bytes(p.len);
-                    prog = Regex.compile(p.b, p.len, true);
-                } catch (Regex.BadPattern e) {
-                    throw new Trap(Code.R0013, c.span, "re_captures() pattern is not valid: " + e.getMessage() + " at byte " + e.at);
-                }
+                Regex.Program prog = regex(c, p);
                 int from = f == null ? 0 : regexFrom(c, f, s);
                 Type.ListT lt = (Type.ListT) optionPayload(c);
                 if (prog.groups + 1 > lt.cap()) {

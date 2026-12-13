@@ -1,5 +1,6 @@
 package alang.cli;
 
+import static alang.cli.CliRun.run;
 import static org.junit.jupiter.api.Assertions.*;
 
 import alang.Harness;
@@ -22,16 +23,6 @@ import org.junit.jupiter.api.io.TempDir;
 class CliTest {
     @TempDir
     Path dir;
-
-    private record Result(int code, String out, String err) {}
-
-    private static Result run(String... args) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int code = new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8))
-            .run(args);
-        return new Result(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
-    }
 
     /**
      * `alang --help` names, after each option, the commands that take it, and so does OPTIONS, which
@@ -99,12 +90,12 @@ class CliTest {
      * as ASCII and replaces every other byte with U+FFFD (macOS always decodes UTF-8). The shell builds
      * the arguments, so their bytes are exact.
      */
-    private Result runInPosixLocale(String shellArgs) throws Exception {
+    private CliRun runInPosixLocale(String shellArgs) throws Exception {
         return runInLocale("C", shellArgs);
     }
 
     /** Runs the command line in a new JVM, with arguments that a POSIX shell builds from {@code shellArgs}. */
-    private Result runInLocale(String locale, String shellArgs) throws Exception {
+    private CliRun runInLocale(String locale, String shellArgs) throws Exception {
         return start(locale, new ProcessBuilder("sh", "-c", "exec \"$ALANG_JAVA\" -cp \"$ALANG_CP\" alang.cli.Main " + shellArgs),
             new byte[0], false);
     }
@@ -114,7 +105,7 @@ class CliTest {
      * stdin never ends, like that of an agent harness that does not close it: a command that reads it
      * never exits, and the test fails on its time limit.
      */
-    private Result runProcess(String locale, byte[] stdin, boolean keepStdinOpen, String... args) throws Exception {
+    private CliRun runProcess(String locale, byte[] stdin, boolean keepStdinOpen, String... args) throws Exception {
         List<String> command = new ArrayList<>(List.of(java(), "-cp", System.getProperty("java.class.path"), "alang.cli.Main"));
         command.addAll(List.of(args));
         return start(locale, new ProcessBuilder(command), stdin, keepStdinOpen);
@@ -125,7 +116,7 @@ class CliTest {
         return Path.of(System.getProperty("java.home"), "bin", "java").toString();
     }
 
-    private Result start(String locale, ProcessBuilder pb, byte[] stdin, boolean keepStdinOpen) throws Exception {
+    private CliRun start(String locale, ProcessBuilder pb, byte[] stdin, boolean keepStdinOpen) throws Exception {
         pb.directory(dir.toFile());
         Map<String, String> env = pb.environment();
         env.keySet().removeIf(k -> k.startsWith("LC_") || k.equals("LANG") || k.equals("JAVA_TOOL_OPTIONS")
@@ -142,14 +133,14 @@ class CliTest {
             String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             String err = new String(p.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
             assertTrue(p.waitFor(30, TimeUnit.SECONDS), "the JVM did not exit");
-            return new Result(p.exitValue(), out, err);
+            return new CliRun(p.exitValue(), out, err);
         } finally {
             p.destroyForcibly();
         }
     }
 
     /** The argument was read as typed (the expected output), or refused as a usage error; never changed. */
-    private static void assertReadOrRefused(Result r, String expected) {
+    private static void assertReadOrRefused(CliRun r, String expected) {
         if (r.code() == 2) {
             assertTrue(r.err().contains("could not be decoded in this host locale"), r.err());
         } else {
@@ -165,7 +156,7 @@ class CliTest {
         String pom = Files.readString(Path.of("pom.xml"), StandardCharsets.UTF_8);
         Matcher m = Pattern.compile("<artifactId>alang</artifactId>\\s*<version>([^<]+)</version>").matcher(pom);
         assertTrue(m.find(), "pom.xml: the project's <version> was not found");
-        assertEquals(new Result(0, "alang " + m.group(1) + "\n", ""), run("version"));
+        assertEquals(new CliRun(0, "alang " + m.group(1) + "\n", ""), run("version"));
     }
 
     @Test
@@ -175,7 +166,7 @@ class CliTest {
         write("t.al", "test \"caf\u00e9\" {\n    assert true;\n}\n");
 
         // `call`: len("é") is 2 bytes, never the 6 bytes of two U+FFFD.
-        Result r = runInPosixLocale("call size.al size \"$(printf '{\"text\": \"" + E_ACUTE + "\"}')\"");
+        CliRun r = runInPosixLocale("call size.al size \"$(printf '{\"text\": \"" + E_ACUTE + "\"}')\"");
         assertTrue(r.out().contains("\"result\": 2") || r.out().contains("\"code\": \"bad_arguments\""), r.out() + r.err());
 
         // `--filter`: a changed filter used to match no test, and the run passed with exit code 0.
@@ -192,7 +183,7 @@ class CliTest {
     void invalidUtf8ArgumentsAreRefusedInAnyLocale() throws Exception {
         write("size.al", "tool fn size(text: str[16]) -> i64 {\n    return len(text);\n}\n");
         // \\377 is never valid UTF-8, so every JVM decodes it as U+FFFD, on Linux and macOS alike.
-        Result r = runInLocale("C.UTF-8", "check \"$(printf 'size\\377.al')\"");
+        CliRun r = runInLocale("C.UTF-8", "check \"$(printf 'size\\377.al')\"");
         assertEquals(2, r.code(), r.out() + r.err());
         assertTrue(r.err().contains("could not be decoded in this host locale"), r.err());
         r = runInLocale("C.UTF-8", "call size.al size \"$(printf '{\"text\": \"\\377\"}')\"");
@@ -222,7 +213,7 @@ class CliTest {
                 assert twice(2) == 4;
             }
             """);
-        Result r = run("check", p.toString(), "--json");
+        CliRun r = run("check", p.toString(), "--json");
         assertEquals(0, r.code(), r.err());
         assertEquals(oneLine("""
             {
@@ -271,7 +262,7 @@ class CliTest {
     @Test
     void checkJsonReportsDiagnostics() throws IOException {
         Path p = write("bad.al", "fn main() {\n\tlet s: str[4] = \"abcde\";\n    print(nope);\n    return;\n    print(1);\n}\n");
-        Result r = run("check", p.toString(), "--json");
+        CliRun r = run("check", p.toString(), "--json");
         assertEquals(1, r.code(), r.err());
         assertEquals(oneLine("""
             {
@@ -342,7 +333,7 @@ class CliTest {
                 assert at(5) == 0;
             }
             """);
-        Result r = run("run", p.toString(), "--json");
+        CliRun r = run("run", p.toString(), "--json");
         assertEquals(1, r.code(), r.err());
         Map<?, ?> j = reportOn(p, r, 1);
         assertEquals("R0003", ((Map<?, ?>) j.get("trap")).get("code"), r.out());
@@ -375,7 +366,7 @@ class CliTest {
     }
 
     /** The report in {@code r.out()}: one line, naming the file {@code p} at the top level {@code times} times (0 or 1) and nowhere else. */
-    private static Map<?, ?> reportOn(Path p, Result r, int times) {
+    private static Map<?, ?> reportOn(Path p, CliRun r, int times) {
         assertTrue(r.out().endsWith("\n") && r.out().indexOf('\n') == r.out().length() - 1, r.out());
         assertEquals(times, r.out().split("\"file\": ", -1).length - 1, r.out());
         assertEquals(times, r.out().split(Pattern.quote(Json.write(p.toString())), -1).length - 1, r.out());
@@ -383,14 +374,6 @@ class CliTest {
         assertEquals(times == 1 ? p.toString() : null, j.get("file"), r.out());
         assertEquals("", r.err());
         return j;
-    }
-
-    private static Result runWithStdin(InputStream stdin, String... args) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int code = new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
-            stdin).run(args);
-        return new Result(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
     }
 
     /**
@@ -405,10 +388,10 @@ class CliTest {
                 print(len(input), " bytes, ", len(lines), " lines");
             }
             """);
-        Result r = runWithStdin(new ByteArrayInputStream("a\nbc\n".getBytes(StandardCharsets.UTF_8)), "run", p.toString());
-        assertEquals(new Result(0, "5 bytes, 2 lines\n", ""), r);
+        CliRun r = run(new ByteArrayInputStream("a\nbc\n".getBytes(StandardCharsets.UTF_8)), "run", p.toString());
+        assertEquals(new CliRun(0, "5 bytes, 2 lines\n", ""), r);
 
-        r = runWithStdin(new ByteArrayInputStream("123456789".getBytes(StandardCharsets.UTF_8)), "run", p.toString(), "--json");
+        r = run(new ByteArrayInputStream("123456789".getBytes(StandardCharsets.UTF_8)), "run", p.toString(), "--json");
         assertEquals(1, r.code(), r.err());
         Map<?, ?> trap = (Map<?, ?>) ((Map<?, ?>) Json.parse(r.out())).get("trap");
         assertEquals("R0004", trap.get("code"), r.out());
@@ -422,7 +405,7 @@ class CliTest {
                 throw new AssertionError("stdin was read");
             }
         };
-        assertEquals(new Result(0, "hi\n", ""), runWithStdin(unreadable, "run", hello.toString()));
+        assertEquals(new CliRun(0, "hi\n", ""), run(unreadable, "run", hello.toString()));
     }
 
     /**
@@ -447,7 +430,7 @@ class CliTest {
                 return len;
             }
         };
-        Result r = runWithStdin(endless, "run", p.toString(), "--json");
+        CliRun r = run(endless, "run", p.toString(), "--json");
         assertEquals(1, r.code(), r.err());
         Map<?, ?> trap = (Map<?, ?>) ((Map<?, ?>) Json.parse(r.out())).get("trap");
         assertEquals("standard input exceeds str capacity 8 of `input`", trap.get("message"), r.out());
@@ -500,7 +483,7 @@ class CliTest {
         String libPath = Frontend.resolve(p.toString(), "lib/util.al");
         assertEquals(lib.toAbsolutePath().normalize(), Path.of(libPath).toAbsolutePath().normalize());
 
-        Result r = run("run", p.toString(), "--json");
+        CliRun r = run("run", p.toString(), "--json");
         assertEquals(1, r.code(), r.err());
         Map<?, ?> j = (Map<?, ?>) Json.parse(r.out());
         assertEquals(p.toString(), j.get("file"), r.out());
@@ -517,7 +500,7 @@ class CliTest {
         assertEquals(List.of("double_at"), ((List<?>) Json.parse(r.out())).stream().map(t -> ((Map<?, ?>) t).get("name")).toList(), r.out());
 
         r = run("test", p.toString());
-        assertEquals(new Result(0, "test \"in range\" ... ok\n\n1 test(s): 1 passed, 0 failed\n", ""), r);
+        assertEquals(new CliRun(0, "test \"in range\" ... ok\n\n1 test(s): 1 passed, 0 failed\n", ""), r);
 
         write("lib/util.al", Files.readString(lib, StandardCharsets.UTF_8).replace("return item(i);", "return item(true);"));
         r = run("check", p.toString(), "--json");
@@ -539,7 +522,7 @@ class CliTest {
     @Test
     void malformedEscapeInToolArgumentsIsAJsonError() throws IOException {
         Path p = write("t.al", "/// Echo.\ntool fn echo(s: str[8]) -> str[8] { return s; }\n");
-        Result r = run("call", p.toString(), "echo", "{\"s\": \"\\uZZZZ\"}");
+        CliRun r = run("call", p.toString(), "echo", "{\"s\": \"\\uZZZZ\"}");
         assertEquals(1, r.code(), r.err());
         assertTrue(r.out().startsWith("{\"ok\": false, \"error\": {\"code\": \"bad_json\""), r.out());
         assertEquals("", r.err());
@@ -559,7 +542,7 @@ class CliTest {
         consts.append("const C3000: i64 = 0;\n");
         types.append("struct S3000 {\n    v: i64,\n}\n");
         for (String program : new String[] {plus, consts.toString(), types.toString(), callChain(3000)}) {
-            Result r = run("check", write("deep.al", program).toString());
+            CliRun r = run("check", write("deep.al", program).toString());
             assertEquals(1, r.code(), r.err());
             assertTrue(r.err().startsWith("error[E0404]: "), r.err());
         }
@@ -585,13 +568,13 @@ class CliTest {
         String parens128 = "fn main() { let x: i64 = " + "(".repeat(128) + "1" + ")".repeat(128) + "; print(x); }\n";
         for (String[] ok : new String[][] {{parens127, "1"}, {callChain(62), "62"}}) {
             Path p = write("limit.al", ok[0]);
-            Result r = run("run", p.toString());
+            CliRun r = run("run", p.toString());
             assertEquals(0, r.code(), r.err());
             assertEquals(ok[1] + "\n", r.out());
             assertEquals(0, run("build", p.toString(), "-o", dir.resolve("limit.c").toString()).code());
         }
         for (String tooDeep : new String[] {parens128, callChain(63)}) {
-            Result r = run("check", write("deep.al", tooDeep).toString());
+            CliRun r = run("check", write("deep.al", tooDeep).toString());
             assertTrue(r.err().startsWith("error[E0404]: "), r.err());
         }
     }
@@ -617,10 +600,10 @@ class CliTest {
     void integerArgumentsWithHugeExponentsAreRejectedQuickly() throws IOException {
         // Converting these exactly used to run for minutes.
         Path p = write("t.al", "/// Identity.\ntool fn id(x: i64) -> i64 { return x; }\n");
-        Result big = run("call", p.toString(), "id", "{\"x\": 1e100000000}");
+        CliRun big = run("call", p.toString(), "id", "{\"x\": 1e100000000}");
         assertEquals(1, big.code(), big.err());
         assertTrue(big.out().contains("\"message\": \"x: 1E+100000000 is out of range for i64"), big.out());
-        Result tiny = run("call", p.toString(), "id", "{\"x\": 1e-100000000}");
+        CliRun tiny = run("call", p.toString(), "id", "{\"x\": 1e-100000000}");
         assertEquals(1, tiny.code(), tiny.err());
         assertTrue(tiny.out().contains("\"message\": \"x: expected an integer, found 1E-100000000\""), tiny.out());
         assertEquals("{\"ok\": true, \"result\": 0, \"stdout\": \"\", \"steps\": 1}\n", run("call", p.toString(), "id", "{\"x\": 0e-100000000}").out());
@@ -684,7 +667,7 @@ class CliTest {
             run("call", p.toString(), "find_b", "{\"s\": \"" + "a".repeat(30000) + "\"}").out());
         // A pattern that almost matches everywhere costs its length at every position: one statement, yet
         // past a budget of 100 000 steps, which once let it run for as long as it took.
-        Result r = run("call", p.toString(), "occurrences",
+        CliRun r = run("call", p.toString(), "occurrences",
             "{\"s\": \"" + a60k + "\", \"pattern\": \"" + "a".repeat(300) + "b\"}", "--max-steps", "100000");
         assertEquals(1, r.code(), r.out());
         assertTrue(r.out().contains("\"code\": \"R0011\""), r.out());
@@ -707,7 +690,7 @@ class CliTest {
             }
             """);
         // Filling the list takes about 2000 steps, and writing its 1000 numbers about 1100 more.
-        Result r = run("run", p.toString(), "--max-steps", "2500");
+        CliRun r = run("run", p.toString(), "--max-steps", "2500");
         assertEquals(1, r.code(), r.err());
         assertTrue(r.out().startsWith("[0, 1, 2, ") && r.out().endsWith(", 998, 999]\n"), r.out());
         assertTrue(r.err().startsWith("trap[R0011]: step budget of 2500 steps exhausted\n --> " + p + ":6:5\n"), r.err());
@@ -834,7 +817,7 @@ class CliTest {
                 print(total);
             }
             """);
-        Result r = run("run", p.toString(), "--json");
+        CliRun r = run("run", p.toString(), "--json");
         assertEquals(0, r.code(), r.out());
         assertEquals("{\"ok\": true, \"file\": " + Json.write(p.toString()) + ", \"diagnostics\": [], \"stdout\": \"72192\\n\", "
             + "\"trap\": null, \"steps\": 37019}\n", r.out());
@@ -854,7 +837,7 @@ class CliTest {
                 print(len(big));
             }
             """);
-        Result r = run("run", p.toString(), "--max-steps", "100");
+        CliRun r = run("run", p.toString(), "--max-steps", "100");
         assertTrue(r.err().startsWith("trap[R0011]: step budget of 100 steps exhausted\n --> " + p + ":6:5\n"), r.err());
         // A precondition runs before any statement: its work is the call's.
         Path q = write("first.al", """
@@ -883,7 +866,7 @@ class CliTest {
                 return s;
             }
             """);
-        Result r = run("call", p.toString(), "spin", "{\"n\": 1000000000000000}", "--max-steps", "0", "--timeout", "0.2");
+        CliRun r = run("call", p.toString(), "spin", "{\"n\": 1000000000000000}", "--max-steps", "0", "--timeout", "0.2");
         assertEquals(1, r.code(), r.out());
         Map<?, ?> report = (Map<?, ?>) Json.parse(r.out());
         assertEquals(Json.obj("code", "timeout", "message", "the call ran longer than its time limit of 0.2 s (--timeout)"),
@@ -897,21 +880,21 @@ class CliTest {
         assertTrue(run("call", p.toString(), "spin", "{\"n\": 3}", "--timeout", "-1").out()
             .contains("--timeout must be 0 (no limit) or more seconds, found -1"));
         assertTrue(run("call", p.toString(), "spin", "{\"n\": 3}", "--timeout", "soon").out().contains("expected a number"));
-        Result run = run("run", p.toString(), "--timeout", "1");
+        CliRun run = run("run", p.toString(), "--timeout", "1");
         assertEquals(2, run.code(), run.err());
         assertTrue(run.err().contains("--timeout does not apply to `alang run`"), run.err());
     }
 
     @Test
     void negativeSizesAreReportedAsNegative() throws IOException {
-        Result r = run("check", write("t.al", "fn main() { let s: str[-1] = \"\"; }\n").toString());
+        CliRun r = run("check", write("t.al", "fn main() { let s: str[-1] = \"\"; }\n").toString());
         assertTrue(r.err().startsWith("error[E0210]: string capacity must be between 1 and 1048576, found -1\n"), r.err());
     }
 
     @Test
     void deeplyNestedJsonArgumentsAreAJsonError() throws IOException {
         Path p = write("t.al", "/// Identity.\ntool fn id(x: i64) -> i64 { return x; }\n");
-        Result r = run("call", p.toString(), "id", "{\"x\": " + "[".repeat(5000) + "]".repeat(5000) + "}");
+        CliRun r = run("call", p.toString(), "id", "{\"x\": " + "[".repeat(5000) + "]".repeat(5000) + "}");
         assertEquals(1, r.code(), r.err());
         assertTrue(r.out().startsWith("{\"ok\": false, \"error\": {\"code\": \"bad_json\""), r.out());
     }
@@ -921,7 +904,7 @@ class CliTest {
         // `call` used to read its arguments from stdin whenever argv had none, so a call to a tool
         // without parameters waited forever on a caller that left stdin open.
         write("one.al", "tool fn one() -> i64 {\n    return 1;\n}\n");
-        Result r = runProcess("C.UTF-8", new byte[0], true, "call", "one.al", "one");
+        CliRun r = runProcess("C.UTF-8", new byte[0], true, "call", "one.al", "one");
         assertEquals(0, r.code(), r.out() + r.err());
         assertTrue(r.out().contains("\"result\": 1"), r.out());
     }
@@ -936,7 +919,7 @@ class CliTest {
         String session = "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {}}\n"
             + "{\"jsonrpc\": \"2.0\", \"method\": \"notifications/initialized\"}\n"
             + "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"tools/call\", \"params\": {\"name\": \"one\"}}\n";
-        Result r = runProcess("C.UTF-8", session.getBytes(StandardCharsets.UTF_8), false, "serve", "one.al");
+        CliRun r = runProcess("C.UTF-8", session.getBytes(StandardCharsets.UTF_8), false, "serve", "one.al");
         assertEquals(0, r.code(), r.out() + r.err());
         String[] lines = r.out().split("\n");
         assertEquals(2, lines.length, r.out());
@@ -964,17 +947,13 @@ class CliTest {
         Files.createDirectories(dir.resolve("skills/counting"));
         write("skills/counting/SKILL.md", "---\nname: counting\ndescription: Count with the one tool.\n---\nCall `one`.\n");
         String session = "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"skills/list\", \"params\": {}}\n";
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
-        int code = new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
-            new ByteArrayInputStream(session.getBytes(StandardCharsets.UTF_8)))
-            .run(new String[] {"serve", dir.resolve("one.al").toString(), "--skills", dir.resolve("skills").toString()});
-        assertEquals(0, code, err.toString(StandardCharsets.UTF_8));
-        String answer = out.toString(StandardCharsets.UTF_8);
+        CliRun served = CliRun.withInput(session, "serve", dir.resolve("one.al").toString(), "--skills", dir.resolve("skills").toString());
+        assertEquals(0, served.code(), served.err());
+        String answer = served.out();
         assertTrue(answer.contains("\"frontmatter\": {\"name\": \"counting\", \"description\": \"Count with the one tool.\"}"), answer);
 
         write("skills/counting/SKILL.md", "---\nname: count\ndescription: Count.\n---\n");
-        Result r = run("serve", dir.resolve("one.al").toString(), "--skills", dir.resolve("skills").toString());
+        CliRun r = run("serve", dir.resolve("one.al").toString(), "--skills", dir.resolve("skills").toString());
         assertEquals(2, r.code(), r.err());
         assertTrue(r.err().contains("--skills: ") && r.err().contains("the name `count` must be the skill's directory's name, `counting`"), r.err());
 
@@ -1009,7 +988,7 @@ class CliTest {
         write("bad.al", "fn main() {\n    let x: i64 = ;\n}\n");
         Path token = write("token.txt", "s3cret-token-0123456789\n");
         Files.setPosixFilePermissions(token, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
-        Result r = run("serve", dir.resolve("bad.al").toString(), "--http", "0", "--token-file", token.toString());
+        CliRun r = run("serve", dir.resolve("bad.al").toString(), "--http", "0", "--token-file", token.toString());
         assertEquals(1, r.code(), r.err());
         List<Map<?, ?>> events = r.err().lines().<Map<?, ?>>map(l -> (Map<?, ?>) Json.parse(l)).toList();
         assertEquals("warning", events.get(0).get("event"), r.err());
@@ -1054,7 +1033,7 @@ class CliTest {
     @Test
     void dashReadsTheArgumentsFromStdinAsStrictUtf8() throws Exception {
         write("size.al", "tool fn size(text: str[16]) -> i64 {\n    return len(text);\n}\n");
-        Result r = runProcess("C", "{\"text\": \"\u00e9\"}".getBytes(StandardCharsets.UTF_8), false, "call", "size.al", "size", "-");
+        CliRun r = runProcess("C", "{\"text\": \"\u00e9\"}".getBytes(StandardCharsets.UTF_8), false, "call", "size.al", "size", "-");
         assertEquals(0, r.code(), r.out() + r.err());
         assertTrue(r.out().contains("\"result\": 2"), r.out());
         // An invalid byte used to become U+FFFD, 3 bytes long, and the tool ran on text nobody sent.
@@ -1108,13 +1087,13 @@ class CliTest {
         assertEquals("{\"ok\": true, \"result\": 1.0E+16, \"stdout\": \"\", \"steps\": 1}\n", run("call", p.toString(), "narrow", "{\"x\": 1e16}").out());
         // NaN and infinities used to come back as null with "ok": true.
         for (String args : new String[] {"{\"a\": 0, \"b\": 0}", "{\"a\": 1, \"b\": 0}"}) {
-            Result r = run("call", p.toString(), "ratio", args);
+            CliRun r = run("call", p.toString(), "ratio", args);
             assertEquals(1, r.code(), r.out());
             assertTrue(r.out().startsWith("{\"ok\": false, \"error\": {\"code\": \"bad_result\", \"message\": \"result[1]: "), r.out());
         }
         // A number too large for the type rounded to an infinity.
         for (String[] call : new String[][] {{"ratio", "{\"a\": 1e400, \"b\": 1}"}, {"narrow", "{\"x\": 1e39}"}}) {
-            Result r = run("call", p.toString(), call[0], call[1]);
+            CliRun r = run("call", p.toString(), call[0], call[1]);
             assertEquals(1, r.code(), r.out());
             assertTrue(r.out().contains("\"code\": \"bad_arguments\"") && r.out().contains("is out of range for f"), r.out());
         }
@@ -1137,11 +1116,11 @@ class CliTest {
                 return Named(name: s);
             }
             """);
-        Result bad = run("call", p.toString(), "named", "{\"xs\": [104, 105, 255, 192]}");
+        CliRun bad = run("call", p.toString(), "named", "{\"xs\": [104, 105, 255, 192]}");
         assertEquals(1, bad.code(), bad.out());
         assertTrue(bad.out().startsWith("{\"ok\": false, \"error\": {\"code\": \"bad_result\", \"message\": "
             + "\"result.name: the str value is not UTF-8 text (byte 0xff at offset 2)"), bad.out());
-        Result good = run("call", p.toString(), "named", "{\"xs\": [104, 105, 239, 191, 189]}");
+        CliRun good = run("call", p.toString(), "named", "{\"xs\": [104, 105, 239, 191, 189]}");
         assertEquals("{\"ok\": true, \"result\": {\"name\": \"hi\uFFFD\"}, \"stdout\": \"\", \"steps\": 13}\n", good.out());
     }
 
@@ -1152,7 +1131,7 @@ class CliTest {
         String grid = "[[0; 1048576]; 1048576]";
         Path local = write("local.al", "/// Builds 8 TiB.\ntool fn big(n: i64) -> i64 {\n    let g: [[i64; 1048576]; 1048576] = "
             + grid + ";\n    return g[0][0] + n;\n}\n");
-        Result r = run("call", local.toString(), "big", "{\"n\": 1}");
+        CliRun r = run("call", local.toString(), "big", "{\"n\": 1}");
         assertEquals(1, r.code(), r.out());
         assertTrue(r.out().contains("\"code\": \"E0402\""), r.out());
 
@@ -1178,7 +1157,7 @@ class CliTest {
     void negativeLimitsAreUsageErrors() {
         // They used to mean "no limit" without saying so.
         for (String option : new String[] {"--max-steps", "--max-stack"}) {
-            Result r = run("run", "missing.al", option, "-1");
+            CliRun r = run("run", "missing.al", option, "-1");
             assertEquals(2, r.code(), r.err());
             assertTrue(r.err().contains(option + " must be 0 (no limit) or more"), r.err());
         }
@@ -1188,12 +1167,12 @@ class CliTest {
     void explainTakesTheFormsItsUsageShows() {
         // `explain --all` and `explain --markdown` used to fail with "unknown option".
         for (String form : new String[] {"--all", "all"}) {
-            Result r = run("explain", form);
+            CliRun r = run("explain", form);
             assertEquals(0, r.code(), r.err());
             assertTrue(r.out().startsWith("E0001: syntax error\n"), r.out());
         }
         for (String form : new String[] {"--markdown", "markdown"}) {
-            Result r = run("explain", form);
+            CliRun r = run("explain", form);
             assertEquals(0, r.code(), r.err());
             assertEquals(Explain.errorsMarkdown(), r.out());
         }
@@ -1216,7 +1195,7 @@ class CliTest {
             {"unknown command `bogus`", "bogus", "--json"},
         };
         for (String[] c : cases) {
-            Result r = run(Arrays.copyOfRange(c, 1, c.length));
+            CliRun r = run(Arrays.copyOfRange(c, 1, c.length));
             assertEquals(2, r.code(), String.join(" ", c));
             assertTrue(r.err().startsWith("alang: " + c[0]), r.err());
             assertEquals("", r.out());
@@ -1224,7 +1203,7 @@ class CliTest {
         assertFalse(Files.exists(dir.resolve("x.c")));
         // `call` takes a file, a tool and its arguments, and reports the extra argument as JSON.
         Path tool = write("one.al", "tool fn one() -> i64 {\n    return 1;\n}\n");
-        Result r = run("call", tool.toString(), "one", "{}", "extra");
+        CliRun r = run("call", tool.toString(), "one", "{}", "extra");
         assertEquals(2, r.code(), r.out());
         assertEquals("{\"ok\": false, \"error\": {\"code\": \"usage_error\", \"message\": \"unexpected argument `extra` for "
             + "`alang call`; see `alang help`\"}}\n", r.out());
@@ -1233,7 +1212,7 @@ class CliTest {
     @Test
     void usageErrorsAreJsonWhenTheOutputIs() throws IOException {
         // A missing file used to be reported as text on stderr even with --json, and by `call`.
-        Result r = run("check", "missing.al", "--json");
+        CliRun r = run("check", "missing.al", "--json");
         assertEquals(2, r.code(), r.err());
         assertEquals("{\"ok\": false, \"error\": \"file not found: missing.al\"}\n", r.out());
         assertEquals("", r.err());
@@ -1259,7 +1238,7 @@ class CliTest {
         Matcher m = Pattern.compile("^bin/alang call (\\S+) (\\S+) '([^']*)'\\n# (.*)$", Pattern.MULTILINE).matcher(doc);
         int calls = 0;
         while (m.find()) {
-            Result r = run("call", Harness.ROOT.resolve(m.group(1)).toString(), m.group(2), m.group(3));
+            CliRun r = run("call", Harness.ROOT.resolve(m.group(1)).toString(), m.group(2), m.group(3));
             assertEquals(m.group(4) + "\n", r.out(), "examples/README.md: the output shown for " + m.group(1) + " " + m.group(2));
             calls++;
         }
@@ -1271,7 +1250,7 @@ class CliTest {
         // Files.readString only said "cannot read bad.al: Input length = 1".
         Path p = dir.resolve("bad.al");
         Files.write(p, new byte[] {'f', 'n', ' ', 'm', (byte) 0xE9, '(', ')', ' ', '{', '}', '\n'});
-        Result r = run("check", p.toString());
+        CliRun r = run("check", p.toString());
         assertEquals(2, r.code(), r.err());
         assertEquals("alang: " + p + " is not UTF-8 text (byte 0xe9 at offset 4); save it as UTF-8\n", r.err());
         // A sequence cut off by the end of the file.
@@ -1286,7 +1265,7 @@ class CliTest {
     void compileErrorsInToolCommandsAreReportedAsJson() throws IOException {
         Path bad = write("bad.al", "tool fn f() -> i64 {\n    return true;\n}\n");
         // `call` used to report them with the code "E".
-        Result r = run("call", bad.toString(), "f");
+        CliRun r = run("call", bad.toString(), "f");
         assertEquals(1, r.code(), r.err());
         assertTrue(r.out().startsWith("{\"ok\": false, \"error\": {\"code\": \"compile_error\", "), r.out());
         r = run("tools", bad.toString(), "--json");
@@ -1304,7 +1283,7 @@ class CliTest {
     void aFilterThatMatchesNoTestFails() throws IOException {
         // It used to run no test and exit 0, so a typo in the filter passed.
         Path p = write("t.al", "test \"adds\" {\n    assert 1 + 1 == 2;\n}\n\ntest \"subtracts\" {\n    assert 2 - 1 == 1;\n}\n");
-        Result r = run("test", p.toString(), "--filter", "add");
+        CliRun r = run("test", p.toString(), "--filter", "add");
         assertEquals(0, r.code(), r.err());
         assertTrue(r.out().endsWith("1 test(s): 1 passed, 0 failed\n"), r.out());
         r = run("test", p.toString(), "--filter", "ads");
@@ -1346,7 +1325,7 @@ class CliTest {
                 push(mut xs, 2);
             }
             """);
-        Result r = run("test", p.toString());
+        CliRun r = run("test", p.toString());
         assertEquals(1, r.code(), r.err());
         assertEquals("test \"odd\" ... ok\ntest \"even\" ... FAILED\ntest \"full\" ... FAILED\n\n3 test(s): 1 passed, 2 failed\n", r.out());
         // No warning that the result of half(3) is unused, or that xs is changed but never read: they are there to trap.
@@ -1372,7 +1351,7 @@ class CliTest {
     void failingTestOutputKeepsBlankLines() throws IOException {
         // Blank lines used to be dropped from the output shown for a failing test.
         Path p = write("t.al", "test \"prints\" {\n    print(\"a\\n\\nb\");\n    print(\"\\n\");\n    assert false;\n}\n");
-        Result r = run("test", p.toString());
+        CliRun r = run("test", p.toString());
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().startsWith("  output:\n    a\n\n    b\n\n\n  trap[R0005]: "), r.err());
     }
@@ -1409,7 +1388,7 @@ class CliTest {
         // Columns count code points, but the source text was cut by UTF-16 chars: after the emoji (two
         // chars, one column) the assert was quoted as " n ==  ", and the caret ignored the tab.
         Path p = write("emoji.al", "fn main() {\n\tlet s: str[8] = \"\uD83D\uDE00\"; assert len(s) == 3;\n}\n");
-        Result r = run("run", p.toString());
+        CliRun r = run("run", p.toString());
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().startsWith("trap[R0005]: assertion failed: len(s) == 3 (left: 4, right: 3)\n"
             + " --> " + p + ":2:23\n  |\n2 | \tlet s: str[8] = \"\uD83D\uDE00\"; assert len(s) == 3;\n"
@@ -1442,7 +1421,7 @@ class CliTest {
         // A while costs one step, and one more per iteration; writing a number as text costs a step too. Steps:
         // main's let (1), spin's var (2) and while (3), then iteration, print, its number, += (4-7, 8-11): the
         // second += is step 11.
-        Result r = run("run", p.toString(), "--max-steps", "10");
+        CliRun r = run("run", p.toString(), "--max-steps", "10");
         assertEquals(1, r.code(), r.err());
         assertEquals("0\n1\n", r.out());
         assertTrue(r.err().startsWith("trap[R0011]: step budget of 10 steps exhausted\n --> " + p + ":6:9\n"), r.err());
@@ -1494,7 +1473,7 @@ class CliTest {
     void absOfTheMinimumNamesAbs() throws IOException {
         // The trap used to blame `-`, which the program does not contain.
         Path p = write("abs.al", "fn main() {\n    let x: i64 = -9223372036854775807 - 1;\n    print(abs(x));\n}\n");
-        Result r = run("run", p.toString());
+        CliRun r = run("run", p.toString());
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().startsWith("trap[R0001]: integer overflow: result of `abs` does not fit in i64\n"), r.err());
     }
@@ -1521,7 +1500,7 @@ class CliTest {
                 assert n == 0;
             }
             """);
-        Result r = run("call", p.toString(), "spam", "{\"n\": 1000}");
+        CliRun r = run("call", p.toString(), "spam", "{\"n\": 1000}");
         assertEquals(0, r.code(), r.err());
         Map<?, ?> j = (Map<?, ?>) Json.parse(r.out());
         assertEquals(true, j.get("ok"));
@@ -1547,7 +1526,7 @@ class CliTest {
                 panic("a\\rb");
             }
             """);
-        Result r = run("test", p.toString());
+        CliRun r = run("test", p.toString());
         assertEquals(1, r.code());
         assertTrue(r.err().contains("  trap[R0010]: panic: a\rb\n"), r.err());
     }
@@ -1585,7 +1564,7 @@ class CliTest {
                 greet("a");
             }
             """);
-        Result r = run("test", p.toString());
+        CliRun r = run("test", p.toString());
         assertEquals(1, r.code(), r.err());
         assertTrue(r.out().contains("test \"same\" ... ok\ntest \"lines\" ... ok\ntest \"after its trap\" ... ok\n"), r.out());
         assertTrue(r.err().contains("trap[R0005]: the test printed 21 byte(s), not what `prints` expects: line 1 is "
@@ -1632,7 +1611,7 @@ class CliTest {
                 assert shift(Point(x: 1)).x == 2;
             }
             """);
-        Result r = run("doc", p.toString());
+        CliRun r = run("doc", p.toString());
         assertEquals(0, r.code(), r.err());
         String md = r.out();
         assertTrue(md.startsWith("# lib.al\n\n## Tools\n\n### total\n\n```alang\ntool fn total(skus: list[str[16]; 4]) -> i64\n```\n"), md);
@@ -1646,7 +1625,7 @@ class CliTest {
         assertFalse(md.contains("unlisted"), md);
         assertTrue(md.indexOf("## Tools") < md.indexOf("## Functions") && md.indexOf("## Structs") < md.indexOf("## Constants"), md);
 
-        Result j = run("doc", p.toString(), "--json");
+        CliRun j = run("doc", p.toString(), "--json");
         Map<?, ?> report = (Map<?, ?>) Json.parse(j.out());
         assertEquals(true, report.get("ok"));
         Map<?, ?> first = (Map<?, ?>) ((List<?>) report.get("items")).get(0);
@@ -1687,7 +1666,7 @@ class CliTest {
                 assert sign_of(0) == 0;
             }
             """);
-        Result r = run("cover", p.toString());
+        CliRun r = run("cover", p.toString());
         assertEquals(0, r.code(), r.err());
         // sign_of: 3 of its 4 statements run; first_even: none of its 4. Blocks: the if's two branches, and the loop's
         // body and its if's: one of four.
@@ -1742,7 +1721,7 @@ class CliTest {
                 assert cost(3) == 8;
             }
             """);
-        Result r = run("profile", p.toString(), "--test", "cost", "--json");
+        CliRun r = run("profile", p.toString(), "--test", "cost", "--json");
         assertEquals(0, r.code(), r.out());
         Map<?, ?> j = (Map<?, ?>) Json.parse(r.out());
         long steps = ((Number) j.get("steps")).longValue();
@@ -1804,7 +1783,7 @@ class CliTest {
         StringBuilder expected = new StringBuilder("xs = [");
         for (long i = 0; i < 3000; i++) expected.append(i == 0 ? "" : ", ").append(i * 1000003);
         expected.append("].\nnext\n");
-        Result r = run("run", p.toString());
+        CliRun r = run("run", p.toString());
         assertEquals(0, r.code(), r.err());
         assertEquals(expected.toString(), r.out());
     }
@@ -1844,7 +1823,7 @@ class CliTest {
                 assert len(counts("a b a")) == 2;
             }
             """);
-        Result r = run("fuzz", p.toString());
+        CliRun r = run("fuzz", p.toString());
         assertEquals(1, r.code(), r.out() + r.err());
         assertTrue(r.out().startsWith("tool counts: "), r.out());
         assertTrue(r.out().contains("trap[R0004]: push to a full list (capacity 8)\n"), r.out());
@@ -1852,7 +1831,7 @@ class CliTest {
         assertTrue(r.out().contains("  = arguments: {\"text\": \"e f g h i l m n c\"}\n"), r.out());
         assertTrue(r.out().matches("(?s).*\nfuzz: 1 trap\\(s\\) in \\d+ call\\(s\\)\n"), r.out());
 
-        Result j = run("fuzz", p.toString(), "--json");
+        CliRun j = run("fuzz", p.toString(), "--json");
         assertEquals(1, j.code());
         Map<?, ?> report = (Map<?, ?>) Json.parse(j.out());
         assertEquals(false, report.get("ok"));
@@ -1894,7 +1873,7 @@ class CliTest {
                 print(total);
             }
             """);
-        Result r = run("fuzz", p.toString(), "--json");
+        CliRun r = run("fuzz", p.toString(), "--json");
         assertEquals(1, r.code(), r.out());
         Map<?, ?> report = (Map<?, ?>) Json.parse(r.out());
         List<?> entries = (List<?>) report.get("entries");
@@ -1925,7 +1904,7 @@ class CliTest {
                 return Option.Some(a / b);
             }
             """);
-        Result r = run("fuzz", p.toString());
+        CliRun r = run("fuzz", p.toString());
         assertEquals(1, r.code(), r.out() + r.err());
         assertTrue(r.out().matches("(?s)tool ratio: \\d+ call\\(s\\), 1 bad result\\(s\\)\n"
             + "bad_result: result: the f64 value nan has no JSON representation;.*"), r.out());
@@ -1934,7 +1913,7 @@ class CliTest {
         assertTrue(r.out().matches("(?s).*tool safe_ratio: \\d+ call\\(s\\), no traps\n.*"), r.out());
         assertTrue(r.out().matches("(?s).*\nfuzz: 1 bad result\\(s\\) in \\d+ call\\(s\\)\n"), r.out());
 
-        Result j = run("fuzz", p.toString(), "--json");
+        CliRun j = run("fuzz", p.toString(), "--json");
         assertEquals(1, j.code());
         Map<?, ?> report = (Map<?, ?>) Json.parse(j.out());
         assertEquals(false, report.get("ok"));
@@ -1963,7 +1942,7 @@ class CliTest {
                 return halve(n);
             }
             """);
-        Result r = run("fuzz", p.toString(), "--json");
+        CliRun r = run("fuzz", p.toString(), "--json");
         assertEquals(1, r.code(), r.out());
         Map<?, ?> entry = (Map<?, ?>) ((List<?>) ((Map<?, ?>) Json.parse(r.out())).get("entries")).get(0);
         List<?> traps = (List<?>) entry.get("traps");
@@ -1999,7 +1978,7 @@ class CliTest {
                 return w.hi - w.lo + n;
             }
             """);
-        Result r = run("fuzz", p.toString());
+        CliRun r = run("fuzz", p.toString());
         assertEquals(0, r.code(), r.out() + r.err());
         assertTrue(r.out().matches("tool above: \\d+ call\\(s\\), no traps\ntool span: \\d+ call\\(s\\), no traps\n"
             + "fuzz: no traps in \\d+ call\\(s\\)\n"), r.out());
@@ -2020,7 +1999,7 @@ class CliTest {
                 print(len(all));
             }
             """);
-        Result r = run("fuzz", naive.toString());
+        CliRun r = run("fuzz", naive.toString());
         assertEquals(1, r.code(), r.out() + r.err());
         assertTrue(r.out().startsWith("fn main: "), r.out());
         assertTrue(r.out().contains("trap[R0004]: split makes more than 8 pieces"), r.out());
@@ -2039,12 +2018,12 @@ class CliTest {
                 print(n);
             }
             """);
-        Result ok = run("fuzz", robust.toString());
+        CliRun ok = run("fuzz", robust.toString());
         assertEquals(0, ok.code(), ok.out() + ok.err());
         assertTrue(ok.out().matches("fn main: \\d+ call\\(s\\), no traps\nfuzz: no traps in \\d+ call\\(s\\)\n"), ok.out());
 
         Path none = write("none.al", "fn main() {\n    print(1);\n}\n");
-        Result n = run("fuzz", none.toString());
+        CliRun n = run("fuzz", none.toString());
         assertEquals(0, n.code());
         assertEquals("fuzz: " + none + " has no `tool fn` and no fn main(input: str[N]) to call\n", n.out());
     }
@@ -2089,7 +2068,7 @@ class CliTest {
                 return t;
             }
             """);
-        Result r = run("fuzz", p.toString(), "--json");
+        CliRun r = run("fuzz", p.toString(), "--json");
         assertEquals(1, r.code(), r.out() + r.err());
         List<?> entries = (List<?>) ((Map<?, ?>) Json.parse(r.out())).get("entries");
         assertEquals(4, entries.size(), r.out());
@@ -2109,15 +2088,15 @@ class CliTest {
         write("alang.json", "{\"name\": \"app\", \"dependencies\": {\"text\": {\"path\": \"vendor/text\"}}}\n");
         Path prog = write("app.al", "import \"@text/fmt.al\" as text;\n\nfn main() {\n    print(text.shout(\"hi\"));\n}\n");
 
-        Result unpinned = run("check", prog.toString());
+        CliRun unpinned = run("check", prog.toString());
         assertEquals(1, unpinned.code());
         assertTrue(unpinned.err().contains("error[E0706]: package `text` is not pinned in "), unpinned.err());
 
-        Result listed = run("deps", prog.toString());
+        CliRun listed = run("deps", prog.toString());
         assertEquals(1, listed.code(), listed.err());
         assertTrue(listed.out().contains("  text 1.2.0  ") && listed.out().contains("not pinned; run: alang deps "), listed.out());
 
-        Result locked = run("deps", prog.toString(), "--lock");
+        CliRun locked = run("deps", prog.toString(), "--lock");
         assertEquals(0, locked.code(), locked.out() + locked.err());
         String manifest = Files.readString(dir.resolve("alang.json"), StandardCharsets.UTF_8);
         Matcher sha = Pattern.compile("\"sha256\": \"([0-9a-f]{64})\"").matcher(manifest);
@@ -2125,7 +2104,7 @@ class CliTest {
         assertTrue(manifest.startsWith("{\n  \"name\": \"app\",\n  \"dependencies\": {\n    \"text\": {\"path\": \"vendor/text\", "),
             manifest);
 
-        Result ran = run("run", prog.toString());
+        CliRun ran = run("run", prog.toString());
         assertEquals(0, ran.code(), ran.err());
         assertEquals("HI\n", ran.out());
 
@@ -2139,7 +2118,7 @@ class CliTest {
             run("deps", prog.toString(), "--json").out());
 
         write("vendor/text/fmt.al", "fn shout(s: str[32]) -> str[32] {\n    return to_lower(s);\n}\n");
-        Result changed = run("check", prog.toString());
+        CliRun changed = run("check", prog.toString());
         assertEquals(1, changed.code());
         assertTrue(changed.err().contains("is not the one pinned in ") && changed.err().contains("its files have changed"), changed.err());
         assertEquals(1, run("deps", prog.toString()).code());
@@ -2147,7 +2126,7 @@ class CliTest {
         assertEquals("hi\n", run("run", prog.toString()).out());
 
         write("alang.json", "{\"dependencies\": {\"text\": {\"path\": \"vendor/text\", \"url\": \"x\"}}}\n");
-        Result invalid = run("deps", prog.toString());
+        CliRun invalid = run("deps", prog.toString());
         assertEquals(1, invalid.code());
         assertTrue(invalid.err().startsWith("error[E0705]: invalid ") && invalid.err().contains("unknown key \"url\""), invalid.err());
     }
@@ -2155,7 +2134,7 @@ class CliTest {
     @Test
     void depsWithoutAManifest() throws IOException {
         Path prog = write("solo.al", "fn main() { }\n");
-        Result r = run("deps", prog.toString(), "--json");
+        CliRun r = run("deps", prog.toString(), "--json");
         // A temporary directory has no alang.json above it, as long as the machine's / has none.
         if (Files.exists(Path.of("/alang.json"))) return;
         assertEquals(0, r.code(), r.err());
@@ -2168,25 +2147,25 @@ class CliTest {
         String tidy = "fn main() {\n    print(1 + 2);\n}\n";
         Path p = write("messy.al", messy);
 
-        Result printed = run("fmt", p.toString());
+        CliRun printed = run("fmt", p.toString());
         assertEquals(0, printed.code(), printed.err());
         assertEquals(tidy, printed.out());
         assertEquals(messy, Files.readString(p, StandardCharsets.UTF_8), "printing changes nothing");
 
-        Result checked = run("fmt", p.toString(), "--check");
+        CliRun checked = run("fmt", p.toString(), "--check");
         assertEquals(1, checked.code());
         assertTrue(checked.err().contains("is not formatted; run: alang fmt "), checked.err());
 
-        Result written = run("fmt", p.toString(), "--write");
+        CliRun written = run("fmt", p.toString(), "--write");
         assertEquals(0, written.code(), written.err());
         assertEquals(tidy, Files.readString(p, StandardCharsets.UTF_8));
         assertEquals(0, run("fmt", p.toString(), "--check").code());
 
-        Result both = run("fmt", p.toString(), "--check", "--write");
+        CliRun both = run("fmt", p.toString(), "--check", "--write");
         assertEquals(2, both.code());
 
         Path bad = write("bad.al", "fn main() {\n    let x: i64 = ;\n}\n");
-        Result failed = run("fmt", bad.toString(), "--write");
+        CliRun failed = run("fmt", bad.toString(), "--write");
         assertEquals(1, failed.code());
         assertTrue(failed.err().contains("fmt failed: 1 syntax error(s); nothing was changed"), failed.err());
         assertEquals("fn main() {\n    let x: i64 = ;\n}\n", Files.readString(bad, StandardCharsets.UTF_8));
@@ -2228,11 +2207,11 @@ class CliTest {
             }
             """;
         Path p = write("broken.al", broken);
-        Result checked = run("check", p.toString());
+        CliRun checked = run("check", p.toString());
         assertTrue(checked.err().contains("  = fix: insert `;`\n"), checked.err());
         assertTrue(checked.err().endsWith("; `alang fix " + p + " --write` fixes the 1 marked `= fix:`\n"), checked.err());
 
-        Result printed = run("fix", p.toString());
+        CliRun printed = run("fix", p.toString());
         assertEquals(0, printed.code(), printed.err());
         assertEquals(fixed, printed.out());
         assertEquals(broken, Files.readString(p, StandardCharsets.UTF_8), "printing changes nothing");
@@ -2240,7 +2219,7 @@ class CliTest {
         // The type of `let n = 2;` is named once the program parses: by the checker, after the syntax errors.
         assertTrue(printed.err().contains("\nfixed[E0219] " + p + ":8:9: insert `: i64`\n"), printed.err());
 
-        Result json = run("fix", p.toString(), "--json");
+        CliRun json = run("fix", p.toString(), "--json");
         Map<?, ?> j = (Map<?, ?>) Json.parse(json.out());
         assertEquals(true, j.get("ok"));
         assertEquals(fixed, j.get("source"));
@@ -2251,16 +2230,16 @@ class CliTest {
         assertEquals(List.of(Json.obj("line", java.math.BigInteger.valueOf(7), "column", java.math.BigInteger.valueOf(30),
             "length", java.math.BigInteger.ZERO, "replacement", ";")), ((Map<?, ?>) done.get(0)).get("fix"));
 
-        Result written = run("fix", p.toString(), "--write");
+        CliRun written = run("fix", p.toString(), "--write");
         assertEquals(0, written.code(), written.err());
         assertTrue(written.out().endsWith("wrote " + p + ": 9 fix(es)\n"), written.out());
         assertEquals(fixed, Files.readString(p, StandardCharsets.UTF_8));
-        Result again = run("fix", p.toString(), "--write");
+        CliRun again = run("fix", p.toString(), "--write");
         assertEquals(p + ": nothing to fix\n", again.out());
 
         // What has no mechanical fix is reported, and fails.
         Path rest = write("rest.al", "fn main() {\n    let x: i64 = 1 &&& 2;\n}\n");
-        Result left = run("fix", rest.toString(), "--write");
+        CliRun left = run("fix", rest.toString(), "--write");
         assertEquals(1, left.code());
         assertTrue(left.err().contains("fix: 1 error(s) remain without a mechanical fix"), left.err());
     }

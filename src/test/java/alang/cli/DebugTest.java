@@ -18,17 +18,11 @@ class DebugTest {
     @TempDir
     Path dir;
 
-    private record Result(int code, String out, String err) {}
-
-    private static Result debug(String commands, String... args) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        ByteArrayOutputStream err = new ByteArrayOutputStream();
+    private static CliRun debug(String commands, String... args) {
         String[] all = new String[args.length + 1];
         all[0] = "debug";
         System.arraycopy(args, 0, all, 1, args.length);
-        int code = new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(err, true, StandardCharsets.UTF_8),
-            new ByteArrayInputStream(commands.getBytes(StandardCharsets.UTF_8))).run(all);
-        return new Result(code, out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8));
+        return CliRun.withInput(commands, all);
     }
 
     private Path write(String name, String text) throws IOException {
@@ -61,7 +55,7 @@ class DebugTest {
     @Test
     void stopsAtALineAndShowsTheVariablesInScope() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("break 8\nrun\nlocals\nprint entries[0].count\nprint entries[0].word\nwhere\ncontinue\nlocals\ncontinue\n", p.toString());
+        CliRun r = debug("break 8\nrun\nlocals\nprint entries[0].count\nprint entries[0].word\nwhere\ncontinue\nlocals\ncontinue\n", p.toString());
         assertEquals(0, r.code(), r.out() + r.err());
         String o = r.out();
         assertTrue(o.contains("breakpoint 1 at " + p + ":8"), o);
@@ -78,11 +72,8 @@ class DebugTest {
     @Test
     void theDebuggerChangesNeitherTheOutputNorTheSteps() throws IOException {
         Path p = write("p.al", PROGRAM);
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        new Main(new PrintStream(out, true, StandardCharsets.UTF_8), new PrintStream(new ByteArrayOutputStream()))
-            .run(new String[] {"run", p.toString(), "--json"});
-        Map<?, ?> run = (Map<?, ?>) Json.parse(out.toString(StandardCharsets.UTF_8));
-        Result r = debug("step\nstep\nnext\nstep\nstep\nfinish\n", p.toString(), "--json");
+        Map<?, ?> run = (Map<?, ?>) Json.parse(CliRun.run("run", p.toString(), "--json").out());
+        CliRun r = debug("step\nstep\nnext\nstep\nstep\nfinish\n", p.toString(), "--json");
         List<Map<?, ?>> events = events(r.out());
         Map<?, ?> last = events.get(events.size() - 1);
         assertEquals("exited", last.get("event"));
@@ -97,7 +88,7 @@ class DebugTest {
     @Test
     void stepNextAndFinishGoIntoOverAndOutOfCalls() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("step\nnext\nnext\nstep\nstep\nfinish\nquit\n", p.toString());
+        CliRun r = debug("step\nnext\nnext\nstep\nstep\nfinish\nquit\n", p.toString());
         List<String> stops = new ArrayList<>();
         for (String line : r.out().split("\n")) {
             if (line.startsWith("stepped")) stops.add(line.substring(line.lastIndexOf(':', line.lastIndexOf(':') - 1) + 1));
@@ -111,7 +102,7 @@ class DebugTest {
     @Test
     void aFunctionBreakpointStopsAtEachCall() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("break bump\nrun\nc\nbreakpoints\nc\n", p.toString());
+        CliRun r = debug("break bump\nrun\nc\nbreakpoints\nc\n", p.toString());
         assertEquals(2, count(r.out(), "stopped at breakpoint 1 in fn bump, " + p + ":7:5"), r.out());
         assertTrue(r.out().contains("1: fn bump, hit 2 time(s)"), r.out());
     }
@@ -130,7 +121,7 @@ class DebugTest {
                 fill_up(mut xs, 3);
             }
             """);
-        Result r = debug("run\nprint i\nframe 1\nprint xs\ncontinue\n", p.toString());
+        CliRun r = debug("run\nprint i\nframe 1\nprint xs\ncontinue\n", p.toString());
         assertEquals(1, r.code());
         String o = r.out();
         assertTrue(o.contains("trapped in fn fill_up, " + p + ":3:9: trap[R0004]: push to a full list (capacity 2)"), o);
@@ -144,7 +135,7 @@ class DebugTest {
     @Test
     void withoutCommandsEachStopIsShownAndPassed() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("", p.toString(), "--break", "8", "--json");
+        CliRun r = debug("", p.toString(), "--break", "8", "--json");
         List<Map<?, ?>> events = events(r.out());
         List<Object> befores = new ArrayList<>();
         for (Map<?, ?> e : events) {
@@ -161,7 +152,7 @@ class DebugTest {
     @Test
     void maxStopsBoundsAnUnattendedSession() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("", p.toString(), "--break", "8", "--max-stops", "1");
+        CliRun r = debug("", p.toString(), "--break", "8", "--max-stops", "1");
         assertEquals(1, count(r.out(), "stopped at breakpoint"), r.out());
         assertTrue(r.out().contains("reached 1 stop(s) (--max-stops); the program runs on without stopping"), r.out());
         assertTrue(r.out().endsWith("program exited normally after 12 step(s)\n"), r.out());
@@ -179,7 +170,7 @@ class DebugTest {
                 print(done);
             }
             """);
-        Result r = debug("break 3\nbreak 7\nrun\nlocals\nc\nlocals\nc\nlocals\nc\n", p.toString());
+        CliRun r = debug("break 3\nbreak 7\nrun\nlocals\nc\nlocals\nc\nlocals\nc\n", p.toString());
         String[] stops = r.out().split("stopped at breakpoint");
         assertEquals(4, stops.length, r.out());
         // Before line 3 runs, sq is not declared yet, also in the second iteration, which has its own.
@@ -203,15 +194,15 @@ class DebugTest {
                 assert got == 7;
             }
             """);
-        Result t = debug("run\nprint got\nc\n", p.toString(), "--test", "three");
+        CliRun t = debug("run\nprint got\nc\n", p.toString(), "--test", "three");
         assertEquals(1, t.code());
         assertTrue(t.out().contains("trapped in test \"twice of three\""), t.out());
         assertTrue(t.out().contains("got: i64 = 6\n"), t.out());
-        Result c = debug("", p.toString(), "--call", "twice", "{\"n\": 4}", "--break", "4", "--json");
+        CliRun c = debug("", p.toString(), "--call", "twice", "{\"n\": 4}", "--break", "4", "--json");
         List<Map<?, ?>> events = events(c.out());
         assertEquals(0, c.code(), c.out());
         assertEquals("{\"event\": \"exited\", \"ok\": true, \"result\": 8, \"steps\": 2}", Json.write(events.get(events.size() - 1)));
-        Result none = debug("", p.toString(), "--test", "nothing");
+        CliRun none = debug("", p.toString(), "--test", "nothing");
         assertEquals(1, none.code());
         assertTrue(none.err().contains("no test name contains \"nothing\"; the tests are \"twice of three\""), none.err());
     }
@@ -219,7 +210,7 @@ class DebugTest {
     @Test
     void badCommandsAndLocationsSayWhatToDo() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("break 3\nbreak nope\nbreak q.al:1\nprint x\nfly\nbreak 7\nrun\nprint entries[5]\nprint zz\nframe 9\nquit\n",
+        CliRun r = debug("break 3\nbreak nope\nbreak q.al:1\nprint x\nfly\nbreak 7\nrun\nprint entries[5]\nprint zz\nframe 9\nquit\n",
             p.toString());
         String o = r.out();
         assertTrue(o.contains("error: no statement starts on line 3 of " + p + "\n  = hint: the nearest line with one is 7"), o);
@@ -236,13 +227,13 @@ class DebugTest {
     void aBreakFlagThatSetsNothingIsAUsageError() throws IOException {
         // Running on without it would end with "exited ok", as if the line were never reached.
         Path p = write("p.al", PROGRAM);
-        Result line = debug("", p.toString(), "--break", "3", "--json");
+        CliRun line = debug("", p.toString(), "--break", "3", "--json");
         assertEquals(2, line.code(), line.out());
         List<Map<?, ?>> events = events(line.out());
         assertEquals(1, events.size(), line.out());
         assertEquals("error", events.get(0).get("event"));
         assertEquals("no statement starts on line 3 of " + p, events.get(0).get("message"));
-        Result fn = debug("", p.toString(), "--break", "7", "--break", "nope");
+        CliRun fn = debug("", p.toString(), "--break", "7", "--break", "nope");
         assertEquals(2, fn.code(), fn.out());
         assertTrue(fn.out().contains("error: no function `nope`"), fn.out());
         assertFalse(fn.out().contains("exited"), fn.out());
@@ -263,7 +254,7 @@ class DebugTest {
                 print(twice(4));
             }
             """);
-        Result r = debug("break util.al:3\nrun\nlocals\nc\n", p.toString());
+        CliRun r = debug("break util.al:3\nrun\nlocals\nc\n", p.toString());
         // An imported file is named by the path the import resolves to, which has `/` on Windows too.
         assertTrue(r.out().contains("stopped at breakpoint 1 in fn twice, "), r.out());
         assertTrue(r.out().contains("lib/util.al:3:5\n"), r.out());
@@ -280,7 +271,7 @@ class DebugTest {
             }
             """);
         Path in = write("in.txt", "hello");
-        Result r = debug("break 3\nrun\nprint input\nprint n\nc\n", p.toString(), "--input", in.toString());
+        CliRun r = debug("break 3\nrun\nprint input\nprint n\nc\n", p.toString(), "--input", in.toString());
         assertTrue(r.out().contains("input: str[16] = \"hello\"\n"), r.out());
         assertTrue(r.out().contains("n: i64 = 5\n"), r.out());
     }
@@ -305,7 +296,7 @@ class DebugTest {
                 print(total(xs) + m["k"]);
             }
             """);
-        Result r = debug("break 15\nrun\nprint xs[1] * 2 + LIMIT\nprint total(xs)\nprint total([1, 2])\n"
+        CliRun r = debug("break 15\nrun\nprint xs[1] * 2 + LIMIT\nprint total(xs)\nprint total([1, 2])\n"
             + "print match len(xs) { 3 => \"three\", _ => \"other\" }\nprint m[\"k\"]\nprint m[\"zz\"]\n"
             + "print push(mut xs, 1)\nprint xs[\nprint xs\nc\n", p.toString());
         String o = r.out();
@@ -334,7 +325,7 @@ class DebugTest {
                 print(sum);
             }
             """);
-        Result r = debug("", p.toString(), "--break", "4 if i == 3", "--break", "4 if sum", "--json");
+        CliRun r = debug("", p.toString(), "--break", "4 if i == 3", "--break", "4 if sum", "--json");
         List<Map<?, ?>> stops = new ArrayList<>();
         List<Map<?, ?>> skipped = new ArrayList<>();
         for (Map<?, ?> e : events(r.out())) {
@@ -358,7 +349,7 @@ class DebugTest {
                 print(n);
             }
             """);
-        Result r = debug("", p.toString(), "--break", "3", "--break", "4");
+        CliRun r = debug("", p.toString(), "--break", "3", "--break", "4");
         // Line 3 once, though two statements start on it; line 4 as the loop starts, then each time it goes back round.
         assertEquals(1, count(r.out(), "stopped at breakpoint 1"), r.out());
         assertEquals(3, count(r.out(), "stopped at breakpoint 2"), r.out());
@@ -392,7 +383,7 @@ class DebugTest {
                 print(l.user);
             }
             """);
-        Result r = debug("break 8\nrun\nlocals\nprint l.password\ncontinue\n", p.toString());
+        CliRun r = debug("break 8\nrun\nlocals\nprint l.password\ncontinue\n", p.toString());
         assertEquals(0, r.code(), r.out() + r.err());
         assertTrue(r.out().contains("  l: Login = Login(user: \"ann\", password: <secret>)\n"), r.out());
         assertTrue(r.out().contains("l.password: Secret<str[8]> = <secret>\n"), r.out());
@@ -402,7 +393,7 @@ class DebugTest {
     @Test
     void listShowsTheSourceAroundTheStopOrALine() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("list 2\nlist\nlist x\nbreak bump\nrun\nlist\nframe 1\nlist\nquit\n", p.toString());
+        CliRun r = debug("list 2\nlist\nlist x\nbreak bump\nrun\nlist\nframe 1\nlist\nquit\n", p.toString());
         String o = r.out();
         // Before the program starts, only around a line, which is never marked.
         assertTrue(o.contains("(alang) list 2\n   1 | struct Entry {\n   2 |     word: str[8],\n   3 |     count: i64,\n   4 | }\n"
@@ -419,7 +410,7 @@ class DebugTest {
     @Test
     void breakpointsCanBeDeletedOneOrAll() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("break 8\nbreak bump\ndelete 1\ndelete 7\nbreakpoints\nrun\ndelete\nbreakpoints\ncontinue\n", p.toString());
+        CliRun r = debug("break 8\nbreak bump\ndelete 1\ndelete 7\nbreakpoints\nrun\ndelete\nbreakpoints\ncontinue\n", p.toString());
         assertEquals(0, r.code(), r.out() + r.err());
         String o = r.out();
         assertTrue(o.contains("(alang) delete 1\ndeleted breakpoint 1\n"), o);
@@ -435,7 +426,7 @@ class DebugTest {
     @Test
     void displayShowsTheVariablesAtEveryStopUntilTurnedOff() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("break bump\nrun\ndisplay\ncontinue\ndisplay\nframe x\nhelp\nquit\n", p.toString());
+        CliRun r = debug("break bump\nrun\ndisplay\ncontinue\ndisplay\nframe x\nhelp\nquit\n", p.toString());
         String o = r.out();
         assertTrue(o.contains("(alang) display\nthe variables are shown at every stop\n"), o);
         assertTrue(o.contains("stopped at breakpoint 1 in fn bump, " + p + ":7:5\n  7 |     let before: i64 = entries[i].count;\n"
@@ -451,7 +442,7 @@ class DebugTest {
     @Test
     void listDisplayDeleteHelpAndPrintAreJsonEvents() throws IOException {
         Path p = write("p.al", PROGRAM);
-        Result r = debug("break 8\nrun\nlist\ndisplay\nhelp\ndelete\nprint entries[0]\ncontinue\n", p.toString(), "--json");
+        CliRun r = debug("break 8\nrun\nlist\ndisplay\nhelp\ndelete\nprint entries[0]\ncontinue\n", p.toString(), "--json");
         assertEquals(0, r.code(), r.out() + r.err());
         List<Map<?, ?>> events = events(r.out());
         List<Object> kinds = new ArrayList<>();
