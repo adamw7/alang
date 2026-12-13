@@ -85,17 +85,15 @@ public final class Main {
           version                      print the version
 
         options (an option a command does not take is a usage error):
-          --json             machine-readable output (check, run, test, cover, tools, fuzz, fix, deps, debug, doc,
-                             profile; call
-                             always prints JSON)
+          --json             machine-readable output (check, run, test, cover, tools, fuzz, fix, deps,
+                             debug, doc, profile; call always prints JSON)
           --max-steps N      interpreter step budget: statements, and the data they go through (run, test,
                              cover, call, tools, fuzz, serve, debug, profile; default %d, 0 = unlimited)
           --timeout SECONDS  stop a tool call that runs longer, a backstop to the step budget (call, serve;
                              default %d, 0 = unlimited)
           --max-stack BYTES  memory budget: the worst-case stack of each entry point, and the
-                             constants (check, run, test, cover, tools, call, fuzz, serve, build, fix, debug, doc,
-                             profile;
-                             default %d = 8 MiB, 0 = unlimited)
+                             constants (check, run, test, cover, tools, call, fuzz, serve, build, fix,
+                             debug, doc, profile; default %d = 8 MiB, 0 = unlimited)
           --filter TEXT      only run tests whose name contains TEXT (test, cover)
           --min PERCENT      fail when the tests run less than PERCENT of the statements (cover)
           --memory           print the per-function memory table (check)
@@ -147,6 +145,8 @@ public final class Main {
           --approve NAMES    approve the calls of these host fns declared `confirm` (comma-separated, or
                              all) without asking; others are asked on the terminal, or declined (R0018)
                              where there is none (run, call, serve, debug, profile)
+
+        `alang help <command>`, or `alang <command> --help`, shows one command and only the options it takes.
 
         exit codes: 0 success, 1 errors / traps / failed tests, 2 usage error
         """;
@@ -226,6 +226,8 @@ public final class Main {
     /** How many stops `alang debug` shows once its commands have run out. */
     static final int DEFAULT_MAX_STOPS = 1000;
     final List<String> positional = new ArrayList<>();
+    /** The command being run, for the messages that name its usage. */
+    private String command = "";
 
     /** The commands, by family: each a file of its own that reads the options parsed here. */
     private final SourceCommands sources = new SourceCommands(this);
@@ -252,17 +254,29 @@ public final class Main {
     }
 
     int run(String[] args) {
-        if (args.length == 0 || args[0].equals("help") || args[0].equals("--help") || args[0].equals("-h")) {
-            out.print(String.format(Locale.ROOT, USAGE, VERSION, Interpreter.DEFAULT_MAX_STEPS, Watchdog.DEFAULT_MILLIS / 1000,
-                Checker.DEFAULT_MAX_STACK, DEFAULT_MAX_STOPS, McpServer.WORKERS, McpServer.MAX_QUEUED));
+        if (args.length == 0 || isHelp(args[0])) {
+            if (args.length > 1) {
+                // `alang help run`: that command alone, and the options it takes.
+                if (!OPTIONS.containsKey(args[1])) return usageError("help", false, unknownCommand(args[1]));
+                if (args.length > 2) return usageError("help", false, "unexpected argument `" + args[2] + "` for `alang help`");
+                out.print(commandHelp(args[1]));
+                return 0;
+            }
+            out.print(usage());
             return args.length == 0 ? 2 : 0;
         }
         String cmd = args[0];
+        command = cmd;
         Set<String> accepted = OPTIONS.get(cmd);
+        // `alang run --help` asks for help, wherever --help stands, except as an option's value.
+        if (accepted != null && helpRequested(args)) {
+            out.print(commandHelp(cmd));
+            return 0;
+        }
         // `call` reports every error as JSON; check, run, test and tools do when asked to with --json.
         boolean jsonErrors = cmd.equals("call") || (accepted != null && accepted.contains("--json") && jsonRequested(args));
         try {
-            if (accepted == null) throw new UsageException("unknown command `" + cmd + "`; run `alang help`");
+            if (accepted == null) throw new UsageException(unknownCommand(cmd));
             for (int i = 1; i < args.length; i++) {
                 String a = args[i];
                 if (cmd.equals("explain") && (a.equals("--all") || a.equals("--markdown"))) {
@@ -271,8 +285,8 @@ public final class Main {
                 } else if (a.length() > 1 && a.startsWith("-")) {
                     if (!accepted.contains(a)) {
                         throw new UsageException(KNOWN_OPTIONS.contains(a)
-                            ? a + " does not apply to `alang " + cmd + "`; see `alang help`"
-                            : "unknown option " + a + "; see `alang help`");
+                            ? a + " does not apply to `alang " + cmd + "`; see `alang help " + helpName(cmd) + "`"
+                            : unknownOption(a, cmd));
                     }
                     switch (a) {
                         case "--json" -> json = true;
@@ -314,7 +328,8 @@ public final class Main {
             // Arguments past these were dropped without a word.
             int most = maxPositional(cmd);
             if (positional.size() > most) {
-                throw new UsageException("unexpected argument `" + positional.get(most) + "` for `alang " + cmd + "`; see `alang help`");
+                throw new UsageException("unexpected argument `" + positional.get(most) + "` for `alang " + cmd + "`; see `alang help "
+                    + helpName(cmd) + "`");
             }
             // A changed file name or filter would quietly open another file or match no test. The JSON
             // argument of `call` is checked by call() itself, which reports it as a JSON error.
@@ -355,9 +370,130 @@ public final class Main {
             };
         } catch (UsageException e) {
             return usageError(cmd, jsonErrors, e.getMessage());
-        } catch (NumberFormatException e) {
-            return usageError(cmd, jsonErrors, "expected a number: " + e.getMessage());
         }
+    }
+
+    private static boolean isHelp(String arg) {
+        return arg.equals("help") || arg.equals("--help") || arg.equals("-h");
+    }
+
+    /** Whether an argument after the command is --help or -h, an option's value skipped as in jsonRequested. */
+    private static boolean helpRequested(String[] args) {
+        for (int i = 1; i < args.length; i++) {
+            if (args[i].equals("--help") || args[i].equals("-h")) return true;
+            if (VALUE_OPTIONS.contains(args[i])) i++;
+        }
+        return false;
+    }
+
+    /** The usage, its defaults filled in. */
+    static String usage() {
+        return String.format(Locale.ROOT, USAGE, VERSION, Interpreter.DEFAULT_MAX_STEPS, Watchdog.DEFAULT_MILLIS / 1000,
+            Checker.DEFAULT_MAX_STACK, DEFAULT_MAX_STOPS, McpServer.WORKERS, McpServer.MAX_QUEUED);
+    }
+
+    /** The name `alang help` knows a command by: `--version` is the command `version`. */
+    private static String helpName(String cmd) {
+        return cmd.equals("--version") ? "version" : cmd;
+    }
+
+    /** Where the description starts on a command's line of the usage, after its synopsis. */
+    private static final int DESCRIPTION_COLUMN = 31;
+
+    /**
+     * The help of one command, cut from the usage so that it never says anything else: its synopsis and
+     * description, then the line of each option it takes, in the order the usage gives them.
+     */
+    static String commandHelp(String cmd) {
+        String name = helpName(cmd);
+        List<String> command = null;
+        Map<String, List<String>> options = new LinkedHashMap<>();
+        String section = "";
+        List<String> entry = null;
+        for (String line : usage().split("\n", -1)) {
+            if (!line.startsWith("  ")) {
+                section = line;
+                entry = null;
+            } else if (line.charAt(2) != ' ') {
+                entry = new ArrayList<>(List.of(line));
+                if (section.startsWith("commands")) {
+                    if (line.substring(2).split(" ", 2)[0].equals(name)) command = entry;
+                } else if (section.startsWith("options")) {
+                    options.put(line.substring(2).split(" ", 2)[0], entry);
+                }
+            } else if (entry != null) {
+                entry.add(line);
+            }
+        }
+        if (command == null) throw new IllegalStateException("the usage does not describe `alang " + name + "`");
+        String first = command.get(0);
+        int split = Math.min(DESCRIPTION_COLUMN, first.length());
+        StringBuilder sb = new StringBuilder("usage: alang ").append(first.substring(2, split).strip());
+        Set<String> takes = OPTIONS.get(name);
+        if (!takes.isEmpty()) sb.append(" [options]");
+        sb.append("\n\n").append(first.substring(split).strip());
+        for (String more : command.subList(1, command.size())) sb.append('\n').append(more.strip());
+        sb.append('\n');
+        if (!takes.isEmpty()) {
+            sb.append("\noptions:\n");
+            for (Map.Entry<String, List<String>> o : options.entrySet()) {
+                if (!takes.contains(o.getKey())) continue;
+                for (String l : o.getValue()) sb.append(l).append('\n');
+            }
+        }
+        sb.append("\n`alang help` lists every command.\n");
+        return sb.toString();
+    }
+
+    private static String unknownCommand(String cmd) {
+        Set<String> commands = new TreeSet<>(OPTIONS.keySet());
+        commands.remove("--version");
+        commands.add("help");
+        String guess = closest(cmd, commands);
+        return "unknown command `" + cmd + "`" + (guess == null ? "" : " (did you mean `alang " + guess + "`?)")
+            + "; run `alang help` for the commands";
+    }
+
+    /** An option no command takes: the closest one the command takes, else the closest any command takes. */
+    private static String unknownOption(String opt, String cmd) {
+        String guess = closest(opt, OPTIONS.get(cmd));
+        if (guess == null) guess = closest(opt, KNOWN_OPTIONS);
+        return "unknown option " + opt + (guess == null ? "" : " (did you mean " + guess + "?)")
+            + "; see `alang help " + helpName(cmd) + "`";
+    }
+
+    /** The candidate nearest to what was typed, if it is near enough to be what was meant. */
+    static String closest(String typed, Collection<String> candidates) {
+        String best = null;
+        int bestD = Integer.MAX_VALUE;
+        // Sorted so that a tie always resolves the same way.
+        for (String c : new TreeSet<>(candidates)) {
+            int d = editDistance(typed.toLowerCase(Locale.ROOT), c.toLowerCase(Locale.ROOT));
+            if (d < bestD) {
+                bestD = d;
+                best = c;
+            }
+        }
+        String bare = typed.replaceFirst("^-+", "");
+        int limit = bare.length() <= 3 ? 1 : bare.length() <= 6 ? 2 : 3;
+        return best != null && bestD <= limit ? best : null;
+    }
+
+    /** Optimal string alignment distance: Levenshtein, plus a swap of two neighbours as one edit. */
+    private static int editDistance(String a, String b) {
+        int[][] d = new int[a.length() + 1][b.length() + 1];
+        for (int i = 0; i <= a.length(); i++) d[i][0] = i;
+        for (int j = 0; j <= b.length(); j++) d[0][j] = j;
+        for (int i = 1; i <= a.length(); i++) {
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                d[i][j] = Math.min(Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1), d[i - 1][j - 1] + cost);
+                if (i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)) {
+                    d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+                }
+            }
+        }
+        return d[a.length()][b.length()];
     }
 
     /** The most positional arguments a command takes: the file, and for `call` the tool and its arguments. */
@@ -422,26 +558,36 @@ public final class Main {
 
     /** A limit: a negative one used to mean "no limit" without saying so. */
     private static long nonNegative(String value, String opt) {
-        long n = Long.parseLong(value);
+        long n = wholeNumber(value, opt);
         if (n < 0) throw new UsageException(opt + " must be 0 (no limit) or more, found " + value);
         return n;
     }
 
     private static double percentage(String value, String opt) {
-        double p = Double.parseDouble(value);
+        double p;
+        try {
+            p = Double.parseDouble(value);
+        } catch (NumberFormatException e) {
+            throw new UsageException(opt + " expects a percentage from 0 to 100, found `" + value + "`");
+        }
         if (!(p >= 0 && p <= 100)) throw new UsageException(opt + " must be a percentage from 0 to 100, found " + value);
         return p;
     }
 
     private static int positiveInt(String value, String opt) {
-        long n = Long.parseLong(value);
+        long n = wholeNumber(value, opt);
         if (n < 1 || n > 100_000) throw new UsageException(opt + " must be from 1 to 100000, found " + value);
         return (int) n;
     }
 
     /** Seconds, such as 60 or 0.5, as whole milliseconds (rounded up, so that a limit is never 0 by accident). */
     private static long millis(String value, String opt) {
-        BigDecimal seconds = new BigDecimal(value);
+        BigDecimal seconds;
+        try {
+            seconds = new BigDecimal(value);
+        } catch (NumberFormatException e) {
+            throw new UsageException(opt + " expects a number of seconds, such as 60 or 0.5, found `" + value + "`");
+        }
         if (seconds.signum() < 0) throw new UsageException(opt + " must be 0 (no limit) or more seconds, found " + value);
         try {
             return seconds.movePointRight(3).setScale(0, RoundingMode.CEILING).longValueExact();
@@ -450,19 +596,57 @@ public final class Main {
         }
     }
 
+    /** A whole number; the message of Java's NumberFormatException ("For input string: ...") named no option. */
+    private static long wholeNumber(String value, String opt) {
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            throw new UsageException(opt + " expects a whole number, found `" + value + "`");
+        }
+    }
+
     private static String next(String[] args, int i, String opt) {
         if (i >= args.length) throw new UsageException(opt + " needs a value");
         return args[i];
     }
 
+    /** For a directory given as the file: one of the .al files in it, as an example, if it has any. */
+    private static String alFileIn(Path dir) {
+        try (var files = Files.list(dir)) {
+            return files.filter(f -> f.getFileName().toString().endsWith(".al") && Files.isRegularFile(f))
+                .map(f -> f.normalize().toString()).sorted().findFirst().map(f -> ", such as " + f).orElse("");
+        } catch (IOException | UncheckedIOException e) {
+            return "";
+        }
+    }
+
+    /** For a file that is not there: the one that was probably meant, the name with .al, or a near .al name. */
+    private static String nearbyFile(Path p) {
+        String name = p.getFileName() == null ? "" : p.getFileName().toString();
+        if (!name.endsWith(".al") && Files.isRegularFile(p.resolveSibling(name + ".al"))) {
+            return " (did you mean " + p.resolveSibling(name + ".al") + "?)";
+        }
+        Path dir = p.getParent() == null ? Path.of("") : p.getParent();
+        try (var files = Files.list(dir.toString().isEmpty() ? Path.of(".") : dir)) {
+            List<String> names = files.map(f -> f.getFileName().toString()).filter(f -> f.endsWith(".al")).toList();
+            String guess = closest(name, names);
+            return guess == null ? "" : " (did you mean " + dir.resolve(guess) + "?)";
+        } catch (IOException | UncheckedIOException e) {
+            return "";
+        }
+    }
+
     private Source file() {
-        if (positional.isEmpty()) throw new UsageException("missing source file");
+        if (positional.isEmpty()) {
+            throw new UsageException("missing source file; usage: " + commandHelp(command).lines().findFirst().orElseThrow().substring(7));
+        }
         Path p = Path.of(positional.get(0));
+        if (Files.isDirectory(p)) throw new UsageException(p + " is a directory; name a .al file" + alFileIn(p));
         byte[] bytes;
         try {
             bytes = Files.readAllBytes(p);
         } catch (NoSuchFileException e) {
-            throw new UsageException("file not found: " + p);
+            throw new UsageException("file not found: " + p + nearbyFile(p));
         } catch (IOException e) {
             throw new UsageException("cannot read " + p + ": " + e.getMessage());
         }
