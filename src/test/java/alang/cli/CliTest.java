@@ -1230,6 +1230,14 @@ class CliTest {
         r = run("help", "bogus");
         assertEquals(2, r.code());
         assertTrue(r.err().startsWith("alang: unknown command `bogus`"), r.err());
+        // A typo after `alang help` suggests the help of the command meant, not running it.
+        assertTrue(run("help", "tset").err().startsWith("alang: unknown command `tset` (did you mean `alang help test`?)"));
+        // `alang help help` (and `alang help --help`) is the whole usage; it used to call help an unknown command.
+        for (String[] args : new String[][] {{"help", "help"}, {"help", "--help"}, {"--help", "-h"}}) {
+            r = run(args);
+            assertEquals(0, r.code(), String.join(" ", args) + ": " + r.err());
+            assertEquals(run("help").out(), r.out());
+        }
     }
 
     @Test

@@ -257,9 +257,11 @@ public final class Main {
         if (args.length == 0 || isHelp(args[0])) {
             if (args.length > 1) {
                 // `alang help run`: that command alone, and the options it takes.
-                if (!OPTIONS.containsKey(args[1])) return usageError("help", false, unknownCommand(args[1]));
+                boolean helpItself = isHelp(args[1]);
+                if (!helpItself && !OPTIONS.containsKey(args[1])) return usageError("help", false, unknownCommand(args[1], "alang help "));
                 if (args.length > 2) return usageError("help", false, "unexpected argument `" + args[2] + "` for `alang help`");
-                out.print(commandHelp(args[1]));
+                // `alang help help`: the help of help is the whole usage.
+                out.print(helpItself ? usage() : commandHelp(args[1]));
                 return 0;
             }
             out.print(usage());
@@ -446,11 +448,16 @@ public final class Main {
     }
 
     private static String unknownCommand(String cmd) {
+        return unknownCommand(cmd, "alang ");
+    }
+
+    /** {@code prefix} is what the suggestion starts with: "alang help " for a command named to `alang help`. */
+    private static String unknownCommand(String cmd, String prefix) {
         Set<String> commands = new TreeSet<>(OPTIONS.keySet());
         commands.remove("--version");
         commands.add("help");
         String guess = closest(cmd, commands);
-        return "unknown command `" + cmd + "`" + (guess == null ? "" : " (did you mean `alang " + guess + "`?)")
+        return "unknown command `" + cmd + "`" + (guess == null ? "" : " (did you mean `" + prefix + guess + "`?)")
             + "; run `alang help` for the commands";
     }
 
