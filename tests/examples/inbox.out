@@ -1,0 +1,4 @@
+m1  Personal  Action.Acknowledge(0)
+m2  Invoice   Action.Forward
+m3  Bulk      Action.Bin
+m4  Other     Action.Keep

@@ -1,0 +1,12 @@
+10:00:00  burst  Allowed
+10:00:01  burst  Allowed
+10:00:02  steady Allowed
+10:00:02  burst  Allowed
+10:00:03  burst  Limited  retry after 57s
+10:00:20  burst  Limited  retry after 40s
+10:00:30  steady Allowed
+10:00:59  steady Allowed
+10:01:00  burst  Allowed
+10:01:01  burst  Allowed
+10:01:01  steady Limited  retry after 1s
+10:01:02  burst  Allowed

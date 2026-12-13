@@ -1,0 +1,9 @@
+https://docs.example.com/a                Option.None
+http://docs.example.com/a                 Option.Some(Refused.NotHttps)
+https://docs.example.com:8443/a           Option.Some(Refused.NotHttps)
+https://169.254.169.254/latest/meta-data  Option.Some(Refused.Internal)
+https://10.0.0.7/admin                    Option.Some(Refused.Internal)
+https://localhost/                        Option.Some(Refused.Internal)
+https://metadata.internal/                Option.Some(Refused.Internal)
+https://evil.example.org/                 Option.Some(Refused.NotAllowed)
+https://example.com./                     Option.None
