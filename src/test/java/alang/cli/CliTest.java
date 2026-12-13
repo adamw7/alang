@@ -879,7 +879,8 @@ class CliTest {
         assertEquals(2, run("call", p.toString(), "spin", "{\"n\": 3}", "--timeout", "-1").code());
         assertTrue(run("call", p.toString(), "spin", "{\"n\": 3}", "--timeout", "-1").out()
             .contains("--timeout must be 0 (no limit) or more seconds, found -1"));
-        assertTrue(run("call", p.toString(), "spin", "{\"n\": 3}", "--timeout", "soon").out().contains("expected a number"));
+        assertTrue(run("call", p.toString(), "spin", "{\"n\": 3}", "--timeout", "soon").out()
+            .contains("--timeout expects a number of seconds, such as 60 or 0.5, found `soon`"));
         CliRun run = run("run", p.toString(), "--timeout", "1");
         assertEquals(2, run.code(), run.err());
         assertTrue(run.err().contains("--timeout does not apply to `alang run`"), run.err());
@@ -1206,7 +1207,52 @@ class CliTest {
         CliRun r = run("call", tool.toString(), "one", "{}", "extra");
         assertEquals(2, r.code(), r.out());
         assertEquals("{\"ok\": false, \"error\": {\"code\": \"usage_error\", \"message\": \"unexpected argument `extra` for "
-            + "`alang call`; see `alang help`\"}}\n", r.out());
+            + "`alang call`; see `alang help call`\"}}\n", r.out());
+    }
+
+    @Test
+    void helpOfOneCommandShowsOnlyTheOptionsItTakes() {
+        for (String[] args : new String[][] {{"help", "test"}, {"test", "--help"}, {"test", "x.al", "-h"}}) {
+            CliRun r = run(args);
+            assertEquals(0, r.code(), r.err());
+            assertTrue(r.out().startsWith("usage: alang test <file.al> [options]\n\ncheck, then run every"), r.out());
+            for (String option : Main.OPTIONS.get("test")) assertTrue(r.out().contains("\n  " + option + " "), option + ":\n" + r.out());
+            assertFalse(r.out().contains("--timeout"), r.out());
+            assertEquals("", r.err());
+        }
+        // Every command has its help, cut from the usage; one that takes no option shows none.
+        for (String cmd : Main.OPTIONS.keySet()) assertTrue(Main.commandHelp(cmd).startsWith("usage: alang "), cmd);
+        assertEquals("usage: alang version\n\nprint the version\n\n`alang help` lists every command.\n", run("help", "version").out());
+        // --help as an option's value is that value.
+        CliRun r = run("test", "missing.al", "--filter", "--help");
+        assertEquals(2, r.code());
+        assertTrue(r.err().startsWith("alang: file not found: missing.al"), r.err());
+        r = run("help", "bogus");
+        assertEquals(2, r.code());
+        assertTrue(r.err().startsWith("alang: unknown command `bogus`"), r.err());
+    }
+
+    @Test
+    void mistypedCommandsOptionsAndFilesSuggestTheIntendedOne() throws IOException {
+        String hello = write("hello.al", "fn main() {\n    print(1);\n}\n").toString();
+        String[][] cases = {
+            {"unknown command `chek` (did you mean `alang check`?)", "chek", hello},
+            {"unknown option --filtr (did you mean --filter?); see `alang help test`", "test", hello, "--filtr", "x"},
+            {"unknown option --max-step (did you mean --max-steps?)", "run", hello, "--max-step", "9"},
+            {"file not found: " + dir.resolve("hello") + " (did you mean " + hello + "?)", "run", dir.resolve("hello").toString()},
+            {"file not found: " + dir.resolve("helo.al") + " (did you mean " + hello + "?)", "run", dir.resolve("helo.al").toString()},
+            {dir + " is a directory; name a .al file, such as " + hello, "check", dir.toString()},
+            {"missing source file; usage: alang check <file.al> [options]", "check"},
+            {"--workers expects a whole number, found `four`", "serve", hello, "--workers", "four"},
+            {"--min expects a percentage from 0 to 100, found `most`", "cover", hello, "--min", "most"},
+        };
+        for (String[] c : cases) {
+            CliRun r = run(Arrays.copyOfRange(c, 1, c.length));
+            assertEquals(2, r.code(), String.join(" ", c));
+            assertTrue(r.err().startsWith("alang: " + c[0]), c[0] + "\n" + r.err());
+        }
+        // Nothing near enough: no guess.
+        assertEquals("alang: unknown command `zzzzzz`; run `alang help` for the commands\n", run("zzzzzz").err());
     }
 
     @Test
@@ -1219,7 +1265,7 @@ class CliTest {
         // An error found before --json is reached.
         r = run("run", "missing.al", "--max-steps", "many", "--json");
         assertEquals(2, r.code(), r.err());
-        assertEquals("{\"ok\": false, \"error\": \"expected a number: For input string: \\\"many\\\"\"}\n", r.out());
+        assertEquals("{\"ok\": false, \"error\": \"--max-steps expects a whole number, found `many`\"}\n", r.out());
         // `--filter --json` filters on the text "--json"; it does not ask for JSON.
         r = run("test", "missing.al", "--filter", "--json");
         assertEquals(2, r.code());

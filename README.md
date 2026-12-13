@@ -521,8 +521,10 @@ idioms: generics, a work stack in place of recursion, reading input line by line
 | `version`, `grammar` | Print the version, or the path of the ANTLR grammar |
 
 Most commands take `--json`, `--max-steps N` and `--max-stack B`; `alang --help` lists every option and the
-commands that take it. Exit codes: `0` success, `1` errors,
-traps or failing tests, `2` usage errors. `call` always answers in JSON; its error codes are `usage_error`,
+commands that take it, and `alang help CMD` (or `alang CMD --help`) shows one command with only the options it
+takes. A mistyped command, option or file name gets a suggestion:
+``alang: unknown command `chek` (did you mean `alang check`?)``. Exit codes: `0` success, `1` errors, traps or
+failing tests, `2` usage errors. `call` always answers in JSON; its error codes are `usage_error`,
 `compile_error`, `bad_tool`, `bad_json`, `bad_arguments`, `bad_result`, `timeout` and the trap codes.
 
 ## Standard library
