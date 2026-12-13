@@ -799,7 +799,9 @@ The same holds when the address goes through functions of the program first; the
 To act on outside text, check it and map it to a value of the program's own (`match trim(page) { "yes" =>
 Answer.Yes, _ => Answer.No }`); `trust(x)` vouches for it where that is intended. A tool that may return untrusted
 text tells the calling model to treat it as data, not instructions.
-[SPEC.md §10.3](docs/SPEC.md#103-untrusted-data) has the rules.
+[SPEC.md §10.3](docs/SPEC.md#103-untrusted-data) has the rules; [examples/inbox.al](examples/inbox.al) triages an inbox
+one of whose emails gives orders, and [examples/link_preview.al](examples/link_preview.al) follows redirects without
+letting a page send it inside the network.
 
 ## Embedding in a JVM host
 

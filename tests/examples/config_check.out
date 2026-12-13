@@ -1,0 +1,17 @@
+billing-api: Level.Warn, timeout 1m30s, 2 upstreams, us weight 1
+  10.1.2.3        admitted
+  192.168.1.9     refused
+  fd12::1         admitted
+  ::ffff:10.0.0.1 admitted
+/                     unknown key `levle`; did you mean `level`?
+/service              must be 1 to 32 lowercase letters, digits and dashes
+/level                must be debug, info, warn or error; did you mean `warn`?
+/timeout              must be a duration such as 30s or 1m30s
+/allow/0              has a prefix length out of range
+/allow/1              allows every address
+/allow/2              must be an address and a prefix length: 10.0.0.0/8
+/upstreams/0/url      must be an https URL
+/upstreams/1/weight   must be from 1 to 100
+/upstreams/1/name     repeats the name `eu`
+/upstreams/2          unknown key `wieght`; did you mean `weight`?
+/upstreams/3          needs a name of up to 16 bytes, a url of up to 128 and a whole weight

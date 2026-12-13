@@ -1,0 +1,8 @@
+644  u+x      Result.Ok(Changed(mode: "744", shown: "rwxr--r--"))
+755  go-rx    Result.Ok(Changed(mode: "700", shown: "rwx------"))
+600  g=u,o=g  Result.Ok(Changed(mode: "666", shown: "rw-rw-rw-"))
+777  a-w,u+w  Result.Ok(Changed(mode: "755", shown: "rwxr-xr-x"))
+0640 o=r      Result.Ok(Changed(mode: "644", shown: "rw-r--r--"))
+640  u+s      Result.Err(Bad.Clause(0))
+8    a+r      Result.Err(Bad.Mode)
+750: others may not {Perm.Exec, Perm.Write, Perm.Read}; the group may not {Perm.Write}

@@ -36,10 +36,16 @@ agent can call with JSON. CI type-checks every example, runs its tests, compares
 | [ledger.al](ledger.al) | Money that never goes missing: amounts parsed to exact cents, a `distinct` `Cents` type, `checked_add` instead of wrapping, all-or-nothing operations, and an `ensures` that 1000 random runs cannot break |
 | [log_report.al](log_report.al) | A one-pass access-log summary over the standard input ([log_report.in](log_report.in)): percentiles, busiest paths, and every bad line (too long, a 30 February, a status of 999) counted with its line number instead of stopping the report |
 | [retries.al](retries.al) | Retrying a flaky `host fn` safely: busy and timeout are retried, a refusal is not, `uses` states the tool's authority, and `limit calls <= 4` stops even a runaway retry loop (R0017) |
+| [inbox.al](inbox.al) | Prompt injection that gets nowhere: emails are `untrusted<email>`, so no sender can choose where a mail goes or which one is binned (E0803); a mail picks one of the program's own actions, a forward copies its body to the caller's address, sending is `confirm`, and an id the server assigned is vouched for with `trust` in one marked place |
+| [link_preview.al](link_preview.al) | Fetching only what the caller allows: https on port 443, a host matching the caller's `glob_match` patterns, never a private or local address (`is_ip`, `is_public_ip`), and redirects, where a page chooses the next URL, checked again before the program `trust`s them; the title found with `re_find` |
+| [invoices.al](invoices.al) | An `interface` with an `impl` for each of three structs and generic functions bounded by it (`<T: Billable>`); exact cents with `parse_decimal` and `div_round`, money shown with `group_digits`, a due date moved off a weekend with `parse_date` and `weekday` |
+| [rate_limiter.al](rate_limiter.al) | A sliding-window rate limiter on a `deque` per client, ISO 8601 times with offsets (`parse_datetime`), windows as text (`parse_duration`), and a test that holds it to a full recount over 300 random streams |
+| [config_check.al](config_check.al) | Every problem in a JSON configuration at once, each with its JSON Pointer: `json_keys`, `json_get` and `json_len` to read it, `from_json` into a struct with a default, `parse_variant` and `variants` for an enum, "did you mean" from `edit_distance`, and CIDRs checked before `cidr_contains` sees them |
+| [file_modes.al](file_modes.al) | Flags: chmod's permissions as a `set[Perm]`, octal through `to_bits` and `from_bits`, symbolic changes (`u+x,go-w`) as `union` and `difference`, `complement` for what is left out, and all 512 modes checked both ways |
 
 ## Fast and reliable
 
-The last seven programs above show both at once. Every one of them, as CI checks for each example:
+The seven programs from nbody.al to retries.al show both at once. Every one of them, as CI checks for each example:
 
 - **checks with no warnings**, and its worst-case memory is known before it runs
   (`bin/alang check examples/shortest_path.al --memory`): no heap, no allocation that can fail;
@@ -70,6 +76,16 @@ bin/alang run examples/log_report.al < examples/log_report.in
 bin/alang build examples/nbody.al -o nbody.c && cc -std=c99 -O2 nbody.c -o nbody -lm && ./nbody
 ```
 
+## Safe with outside data
+
+`inbox.al` and `link_preview.al` read text that strangers wrote: emails, web pages, redirects. The checker
+follows that text and rejects, before anything runs, every path by which it could choose where a mail goes,
+which message is deleted or which URL is fetched next (E0803). What the text may do is pick one of the
+program's own values, `Action.Forward` or `Refused.Internal`, and a forward copies its body only to a host fn
+parameter marked `untrusted<email>`. Where a program does vouch for outside data, a mail server's id or a
+redirect it has checked again, it says so with `trust(...)`, so that `grep trust examples/*.al` finds every
+place. Remove either `trust` and `bin/alang check` fails with E0803.
+
 ## Try them
 
 ```sh
@@ -79,6 +95,8 @@ bin/alang tools examples/vending_machine.al
 bin/alang check examples/game_of_life.al --memory
 bin/alang run examples/tally.al < examples/tally.in
 bin/alang run examples/expenses.al < examples/expenses.in
+bin/alang run examples/invoices.al
+bin/alang tools examples/inbox.al
 
 bin/alang call examples/primes.al factorize '{"n": 600851475143}'
 # {"ok": true, "result": [71, 839, 1471, 6857], "stdout": "", "steps": 4909}
@@ -90,6 +108,12 @@ bin/alang call examples/stats.al fit_line '{"xs": [0, 1, 2], "ys": [1, 3, 5]}'
 # {"ok": true, "result": {"Ok": [{"slope": 2.0, "intercept": 1.0, "r_squared": 1.0}]}, "stdout": "", "steps": 50}
 bin/alang call examples/base64.al encode '{"data": "agents"}'
 # {"ok": true, "result": "YWdlbnRz", "stdout": "", "steps": 38}
+bin/alang call examples/rate_limiter.al admit '{"requests": [{"client": "ann", "at": "2026-12-13T10:00:00Z"}, {"client": "ann", "at": "2026-12-13T10:00:20Z"}, {"client": "ann", "at": "2026-12-13T10:00:40Z"}], "per_window": 2, "window": "1m"}'
+# {"ok": true, "result": {"Ok": [["Allowed", "Allowed", {"Limited": [20]}]]}, "stdout": "", "steps": 60}
+bin/alang call examples/file_modes.al chmod '{"mode": "644", "changes": "u+x,g=u,o-r"}'
+# {"ok": true, "result": {"Ok": [{"mode": "770", "shown": "rwxrwx---"}]}, "stdout": "", "steps": 150}
+bin/alang call examples/config_check.al check_config '{"text": "{\"servce\": \"api\"}"}'
+# {"ok": true, "result": {"Invalid": [[{"at": "/", "message": "unknown key `servce`; did you mean `service`?"}, {"at": "/service", "message": "must be 1 to 32 lowercase letters, digits and dashes"}, {"at": "/allow", "message": "must be a list of 1 to 8 networks"}, {"at": "/upstreams", "message": "must be a list of 1 to 4 upstreams"}]]}, "stdout": "", "steps": 255}
 bin/alang call examples/orders.al quote '{"lines": [{"sku": "tea", "qty": 2}]}' --hosts examples/orders.hosts.json
 # {"ok": true, "result": {"total_cents": 700, "unknown": [], "note": null}, "host_calls": [{"fn": "price", "args": {"sku": "tea"}, "result": 350}], "stdout": "", "steps": 11}
 ```
