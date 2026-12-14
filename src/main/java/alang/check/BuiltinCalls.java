@@ -1338,7 +1338,6 @@ final class BuiltinCalls {
                     "for floats, use round(a / b)");
             }
             case ALLOCATE -> {
-                Type ret = new Type.ListT(Type.I64, 1);
                 if (!arity(c, 2)) return Type.ERROR;
                 i64Arg(b, args.get(0));
                 Type t = readArg(args.get(1));

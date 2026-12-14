@@ -2677,13 +2677,7 @@ public final class CGen {
             case Type.StructT s -> seen.add(s.decl()) && s.decl().fields.stream().anyMatch(f -> jsonMayTrap(f.type, seen));
             case Type.EnumT en -> seen.add(en.decl())
                 && en.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(p -> jsonMayTrap(p, seen)));
-            case Type.ListT l -> jsonMayTrap(l.elem(), seen);
-            case Type.ArrayT a -> jsonMayTrap(a.elem(), seen);
-            case Type.TupleT tt -> tt.elems().stream().anyMatch(x -> jsonMayTrap(x, seen));
-            case Type.MapT mt -> jsonMayTrap(mt.key(), seen) || jsonMayTrap(mt.value(), seen);
-            case Type.SetT st -> jsonMayTrap(st.elem(), seen);
-            case Type.DequeT d -> jsonMayTrap(d.elem(), seen);
-            default -> false;
+            default -> Type.elems(t).stream().anyMatch(x -> jsonMayTrap(x, seen));
         };
     }
 

@@ -333,10 +333,8 @@ final class BuiltinCalls {
                 interp.meter.units(Meter.FLOAT_MATH);
                 yield Interpreter.round(FloatMath.atan2(y, x), c.type);
             }
-            case IS_NAN, IS_FINITE -> {
-                double d = (Double) interp.eval(args.get(0).expr(), slots);
-                yield c.builtin == Builtin.IS_NAN ? Double.isNaN(d) : Double.isFinite(d);
-            }
+            case IS_NAN -> Double.isNaN((Double) arg(c, 0, slots));
+            case IS_FINITE -> Double.isFinite((Double) arg(c, 0, slots));
             case CLAMP -> Stdlib.clamp(c.type, arg(c, 0, slots), arg(c, 1, slots), arg(c, 2, slots), c.span);
             case POW -> {
                 if (Type.isFloat(c.type)) {
@@ -347,12 +345,8 @@ final class BuiltinCalls {
                 }
                 yield Stdlib.pow(Type.kind(c.type), num(c, 0, slots), Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
             }
-            case GCD, LCM -> {
-                long a = (Long) interp.eval(args.get(0).expr(), slots);
-                long b = (Long) interp.eval(args.get(1).expr(), slots);
-                PrimKind k = Type.kind(c.type);
-                yield c.builtin == Builtin.GCD ? Stdlib.gcd(k, a, b, c.span) : Stdlib.lcm(k, a, b, c.span);
-            }
+            case GCD -> Stdlib.gcd(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
+            case LCM -> Stdlib.lcm(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
             case WRAPPING_ADD, WRAPPING_SUB, WRAPPING_MUL, SATURATING_ADD, SATURATING_SUB, SATURATING_MUL ->
                 Stdlib.wrapOrSaturate(c.builtin, Type.kind(c.type), num(c, 0, slots), num(c, 1, slots));
             case ISQRT -> {
@@ -372,12 +366,8 @@ final class BuiltinCalls {
                 Long r = Stdlib.checked(c.builtin, Type.kind(args.get(0).expr().type), a, b);
                 yield option(r);
             }
-            case REM_EUCLID, DIV_EUCLID -> {
-                long a = (Long) interp.eval(args.get(0).expr(), slots);
-                long m = (Long) interp.eval(args.get(1).expr(), slots);
-                PrimKind k = Type.kind(c.type);
-                yield c.builtin == Builtin.REM_EUCLID ? Stdlib.remEuclid(k, a, m, c.span) : Stdlib.divEuclid(k, a, m, c.span);
-            }
+            case REM_EUCLID -> Stdlib.remEuclid(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
+            case DIV_EUCLID -> Stdlib.divEuclid(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
             case MUL_MOD -> Stdlib.mulMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span);
             case PARSE_I64 -> {
                 StrV s = (StrV) interp.evalRead(args.get(0).expr(), slots);

@@ -127,13 +127,7 @@ public sealed interface Type {
             case StructT s -> seen.add(s.decl()) && s.decl().fields.stream().anyMatch(f -> holdsSecret(f.type, seen));
             case EnumT e -> seen.add(e.decl())
                 && e.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(p -> holdsSecret(p, seen)));
-            case ListT l -> holdsSecret(l.elem(), seen);
-            case ArrayT a -> holdsSecret(a.elem(), seen);
-            case TupleT tt -> tt.elems().stream().anyMatch(e -> holdsSecret(e, seen));
-            case MapT m -> holdsSecret(m.key(), seen) || holdsSecret(m.value(), seen);
-            case SetT st -> holdsSecret(st.elem(), seen);
-            case DequeT d -> holdsSecret(d.elem(), seen);
-            default -> false;
+            default -> elems(t).stream().anyMatch(e -> holdsSecret(e, seen));
         };
     }
 
@@ -141,16 +135,40 @@ public sealed interface Type {
     static boolean hasTypeVar(Type t) {
         return switch (t) {
             case TypeVar v -> true;
-            case ListT l -> hasTypeVar(l.elem());
-            case ArrayT a -> hasTypeVar(a.elem());
-            case TupleT tt -> tt.elems().stream().anyMatch(Type::hasTypeVar);
-            case MapT m -> hasTypeVar(m.key()) || hasTypeVar(m.value());
-            case SetT s -> hasTypeVar(s.elem());
-            case DequeT d -> hasTypeVar(d.elem());
             case FnT f -> f.params().stream().anyMatch(Type::hasTypeVar) || hasTypeVar(f.ret());
             case StructT st -> typeArgs(st).stream().anyMatch(Type::hasTypeVar);
             case EnumT e -> typeArgs(e).stream().anyMatch(Type::hasTypeVar);
-            default -> false;
+            default -> elems(t).stream().anyMatch(Type::hasTypeVar);
+        };
+    }
+
+    /** The types directly inside {@code t}, a list, array, tuple, map, set or deque type; none for another type. */
+    static List<Type> elems(Type t) {
+        return switch (t) {
+            case ListT l -> List.of(l.elem());
+            case ArrayT a -> List.of(a.elem());
+            case TupleT tt -> tt.elems();
+            case MapT m -> List.of(m.key(), m.value());
+            case SetT s -> List.of(s.elem());
+            case DequeT d -> List.of(d.elem());
+            default -> List.of();
+        };
+    }
+
+    /**
+     * {@code t}, a str, list, array, tuple, map, set or deque type, with each type directly inside it mapped by
+     * {@code f} and its capacity or length by {@code cap}; another type as it is.
+     */
+    static Type map(Type t, java.util.function.UnaryOperator<Type> f, java.util.function.IntUnaryOperator cap) {
+        return switch (t) {
+            case Str s -> new Str(cap.applyAsInt(s.cap()));
+            case ListT l -> new ListT(f.apply(l.elem()), cap.applyAsInt(l.cap()));
+            case ArrayT a -> new ArrayT(f.apply(a.elem()), cap.applyAsInt(a.len()));
+            case TupleT tt -> new TupleT(tt.elems().stream().map(f).toList());
+            case MapT m -> new MapT(f.apply(m.key()), f.apply(m.value()), cap.applyAsInt(m.cap()));
+            case SetT s -> new SetT(f.apply(s.elem()), cap.applyAsInt(s.cap()));
+            case DequeT d -> new DequeT(f.apply(d.elem()), cap.applyAsInt(d.cap()));
+            default -> t;
         };
     }
 
@@ -158,19 +176,14 @@ public sealed interface Type {
     static Type substituteTypes(Type t, Object owner, java.util.Map<Integer, Type> types) {
         return switch (t) {
             case TypeVar v when v.owner() == owner && types.containsKey(v.index()) -> types.get(v.index());
-            case ListT l -> new ListT(substituteTypes(l.elem(), owner, types), l.cap());
-            case ArrayT a -> new ArrayT(substituteTypes(a.elem(), owner, types), a.len());
-            case TupleT tt -> new TupleT(tt.elems().stream().map(e -> substituteTypes(e, owner, types)).toList());
-            case MapT m -> new MapT(substituteTypes(m.key(), owner, types), substituteTypes(m.value(), owner, types), m.cap());
-            case SetT s -> new SetT(substituteTypes(s.elem(), owner, types), s.cap());
-            case DequeT d -> new DequeT(substituteTypes(d.elem(), owner, types), d.cap());
             case FnT f -> new FnT(f.params().stream().map(e -> substituteTypes(e, owner, types)).toList(),
                 substituteTypes(f.ret(), owner, types));
             case StructT st when !typeArgs(st).isEmpty() ->
                 withTypeArgs(st, typeArgs(st).stream().map(e -> substituteTypes(e, owner, types)).toList());
             case EnumT et when !typeArgs(et).isEmpty() ->
                 withTypeArgs(et, typeArgs(et).stream().map(e -> substituteTypes(e, owner, types)).toList());
-            default -> t;
+            case Str s -> s;
+            default -> map(t, e -> substituteTypes(e, owner, types), c -> c);
         };
     }
 
@@ -198,12 +211,9 @@ public sealed interface Type {
     static boolean hasAnyCapacity(Type t) {
         return switch (t) {
             case Str s -> s.cap() < 0;
-            case ListT l -> l.cap() < 0 || hasAnyCapacity(l.elem());
             case ArrayT a -> a.len() < 0 || hasAnyCapacity(a.elem());
             case TupleT tt -> tt.elems().stream().anyMatch(Type::hasAnyCapacity);
-            case MapT m -> m.cap() < 0 || hasAnyCapacity(m.key()) || hasAnyCapacity(m.value());
-            case SetT s -> s.cap() < 0 || hasAnyCapacity(s.elem());
-            case DequeT d -> d.cap() < 0 || hasAnyCapacity(d.elem());
+            case ListT _, MapT _, SetT _, DequeT _ -> capacity(t) < 0 || elems(t).stream().anyMatch(Type::hasAnyCapacity);
             default -> false;
         };
     }
@@ -211,30 +221,12 @@ public sealed interface Type {
     /** {@code t} with each `_` whose index {@code caps} has replaced by what it maps it to; the others stay. */
     static Type substituteCaps(Type t, Map<Integer, Integer> caps) {
         java.util.function.IntUnaryOperator f = c -> c < 0 && caps.get(-1 - c) != null ? caps.get(-1 - c) : c;
-        return switch (t) {
-            case Str s -> new Str(f.applyAsInt(s.cap()));
-            case ListT l -> new ListT(substituteCaps(l.elem(), caps), f.applyAsInt(l.cap()));
-            case ArrayT a -> new ArrayT(substituteCaps(a.elem(), caps), f.applyAsInt(a.len()));
-            case TupleT tt -> new TupleT(tt.elems().stream().map(e -> substituteCaps(e, caps)).toList());
-            case MapT m -> new MapT(substituteCaps(m.key(), caps), substituteCaps(m.value(), caps), f.applyAsInt(m.cap()));
-            case SetT s -> new SetT(substituteCaps(s.elem(), caps), f.applyAsInt(s.cap()));
-            case DequeT d -> new DequeT(substituteCaps(d.elem(), caps), f.applyAsInt(d.cap()));
-            default -> t;
-        };
+        return map(t, e -> substituteCaps(e, caps), f);
     }
 
     /** {@code t} with the {@code i}-th `_` replaced by {@code caps.get(i)}. */
     static Type substitute(Type t, List<Integer> caps) {
-        return switch (t) {
-            case Str s -> s.cap() < 0 ? new Str(caps.get(-1 - s.cap())) : s;
-            case ListT l -> new ListT(substitute(l.elem(), caps), l.cap() < 0 ? caps.get(-1 - l.cap()) : l.cap());
-            case ArrayT a -> new ArrayT(substitute(a.elem(), caps), a.len() < 0 ? caps.get(-1 - a.len()) : a.len());
-            case TupleT tt -> new TupleT(tt.elems().stream().map(e -> substitute(e, caps)).toList());
-            case MapT m -> new MapT(substitute(m.key(), caps), substitute(m.value(), caps), m.cap() < 0 ? caps.get(-1 - m.cap()) : m.cap());
-            case SetT s -> new SetT(substitute(s.elem(), caps), s.cap() < 0 ? caps.get(-1 - s.cap()) : s.cap());
-            case DequeT d -> new DequeT(substitute(d.elem(), caps), d.cap() < 0 ? caps.get(-1 - d.cap()) : d.cap());
-            default -> t;
-        };
+        return map(t, e -> substitute(e, caps), c -> c < 0 ? caps.get(-1 - c) : c);
     }
 
     /**

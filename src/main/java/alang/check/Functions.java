@@ -442,16 +442,10 @@ final class Functions {
     static boolean mentionsType(Type t, Type v) {
         if (t.equals(v)) return true;
         return switch (t) {
-            case Type.ListT l -> mentionsType(l.elem(), v);
-            case Type.ArrayT a -> mentionsType(a.elem(), v);
-            case Type.TupleT tt -> tt.elems().stream().anyMatch(e -> mentionsType(e, v));
-            case Type.MapT m -> mentionsType(m.key(), v) || mentionsType(m.value(), v);
-            case Type.SetT st -> mentionsType(st.elem(), v);
-            case Type.DequeT d -> mentionsType(d.elem(), v);
             case Type.FnT fn -> fn.params().stream().anyMatch(e -> mentionsType(e, v)) || mentionsType(fn.ret(), v);
             case Type.StructT st -> Type.typeArgs(st).stream().anyMatch(e -> mentionsType(e, v));
             case Type.EnumT et -> Type.typeArgs(et).stream().anyMatch(e -> mentionsType(e, v));
-            default -> false;
+            default -> Type.elems(t).stream().anyMatch(e -> mentionsType(e, v));
         };
     }
 
