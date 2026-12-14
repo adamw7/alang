@@ -150,6 +150,126 @@ class RegexTest {
         }
     }
 
+    /** A pattern with no group that captures, and its java.util.regex equivalent: one for a lookahead. */
+    private String plain(StringBuilder java) {
+        return pattern(java, 1).replace("(", "(?:");
+    }
+
+    /** A pattern of bounded length, as java.util.regex needs in a lookbehind, and its equivalent. */
+    private String bounded(StringBuilder java) {
+        StringBuilder ours = new StringBuilder();
+        int parts = 1 + next(3);
+        for (int i = 0; i < parts; i++) {
+            ours.append(atom(java));
+            String rep = switch (next(5)) {
+                case 0 -> "?";
+                case 1 -> "{2}";
+                case 2 -> "{1,3}";
+                default -> "";
+            };
+            ours.append(rep);
+            java.append(rep);
+        }
+        return ours.toString();
+    }
+
+    @Test
+    void lookarounds_match_as_in_a_backtracking_engine() {
+        String[] kinds = {"(?=", "(?!", "(?<=", "(?<!"};
+        for (int i = 0; i < 3_000; i++) {
+            StringBuilder java = new StringBuilder();
+            StringBuilder ours = new StringBuilder();
+            int pieces = 1 + next(3);
+            for (int k = 0; k < pieces; k++) {
+                if (next(2) == 0) {
+                    String kind = kinds[next(4)];
+                    ours.append(kind);
+                    java.append(kind);
+                    ours.append(kind.startsWith("(?<") ? bounded(java) : plain(java));
+                    ours.append(')');
+                    java.append(')');
+                } else {
+                    java.append("(?:");
+                    ours.append("(?:").append(plain(java)).append(')');
+                    java.append(')');
+                }
+            }
+            Pattern p = Pattern.compile(java.toString(), Pattern.UNIX_LINES);
+            for (int j = 0; j < 8; j++) {
+                String t = text();
+                Matcher m = p.matcher(t);
+                int[] want = m.find() ? new int[] {m.start(), m.end()} : null;
+                assertArrayEquals(want, find(ours.toString(), t), "/" + ours + "/ in \"" + t.replace("\n", "\\n") + "\"");
+                assertEquals(p.matcher(t).matches(), matches(ours.toString(), t), "/" + ours + "/ whole \"" + t.replace("\n", "\\n") + "\"");
+            }
+        }
+    }
+
+    @Test
+    void backreferences_match_as_in_a_backtracking_engine() {
+        int limited = 0;
+        for (int i = 0; i < 3_000; i++) {
+            StringBuilder java = new StringBuilder("(");
+            String ours = "(" + plain(java) + ")";
+            java.append(')');
+            StringBuilder mid = new StringBuilder();
+            String between = next(2) == 0 ? plain(mid) : "";
+            ours += between + "\\1";
+            java.append(mid).append("\\1");
+            Pattern p = Pattern.compile(java.toString(), Pattern.UNIX_LINES);
+            Regex.Program prog = Regex.compile(bytes(ours), ours.length(), true);
+            for (int j = 0; j < 8; j++) {
+                String t = text() + text();
+                Matcher m = p.matcher(t);
+                int[] want = m.find() ? new int[] {m.start(), m.end(), m.start(1), m.end(1)} : null;
+                byte[] b = bytes(t);
+                int[] got;
+                try {
+                    got = Regex.captures(prog, b, b.length, 0, new Meter(0));
+                } catch (Regex.Backtracking e) {
+                    // Nested repetitions take time exponential in the text, here as in java.util.regex.
+                    limited++;
+                    continue;
+                }
+                assertArrayEquals(want, got, "/" + ours + "/ in \"" + t.replace("\n", "\\n") + "\"");
+                assertEquals(p.matcher(t).matches(), matches(ours, t), "/" + ours + "/ whole \"" + t.replace("\n", "\\n") + "\"");
+            }
+        }
+        assertTrue(limited < 24, limited + " of 24000 went past the limit");
+    }
+
+    @Test
+    void named_groups_backreferences_and_lookarounds() {
+        Regex.Program p = Regex.compile(bytes("(?<y>\\d+)-(?<m>\\d+)"), 19, true);
+        assertEquals(2, p.groups);
+        assertEquals(1, p.group(bytes("y"), 1));
+        assertEquals(2, p.group(bytes("m"), 1));
+        assertEquals(-1, p.group(bytes("d"), 1));
+        assertArrayEquals(new int[] {1, 4}, find("(\\w)\\1\\1", "abbbc"));
+        assertArrayEquals(new int[] {0, 2}, find("(?<c>.)\\k<c>", "xxy"));
+        assertArrayEquals(null, find("(a)|\\1b", "b"));
+        assertArrayEquals(new int[] {3, 4}, find("(?<=\\$)\\d", "a $1"));
+        assertArrayEquals(new int[] {0, 1}, find("(?<!x)a", "ab"));
+        assertArrayEquals(new int[] {3, 5}, find("(?<=a.*b)cd", "aabcd"));
+        assertEquals("1..1 4..4", all("(?<=\\d)(?=(?:\\d\\d\\d)+$)", "1234567"));
+        // 33 groups compile for re_match but not for re_captures, nor with a backreference.
+        String many = "(a)".repeat(33);
+        compile(many);
+        assertTrue(assertThrows(Regex.BadPattern.class, () -> Regex.compile(bytes(many), many.length(), true)).getMessage().contains("32"));
+        assertTrue(bad(many + "\\1").getMessage().contains("32"));
+        compile("(?=a)".repeat(Regex.MAX_LOOKS));
+        assertEquals("more than 16 lookarounds", bad("(?=a)".repeat(Regex.MAX_LOOKS + 1)).getMessage());
+    }
+
+    @Test
+    void backtracking_stops_at_its_limit() {
+        Regex.Program p = compile("(a|aa)+\\1c");
+        byte[] t = bytes("a".repeat(40));
+        assertThrows(Regex.Backtracking.class, () -> Regex.run(p, t, t.length, false, new Meter(0)));
+        byte[] few = bytes("aaaa");
+        assertEquals(-1, Regex.run(p, few, few.length, false, new Meter(0)));
+    }
+
     // ------------------------------------------------------------------ syntax
 
     @Test
@@ -245,6 +365,19 @@ class RegexTest {
         assertEquals("bad range in a class", bad("[z-a]").getMessage());
         assertEquals("bad range in a class", bad("[a-\\d]").getMessage());
         assertEquals(0, bad("x".repeat(Regex.MAX_PATTERN + 1)).at);
+        assertEquals("unknown kind of group: after (? comes :, <name>, =, !, <= or <!", bad("(?i)a").getMessage());
+        assertEquals("bad group name", bad("(?<1a>x)").getMessage());
+        assertEquals("bad group name", bad("(?<a").getMessage());
+        assertEquals("bad group name", bad("\\k").getMessage());
+        assertEquals("two groups with the same name", bad("(?<a>x)(?<a>y)").getMessage());
+        assertEquals(7, bad("(?<a>x)(?<a>y)").at);
+        assertEquals("no group for the backreference \\2", bad("(a)\\2").getMessage());
+        assertEquals(3, bad("(a)\\2").at);
+        assertEquals("no group with the name of the backreference", bad("(?<a>x)\\k<b>").getMessage());
+        assertEquals("a lookaround inside a lookaround", bad("(?=a(?!b))").getMessage());
+        assertEquals("a group inside a lookaround cannot capture: write (?:...)", bad("(?=(a))").getMessage());
+        assertEquals("a backreference inside a lookaround", bad("(a)(?=\\1)").getMessage());
+        assertEquals("nothing to repeat", bad("(?=a)*").getMessage());
     }
 
     @Test

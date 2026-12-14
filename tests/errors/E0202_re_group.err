@@ -1,0 +1,7 @@
+error[E0202]: this pattern has no group named "day"
+ --> tests/errors/E0202_re_group.al:3:54
+  |
+3 |     print(re_group(r"(?<year>\d{4})-(?<month>\d\d)", "day"));
+  |                                                      ^^^^^
+  = hint: name a group (?<day>...)
+

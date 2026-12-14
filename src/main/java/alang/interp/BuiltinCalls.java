@@ -85,6 +85,15 @@ final class BuiltinCalls {
         }
     }
 
+    /** {@link Regex#run}, trapping (R0013) if a pattern with backreferences backtracks past its limit. */
+    static long regexRun(Call c, Regex.Program prog, StrV s, boolean whole, int begin, int noEmptyAt, Meter meter) {
+        try {
+            return Regex.run(prog, s.b, s.len, whole, begin, noEmptyAt, meter);
+        } catch (Regex.Backtracking e) {
+            throw new Trap(Code.R0013, c.span, c.name + "() pattern " + e.getMessage());
+        }
+    }
+
     /** The position from of re_find and re_captures in the str s; traps (R0003) unless 0 <= from <= len(s). */
     static int regexFrom(Call c, Object from, StrV s) {
         long f = (Long) from;
@@ -866,7 +875,7 @@ final class BuiltinCalls {
                 int pos = 0;
                 int noEmpty = -1;
                 while (true) {
-                    long m = Regex.run(prog, s.b, s.len, false, pos, noEmpty, interp.meter);
+                    long m = regexRun(c, prog, s, false, pos, noEmpty, interp.meter);
                     int from = m < 0 ? s.len : (int) (m >>> 32);
                     int end = m < 0 ? s.len : (int) (m & 0xFFFFFFFFL);
                     if (parts != null) {
@@ -893,11 +902,22 @@ final class BuiltinCalls {
                 Object f = args.size() == 3 ? interp.eval(args.get(2).expr(), slots) : null;
                 Regex.Program prog = regex(c, p);
                 int from = f == null ? 0 : regexFrom(c, f, s);
-                long r = Regex.run(prog, s.b, s.len, c.builtin == Builtin.RE_MATCH, from, -1, interp.meter);
+                long r = regexRun(c, prog, s, c.builtin == Builtin.RE_MATCH, from, -1, interp.meter);
                 if (c.builtin == Builtin.RE_MATCH) yield r >= 0;
                 if (r < 0) yield option(null);
                 interp.meter.elements(1);
                 yield option(new StructV(new Object[] {r >>> 32, r & 0xFFFFFFFFL}));
+            }
+            case RE_GROUP -> {
+                Regex.Program prog = regex(c, (StrV) interp.eval(args.get(0).expr(), slots));
+                StrV name = (StrV) interp.eval(args.get(1).expr(), slots);
+                interp.meter.bytes(name.len);
+                int g = prog.group(name.b, name.len);
+                if (g < 0) {
+                    throw new Trap(Code.R0013, c.span, "re_group() pattern has no group named \"" + new String(name.b, 0, name.len,
+                        java.nio.charset.StandardCharsets.UTF_8) + "\"");
+                }
+                yield (long) g;
             }
             case RE_CAPTURES -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
@@ -910,7 +930,12 @@ final class BuiltinCalls {
                     throw new Trap(Code.R0004, c.span, "re_captures makes " + (prog.groups + 1) + " pieces, the match and its "
                         + prog.groups + " group(s), more than the capacity of " + lt, TrapHints.pieces("re_captures"));
                 }
-                int[] m = Regex.captures(prog, s.b, s.len, from, interp.meter);
+                int[] m;
+                try {
+                    m = Regex.captures(prog, s.b, s.len, from, interp.meter);
+                } catch (Regex.Backtracking e) {
+                    throw new Trap(Code.R0013, c.span, c.name + "() pattern " + e.getMessage());
+                }
                 if (m == null) yield option(null);
                 interp.meter.slots(lt.cap());
                 ListV parts = new ListV(new Object[lt.cap()], 0);

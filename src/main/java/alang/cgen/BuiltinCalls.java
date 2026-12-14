@@ -994,6 +994,7 @@ final class BuiltinCalls {
                 String begin = pos == null ? "0u" : "al_pos_at_most(" + pos + ", (" + v + ").len, \"re_find start\", " + at + ")";
                 gen.emit(ok + " = al_re_run(&" + re + ", (" + v + ").b, (" + v + ").len, " + (c.builtin == Builtin.RE_MATCH ? 1 : 0) + ", "
                     + begin + ", -1, &" + from + ", &" + to + ");");
+                backtracked(c, re, at);
                 gen.close("}");
                 if (c.builtin == Builtin.RE_MATCH) return gen.tmp(Type.BOOL, "(" + ok + " != 0)");
                 Type pair = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
@@ -1001,6 +1002,19 @@ final class BuiltinCalls {
                 gen.emit(r + ".e0 = (int64_t)" + from + ";");
                 gen.emit(r + ".e1 = (int64_t)" + to + ";");
                 return optionValue(c.type, ok + " != 0", r);
+            }
+            case RE_GROUP -> {
+                String p = gen.lowerLvalue(args.get(0).expr());
+                String name = gen.lowerLvalue(args.get(1).expr());
+                String re = gen.fresh();
+                String g = gen.tmp(Type.I64, "0");
+                gen.open("{");
+                compileRegex(c, re, p, at);
+                gen.emit(g + " = (int64_t)al_re_group(&" + re + ", (" + name + ").b, (" + name + ").len);");
+                gen.trapIf(g + " < 0", "R0013", at, CGen.puts("re_group() pattern has no group named \""),
+                    "al_put(&al_e, (const char *)(" + name + ").b, (" + name + ").len);", CGen.puts("\""));
+                gen.close("}");
+                return g;
             }
             case RE_CAPTURES -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
@@ -1022,6 +1036,7 @@ final class BuiltinCalls {
                     "al_fmt_u64(&al_e, (uint64_t)" + re + ".groups);", CGen.puts(" group(s), more than the capacity of " + lt));
                 gen.emit(ok + " = al_re_captures(&" + re + ", (" + v + ").b, (" + v + ").len, " + from + ", " + buf + ", &" + from + ", &" + to
                     + ", &" + caps + ") != 0;");
+                backtracked(c, re, at);
                 gen.open("if (" + ok + ") {");
                 gen.open("for (" + g + " = 0; " + g + " <= (uint32_t)" + re + ".groups; " + g + "++) {");
                 gen.emit("uint32_t al_a = " + g + " == 0 ? " + from + " : " + caps + "[2 * (" + g + " - 1)];");
@@ -1087,6 +1102,7 @@ final class BuiltinCalls {
                 gen.open("for (;;) {");
                 gen.emit(found + " = al_re_run(&" + re + ", (" + v + ").b, (" + v + ").len, 0, " + pos + ", " + noEmpty + ", &" + from
                     + ", &" + end + ");");
+                backtracked(c, re, at);
                 gen.emit("if (!" + found + ") " + from + " = (" + v + ").len;");
                 if (t == null) {
                     pushPiece(c, (Type.ListT) c.type, r, v, pos, from, at);
@@ -2119,6 +2135,11 @@ final class BuiltinCalls {
             gen.emit(out + " = (" + CGen.cPrim(k) + ")" + v + ";");
         }
         return optionValue(c.type, ok, out);
+    }
+
+    /** Traps (R0013) if the pattern in the al_re re, which has backreferences, backtracked past its limits as it ran. */
+    void backtracked(Call c, String re, String at) {
+        gen.trapIf(re + ".overflow", "R0013", at, CGen.puts(c.name + "() pattern " + alang.interp.Regex.BACKTRACKED));
     }
 
     /**

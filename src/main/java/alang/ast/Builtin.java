@@ -253,9 +253,13 @@ public enum Builtin {
     RE_MATCH(Group.TEXT, true, "re_match", "re_match(s, pattern) -> bool",
         "Whether the regular expression pattern matches all of the str s: re_match(s, r\"\\d{3}-\\d{4}\"). The syntax: a "
             + "byte matches itself; . any byte but a newline; [abc], [a-z], [^...] a class; \\d \\w \\s (and \\D \\W \\S) "
-            + "digits, word characters and spaces; ^ and $ the start and end; ( ) a group, (?: ) one that captures nothing (see re_captures); | alternatives; * + ? and {m}, "
-            + "{m,}, {m,n} (up to 100) repetition, greedy; \\ before a symbol the symbol. It runs in time linear in the "
-            + "length of s. Traps (R0013) if the pattern is not valid, or longer than 256 bytes."),
+            + "digits, word characters and spaces; ^ and $ the start and end; ( ) a group, (?: ) one that captures nothing, "
+            + "(?<name> ) one with a name (see re_captures and re_group); (?= ) and (?! ) lookaheads, (?<= ) and (?<! ) "
+            + "lookbehinds (of any length); \\1 to \\9 and \\k<name> backreferences, the text a group matched again; "
+            + "| alternatives; * + ? and {m}, {m,}, {m,n} (up to 100) repetition, greedy; \\ before a symbol the symbol. "
+            + "It runs in time linear in the length of s, and at most quadratic with lookarounds. A pattern with "
+            + "backreferences is run by backtracking, as in Perl: it traps (R0013) rather than take more than 1000000 steps. "
+            + "Traps (R0013) if the pattern is not valid, or longer than 256 bytes."),
     RE_FIND(Group.TEXT, true, "re_find", "re_find(s, pattern) -> Option<(i64, i64)>",
         "Where the regular expression pattern (see re_match) first matches in the str s: Option.Some((start, end)), the "
             + "byte positions of the match, s[start..end], or Option.None. re_find(s, pattern, from) looks for a match "
@@ -280,6 +284,11 @@ public enum Builtin {
             + "pieces included: re_split(\"a, b;c\", r\"[,;] *\") is [\"a\", \"b\", \"c\"]. Its type is that of the "
             + "variable it is stored in. Traps (R0013) if the pattern is not valid, and (R0004) if a piece or the count does "
             + "not fit."),
+    RE_GROUP(Group.TEXT, true, "re_group", "re_group(pattern, name) -> i64",
+        "The number of the group named name, (?<name>...), in the regular expression pattern (see re_match): the index of "
+            + "what it matched in the list re_captures makes. re_group(r\"(?<y>\\d{4})-(?<m>\\d\\d)\", \"m\") is 2. Traps "
+            + "(R0013) if the pattern is not valid or has no group named name; when both are written out, that is an error "
+            + "instead."),
     RE_CAPTURES(Group.TEXT, true, "re_captures", "re_captures(s, pattern) -> Option<list[str[K]; M]>",
         "The text of the first match of the regular expression pattern (see re_match) in the str s, the match re_find "
             + "finds, and of each of its groups: Option.Some of a list whose element 0 is the whole match and element i what "
@@ -287,7 +296,7 @@ public enum Builtin {
             + "its last iteration matched. (?:...) is a group that captures nothing. Option.None if it does not match. The "
             + "list type is that of the Option it is stored in: let m: Option<list[str[16]; 3]> = re_captures(line, "
             + "r\"(\\w+)=(\\d+)\");. re_captures(s, pattern, from) looks from the position from on, as re_find does. Traps "
-            + "(R0013) if the pattern is not valid or has more than 9 groups that capture, (R0003) unless 0 <= from <= len(s), "
+            + "(R0013) if the pattern is not valid or has more than 32 groups that capture, (R0003) unless 0 <= from <= len(s), "
             + "and (R0004) if the list cannot hold the match and every group, or a piece does not fit its str."),
     TO_JSON(Group.TEXT, true, "to_json", "to_json(v) -> str[N]",
         "The JSON text of the value v, on one line, in the forms tool results and from_json use: numbers, bools, strs as "

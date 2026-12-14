@@ -783,14 +783,22 @@ static uint64_t al_fnv1a(const uint8_t *b, uint32_t n) {
 #define AL_RE_CLASSES 64
 #define AL_RE_DEPTH 32
 #define AL_RE_REPEAT 100
-#define AL_RE_GROUPS 9
+#define AL_RE_GROUPS 32
+#define AL_RE_LOOKS 16
+#define AL_RE_NAMES (AL_RE_PATTERN / 2 + 1)
+#define AL_RE_BACKTRACK 1000000
+#define AL_RE_CHOICES 4096
 #define AL_RE_NODES (2 * AL_RE_PATTERN + 2)
 /* The words re_captures keeps for s capture slots a thread: those of each place of the stack, of the two lists of
    threads, and of the match (see al_re_captures). */
 #define AL_RE_CAPS_WORDS(s) ((4 * AL_RE_PROGRAM + 2) * (s))
 
-enum { AL_RC_CHAR, AL_RC_ANY, AL_RC_CLASS, AL_RC_SPLIT, AL_RC_JMP, AL_RC_MATCH, AL_RC_BOL, AL_RC_EOL, AL_RC_SAVE };
-enum { AL_RN_LIT, AL_RN_ANY, AL_RN_CLASS, AL_RN_BOL, AL_RN_EOL, AL_RN_CAT, AL_RN_ALT, AL_RN_REPEAT, AL_RN_EMPTY, AL_RN_GROUP };
+enum { AL_RC_CHAR, AL_RC_ANY, AL_RC_CLASS, AL_RC_SPLIT, AL_RC_JMP, AL_RC_MATCH, AL_RC_BOL, AL_RC_EOL, AL_RC_SAVE, AL_RC_LOOK,
+       AL_RC_BACKREF };
+enum { AL_RN_LIT, AL_RN_ANY, AL_RN_CLASS, AL_RN_BOL, AL_RN_EOL, AL_RN_CAT, AL_RN_ALT, AL_RN_REPEAT, AL_RN_EMPTY, AL_RN_GROUP,
+       AL_RN_LOOK, AL_RN_BACKREF };
+/* The kinds of the entries of the backtracking stack. */
+enum { AL_BT_BRANCH, AL_BT_SAVE, AL_BT_ITER };
 
 typedef struct {
     const uint8_t *p;
@@ -807,6 +815,14 @@ typedef struct {
     int nclasses;
     /* Whether groups that capture are compiled to record where they match (re_captures), and how many there are. */
     int captures, groups;
+    /* Where the name of each group starts in the pattern and how long it is (0: none), by its number. */
+    uint16_t name_at[AL_RE_NAMES + 1];
+    uint8_t name_len[AL_RE_NAMES + 1];
+    /* The node of each lookaround and where its program starts; whether the parser is inside one; whether there are
+       backreferences; whether the code written now reads the text backwards (a lookbehind). */
+    int16_t look_node[AL_RE_LOOKS];
+    uint16_t look_start[AL_RE_LOOKS];
+    int nlooks, in_look, backrefs, reverse;
     uint8_t op[AL_RE_PROGRAM];
     uint16_t x[AL_RE_PROGRAM], y[AL_RE_PROGRAM];
     int n;
@@ -822,7 +838,21 @@ typedef struct {
     uint32_t walked[AL_RE_PROGRAM];
     uint32_t entered;
     uint16_t stack[2 * AL_RE_PROGRAM + 1];
+    /* The machine of lookarounds (see Regex.look). */
+    uint16_t lcur[AL_RE_PROGRAM], lnext[AL_RE_PROGRAM], lstack[AL_RE_PROGRAM];
+    uint32_t lmark[AL_RE_PROGRAM], lgen;
+    /* The backtracking machine of a pattern with backreferences (see Regex.backtrack): the capture slots, where the
+       iteration of each loop started, the choices to go back to, the steps taken, and whether it went past a limit. */
+    uint32_t caps[2 * AL_RE_GROUPS];
+    uint32_t iter[AL_RE_PROGRAM];
+    uint8_t bt_kind[AL_RE_CHOICES];
+    uint16_t bt_a[AL_RE_CHOICES];
+    uint32_t bt_b[AL_RE_CHOICES];
+    uint32_t steps;
+    int overflow;
 } al_re;
+/* The checker counts an al_re as 81920 bytes of stack (Temporaries.RE_STATE): it must not be larger. */
+typedef char al_re_fits_its_budget[sizeof(al_re) <= 81920 ? 1 : -1];
 
 static int al_re_fail(al_re *r, const char *why, uint32_t at) {
     if (r->why == NULL) {
@@ -881,6 +911,30 @@ static int al_re_escaped(al_re *r, int e, uint32_t at) {
 }
 
 static int al_re_alt(al_re *r);
+
+/* A group name and the > after it (see Regex.Parser.name): 0, or -1 after failing. */
+static int al_re_name(al_re *r, uint32_t at) {
+    uint32_t start = r->pos;
+    while (r->pos < r->len) {
+        int c = r->p[r->pos];
+        int letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+        if (!letter && (r->pos == start || c < '0' || c > '9')) break;
+        r->pos++;
+    }
+    if (r->pos == start || r->pos >= r->len || r->p[r->pos] != '>') return al_re_fail(r, "bad group name", at);
+    r->pos++;
+    return 0;
+}
+
+/* Whether the n bytes of the pattern at a are the m at b. */
+static int al_re_same(const al_re *r, uint32_t a, uint32_t n, uint32_t b, uint32_t m) {
+    uint32_t i;
+    if (n != m) return 0;
+    for (i = 0; i < n; i++) {
+        if (r->p[a + i] != r->p[b + i]) return 0;
+    }
+    return 1;
+}
 
 static int al_re_bracket(al_re *r, uint32_t at) {
     int k = al_re_new_class(r, at), first = 1, negate;
@@ -946,14 +1000,60 @@ static int al_re_atom(al_re *r) {
     int c = r->p[r->pos++];
     switch (c) {
     case '(': {
-        int inner, capture, group = 0;
+        int inner, capture = 1, group = 0, look = -1, named = 0;
+        uint32_t name = 0;
         if (++r->depth > AL_RE_DEPTH) return al_re_fail(r, "groups nested more than 32 deep", at);
-        capture = !(r->pos + 1 < r->len && r->p[r->pos] == '?' && r->p[r->pos + 1] == ':');
+        if (r->pos < r->len && r->p[r->pos] == '?') {
+            int c1 = r->pos + 1 < r->len ? r->p[r->pos + 1] : -1;
+            int c2 = r->pos + 2 < r->len ? r->p[r->pos + 2] : -1;
+            if (c1 == ':') {
+                capture = 0;
+                r->pos += 2;
+            } else if (c1 == '=' || c1 == '!') {
+                look = c1 == '=' ? 0 : 1;
+                r->pos += 2;
+            } else if (c1 == '<' && (c2 == '=' || c2 == '!')) {
+                look = c2 == '=' ? 2 : 3;
+                r->pos += 3;
+            } else if (c1 == '<') {
+                r->pos += 2;
+                name = r->pos;
+                named = 1;
+                if (al_re_name(r, at) < 0) return -1;
+            } else {
+                return al_re_fail(r, "unknown kind of group: after (? comes :, <name>, =, !, <= or <!", at);
+            }
+        }
+        if (look >= 0) {
+            int k;
+            if (r->in_look) return al_re_fail(r, "a lookaround inside a lookaround", at);
+            if (r->nlooks == AL_RE_LOOKS) return al_re_fail(r, "more than 16 lookarounds", at);
+            r->in_look = 1;
+            inner = al_re_alt(r);
+            if (inner < 0) return -1;
+            if (r->pos >= r->len || r->p[r->pos] != ')') return al_re_fail(r, "missing )", at);
+            r->pos++;
+            r->depth--;
+            r->in_look = 0;
+            k = al_re_node(r, AL_RN_LOOK, inner, look);
+            r->max[k] = (int16_t)r->nlooks;
+            r->look_node[r->nlooks++] = (int16_t)k;
+            return k;
+        }
         if (capture) {
+            if (r->in_look) return al_re_fail(r, "a group inside a lookaround cannot capture: write (?:...)", at);
             group = ++r->groups;
-            if (r->captures && group > AL_RE_GROUPS) return al_re_fail(r, "more than 9 groups that capture", at);
-        } else {
-            r->pos += 2;
+            if (r->captures && group > AL_RE_GROUPS) return al_re_fail(r, "more than 32 groups that capture", at);
+            r->name_len[group] = 0;
+            if (named) {
+                uint32_t n = r->pos - 1 - name;
+                int g;
+                for (g = 1; g < group; g++) {
+                    if (al_re_same(r, r->name_at[g], r->name_len[g], name, n)) return al_re_fail(r, "two groups with the same name", at);
+                }
+                r->name_at[group] = (uint16_t)name;
+                r->name_len[group] = (uint8_t)n;
+            }
         }
         inner = al_re_alt(r);
         if (inner < 0) return -1;
@@ -975,6 +1075,25 @@ static int al_re_atom(al_re *r) {
         int e, lower, v;
         if (r->pos >= r->len) return al_re_fail(r, "escape at the end of the pattern", at);
         e = r->p[r->pos++];
+        if ((e >= '1' && e <= '9') || e == 'k') {
+            int k;
+            if (r->in_look) return al_re_fail(r, "a backreference inside a lookaround", at);
+            r->backrefs = 1;
+            if (e == 'k') {
+                uint32_t name;
+                if (r->pos >= r->len || r->p[r->pos] != '<') return al_re_fail(r, "bad group name", at);
+                r->pos++;
+                name = r->pos;
+                if (al_re_name(r, at) < 0) return -1;
+                k = al_re_node(r, AL_RN_BACKREF, (int)name, (int)(r->pos - 1 - name));
+                r->min[k] = 1;
+            } else {
+                k = al_re_node(r, AL_RN_BACKREF, e - '0', 0);
+                r->min[k] = 0;
+            }
+            r->max[k] = (int16_t)at;
+            return k;
+        }
         lower = e | 0x20;
         if (lower == 'd' || lower == 'w' || lower == 's') {
             int k = al_re_new_class(r, at);
@@ -1041,7 +1160,9 @@ static int al_re_repeat(al_re *r) {
         return atom;
     }
     k = r->kind[atom];
-    if (k == AL_RN_BOL || k == AL_RN_EOL || (k == AL_RN_EMPTY && start == r->pos)) return al_re_fail(r, "nothing to repeat", start);
+    if (k == AL_RN_BOL || k == AL_RN_EOL || k == AL_RN_LOOK || (k == AL_RN_EMPTY && start == r->pos)) {
+        return al_re_fail(r, "nothing to repeat", start);
+    }
     if (r->pos < r->len && (r->p[r->pos] == '*' || r->p[r->pos] == '+' || r->p[r->pos] == '?' || r->p[r->pos] == '{')) {
         return al_re_fail(r, "nothing to repeat", r->pos);
     }
@@ -1092,10 +1213,13 @@ static int al_re_code(al_re *r, int k) {
     case AL_RN_CLASS: return al_re_emit(r, AL_RC_CLASS, r->a[k], 0) < 0 ? -1 : 0;
     case AL_RN_BOL: return al_re_emit(r, AL_RC_BOL, 0, 0) < 0 ? -1 : 0;
     case AL_RN_EOL: return al_re_emit(r, AL_RC_EOL, 0, 0) < 0 ? -1 : 0;
+    case AL_RN_LOOK: return al_re_emit(r, AL_RC_LOOK, r->max[k], 0) < 0 ? -1 : 0;
+    case AL_RN_BACKREF: return al_re_emit(r, AL_RC_BACKREF, r->a[k] - 1, 0) < 0 ? -1 : 0;
     case AL_RN_GROUP:
         return al_re_emit(r, AL_RC_SAVE, 2 * (r->b[k] - 1), 0) < 0 || al_re_code(r, r->a[k]) < 0
             || al_re_emit(r, AL_RC_SAVE, 2 * (r->b[k] - 1) + 1, 0) < 0 ? -1 : 0;
-    case AL_RN_CAT: return al_re_code(r, r->a[k]) < 0 || al_re_code(r, r->b[k]) < 0 ? -1 : 0;
+    case AL_RN_CAT: /* backwards in a lookbehind, which is matched backwards from where it is */
+        return al_re_code(r, r->reverse ? r->b[k] : r->a[k]) < 0 || al_re_code(r, r->reverse ? r->a[k] : r->b[k]) < 0 ? -1 : 0;
     case AL_RN_ALT:
         split = al_re_emit(r, AL_RC_SPLIT, 0, 0);
         if (split < 0) return -1;
@@ -1132,23 +1256,75 @@ static int al_re_code(al_re *r, int k) {
 
 /* Compiles a pattern into r, with captures for re_captures (see Regex.compile); 0, or -1 with r->why, r->at (and
    r->esc) saying why it is not valid. */
-static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len, int captures) {
-    int root;
+/* Parses the pattern of r anew, with captures or not: its root node, or -1 after failing. */
+static int al_re_parse(al_re *r, int captures) {
     r->captures = captures;
-    r->groups = 0;
+    r->groups = r->nodes = r->nclasses = r->depth = r->nlooks = r->in_look = r->backrefs = 0;
+    r->pos = 0;
+    return al_re_alt(r);
+}
+
+/* Sets each backreference to the number of its group (see Regex.Parser.resolve): 0, or -1 after failing. */
+static int al_re_resolve(al_re *r) {
+    int k, g;
+    for (k = 0; k < r->nodes; k++) {
+        if (r->kind[k] != AL_RN_BACKREF) continue;
+        if (r->min[k] == 0) {
+            if (r->a[k] > r->groups) {
+                if (r->why == NULL) r->esc = '0' + r->a[k];
+                return al_re_fail(r, "no group for the backreference \\", (uint32_t)r->max[k]);
+            }
+            continue;
+        }
+        for (g = 1; g <= r->groups && !al_re_same(r, r->name_at[g], r->name_len[g], (uint32_t)r->a[k], (uint32_t)r->b[k]); g++) {}
+        if (g > r->groups) return al_re_fail(r, "no group with the name of the backreference", (uint32_t)r->max[k]);
+        r->a[k] = (int16_t)g;
+        r->min[k] = 0;
+    }
+    return 0;
+}
+
+static int al_re_compile(al_re *r, const uint8_t *p, uint32_t len, int captures) {
+    int root, i;
     r->why = NULL;
     r->at = 0;
     r->esc = 0;
-    r->nodes = r->nclasses = r->n = r->depth = 0;
+    r->n = 0;
+    r->reverse = 0;
     r->p = p;
     r->len = len;
-    r->pos = 0;
     if (len > AL_RE_PATTERN) return al_re_fail(r, "longer than 256 bytes", 0);
-    root = al_re_alt(r);
+    root = al_re_parse(r, captures);
     if (root < 0) return -1;
     if (r->pos < len) return al_re_fail(r, "unmatched )", r->pos);
+    /* A backreference needs what its group captured: the pattern is compiled to record that. */
+    if (r->backrefs && !captures) {
+        root = al_re_parse(r, 1);
+        if (root < 0) return -1;
+    }
+    if (al_re_resolve(r) < 0) return -1;
     if (al_re_code(r, root) < 0 || al_re_emit(r, AL_RC_MATCH, 0, 0) < 0) return -1;
+    /* The program of each lookaround follows that of the pattern, each ending in its own MATCH. */
+    for (i = 0; i < r->nlooks; i++) {
+        int k = r->look_node[i];
+        r->look_start[i] = (uint16_t)r->n;
+        r->reverse = r->b[k] >= 2;
+        if (al_re_code(r, r->a[k]) < 0 || al_re_emit(r, AL_RC_MATCH, 0, 0) < 0) return -1;
+    }
+    r->reverse = 0;
     return 0;
+}
+
+/* The number of the group of r named by the n bytes at name, or -1 if there is none (see Regex.Program.group). */
+static int al_re_group(const al_re *r, const uint8_t *name, uint32_t n) {
+    int g;
+    uint32_t i;
+    for (g = 1; g <= r->groups; g++) {
+        if (r->name_len[g] != n) continue;
+        for (i = 0; i < n && r->p[r->name_at[g] + i] == name[i]; i++) {}
+        if (i == n) return g;
+    }
+    return -1;
 }
 
 /* Whether the instruction at pc is the split of a loop x*: the jump just before where it leaves goes back to it. */
@@ -1157,11 +1333,79 @@ static int al_re_loop_at(const al_re *r, int pc) {
     return r->op[pc] == AL_RC_SPLIT && back > pc && r->op[back] == AL_RC_JMP && r->x[back] == pc;
 }
 
+/* Adds the instructions that consume a byte or match and that pc0 leads to at position p to the list l, of length ln
+   (see Regex.closure): its new length, or -1 if a MATCH is reached. */
+static int al_re_closure(al_re *r, int pc0, uint32_t p, uint32_t len, uint16_t *l, int ln, int fresh) {
+    int sp = 0;
+    if (fresh && ++r->lgen == 0) {
+        int i;
+        for (i = 0; i < r->n; i++) r->lmark[i] = 0;
+        r->lgen = 1;
+    }
+    if (r->lmark[pc0] == r->lgen) return ln;
+    r->lmark[pc0] = r->lgen;
+    r->lstack[sp++] = (uint16_t)pc0;
+    while (sp > 0) {
+        int pc = r->lstack[--sp], to1 = -1, to2 = -1;
+        switch (r->op[pc]) {
+        case AL_RC_MATCH: return -1;
+        case AL_RC_SPLIT:
+            to1 = r->y[pc];
+            to2 = r->x[pc];
+            break;
+        case AL_RC_JMP: to1 = r->x[pc]; break;
+        case AL_RC_BOL: to1 = p == 0 ? pc + 1 : -1; break;
+        case AL_RC_EOL: to1 = p == len ? pc + 1 : -1; break;
+        default: l[ln++] = (uint16_t)pc;
+        }
+        if (to1 >= 0 && r->lmark[to1] != r->lgen) {
+            r->lmark[to1] = r->lgen;
+            r->lstack[sp++] = (uint16_t)to1;
+        }
+        if (to2 >= 0 && r->lmark[to2] != r->lgen) {
+            r->lmark[to2] = r->lgen;
+            r->lstack[sp++] = (uint16_t)to2;
+        }
+    }
+    return ln;
+}
+
+/* Whether lookaround i holds at pos in the n bytes of s (see Regex.look). */
+static int al_re_look(al_re *r, int i, const uint8_t *s, uint32_t len, uint32_t pos) {
+    int kind = r->b[r->look_node[i]], behind = kind >= 2, negate = kind & 1, cn, found;
+    uint16_t *cur = r->lcur, *next = r->lnext, *t;
+    uint32_t p = pos;
+    cn = al_re_closure(r, r->look_start[i], p, len, cur, 0, 1);
+    found = cn < 0;
+    while (!found && cn > 0 && (behind ? p > 0 : p < len)) {
+        int c = behind ? s[p - 1] : s[p], fresh = 1, nn = 0, j;
+        p = behind ? p - 1 : p + 1;
+        for (j = 0; j < cn && nn >= 0; j++) {
+            int pc = cur[j], step;
+            switch (r->op[pc]) {
+            case AL_RC_CHAR: step = c == r->x[pc]; break;
+            case AL_RC_ANY: step = c != '\n'; break;
+            default: step = (int)((r->classes[r->x[pc]][c >> 6] >> (c & 63)) & 1);
+            }
+            if (step) {
+                nn = al_re_closure(r, pc + 1, p, len, next, nn, fresh);
+                fresh = 0;
+            }
+        }
+        found = nn < 0;
+        t = cur;
+        cur = next;
+        next = t;
+        cn = nn;
+    }
+    return found != negate;
+}
+
 /* Adds the thread at pc0 that started at start, with the capture slots of the thread, k of them, in caps, to the list
    of position pos (see Regex.add); each place of the stack has its own slots in scaps, and each thread added to the
    list takes those of its place in lcaps. */
 static uint32_t al_re_add(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32_t *lcaps, uint32_t ln, int pc0, uint32_t start,
-                          const uint32_t *caps, uint32_t *scaps, int k, uint32_t pos, uint32_t len) {
+                          const uint32_t *caps, uint32_t *scaps, int k, const uint8_t *s, uint32_t pos, uint32_t len) {
     uint32_t gen = pos + 1;
     int sp = 0, j;
     for (j = 0; j < k; j++) scaps[j] = caps[j];
@@ -1198,6 +1442,7 @@ static uint32_t al_re_add(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32_t *l
             break;
         case AL_RC_BOL: if (pos == 0) r->stack[sp++] = (uint16_t)(pc + 1); break;
         case AL_RC_EOL: if (pos == len) r->stack[sp++] = (uint16_t)(pc + 1); break;
+        case AL_RC_LOOK: if (al_re_look(r, r->x[pc], s, len, pos)) r->stack[sp++] = (uint16_t)(pc + 1); break;
         default:
             lpc[ln] = (uint16_t)pc;
             lstart[ln] = start;
@@ -1206,6 +1451,122 @@ static uint32_t al_re_add(al_re *r, uint16_t *lpc, uint32_t *lstart, uint32_t *l
         }
     }
     return ln;
+}
+
+/* The backtracking machine of a pattern with backreferences (see Regex.backtrack): whether it matches, from begin on,
+   and where, with the first k capture slots in best; sets r->overflow, and gives 0, past its limits. */
+static int al_re_backtrack(al_re *r, const uint8_t *s, uint32_t len, int whole, uint32_t begin, int64_t no_empty_at, int k,
+                           uint32_t *best, uint32_t *from, uint32_t *to) {
+    int kk = 2 * r->groups, j;
+    uint32_t start;
+    r->steps = 0;
+    for (start = begin; start <= len; start++) {
+        int pc = 0, sp = 0;
+        uint32_t pos = start;
+        if (whole && start > 0) break;
+        for (j = 0; j < kk; j++) r->caps[j] = UINT32_MAX;
+        for (;;) {
+            int ok = 1, resumed = 0;
+            if (++r->steps > AL_RE_BACKTRACK) {
+                r->overflow = 1;
+                return 0;
+            }
+            switch (r->op[pc]) {
+            case AL_RC_CHAR:
+                ok = pos < len && s[pos] == r->x[pc];
+                pos++;
+                pc++;
+                break;
+            case AL_RC_ANY:
+                ok = pos < len && s[pos] != '\n';
+                pos++;
+                pc++;
+                break;
+            case AL_RC_CLASS:
+                ok = pos < len && ((r->classes[r->x[pc]][s[pos] >> 6] >> (s[pos] & 63)) & 1);
+                pos++;
+                pc++;
+                break;
+            case AL_RC_BOL:
+                ok = pos == 0;
+                pc++;
+                break;
+            case AL_RC_EOL:
+                ok = pos == len;
+                pc++;
+                break;
+            case AL_RC_LOOK:
+                ok = al_re_look(r, r->x[pc], s, len, pos);
+                pc++;
+                break;
+            case AL_RC_BACKREF: {
+                uint32_t a = r->caps[2 * r->x[pc]], b = r->caps[2 * r->x[pc] + 1], i;
+                ok = a != UINT32_MAX && b != UINT32_MAX && b >= a && b - a <= len - pos;
+                for (i = 0; ok && i < b - a; i++) ok = s[a + i] == s[pos + i];
+                if (ok) pos += b - a;
+                pc++;
+                break;
+            }
+            case AL_RC_SAVE:
+                if (sp == AL_RE_CHOICES) {
+                    r->overflow = 1;
+                    return 0;
+                }
+                r->bt_kind[sp] = AL_BT_SAVE;
+                r->bt_a[sp] = r->x[pc];
+                r->bt_b[sp++] = r->caps[r->x[pc]];
+                r->caps[r->x[pc]] = pos;
+                pc++;
+                break;
+            case AL_RC_JMP: {
+                int t = r->x[pc];
+                /* The end of an iteration of a loop that matched the empty text: the loop ends, as in Perl. */
+                pc = t < pc && al_re_loop_at(r, t) && r->iter[t] == pos ? r->y[t] : t;
+                break;
+            }
+            case AL_RC_SPLIT:
+                if (sp + 2 > AL_RE_CHOICES) {
+                    r->overflow = 1;
+                    return 0;
+                }
+                if (al_re_loop_at(r, pc)) {
+                    r->bt_kind[sp] = AL_BT_ITER;
+                    r->bt_a[sp] = (uint16_t)pc;
+                    r->bt_b[sp++] = r->iter[pc];
+                    r->iter[pc] = pos;
+                }
+                r->bt_kind[sp] = AL_BT_BRANCH;
+                r->bt_a[sp] = r->y[pc];
+                r->bt_b[sp++] = pos;
+                pc = r->x[pc];
+                break;
+            default:
+                if ((whole && pos != len) || ((int64_t)pos == no_empty_at && start == pos)) {
+                    ok = 0;
+                } else {
+                    *from = start;
+                    *to = pos;
+                    for (j = 0; j < k; j++) best[j] = r->caps[j];
+                    return 1;
+                }
+            }
+            if (ok) continue;
+            /* Back to the last choice, undoing what was recorded since it. */
+            while (sp > 0 && !resumed) {
+                sp--;
+                switch (r->bt_kind[sp]) {
+                case AL_BT_SAVE: r->caps[r->bt_a[sp]] = r->bt_b[sp]; break;
+                case AL_BT_ITER: r->iter[r->bt_a[sp]] = r->bt_b[sp]; break;
+                default:
+                    pc = r->bt_a[sp];
+                    pos = r->bt_b[sp];
+                    resumed = 1;
+                }
+            }
+            if (!resumed) break;
+        }
+    }
+    return 0;
 }
 
 /* The machine of al_re_run and al_re_captures (see Regex.exec), with k capture slots a thread kept in buf, which holds
@@ -1221,12 +1582,15 @@ static int al_re_exec(al_re *r, const uint8_t *s, uint32_t len, int whole, uint3
     uint32_t cn = 0, pos, i;
     int matched = 0;
     for (j = 0; j < k; j++) none[j] = UINT32_MAX;
-    for (i = 0; i < (uint32_t)r->n; i++) r->mark[i] = r->walked[i] = 0;
+    for (i = 0; i < (uint32_t)r->n; i++) r->mark[i] = r->walked[i] = r->lmark[i] = 0;
     r->entered = 0;
+    r->lgen = 0;
+    r->overflow = 0;
     *caps = best;
+    if (r->backrefs) return al_re_backtrack(r, s, len, whole, begin, no_empty_at, k, best, from, to);
     for (pos = begin; pos <= len; pos++) {
         uint32_t nn = 0;
-        if (!matched && (!whole || pos == 0)) cn = al_re_add(r, cpc, cstart, ccaps, cn, 0, pos, none, scaps, k, pos, len);
+        if (!matched && (!whole || pos == 0)) cn = al_re_add(r, cpc, cstart, ccaps, cn, 0, pos, none, scaps, k, s, pos, len);
         if (cn == 0) {
             if (matched || whole) break;
             continue;
@@ -1255,7 +1619,7 @@ static int al_re_exec(al_re *r, const uint8_t *s, uint32_t len, int whole, uint3
                 if (c >= 0 && ((r->classes[r->x[pc]][c >> 6] >> (c & 63)) & 1)) next = pc + 1;
             }
             if (next >= 0) {
-                nn = al_re_add(r, npc, nstart, ncaps, nn, next, cstart[i], ccaps + (size_t)i * (size_t)k, scaps, k, pos + 1, len);
+                nn = al_re_add(r, npc, nstart, ncaps, nn, next, cstart[i], ccaps + (size_t)i * (size_t)k, scaps, k, s, pos + 1, len);
             }
         }
         tp = cpc; cpc = npc; npc = tp;

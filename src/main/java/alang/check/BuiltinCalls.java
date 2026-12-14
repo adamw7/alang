@@ -737,6 +737,23 @@ final class BuiltinCalls {
                 if (Type.isError(pt)) return b == Builtin.RE_MATCH ? Type.BOOL : Type.ERROR;
                 return b == Builtin.RE_MATCH ? Type.BOOL : optionOf(new Type.TupleT(List.of(Type.I64, Type.I64)));
             }
+            case RE_GROUP -> {
+                if (!arity(c, 2)) return Type.I64;
+                regexArg(b, args.get(0));
+                textArg(b, args.get(1));
+                if (args.get(0).expr() instanceof StrLit lit && args.get(1).expr() instanceof StrLit name) {
+                    try {
+                        alang.interp.Regex.Program prog = alang.interp.Regex.compile(lit.value, lit.value.length, false);
+                        if (prog.group(name.value, name.value.length) < 0) {
+                            ck.diags.error(Code.E0202, name.span, "this pattern has no group named " + ck.exprText(name),
+                                "name a group (?<" + new String(name.value, java.nio.charset.StandardCharsets.UTF_8) + ">...)");
+                        }
+                    } catch (alang.interp.Regex.BadPattern e) {
+                        // reported by regexArg
+                    }
+                }
+                return Type.I64;
+            }
             case RE_CAPTURES -> {
                 boolean from = args.size() == 3;
                 if (!from && !arity(c, 2)) return Type.ERROR;
@@ -1653,6 +1670,26 @@ final class BuiltinCalls {
         }
     }
 
+    /** The hint for a pattern that is not valid, by why. */
+    private static String regexHint(String why) {
+        if (why.startsWith("more than " + alang.interp.Regex.MAX_GROUPS + " groups") || why.contains("inside a lookaround cannot")) {
+            return "write a group that only groups as (?:...), which captures nothing";
+        }
+        if (why.contains("lookaround")) {
+            return "a lookaround only asks whether its pattern matches there: give it no groups that capture, backreferences "
+                + "or lookarounds of its own";
+        }
+        if (why.contains("backreference") || why.contains("group name") || why.contains("same name")) {
+            return "groups are numbered by their ( from 1, and \\1 to \\9 refer to them; name one (?<name>...), a letter or _ "
+                + "then letters, digits and _, and refer to it as \\k<name>";
+        }
+        if (why.startsWith("unknown kind of group")) {
+            return "there are no flags such as (?i): write [Aa] for a letter in either case";
+        }
+        return "special characters are . [ ] ( ) | * + ? { } ^ $ and \\; put a \\ before one to match it, and "
+            + "write the pattern as a raw string, r\"...\", so that each \\ reaches it as it is";
+    }
+
     /** An integer argument, such as a width or a number of decimals. */
     /** A regular expression: a str, compiled now when it is written out, so that a mistake in it is an error, not a trap. */
     private Type regexArg(Builtin b, Arg a) {
@@ -1661,12 +1698,8 @@ final class BuiltinCalls {
             try {
                 alang.interp.Regex.compile(lit.value, lit.value.length, b == Builtin.RE_CAPTURES);
             } catch (alang.interp.Regex.BadPattern e) {
-                boolean groups = e.getMessage().startsWith("more than " + alang.interp.Regex.MAX_GROUPS + " groups");
                 ck.diags.error(Code.E0202, lit.span, "this pattern is not a valid regular expression: " + e.getMessage()
-                        + " at byte " + e.at,
-                    groups ? "write a group that only groups as (?:...), which captures nothing"
-                        : "special characters are . [ ] ( ) | * + ? { } ^ $ and \\; put a \\ before one to match it, and "
-                        + "write the pattern as a raw string, r\"...\", so that each \\ reaches it as it is");
+                    + " at byte " + e.at, regexHint(e.getMessage()));
             }
         }
         return t;
