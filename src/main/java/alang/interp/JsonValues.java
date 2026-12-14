@@ -332,9 +332,7 @@ public final class JsonValues {
                 StrV sv = (StrV) v;
                 yield utf8Text(sv);
             }
-            case Type.ArrayT a -> elements(((ArrV) v).items, ((ArrV) v).items.length, a.elem());
-            case Type.ListT l -> elements(((ListV) v).items, ((ListV) v).len, l.elem());
-            case Type.DequeT d -> elements(((DequeV) v).asList().items, ((DequeV) v).len, d.elem());
+            case Type.ArrayT _, Type.ListT _, Type.DequeT _, Type.SetT _ -> elements(Stdlib.items(v), Stdlib.length(v), Type.elems(t).get(0));
             case Type.StructT st when Type.isSecret(st) -> toJson(((StructV) v).fields[0], secretValue(st));
             case Type.StructT st -> {
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -353,7 +351,6 @@ public final class JsonValues {
                 for (int i = 0; i < tt.elems().size(); i++) out.add(element(((StructV) v).fields[i], tt.elems().get(i), i));
                 yield out;
             }
-            case Type.SetT st -> elements(((ListV) v).items, ((ListV) v).len, st.elem());
             case Type.MapT mt -> {
                 MapV mv = (MapV) v;
                 if (mt.key() instanceof Type.Str) {

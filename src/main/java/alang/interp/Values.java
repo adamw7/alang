@@ -199,16 +199,13 @@ public final class Values {
                 m.bytes(k < 0 ? x.len : k + 1);
                 yield k < 0;
             }
-            case Type.ListT l -> ((ListV) a).len == ((ListV) b).len
-                && allEqual(((ListV) a).items, ((ListV) b).items, ((ListV) a).len, i -> l.elem(), m);
-            case Type.ArrayT at -> allEqual(((ArrV) a).items, ((ArrV) b).items, ((ArrV) a).items.length, i -> at.elem(), m);
+            case Type.ListT _, Type.ArrayT _, Type.DequeT _, Type.SetT _ -> {
+                Type elem = Type.elems(t).get(0);
+                yield Stdlib.length(a) == Stdlib.length(b) && allEqual(Stdlib.items(a), Stdlib.items(b), Stdlib.length(a), i -> elem, m);
+            }
             case Type.StructT st -> allEqual(((StructV) a).fields, ((StructV) b).fields, st.decl().fields.size(),
                 i -> st.decl().fields.get(i).type, m);
             case Type.TupleT tt -> allEqual(((StructV) a).fields, ((StructV) b).fields, tt.elems().size(), i -> tt.elems().get(i), m);
-            case Type.DequeT d -> ((DequeV) a).len == ((DequeV) b).len
-                && allEqual(((DequeV) a).asList().items, ((DequeV) b).asList().items, ((DequeV) a).len, i -> d.elem(), m);
-            case Type.SetT st -> ((ListV) a).len == ((ListV) b).len
-                && allEqual(((ListV) a).items, ((ListV) b).items, ((ListV) a).len, i -> st.elem(), m);
             case Type.MapT mt -> {
                 MapV x = (MapV) a;
                 MapV y = (MapV) b;

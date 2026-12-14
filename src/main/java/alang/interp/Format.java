@@ -76,18 +76,7 @@ public final class Format {
                     quote(out, sv.b, sv.len);
                 }
             }
-            case Type.ArrayT a -> {
-                ArrV av = (ArrV) v;
-                list(out, av.items, av.items.length, a.elem(), cost);
-            }
-            case Type.ListT l -> {
-                ListV lv = (ListV) v;
-                list(out, lv.items, lv.len, l.elem(), cost);
-            }
-            case Type.DequeT d -> {
-                ListV lv = ((DequeV) v).asList();
-                list(out, lv.items, lv.len, d.elem(), cost);
-            }
+            case Type.ArrayT _, Type.ListT _, Type.DequeT _ -> list(out, '[', v, Type.elementOf(t), ']', cost);
             // Never the value: what a trap, the debugger or a test's failure shows may reach whoever reads it.
             case Type.StructT st when Type.isSecret(st) -> ascii(out, "<secret>");
             case Type.StructT st -> {
@@ -105,16 +94,7 @@ public final class Format {
                 }
                 out.write(')');
             }
-            case Type.SetT st -> {
-                ListV lv = (ListV) v;
-                out.write('{');
-                for (int i = 0; i < lv.len; i++) {
-                    if (i > 0) ascii(out, ", ");
-                    cost.elements(1);
-                    format(out, lv.items[i], st.elem(), true, cost);
-                }
-                out.write('}');
-            }
+            case Type.SetT st -> list(out, '{', v, st.elem(), '}', cost);
             case Type.MapT mt -> {
                 MapV mv = (MapV) v;
                 out.write('{');
@@ -163,14 +143,16 @@ public final class Format {
         }
     }
 
-    private static void list(ByteSink out, Object[] items, int n, Type elem, Meter cost) {
-        out.write('[');
-        for (int i = 0; i < n; i++) {
+    /** The elements of an array, list, deque or set, between open and close. */
+    private static void list(ByteSink out, char open, Object xs, Type elem, char close, Meter cost) {
+        Object[] items = Stdlib.items(xs);
+        out.write(open);
+        for (int i = 0; i < Stdlib.length(xs); i++) {
             if (i > 0) ascii(out, ", ");
             cost.elements(1);
             format(out, items[i], elem, true, cost);
         }
-        out.write(']');
+        out.write(close);
     }
 
     private static void quote(ByteSink out, byte[] b, int len) {
