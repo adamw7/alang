@@ -1,7 +1,6 @@
 # Patterns
 
-Short programs that show how ALang does what other languages do with recursion, exceptions or a heap. The
-guide to writing ALang is [AGENTS.md](../AGENTS.md).
+How ALang does what other languages do with recursion, exceptions or a heap. Guide: [AGENTS.md](../AGENTS.md).
 
 ## Generic functions and optional values
 
@@ -100,10 +99,10 @@ fn main(input: str[65536]) {
 }
 ```
 
-The loop builds no list, so the input can be as large as `fn main` accepts (up to 1 MiB).
+The loop builds no list, so input can be as large as `fn main` accepts (up to 1 MiB).
 
-A line with a shape is read with the groups of a regular expression, `re_captures`; `ok_or` turns the
-`Option` of a failed match or parse into a `Result` that says why, and `?` passes that on:
+Read a structured line with `re_captures`; `ok_or` turns a failed match's or parse's `Option` into a `Result`
+saying why, and `?` passes it on:
 
 ```alang
 struct Setting {
@@ -129,11 +128,11 @@ test "reads a setting, and says why one is not" {
 }
 ```
 
-The pieces are as wide as the line, so a long group cannot trap; `\w{1,32}` bounds the name before it is narrowed.
+Pieces are as wide as the line, so a long group cannot trap; `\w{1,32}` bounds the name before narrowing.
 
 ## Contracts
 
-Contracts check intent: `requires` before the body, `ensures` (about `result`) after.
+`requires` is checked before the body, `ensures` (about `result`) after.
 
 ```alang
 fn average(xs: list[f64; 32]) -> f64
@@ -154,8 +153,8 @@ test "an empty list breaks the contract" traps R0006 {
 
 ## Packages
 
-A directory of `.al` files declared in `alang.json` beside the program (or above it),
-`{"dependencies": {"text": {"path": "vendor/text", "sha256": "..."}}}`, is imported by name,
-`import "@text/fmt.al" as text;`. Nothing is downloaded: vendor it in `path`, then `bin/alang deps prog.al
---lock` writes its `sha256`; an edited package fails `check` with E0706 until locked again
-([SPEC.md §3.2](SPEC.md#32-packages)). A diagnostic or trap in an imported file names that file.
+A directory of `.al` files declared in `alang.json` beside or above the program,
+`{"dependencies": {"text": {"path": "vendor/text", "sha256": "..."}}}`, is imported by name:
+`import "@text/fmt.al" as text;`. Nothing is downloaded: vendor it at `path`; `bin/alang deps prog.al --lock`
+writes its `sha256`; an edited package fails `check` with E0706 until relocked
+([SPEC.md §3.2](SPEC.md#32-packages)). Diagnostics and traps in an imported file name that file.
