@@ -1,0 +1,14 @@
+error[E0202]: utc_offset() has no time zone named "Warsaw"
+ --> tests/errors/E0202_time_zone.al:3:25
+  |
+3 |     print(utc_offset(0, "Warsaw"));
+  |                         ^^^^^^^^
+  = hint: did you mean "Europe/Warsaw"?
+
+error[E0202]: format_datetime() has no time zone named "Mars/Olympus_Mons"
+ --> tests/errors/E0202_time_zone.al:4:30
+  |
+4 |     print(format_datetime(0, "Mars/Olympus_Mons"));
+  |                              ^^^^^^^^^^^^^^^^^^^
+  = hint: zones have IANA names, Area/City, such as "Europe/Warsaw", "America/New_York" or "UTC"
+

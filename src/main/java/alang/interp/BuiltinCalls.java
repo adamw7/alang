@@ -85,6 +85,22 @@ final class BuiltinCalls {
         }
     }
 
+    /** Traps (R0013) unless t, seconds since 1970-01-01T00:00:00Z, is in the years 1 to 9999. */
+    static void seconds(Call c, long t) {
+        if (t < Codecs.MIN_SECONDS || t > Codecs.MAX_SECONDS) {
+            throw new Trap(Code.R0013, c.span, c.name + "() needs " + Codecs.MIN_SECONDS + " to " + Codecs.MAX_SECONDS
+                + " seconds, the years 1 to 9999, found " + t);
+        }
+    }
+
+    /** The time zone named by the str zone, or -1; its lookup and the transitions and rules it reads cost what they read. */
+    int zone(Call c, StrV zone) {
+        interp.meter.bytes(zone.len);
+        int z = TimeZones.find(zone.b, zone.len);
+        if (z >= 0) interp.meter.elements(1 + TimeZones.size(z));
+        return z;
+    }
+
     /** {@link Regex#run}, trapping (R0013) if a pattern with backreferences backtracks past its limit. */
     static long regexRun(Call c, Regex.Program prog, StrV s, boolean whole, int begin, int noEmptyAt, Meter meter) {
         try {
@@ -1405,12 +1421,44 @@ final class BuiltinCalls {
             }
             case FORMAT_DATETIME -> {
                 long t = (Long) interp.eval(args.get(0).expr(), slots);
-                if (t < Codecs.MIN_SECONDS || t > Codecs.MAX_SECONDS) {
-                    throw new Trap(Code.R0013, c.span, "format_datetime() needs " + Codecs.MIN_SECONDS + " to " + Codecs.MAX_SECONDS
-                        + " seconds, the years 1 to 9999, found " + t);
+                StrV zone = args.size() == 2 ? (StrV) interp.eval(args.get(1).expr(), slots) : null;
+                seconds(c, t);
+                if (zone == null) {
+                    interp.meter.bytes(20);
+                    yield new StrV(Codecs.formatDateTime(t), 20);
                 }
-                interp.meter.bytes(20);
-                yield new StrV(Codecs.formatDateTime(t), 20);
+                int z = zone(c, zone);
+                if (z < 0) {
+                    throw new Trap(Code.R0013, c.span, "format_datetime() has no time zone named \"" + new String(zone.b, 0, zone.len,
+                        StandardCharsets.UTF_8) + "\"");
+                }
+                long off = TimeZones.offset(z, t);
+                seconds(c, t + off);
+                byte[] out = Arrays.copyOf(Codecs.formatDateTime(t + off), 28);
+                int n = 20;
+                if (off != 0) {
+                    long a = Math.abs(off);
+                    out[19] = (byte) (off < 0 ? '-' : '+');
+                    twoDigits(out, 20, a / 3600);
+                    out[22] = ':';
+                    twoDigits(out, 23, a / 60 % 60);
+                    n = 25;
+                    if (a % 60 != 0) {
+                        out[25] = ':';
+                        twoDigits(out, 26, a % 60);
+                        n = 28;
+                    }
+                }
+                interp.meter.bytes(n);
+                yield new StrV(out, n);
+            }
+            case UTC_OFFSET, FROM_LOCAL -> {
+                long t = (Long) interp.eval(args.get(0).expr(), slots);
+                StrV zone = (StrV) interp.eval(args.get(1).expr(), slots);
+                seconds(c, t);
+                int z = zone(c, zone);
+                if (z < 0) yield option(null);
+                yield option(c.builtin == Builtin.UTC_OFFSET ? TimeZones.offset(z, t) : TimeZones.fromLocal(z, t));
             }
             case PARSE_DATETIME -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
@@ -1896,4 +1944,11 @@ final class BuiltinCalls {
         return Type.isFloat(t) ? (min ? (Double) b < (Double) a : (Double) b > (Double) a)
             : Integer.signum(IntOps.compareAny(Type.kind(t), b, a)) == (min ? -1 : 1);
     }
+
+    /** Writes 0 to 99 as two ASCII digits, the same in every locale. */
+    private static void twoDigits(byte[] out, int at, long v) {
+        out[at] = (byte) ('0' + v / 10);
+        out[at + 1] = (byte) ('0' + v % 10);
+    }
+
 }

@@ -422,7 +422,8 @@ public enum Code {
             + "to 18 for parse_decimal or format_decimal, a negative weight or none above 0 for allocate, a max below the "
             + "length of the suffix for truncate, a size below 1 for windows or chunks, more positions than n for "
             + "next_combination, a month outside 1 to 12 for days_in_month, a date or time outside the years 1 to 9999 for "
-            + "date_from_days, add_months, format_date, format_datetime, day_of_year or iso_week, seconds outside 0 to 86399 "
+            + "date_from_days, add_months, format_date, format_datetime, utc_offset, from_local, day_of_year or iso_week, "
+            + "a time zone that is not one for format_datetime, seconds outside 0 to 86399 "
             + "for format_time, a time below 0 or a key that is not Base32 for totp, a network that is not one for "
             + "cidr_contains, a pattern that is not valid for glob_match, a namespace that is not a UUID for uuid_v5, text that is "
             + "not a URL for query_set, or a step of a range that is not positive.",

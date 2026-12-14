@@ -525,7 +525,25 @@ public enum Builtin {
             + "does not exist."),
     FORMAT_DATETIME(Group.DATES, true, "format_datetime", "format_datetime(seconds) -> str[20]",
         "The instant seconds (since 1970-01-01T00:00:00Z) as YYYY-MM-DDTHH:MM:SSZ, in UTC: format_datetime(0) is "
-            + "\"1970-01-01T00:00:00Z\". Traps (R0013) unless it is in the years 1 to 9999."),
+            + "\"1970-01-01T00:00:00Z\". format_datetime(seconds, zone) -> str[28] writes it on the wall clock of the "
+            + "IANA time zone zone, with its offset, as parse_datetime reads it: format_datetime(0, \"Europe/Warsaw\") is "
+            + "\"1970-01-01T01:00:00+01:00\" (Z when the offset is 0, and +HH:MM:SS for the offsets of seconds some "
+            + "zones had before 1900). Traps (R0013) unless it is in the years 1 to 9999, or if there is no zone of that "
+            + "name."),
+    UTC_OFFSET(Group.DATES, true, "utc_offset", "utc_offset(seconds, zone) -> Option<i64>",
+        "The offset from UTC, in seconds east of it, of the IANA time zone named zone (\"Europe/Warsaw\", "
+            + "\"America/New_York\", \"UTC\") at the instant seconds (since 1970-01-01T00:00:00Z), daylight saving time "
+            + "included: utc_offset(parse_datetime(\"2026-07-01T12:00:00Z\")?, \"Europe/Warsaw\") is Option.Some(7200). "
+            + "Add it to seconds for the time on the zone's clock. Option.None if there is no zone of that name; a name "
+            + "written out that is not one is an error. The zones are those of tzdata 2026f, built in, so that every run "
+            + "gives the same answer. Traps (R0013) unless seconds is in the years 1 to 9999."),
+    FROM_LOCAL(Group.DATES, true, "from_local", "from_local(local, zone) -> Option<i64>",
+        "The instant (seconds since 1970-01-01T00:00:00Z) at which the clock of the IANA time zone named zone reads "
+            + "local, the seconds since 1970-01-01T00:00 on that clock, such as parse_datetime gives for a time written "
+            + "without an offset: from_local(parse_datetime(\"2026-07-01T09:00\")?, \"America/New_York\") is the instant "
+            + "of 9:00 in New York. When the clock is set back and reads local twice, the first; when it is set forward "
+            + "past local, local on the clock before the change, so 02:30 on a night that skips from 02:00 to 03:00 is "
+            + "03:30. Option.None if there is no zone of that name. Traps (R0013) unless local is in the years 1 to 9999."),
     PARSE_DATE(Group.DATES, true, "parse_date", "parse_date(s) -> Option<i64>",
         "The date written YYYY-MM-DD in the str s, as days_from_date counts it: parse_date(\"1970-01-31\") is "
             + "Option.Some(30). Option.None for any other text, or a date that does not exist (2026-02-30). Strict: "

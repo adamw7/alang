@@ -1232,9 +1232,18 @@ final class BuiltinCalls {
                 return ret;
             }
             case FORMAT_DATE, FORMAT_DATETIME -> {
-                Type ret = new Type.Str(b == Builtin.FORMAT_DATE ? 10 : 20);
-                if (!arity(c, 1)) return ret;
+                boolean zoned = b == Builtin.FORMAT_DATETIME && args.size() == 2;
+                Type ret = new Type.Str(b == Builtin.FORMAT_DATE ? 10 : zoned ? 28 : 20);
+                if (!zoned && !arity(c, 1)) return ret;
                 i64Arg(b, args.get(0));
+                if (zoned) zoneArg(b, args.get(1));
+                return ret;
+            }
+            case UTC_OFFSET, FROM_LOCAL -> {
+                Type ret = optionOf(Type.I64);
+                if (!arity(c, 2)) return ret;
+                i64Arg(b, args.get(0));
+                zoneArg(b, args.get(1));
                 return ret;
             }
             case NEXT_COMBINATION -> {
@@ -1756,6 +1765,22 @@ final class BuiltinCalls {
     }
 
     /** An i64, as the date functions take: a narrower integer is converted with i64(x), as elsewhere. */
+    /** The name of an IANA time zone: a str, checked now when it is written out. */
+    private void zoneArg(Builtin b, Arg a) {
+        textArg(b, a);
+        if (a.expr() instanceof StrLit lit && alang.interp.TimeZones.find(lit.value, lit.value.length) < 0) {
+            String name = new String(lit.value, java.nio.charset.StandardCharsets.UTF_8);
+            String last = name.substring(name.lastIndexOf('/') + 1).replace(' ', '_');
+            List<String> like = new ArrayList<>();
+            for (String z : alang.interp.TimeZones.names()) {
+                if (z.equalsIgnoreCase(name) || z.substring(z.lastIndexOf('/') + 1).equalsIgnoreCase(last)) like.add(z);
+            }
+            ck.diags.error(Code.E0202, lit.span, b.name + "() has no time zone named " + ck.exprText(lit),
+                like.isEmpty() ? "zones have IANA names, Area/City, such as \"Europe/Warsaw\", \"America/New_York\" or \"UTC\""
+                    : "did you mean " + String.join(" or ", like.stream().map(z -> "\"" + z + "\"").toList()) + "?");
+        }
+    }
+
     private void i64Arg(Builtin b, Arg a) {
         Type t = ck.value(a, Type.I64);
         if (!Type.isError(t) && !t.equals(Type.I64)) {

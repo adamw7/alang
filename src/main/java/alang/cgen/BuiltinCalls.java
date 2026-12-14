@@ -1597,12 +1597,26 @@ final class BuiltinCalls {
                 String b = gen.tmp(Type.I64, gen.lower(args.get(1).expr()));
                 return gen.tmp(Type.I64, "al_" + c.builtin.name + "(" + a + ", " + b + ", " + at + ")");
             }
-            case FORMAT_DATE, FORMAT_DATETIME -> {
-                String z = gen.tmp(Type.I64, gen.lower(args.get(0).expr()));
+            case FORMAT_DATETIME -> {
+                if (args.size() == 1) return formatDate(c, at);
+                String t = gen.tmp(Type.I64, gen.lower(args.get(0).expr()));
+                String zone = gen.lowerLvalue(args.get(1).expr());
                 String r = gen.tmp(c.type, "{0}");
-                gen.emit("al_" + c.builtin.name + "(" + r + ".b, " + z + ", " + at + ");");
-                gen.emit(r + ".len = " + ((Type.Str) c.type).cap() + "u;");
+                gen.emit(r + ".len = al_tz_format(" + r + ".b, " + t + ", (" + zone + ").b, (" + zone + ").len, " + at + ");");
                 return r;
+            }
+            case UTC_OFFSET, FROM_LOCAL -> {
+                String t = gen.tmp(Type.I64, gen.lower(args.get(0).expr()));
+                String zone = gen.lowerLvalue(args.get(1).expr());
+                gen.emit("al_tz_range(" + t + ", \"" + c.name + "\", " + at + ");");
+                String z = gen.tmp(Type.I64, "al_tz_find((" + zone + ").b, (" + zone + ").len)");
+                String r = gen.tmp(Type.I64, "0");
+                gen.emit("if (" + z + " >= 0) " + r + " = al_tz_" + (c.builtin == Builtin.UTC_OFFSET ? "offset" : "from_local") + "((int)" + z
+                    + ", " + t + ");");
+                return optionValue(c.type, z + " >= 0", r);
+            }
+            case FORMAT_DATE -> {
+                return formatDate(c, at);
             }
             case PARSE_DATETIME -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
@@ -2135,6 +2149,15 @@ final class BuiltinCalls {
             gen.emit(out + " = (" + CGen.cPrim(k) + ")" + v + ";");
         }
         return optionValue(c.type, ok, out);
+    }
+
+    /** format_date(days) or format_datetime(seconds): a str of a fixed length, YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ. */
+    private String formatDate(Call c, String at) {
+        String z = gen.tmp(Type.I64, gen.lower(c.args.get(0).expr()));
+        String r = gen.tmp(c.type, "{0}");
+        gen.emit("al_" + c.builtin.name + "(" + r + ".b, " + z + ", " + at + ");");
+        gen.emit(r + ".len = " + ((Type.Str) c.type).cap() + "u;");
+        return r;
     }
 
     /** Traps (R0013) if the pattern in the al_re re, which has backreferences, backtracked past its limits as it ran. */

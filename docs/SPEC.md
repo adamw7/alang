@@ -1203,6 +1203,15 @@ Times are counted in seconds since 1970-01-01T00:00:00Z, an `i64`, in UTC, with 
 |----------|-------------|
 | `parse_datetime(s) -> Option<i64>` | The seconds of an ISO 8601 / RFC 3339 date and time: `YYYY-MM-DD`, `T` (or `t` or a space), `HH:MM` or `HH:MM:SS` with any fraction of a second (dropped), then `Z` (or `z`), `+HH:MM`, `-HH:MM`, or nothing for UTC: `parse_datetime("2026-11-27T10:30:00+01:00")` is 1795771800. `Option.None` for any other text, or a date or time that does not exist (hours 0 to 23, minutes and seconds 0 to 59). |
 | `format_datetime(t) -> str[20]` | The instant as `YYYY-MM-DDTHH:MM:SSZ`, in UTC: `format_datetime(0)` is `1970-01-01T00:00:00Z`. Traps (R0013) outside the years 1 to 9999. |
+| `format_datetime(t, zone) -> str[28]` | The instant on the wall clock of the time zone `zone`, with its offset, as `parse_datetime` reads it: `format_datetime(0, "Asia/Kolkata")` is `1970-01-01T05:30:00+05:30`; `Z` when the offset is 0, and `+HH:MM:SS` for the offsets of seconds some zones had before 1900. Traps (R0013) outside the years 1 to 9999, or if there is no zone of that name. |
+| `utc_offset(t, zone) -> Option<i64>` | The offset from UTC, in seconds east of it, of the time zone `zone` at the instant `t`, daylight saving time included: `Option.Some(7200)` for `"Europe/Warsaw"` in July, `Option.Some(3600)` in January. `t + offset` is the time on the zone's clock. `Option.None` if there is no zone of that name. Traps (R0013) outside the years 1 to 9999. |
+| `from_local(local, zone) -> Option<i64>` | The instant at which the clock of `zone` reads `local`, seconds since 1970-01-01T00:00 on that clock, as `parse_datetime` gives them for a time written without an offset. When the clock is set back and reads `local` twice, the first instant; when it is set forward past `local`, `local` on the clock before the change, so as much later as the gap is long: in Warsaw 2026-03-29T02:30 is 03:30. `Option.None` if there is no zone of that name. Traps (R0013) outside the years 1 to 9999. |
+
+A time zone is named as in the IANA tz database, `Area/City`: `"Europe/Warsaw"`, `"America/New_York"`,
+`"Asia/Kolkata"`, and `"UTC"`. The database is built in, tzdata 2026f, as java.time has it, so that every run of a
+program gives the same answer wherever it runs; a zone's whole history is there, and its rules for daylight saving time
+go on past its last change. A name written out that is not a zone's is an error (E0202), with the zones that end in
+the same city as a hint.
 | `parse_time(s) -> Option<i64>` | The seconds since midnight of a time of day `HH:MM` or `HH:MM:SS`, 24-hour, two digits each: `parse_time("09:30")` is `Option.Some(34200)`. `Option.None` for other text or a time that does not exist (`24:00`, `12:60`). |
 | `format_time(seconds) -> str[8]` | The time of day `seconds` after midnight as `HH:MM:SS`, as `parse_time` reads it: `format_time(34200)` is `09:30:00`. Traps (R0013) unless `0 <= seconds < 86400`. |
 
@@ -1217,6 +1226,14 @@ test "thirty days after a date" {
 test "an instant in another zone" {
     let t: Option<i64> = parse_datetime("2026-11-27T10:30:00+01:00");
     assert format_datetime(unwrap_or(t, 0)) == "2026-11-27T09:30:00Z";
+    assert format_datetime(unwrap_or(t, 0), "America/New_York") == "2026-11-27T04:30:00-05:00";
+}
+
+test "a meeting at 9:00 in New York, in Warsaw" {
+    let local: Option<i64> = parse_datetime("2026-07-01T09:00");
+    let at: Option<i64> = from_local(unwrap_or(local, 0), "America/New_York");
+    assert format_datetime(unwrap_or(at, 0), "Europe/Warsaw") == "2026-07-01T15:00:00+02:00";
+    assert utc_offset(unwrap_or(at, 0), "Europe/Warsaw") == Option.Some(7200);
 }
 ```
 
