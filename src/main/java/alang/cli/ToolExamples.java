@@ -181,6 +181,7 @@ final class ToolExamples {
                 calls(ix.target, out);
                 calls(ix.index, out);
             }
+            case Lambda l -> calls(l.fn.body, out);
             case IntLit x -> { }
             case FloatLit x -> { }
             case StrLit x -> { }

@@ -1,0 +1,15 @@
+day 14 of month 12 in 2026
+no date
+3
+1,234,567 12 100,000
+Option.Some((5, 10))
+Option.Some(["42"])
+Option.Some((4, 5))
+true false
+Option.Some((3, 7))
+["a1", "b2", "c3", ""]
+true false
+Option.Some(["is is", "is"])
+Option.Some(["<em>hi</em>", "em", "hi"])
+_ _ cd _
+Option.None

@@ -419,6 +419,12 @@ public final class Interpreter {
      * locals, which becomes the frame's: a call made here needs no second array.
      */
     Object invokeIn(FnDecl f, Object[] slots, Span site) {
+        if (!f.captures.isEmpty()) {
+            // A closure: its captures hold the copies made when it was last evaluated, which is for this call.
+            Object[] copies = captures.get(f);
+            int i = 0;
+            for (LocalVar c : f.captures.keySet()) slots[c.slot] = copies[i++];
+        }
         callStack.push(new Frame(f, site, slots));
         for (int k = 0, n = f.requires.size(); k < n; k++) {
             Expr r = f.requires.get(k);
@@ -1248,6 +1254,10 @@ public final class Interpreter {
                 yield c.fn != null ? callUser(c, slots) : callValue((FnDecl) local(c.fnParam, slots), c.args, c.span, slots);
             }
             case CallValue c -> callValue((FnDecl) eval(c.callee, slots), c.args, c.span, slots);
+            case Lambda l -> {
+                capture(l, slots);
+                yield l.fn;
+            }
             case VariantCall v -> {
                 if (v.asCall != null) yield v.asCall.asExpr != null ? eval(v.asCall.asExpr, slots) : callUser(v.asCall, slots);
                 if (v.asValueCall != null) yield eval(v.asValueCall, slots);
@@ -1357,8 +1367,12 @@ public final class Interpreter {
         for (int i = 0, n = f.params.size(); i < n; i++) {
             LocalVar p = f.paramVars.get(i);
             Expr a = c.args.get(i).expr();
-            // A function given by name is not a value: the instance calls the function it was made for.
-            if (p.type instanceof Type.FnT && i < f.fnArgs.size() && f.fnArgs.get(i) != null) continue;
+            // A function given by name is not a value: the instance calls the function it was made for. A closure
+            // given so copies the variables it reads, now.
+            if (p.type instanceof Type.FnT && i < f.fnArgs.size() && f.fnArgs.get(i) != null) {
+                if (a instanceof Lambda l) capture(l, slots);
+                continue;
+            }
             args[i] = p.byRef ? ref(a, slots) : Values.coerce(eval(a, slots), p.type, meter);
         }
         // What the caller does with the result is charged at the caller's statement, not the callee's last.
@@ -1372,6 +1386,22 @@ public final class Interpreter {
     private static Object local(LocalVar v, Object[] slots) {
         Object o = slots[v.slot];
         return v.byRef ? ((Ref) o).get() : o;
+    }
+
+    /** For each closure that reads variables around it: the copies of them its last evaluation made. */
+    private final Map<FnDecl, Object[]> captures = new HashMap<>();
+
+    /**
+     * Evaluates the closure {@code l}: copies the variables it reads, which its calls see. A closure is called only while
+     * the call it was passed to runs (the checker keeps it from being stored), so no call of it sees another's copies.
+     */
+    private void capture(Lambda l, Object[] slots) {
+        FnDecl f = l.fn;
+        if (f.captures.isEmpty()) return;
+        Object[] copies = new Object[f.captures.size()];
+        int i = 0;
+        for (LocalVar outer : f.captures.values()) copies[i++] = Values.copy(local(outer, slots), meter);
+        captures.put(f, copies);
     }
 
     /** A call of a function value, the function {@code f}, with the values of {@code args}. */
@@ -1542,8 +1572,9 @@ public final class Interpreter {
         if (c.asText) return new StrV(bytes, bytes.length);
         int cap = ((Type.Str) c.type).cap();
         if (bytes.length > cap) {
-            throw new Trap(Code.R0004, c.span, c.name + " needs " + bytes.length + " bytes, more than str capacity " + cap,
-                TrapHints.resultText(c.name));
+            String what = c.fstring ? "the f-string" : c.name;
+            throw new Trap(Code.R0004, c.span, what + " needs " + bytes.length + " bytes, more than str capacity " + cap,
+                TrapHints.resultText(what));
         }
         meter.bytes(cap);
         return new StrV(Arrays.copyOf(bytes, cap), bytes.length);
@@ -1713,6 +1744,9 @@ public final class Interpreter {
     private final BuiltinCalls builtins = new BuiltinCalls(this);
 
     private Object builtin(Call c, Object[] slots) {
+        if (c.fnArg != null && c.fnArg.closure != null) {
+            for (Arg a : c.args) if (a.expr() instanceof Lambda l) capture(l, slots);
+        }
         if (c.fnArgLocal == null) return builtins.runBuiltin(c, slots);
         FnDecl saved = fnArgValue;
         fnArgValue = (FnDecl) local(c.fnArgLocal, slots);

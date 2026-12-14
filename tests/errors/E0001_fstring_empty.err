@@ -1,0 +1,7 @@
+error[E0001]: an f-string has `{}` with no expression in it
+ --> tests/errors/E0001_fstring_empty.al:3:18
+  |
+3 |     print(f"x = { }");
+  |                  ^
+  = hint: put a value between the braces, f"n = {n}", or write a brace of the text as {{ or }}
+

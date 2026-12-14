@@ -85,6 +85,31 @@ final class BuiltinCalls {
         }
     }
 
+    /** Traps (R0013) unless t, seconds since 1970-01-01T00:00:00Z, is in the years 1 to 9999. */
+    static void seconds(Call c, long t) {
+        if (t < Codecs.MIN_SECONDS || t > Codecs.MAX_SECONDS) {
+            throw new Trap(Code.R0013, c.span, c.name + "() needs " + Codecs.MIN_SECONDS + " to " + Codecs.MAX_SECONDS
+                + " seconds, the years 1 to 9999, found " + t);
+        }
+    }
+
+    /** The time zone named by the str zone, or -1; its lookup and the transitions and rules it reads cost what they read. */
+    int zone(Call c, StrV zone) {
+        interp.meter.bytes(zone.len);
+        int z = TimeZones.find(zone.b, zone.len);
+        if (z >= 0) interp.meter.elements(1 + TimeZones.size(z));
+        return z;
+    }
+
+    /** {@link Regex#run}, trapping (R0013) if a pattern with backreferences backtracks past its limit. */
+    static long regexRun(Call c, Regex.Program prog, StrV s, boolean whole, int begin, int noEmptyAt, Meter meter) {
+        try {
+            return Regex.run(prog, s.b, s.len, whole, begin, noEmptyAt, meter);
+        } catch (Regex.Backtracking e) {
+            throw new Trap(Code.R0013, c.span, c.name + "() pattern " + e.getMessage());
+        }
+    }
+
     /** The position from of re_find and re_captures in the str s; traps (R0003) unless 0 <= from <= len(s). */
     static int regexFrom(Call c, Object from, StrV s) {
         long f = (Long) from;
@@ -479,13 +504,25 @@ final class BuiltinCalls {
         return switch (c.builtin) {
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
                 long ch = (Long) interp.eval(args.get(0).expr(), slots);
+                if (args.get(0).expr().type.equals(Type.U32)) {
+                    yield switch (c.builtin) {
+                        case IS_DIGIT -> Unicode.isDigit(ch);
+                        case IS_ALPHA -> Unicode.isAlpha(ch);
+                        case IS_ALNUM -> Unicode.isAlnum(ch);
+                        case IS_SPACE -> Unicode.isSpace(ch);
+                        case IS_UPPER -> Unicode.isUpper(ch);
+                        case IS_HEX_DIGIT -> ch < 128 && Stdlib.isHexDigit(ch);
+                        case IS_PUNCT -> Unicode.isPunct(ch);
+                        default -> Unicode.isLower(ch);
+                    };
+                }
                 yield switch (c.builtin) {
                     case IS_DIGIT -> Stdlib.isDigit(ch);
                     case IS_ALPHA -> Stdlib.isAlpha(ch);
                     case IS_ALNUM -> Stdlib.isAlpha(ch) || Stdlib.isDigit(ch);
                     case IS_SPACE -> Stdlib.isSpace(ch);
                     case IS_UPPER -> Stdlib.isUpper(ch);
-                    case IS_HEX_DIGIT -> Stdlib.isDigit(ch) || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F';
+                    case IS_HEX_DIGIT -> Stdlib.isHexDigit(ch);
                     case IS_PUNCT -> ch > ' ' && ch < 127 && !Stdlib.isAlpha(ch) && !Stdlib.isDigit(ch);
                     default -> Stdlib.isLower(ch);
                 };
@@ -493,7 +530,8 @@ final class BuiltinCalls {
             case TO_UPPER, TO_LOWER -> {
                 Object v = interp.eval(args.get(0).expr(), slots);
                 boolean upper = c.builtin == Builtin.TO_UPPER;
-                if (v instanceof StrV s) yield Stdlib.mapCase(s, upper, interp.meter);
+                if (v instanceof StrV s) yield Stdlib.mapCase(s, upper ? 1 : 0, interp.meter);
+                if (args.get(0).expr().type.equals(Type.U32)) yield upper ? Unicode.toUpper((Long) v) : Unicode.toLower((Long) v);
                 yield upper ? Stdlib.toUpper((Long) v) : Stdlib.toLower((Long) v);
             }
             case LAST_INDEX_OF -> {
@@ -587,6 +625,14 @@ final class BuiltinCalls {
                 StrV s = (StrV) interp.eval(args.get(1).expr(), slots);
                 byte[] sep = c.builtin == Builtin.TRY_SPLIT ? Stdlib.pattern(interp.eval(args.get(2).expr(), slots), interp.meter) : null;
                 yield Stdlib.trySplit(parts, s, sep, (Type.ListT) args.get(0).expr().type, c.span, interp.meter);
+            }
+            case CONCAT -> {
+                // Every part is evaluated before any is written, as print does, so a trap in one writes none of them.
+                Object[] values = new Object[args.size()];
+                for (int i = 0; i < values.length; i++) values[i] = interp.eval(args.get(i).expr(), slots);
+                ByteArrayOutputStream text = new ByteArrayOutputStream();
+                for (int i = 0; i < values.length; i++) Format.format(ByteSink.of(text), values[i], args.get(i).expr().type, false, interp.meter);
+                yield interp.text(c, text.toByteArray());
             }
             case FIXED -> {
                 double x = (Double) interp.eval(args.get(0).expr(), slots);
@@ -845,7 +891,7 @@ final class BuiltinCalls {
                 int pos = 0;
                 int noEmpty = -1;
                 while (true) {
-                    long m = Regex.run(prog, s.b, s.len, false, pos, noEmpty, interp.meter);
+                    long m = regexRun(c, prog, s, false, pos, noEmpty, interp.meter);
                     int from = m < 0 ? s.len : (int) (m >>> 32);
                     int end = m < 0 ? s.len : (int) (m & 0xFFFFFFFFL);
                     if (parts != null) {
@@ -872,11 +918,22 @@ final class BuiltinCalls {
                 Object f = args.size() == 3 ? interp.eval(args.get(2).expr(), slots) : null;
                 Regex.Program prog = regex(c, p);
                 int from = f == null ? 0 : regexFrom(c, f, s);
-                long r = Regex.run(prog, s.b, s.len, c.builtin == Builtin.RE_MATCH, from, -1, interp.meter);
+                long r = regexRun(c, prog, s, c.builtin == Builtin.RE_MATCH, from, -1, interp.meter);
                 if (c.builtin == Builtin.RE_MATCH) yield r >= 0;
                 if (r < 0) yield option(null);
                 interp.meter.elements(1);
                 yield option(new StructV(new Object[] {r >>> 32, r & 0xFFFFFFFFL}));
+            }
+            case RE_GROUP -> {
+                Regex.Program prog = regex(c, (StrV) interp.eval(args.get(0).expr(), slots));
+                StrV name = (StrV) interp.eval(args.get(1).expr(), slots);
+                interp.meter.bytes(name.len);
+                int g = prog.group(name.b, name.len);
+                if (g < 0) {
+                    throw new Trap(Code.R0013, c.span, "re_group() pattern has no group named \"" + new String(name.b, 0, name.len,
+                        java.nio.charset.StandardCharsets.UTF_8) + "\"");
+                }
+                yield (long) g;
             }
             case RE_CAPTURES -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
@@ -889,7 +946,12 @@ final class BuiltinCalls {
                     throw new Trap(Code.R0004, c.span, "re_captures makes " + (prog.groups + 1) + " pieces, the match and its "
                         + prog.groups + " group(s), more than the capacity of " + lt, TrapHints.pieces("re_captures"));
                 }
-                int[] m = Regex.captures(prog, s.b, s.len, from, interp.meter);
+                int[] m;
+                try {
+                    m = Regex.captures(prog, s.b, s.len, from, interp.meter);
+                } catch (Regex.Backtracking e) {
+                    throw new Trap(Code.R0013, c.span, c.name + "() pattern " + e.getMessage());
+                }
                 if (m == null) yield option(null);
                 interp.meter.slots(lt.cap());
                 ListV parts = new ListV(new Object[lt.cap()], 0);
@@ -1359,12 +1421,44 @@ final class BuiltinCalls {
             }
             case FORMAT_DATETIME -> {
                 long t = (Long) interp.eval(args.get(0).expr(), slots);
-                if (t < Codecs.MIN_SECONDS || t > Codecs.MAX_SECONDS) {
-                    throw new Trap(Code.R0013, c.span, "format_datetime() needs " + Codecs.MIN_SECONDS + " to " + Codecs.MAX_SECONDS
-                        + " seconds, the years 1 to 9999, found " + t);
+                StrV zone = args.size() == 2 ? (StrV) interp.eval(args.get(1).expr(), slots) : null;
+                seconds(c, t);
+                if (zone == null) {
+                    interp.meter.bytes(20);
+                    yield new StrV(Codecs.formatDateTime(t), 20);
                 }
-                interp.meter.bytes(20);
-                yield new StrV(Codecs.formatDateTime(t), 20);
+                int z = zone(c, zone);
+                if (z < 0) {
+                    throw new Trap(Code.R0013, c.span, "format_datetime() has no time zone named \"" + new String(zone.b, 0, zone.len,
+                        StandardCharsets.UTF_8) + "\"");
+                }
+                long off = TimeZones.offset(z, t);
+                seconds(c, t + off);
+                byte[] out = Arrays.copyOf(Codecs.formatDateTime(t + off), 28);
+                int n = 20;
+                if (off != 0) {
+                    long a = Math.abs(off);
+                    out[19] = (byte) (off < 0 ? '-' : '+');
+                    twoDigits(out, 20, a / 3600);
+                    out[22] = ':';
+                    twoDigits(out, 23, a / 60 % 60);
+                    n = 25;
+                    if (a % 60 != 0) {
+                        out[25] = ':';
+                        twoDigits(out, 26, a % 60);
+                        n = 28;
+                    }
+                }
+                interp.meter.bytes(n);
+                yield new StrV(out, n);
+            }
+            case UTC_OFFSET, FROM_LOCAL -> {
+                long t = (Long) interp.eval(args.get(0).expr(), slots);
+                StrV zone = (StrV) interp.eval(args.get(1).expr(), slots);
+                seconds(c, t);
+                int z = zone(c, zone);
+                if (z < 0) yield option(null);
+                yield option(c.builtin == Builtin.UTC_OFFSET ? TimeZones.offset(z, t) : TimeZones.fromLocal(z, t));
             }
             case PARSE_DATETIME -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
@@ -1422,20 +1516,14 @@ final class BuiltinCalls {
             case EQ_IGNORE_CASE -> {
                 StrV a = (StrV) interp.eval(args.get(0).expr(), slots);
                 StrV b = (StrV) interp.eval(args.get(1).expr(), slots);
-                if (a.len != b.len) yield false;
-                interp.meter.bytesOneByOne(a.len);
-                for (int i = 0; i < a.len; i++) if (Stdlib.toLower(a.b[i] & 0xFF) != Stdlib.toLower(b.b[i] & 0xFF)) yield false;
-                yield true;
+                interp.meter.bytesOneByOne((long) a.len + b.len);
+                yield Stdlib.eqIgnoreCase(a, b);
             }
             case CAPITALIZE -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 interp.meter.bytesOneByOne(s.len);
-                byte[] out = Arrays.copyOf(s.b, ((Type.Str) c.type).cap());
-                for (int i = 0; i < s.len; i++) {
-                    int ch = s.b[i] & 0xFF;
-                    out[i] = (byte) (i == 0 ? Stdlib.toUpper(ch) : Stdlib.toLower(ch));
-                }
-                yield new StrV(out, s.len);
+                StrV r = Stdlib.mapCase(s, 2);
+                yield new StrV(Arrays.copyOf(r.b, ((Type.Str) c.type).cap()), r.len);
             }
             case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
             case PANIC -> {
@@ -1856,4 +1944,11 @@ final class BuiltinCalls {
         return Type.isFloat(t) ? (min ? (Double) b < (Double) a : (Double) b > (Double) a)
             : Integer.signum(IntOps.compareAny(Type.kind(t), b, a)) == (min ? -1 : 1);
     }
+
+    /** Writes 0 to 99 as two ASCII digits, the same in every locale. */
+    private static void twoDigits(byte[] out, int at, long v) {
+        out[at] = (byte) ('0' + v / 10);
+        out[at + 1] = (byte) ('0' + v % 10);
+    }
+
 }

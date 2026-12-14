@@ -230,12 +230,15 @@ final class BuiltinCalls {
                 return t;
             }
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
+                // A u8 byte is ASCII; a u32 is a code point (of chars(s), or a literal such as 'é'), classed by Unicode.
                 if (!arity(c, 1)) return Type.BOOL;
-                Type t = ck.value(args.get(0), Type.U8);
-                if (!t.equals(Type.U8) && !Type.isError(t)) {
-                    ck.diags.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte, found " + t,
-                        Type.isInt(t) ? "convert it: " + b.name + "(u8(" + ck.exprText(args.get(0).expr()) + "))"
-                            : t instanceof Type.Str ? "pass one byte, s[i], or loop over the string: for ch in s { }" : null);
+                Expr e = args.get(0).expr();
+                Type t = ck.value(args.get(0), codePointLiteral(e) ? Type.U32 : Type.U8);
+                if (!t.equals(Type.U8) && !t.equals(Type.U32) && !Type.isError(t)) {
+                    ck.diags.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte or a u32 code point, found " + t,
+                        Type.isInt(t) ? "convert it: " + b.name + "(u8(" + ck.exprText(e) + ")) for a byte, or " + b.name + "(u32("
+                            + ck.exprText(e) + ")) for a code point"
+                            : t instanceof Type.Str ? "pass one byte, s[i], or go through the characters: for ch in chars(s) { }" : null);
                 }
                 return Type.BOOL;
             }
@@ -243,10 +246,10 @@ final class BuiltinCalls {
                 if (!arity(c, 1)) return Type.ERROR;
                 ck.noMut(args.get(0));
                 Expr e = args.get(0).expr();
-                Type t = ck.expr(e, Checker.isUntyped(e) ? Type.U8 : null);
+                Type t = ck.expr(e, Checker.isUntyped(e) ? (codePointLiteral(e) ? Type.U32 : Type.U8) : null);
                 if (Type.isError(t)) return t;
-                if (!t.equals(Type.U8) && !(t instanceof Type.Str)) {
-                    return ck.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte or a str, found " + t);
+                if (!t.equals(Type.U8) && !t.equals(Type.U32) && !(t instanceof Type.Str)) {
+                    return ck.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte, a u32 code point or a str, found " + t);
                 }
                 return t;
             }
@@ -571,6 +574,11 @@ final class BuiltinCalls {
                 keyArg(b, args.get(2), mt.value());
                 return mt.value();
             }
+            case CONCAT -> {
+                boolean asText = ck.ctx.text == c;
+                for (Arg a : args) printable(a);
+                return formatted(c, b, expected, asText);
+            }
             case FIXED -> {
                 boolean asText = ck.ctx.text == c;
                 if (!arity(c, 2)) return Type.ERROR;
@@ -728,6 +736,23 @@ final class BuiltinCalls {
                 if (from) indexArg(b, args.get(2));
                 if (Type.isError(pt)) return b == Builtin.RE_MATCH ? Type.BOOL : Type.ERROR;
                 return b == Builtin.RE_MATCH ? Type.BOOL : optionOf(new Type.TupleT(List.of(Type.I64, Type.I64)));
+            }
+            case RE_GROUP -> {
+                if (!arity(c, 2)) return Type.I64;
+                regexArg(b, args.get(0));
+                textArg(b, args.get(1));
+                if (args.get(0).expr() instanceof StrLit lit && args.get(1).expr() instanceof StrLit name) {
+                    try {
+                        alang.interp.Regex.Program prog = alang.interp.Regex.compile(lit.value, lit.value.length, false);
+                        if (prog.group(name.value, name.value.length) < 0) {
+                            ck.diags.error(Code.E0202, name.span, "this pattern has no group named " + ck.exprText(name),
+                                "name a group (?<" + new String(name.value, java.nio.charset.StandardCharsets.UTF_8) + ">...)");
+                        }
+                    } catch (alang.interp.Regex.BadPattern e) {
+                        // reported by regexArg
+                    }
+                }
+                return Type.I64;
             }
             case RE_CAPTURES -> {
                 boolean from = args.size() == 3;
@@ -1207,9 +1232,18 @@ final class BuiltinCalls {
                 return ret;
             }
             case FORMAT_DATE, FORMAT_DATETIME -> {
-                Type ret = new Type.Str(b == Builtin.FORMAT_DATE ? 10 : 20);
-                if (!arity(c, 1)) return ret;
+                boolean zoned = b == Builtin.FORMAT_DATETIME && args.size() == 2;
+                Type ret = new Type.Str(b == Builtin.FORMAT_DATE ? 10 : zoned ? 28 : 20);
+                if (!zoned && !arity(c, 1)) return ret;
                 i64Arg(b, args.get(0));
+                if (zoned) zoneArg(b, args.get(1));
+                return ret;
+            }
+            case UTC_OFFSET, FROM_LOCAL -> {
+                Type ret = optionOf(Type.I64);
+                if (!arity(c, 2)) return ret;
+                i64Arg(b, args.get(0));
+                zoneArg(b, args.get(1));
                 return ret;
             }
             case NEXT_COMBINATION -> {
@@ -1284,10 +1318,10 @@ final class BuiltinCalls {
             case IS_ASCII -> {
                 if (!arity(c, 1)) return Type.BOOL;
                 Expr e = args.get(0).expr();
-                Type t = ck.value(args.get(0), Checker.isUntyped(e) ? Type.U8 : null);
+                Type t = ck.value(args.get(0), Checker.isUntyped(e) ? (codePointLiteral(e) ? Type.U32 : Type.U8) : null);
                 Checker.readInPlace(e);
-                if (!t.equals(Type.U8) && !(t instanceof Type.Str) && !Type.isError(t)) {
-                    ck.diags.error(Code.E0201, args.get(0).span(), "is_ascii() needs a u8 byte or a str, found " + t,
+                if (!t.equals(Type.U8) && !t.equals(Type.U32) && !(t instanceof Type.Str) && !Type.isError(t)) {
+                    ck.diags.error(Code.E0201, args.get(0).span(), "is_ascii() needs a u8 byte, a u32 code point or a str, found " + t,
                         Type.isInt(t) ? "convert it: is_ascii(u8(" + ck.exprText(e) + "))" : null);
                 }
                 return Type.BOOL;
@@ -1578,7 +1612,12 @@ final class BuiltinCalls {
             }
             case PANIC -> {
                 if (!arity(c, 1)) return Type.VOID;
-                Type t = ck.value(args.get(0), null);
+                // The message is written out, as print writes it: f"bad {x}" and fixed(x, 2) need no str of their own.
+                ck.noMut(args.get(0));
+                Expr outer = ck.ctx.text;
+                ck.ctx.text = args.get(0).expr();
+                Type t = ck.expr(args.get(0).expr(), null);
+                ck.ctx.text = outer;
                 if (!(t instanceof Type.Str) && !Type.isError(t)) {
                     ck.diags.error(Code.E0201, args.get(0).span(), "panic() needs a string message, found " + t);
                 }
@@ -1608,6 +1647,11 @@ final class BuiltinCalls {
         }
     }
 
+    /** A character literal beyond ASCII, 'é' or '\\u{20AC}': a code point, which a u8 cannot hold. */
+    private static boolean codePointLiteral(Expr e) {
+        return e instanceof IntLit lit && lit.codePoint;
+    }
+
     private void printable(Arg a) {
         ck.noMut(a);
         warnCharLiteral(a);
@@ -1635,6 +1679,26 @@ final class BuiltinCalls {
         }
     }
 
+    /** The hint for a pattern that is not valid, by why. */
+    private static String regexHint(String why) {
+        if (why.startsWith("more than " + alang.interp.Regex.MAX_GROUPS + " groups") || why.contains("inside a lookaround cannot")) {
+            return "write a group that only groups as (?:...), which captures nothing";
+        }
+        if (why.contains("lookaround")) {
+            return "a lookaround only asks whether its pattern matches there: give it no groups that capture, backreferences "
+                + "or lookarounds of its own";
+        }
+        if (why.contains("backreference") || why.contains("group name") || why.contains("same name")) {
+            return "groups are numbered by their ( from 1, and \\1 to \\9 refer to them; name one (?<name>...), a letter or _ "
+                + "then letters, digits and _, and refer to it as \\k<name>";
+        }
+        if (why.startsWith("unknown kind of group")) {
+            return "there are no flags such as (?i): write [Aa] for a letter in either case";
+        }
+        return "special characters are . [ ] ( ) | * + ? { } ^ $ and \\; put a \\ before one to match it, and "
+            + "write the pattern as a raw string, r\"...\", so that each \\ reaches it as it is";
+    }
+
     /** An integer argument, such as a width or a number of decimals. */
     /** A regular expression: a str, compiled now when it is written out, so that a mistake in it is an error, not a trap. */
     private Type regexArg(Builtin b, Arg a) {
@@ -1643,12 +1707,8 @@ final class BuiltinCalls {
             try {
                 alang.interp.Regex.compile(lit.value, lit.value.length, b == Builtin.RE_CAPTURES);
             } catch (alang.interp.Regex.BadPattern e) {
-                boolean groups = e.getMessage().startsWith("more than " + alang.interp.Regex.MAX_GROUPS + " groups");
                 ck.diags.error(Code.E0202, lit.span, "this pattern is not a valid regular expression: " + e.getMessage()
-                        + " at byte " + e.at,
-                    groups ? "write a group that only groups as (?:...), which captures nothing"
-                        : "special characters are . [ ] ( ) | * + ? { } ^ $ and \\; put a \\ before one to match it, and "
-                        + "write the pattern as a raw string, r\"...\", so that each \\ reaches it as it is");
+                    + " at byte " + e.at, regexHint(e.getMessage()));
             }
         }
         return t;
@@ -1705,6 +1765,22 @@ final class BuiltinCalls {
     }
 
     /** An i64, as the date functions take: a narrower integer is converted with i64(x), as elsewhere. */
+    /** The name of an IANA time zone: a str, checked now when it is written out. */
+    private void zoneArg(Builtin b, Arg a) {
+        textArg(b, a);
+        if (a.expr() instanceof StrLit lit && alang.interp.TimeZones.find(lit.value, lit.value.length) < 0) {
+            String name = new String(lit.value, java.nio.charset.StandardCharsets.UTF_8);
+            String last = name.substring(name.lastIndexOf('/') + 1).replace(' ', '_');
+            List<String> like = new ArrayList<>();
+            for (String z : alang.interp.TimeZones.names()) {
+                if (z.equalsIgnoreCase(name) || z.substring(z.lastIndexOf('/') + 1).equalsIgnoreCase(last)) like.add(z);
+            }
+            ck.diags.error(Code.E0202, lit.span, b.name + "() has no time zone named " + ck.exprText(lit),
+                like.isEmpty() ? "zones have IANA names, Area/City, such as \"Europe/Warsaw\", \"America/New_York\" or \"UTC\""
+                    : "did you mean " + String.join(" or ", like.stream().map(z -> "\"" + z + "\"").toList()) + "?");
+        }
+    }
+
     private void i64Arg(Builtin b, Arg a) {
         Type t = ck.value(a, Type.I64);
         if (!Type.isError(t) && !t.equals(Type.I64)) {
@@ -1800,6 +1876,10 @@ final class BuiltinCalls {
      */
     private Type resultOfFnArg(Arg a) {
         if (a.mut()) return null;
+        if (a.expr() instanceof Lambda l) {
+            Type.FnT t = ck.closures.check(l);
+            return t == null ? null : t.ret();
+        }
         if (a.expr() instanceof Name n) {
             LocalVar lv = ck.lookupLocal(n.name);
             if (lv != null) return lv.type instanceof Type.FnT ft ? ft.ret() : null;
@@ -1982,8 +2062,14 @@ final class BuiltinCalls {
             case JOIN -> "let line: str[256] = ";
             case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, GROUP_DIGITS, FORMAT_DECIMAL -> "let text: str[32] = ";
             case TO_JSON -> "let json: str[256] = ";
+            case CONCAT -> "let text: str[64] = ";
             default -> "let text: str[256] = ";
         } + ck.exprText(c) + ";";
+        if (c.fstring && (ck.ctx.stored != c || expected == null)) {
+            return ck.error(Code.E0216, c.span, "an f-string makes text: write it out, or store it in a typed str",
+                "pass it to print, append or panic, as in print(" + ck.exprText(c) + "), or make it the whole right-hand side "
+                    + "of a typed let/var, an assignment or a return, and pass on the variable: " + example);
+        }
         if (b.formats() && (ck.ctx.stored != c || expected == null)) {
             return ck.error(Code.E0216, c.span, b.name + "() makes text: write it out, or store it in a typed str",
                 "pass it to print or append, as in append(mut s, " + ck.exprText(c) + "), or make it the whole right-hand "
@@ -1998,6 +2084,10 @@ final class BuiltinCalls {
         }
         boolean ok = b == Builtin.CHARS ? expected instanceof Type.ListT l && l.elem().equals(Type.U32)
             : list ? expected instanceof Type.ListT l && l.elem() instanceof Type.Str : expected instanceof Type.Str;
+        if (!ok && c.fstring) {
+            return ck.error(Code.E0201, c.span, "an f-string makes a str[N], but " + expected + " is expected",
+                "store it in a str: " + example);
+        }
         if (!ok) {
             return ck.error(Code.E0201, c.span, b.name + "() builds a " + (b == Builtin.CHARS ? "list[u32; M]" : list ? "list[str[K]; M]" : "str[N]")
                 + ", but " + expected + " is expected", "store it in a variable of that type: " + example);

@@ -38,6 +38,7 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
 | integer | `42`, `-7`, `1_000_000`, `0xFF`, `0b1010` | typed by context, default `i64` |
 | float | `1.0`, `0.5`, `2.5e-3`, `1e9` | digits required on both sides of `.`; `f64` unless the context is `f32` |
 | string | `"hello\n"` | escapes `\n \t \r \0 \\ \" \' \xHH`; type `str[N]`, N its byte length |
+| f-string | `f"x = {x}, {fixed(t, 2)}"` | text with values: `concat` of its parts (§9.6) |
 | character | `'a'`, `'\n'`, `'\x7f'` | one byte; an **integer** constant (usually used as `u8`) |
 | bool | `true`, `false` | |
 
@@ -505,8 +506,8 @@ call with new types runs an instance made for them, checked again with the types
 `first_where(xs, is_even, 0)`, and the body calls it, `keep(x)`. The function's parameter and result types must be the
 parameter's exactly (type parameters aside, which they can fix), it cannot have `mut` parameters, and it cannot be
 a builtin (wrap one in a function of your own) or itself take a `_`, type parameter or function. A parameter of a
-function type can be passed on to another function, but not stored, returned or put in a variable: there are no
-closures. Each call with a new function runs an instance that calls that function directly, so the call graph
+function type can be passed on to another function, but not stored, returned or put in a variable. It also takes a
+closure (below). Each call with a new function runs an instance that calls that function directly, so the call graph
 stays known, and passing a function to something that calls it back is recursion (E0401).
 
 ```
@@ -517,6 +518,31 @@ fn first_where<T>(xs: list[T; _], keep: fn(T) -> bool, otherwise: T) -> T {
         }
     }
     return otherwise;
+}
+```
+
+**Closures.** `fn(x: i64) -> bool => x > limit` is a function written where it is used: its parameters and result
+type as a function's (all written out; the parameters are read-only, without defaults), then `=>` and the expression
+it returns, or a block, `fn(x: i64) -> i64 { ... }`. Without a result type, `fn(x: i64) => print(x)` runs the
+expression. Its body may read the variables around it, the enclosing function's parameters and locals and the
+enclosing closure's: each one it names is a **copy**, made when the closure is evaluated (where it is written, each time
+that runs), which it cannot change (E0205), so what the closure computes does not depend on when it is called. It
+cannot read a variable that a `for x in mut xs` around it is changing (E0208), nor one that may hold untrusted data
+(E0803, §10.3), and its own names may not shadow theirs (E0105).
+
+A closure goes where a function is passed: to a parameter of a function type, whose instance calls it, or to the
+builtins that take a function (`sort_by`, `count_if`, `any`, `all`, `find_index`, `retain`, `transform`, `fold`,
+`min_by`, `max_by`, `sort_by_key`, `heap_push`, `heap_pop`). One that reads variables around it is never a value: it
+cannot be stored, returned, put in a field or passed to a parameter whose type is an alias (E0201), so it is only ever
+called while the function that made it is still running, and its copies need no memory but a static one of each
+(`alang check --memory` counts them). A closure that reads none is a function value like a named one. Each closure is
+a function of its own for the recursion check: a closure that calls the function that passes it is recursion (E0401).
+
+```
+fn nearest(people: list[Person; _], target: i64) -> list[Person; 16] {
+    var out: list[Person; 16] = list[Person; 16](people);
+    sort_by(mut out, fn(a: Person, b: Person) -> bool => abs(a.age - target) < abs(b.age - target));
+    return out;
 }
 ```
 
@@ -854,18 +880,28 @@ stored in: `let b: u8 = pow(2, 7);`.
 
 ### 9.3 Characters
 
-On one byte, a `u8` such as `s[i]`, a loop variable of `for c in s`, or a character literal; ASCII only,
-so every other byte is not a letter, digit or space and is left as it is.
+On one byte, a `u8` such as `s[i]`, a loop variable of `for c in s`, or an ASCII character literal, they are ASCII
+only, so every other byte is not a letter, digit or space and is left as it is. On a `u32` code point, such as a
+character of `for c in chars(s)` or a literal beyond ASCII (`'é'`), they follow Unicode 16.0, whose tables are part of
+the toolchain, so the answers are the same on every machine; on ASCII they are those of the byte. A str is changed
+character by character (§9.4).
 
-| Function | Description |
-|----------|-------------|
-| `is_digit(c)`, `is_alpha(c)`, `is_alnum(c)` | `0-9`; `a-z` and `A-Z`; either. |
-| `is_upper(c)`, `is_lower(c)` | `A-Z`; `a-z`. |
-| `is_space(c)` | Space, `\t`, `\n`, `\r`, `\x0b` or `\x0c`. |
-| `is_hex_digit(c)` | `0-9`, `a-f` or `A-F`. |
-| `is_punct(c)` | A printable ASCII character that is no letter, digit or space: ``!"#$%&'()*+,-./:;<=>?@[\]^_`{\|}~``. |
-| `is_ascii(x)` | A `u8` below 128, or a str whose every byte is. |
-| `to_upper(x)`, `to_lower(x)` | A `u8`, or every byte of a `str[N]`, with its case changed; the same type back. |
+| Function | On a `u8` byte | On a `u32` code point |
+|----------|----------------|-----------------------|
+| `is_digit(c)` | `0-9` | a decimal digit of any script (category Nd): `'٣'` |
+| `is_alpha(c)` | `a-z`, `A-Z` | a letter (category L): `'é'`, `'Ж'`, `'中'` |
+| `is_alnum(c)` | either | either |
+| `is_upper(c)`, `is_lower(c)` | `A-Z`; `a-z` | the properties Uppercase and Lowercase |
+| `is_space(c)` | space, `\t`, `\n`, `\r`, `\x0b`, `\x0c` | the property White_Space: also U+00A0, U+2003, U+3000, ... |
+| `is_hex_digit(c)` | `0-9`, `a-f`, `A-F` | the same ASCII digits |
+| `is_punct(c)` | a printable ASCII character that is no letter, digit or space: ``!"#$%&'()*+,-./:;<=>?@[\]^_`{\|}~`` | punctuation or a symbol (categories P and S): `'€'`, `'¿'` |
+| `is_ascii(x)` | below 128 (also of a str: every byte) | below 128 |
+| `to_upper(x)`, `to_lower(x)` | `a-z` and `A-Z` changed | the simple case mapping of Unicode: `to_upper('ж')` is `'Ж'`, `'ß'` is kept |
+
+`to_upper(s)` and `to_lower(s)` of a `str[N]` change every character as a code point is changed, and give back the same
+type: a character whose other case takes another number of bytes in UTF-8 (`ı`, `ſ`, the Kelvin sign, a few rare
+letters) is kept, so the text keeps its length and never traps; bytes that are not UTF-8 are kept.
+`to_upper("straße, café")` is `STRAßE, CAFÉ`.
 
 ### 9.4 Text
 
@@ -893,11 +929,12 @@ replaces or puts in, is a **pattern**: a str, or one `u8` byte (`split(line, ','
 | `try_words(mut parts, s) -> bool` | `words(s)` into the list `parts`, as `try_split` does. |
 | `split_csv(s, sep = ',') -> list[str[K]; M]` | The fields of the CSV record `s` between the `u8` byte `sep`, as RFC 4180 writes them: a field in double quotes may hold `sep`, and `""` inside it stands for one `"`. `split_csv("1,\"Smith, Jo\",\"say \"\"hi\"\"\"")` is `["1", "Smith, Jo", "say \"hi\""]`. Spaces are kept, a `"` inside a field without quotes is an ordinary byte, and one `\r` at the end of `s` is left out (a line of a CRLF file). Each field is checked in turn: that the list has room (R0004), that its quotes are well formed (R0013: no closing quote, or text between the closing quote and `sep`), that it fits a `str[K]` (R0004). |
 | `try_split_csv(mut fields, s, sep = ',') -> bool` | `split_csv(s, sep)` into the list `fields`: false, with `fields` left empty, where `split_csv` would trap. |
-| `re_match(s, pattern) -> bool` | Whether the regular expression `pattern` matches all of `s`. A byte matches itself; `.` any byte but a newline; `[abc]`, `[a-z]`, `[^...]` a class; `\d \w \s` (and `\D \W \S`); `^` and `$` the start and end of `s`; `( )` a group, `(?: )` one that captures nothing; `\|` alternatives; `* + ?` and `{m}`, `{m,}`, `{m,n}` (up to 100), greedy; `\` before a symbol the symbol. Write patterns as raw strings, `r"\d+"`. Time is linear in the length of `s`. A pattern written out that is not valid is E0202; one computed traps (R0013), as does one over 256 bytes. |
+| `re_match(s, pattern) -> bool` | Whether the regular expression `pattern` matches all of `s`. A byte matches itself; `.` any byte but a newline; `[abc]`, `[a-z]`, `[^...]` a class; `\d \w \s` (and `\D \W \S`); `^` and `$` the start and end of `s`; `( )` a group, `(?: )` one that captures nothing, `(?<name> )` one with a name; `(?= )` and `(?! )` lookaheads, `(?<= )` and `(?<! )` lookbehinds, of any length, which ask whether their pattern matches text that starts (ends) there without consuming it (a lookaround holds no group that captures, backreference or lookaround); `\1` to `\9` and `\k<name>` backreferences, the very text a group matched, which fail where the group took no part; `\|` alternatives; `* + ?` and `{m}`, `{m,}`, `{m,n}` (up to 100), greedy; `\` before a symbol the symbol. There are no flags such as `(?i)`. Write patterns as raw strings, `r"\d+"`. Time is linear in the length of `s`, and at most quadratic with lookarounds (each runs its own pattern where it is reached). A pattern with backreferences is run by backtracking, as Perl runs it, and traps (R0013) rather than take more than 1000000 steps or hold more than 4096 choices: `(a\|aa)+\1c` on 40 `a`s does. A pattern written out that is not valid is E0202; one computed traps (R0013), as does one over 256 bytes. |
 | `re_find(s, pattern) -> Option<(i64, i64)>` | Where `pattern` first matches: `Option.Some((start, end))`, `s[start..end]` the match, leftmost and then as Perl chooses (left alternative first, repetitions as long as they go, and a repetition ends at an iteration that matches the empty text), or `Option.None`. Two cases differ from Perl: a later copy of `{m,n}` is tried after an earlier one matched the empty text, and an iteration that would match the empty text through an alternative that the iteration before it went through at that byte is not tried first: in `"bx"`, `((b\|c*){2}\|\w)*` finds `(0, 2)` where Perl finds `(0, 1)`. `re_find(s, pattern, from)` finds the first match that starts at `from` or after it, still counted from the start of `s` (`^` matches only at 0); traps (R0003) unless `0 <= from <= len(s)`. To go through every match, look again from `end`, or `end + 1` after an empty one. |
 | `re_replace(s, pattern, to) -> str[N]` | `s` with every match of `pattern` replaced by the pattern `to`, put in as it is: `re_replace("a1b22", r"\d+", "#")` is `"a#b#"`. Matches are found left to right, each from where the last ended; an empty match is replaced too, except where the last match ended empty, as Python's `re.sub` does: `re_replace("abxd", "x*", "-")` is `"-a-b--d-"`. The whole length is checked once it is known (R0004). |
 | `re_split(s, pattern) -> list[str[K]; M]` | The pieces of `s` between the matches of `pattern`, found as `re_replace` finds them, empty pieces included, as Python's `re.split`: `re_split("a, b;c", r"[,;] *")` is `["a", "b", "c"]`. Checked as `split` is. |
-| `re_captures(s, pattern) -> Option<list[str[K]; M]>` | The match `re_find` finds and what each group in it matched, as `Option.Some` of a list of the type of the `Option` it is stored in: element 0 the whole match, element `i` the group whose `(` is the `i`-th, `""` for a group that took no part, and a group in a repetition holds what its last iteration matched; `Option.None` when there is no match. `let m: Option<list[str[16]; 3]> = re_captures("k = 42", r"(\w+) = (\d+)");` is `Option.Some(["k = 42", "k", "42"])`. `(?:...)` groups without capturing; at most 9 groups capture (R0013). `re_captures(s, pattern, from)` looks from `from` on, as `re_find` does. A list too short for the match and every group is E0202 for a pattern written out, R0004 for one computed; a piece longer than `K` traps (R0004), so give `K` the capacity of `s` for outside text. |
+| `re_captures(s, pattern) -> Option<list[str[K]; M]>` | The match `re_find` finds and what each group in it matched, as `Option.Some` of a list of the type of the `Option` it is stored in: element 0 the whole match, element `i` the group whose `(` is the `i`-th, `""` for a group that took no part, and a group in a repetition holds what its last iteration matched; `Option.None` when there is no match. `let m: Option<list[str[16]; 3]> = re_captures("k = 42", r"(\w+) = (\d+)");` is `Option.Some(["k = 42", "k", "42"])`. `(?:...)` groups without capturing; at most 32 groups capture (R0013). |
+| `re_group(pattern, name) -> i64` | The number of the group `(?<name>...)` of `pattern`: the index of what it matched in the list `re_captures` makes. With `let p: str[64] = r"(?<y>\d{4})-(?<m>\d\d)";`, `re_group(p, "m")` is `2`, so the month of `m = re_captures(s, p)` is `g[re_group(p, "m")]` in its `Option.Some(g)`. A name the pattern does not have is E0202 when both are written out, and traps (R0013) otherwise. `re_captures(s, pattern, from)` looks from `from` on, as `re_find` does. A list too short for the match and every group is E0202 for a pattern written out, R0004 for one computed; a piece longer than `K` traps (R0004), so give `K` the capacity of `s` for outside text. |
 | `to_json(v) -> str[N]` | The JSON text of any value whose type has no function, type parameter or `_` capacity, on one line with a space after each `,` and `:`, in the forms of tool results and `from_json` (§10): `to_json(Point(x: 1, y: 2))` is `{"x": 1, "y": 2}`. Strs are strings (`"` `\` and control bytes escaped, other bytes as they are); a float has the fewest significant digits that read back as the same value, the nearest of those, and is plain from 1e-7 to below 1e21 with `.0` when whole (`0.1`, `100.0`, `-0.0`) and otherwise has an exponent (`1e+21`, `5e-324`). Traps (R0013) on NaN, an infinity or a str that is not UTF-8. Makes text (§9.6). |
 | `from_json(s) -> Option<T>` | The value of type `T` that the JSON text `s` stands for, `T` that of the `Option<T>` it is stored in: `let cfg: Option<Config> = from_json(text);`. Read as a tool's arguments are (§10); `Option.None` for any other text. `from_json(to_json(v))` is `Option.Some(v)`. |
 | `variant_name(e) -> str[N]` | The name of the variant of the enum value `e`, without the enum or its values: `variant_name(Shape.Circle(2.0))` is `Circle`. Makes text (§9.6). |
@@ -1023,8 +1060,9 @@ Text is bytes, and these read and write it as UTF-8:
 | `collapse_space(s) -> str[N]` | `s` without the ASCII whitespace at its ends, each run inside it replaced by one space: `collapse_space("  a \n\t b ")` is `a b`. |
 
 A byte that does not start a well-formed sequence is one code point of its own, U+FFFD (65533), so every
-byte belongs to exactly one code point and the same bytes always decode the same way. Case changes and
-the character classes (`is_alpha`, `to_upper`, ...) stay ASCII.
+byte belongs to exactly one code point and the same bytes always decode the same way. The character classes
+and case of a code point are Unicode's (§9.3); `trim`, `words`, `collapse_space` and the `\s` of a regular expression
+take ASCII whitespace only.
 
 ### 9.5 Collections
 
@@ -1036,11 +1074,11 @@ the character classes (`is_alpha`, `to_upper`, ...) stay ASCII.
 | `unique(mut xs)` | Removes each element of a list (byte of a str) that is `==` to any before it, keeping the first of each and their order, with no sort needed: `[3, 1, 3, 2, 1]` becomes `[3, 1, 2]`. About n * k comparisons, for k values kept. |
 | `next_permutation(mut xs) -> bool` | Rearranges a list, array or str into the next permutation in the order of `sort`, and returns true; from the last (descending) it goes back to the first (ascending) and returns false. Sorted first, `var more: bool = true; while more limit N { ...; more = next_permutation(mut xs); }` visits each distinct order once; equal elements give no repeats. |
 | `next_combination(mut idx, n) -> bool` | Advances `idx`, a list or array of k increasing `i64` positions in 0 to n - 1, to the next k of n in lexicographic order, and returns true; from the last one it goes back to `[0, 1, ..., k - 1]` and returns false. Start from `[0, 1, ..., k - 1]`. Traps (R0013) unless `0 <= k <= n`. |
-| `sort_by(mut xs, before)` | Sorts a list or array in place into the order of `before`, a function `fn(T, T) -> bool` passed by name that is true when its first argument must come before its second. Stable: elements neither comes before keep their order. A binary insertion sort: about n log2(n) calls of `before`, made in the same order on every backend. |
-| `sort_by_key(mut xs, key)` | Sorts a list or array in place by `key(x)`, a function `fn(T) -> K` passed by name, in the order `sort` gives the keys: `sort_by_key(mut people, age)`. Stable, as `sort_by` is. |
+| `sort_by(mut xs, before)` | Sorts a list or array in place into the order of `before`, a function `fn(T, T) -> bool` passed by name or written as a closure, that is true when its first argument must come before its second. Stable: elements neither comes before keep their order. A binary insertion sort: about n log2(n) calls of `before`, made in the same order on every backend. |
+| `sort_by_key(mut xs, key)` | Sorts a list or array in place by `key(x)`, a function `fn(T) -> K` passed by name or written as a closure, in the order `sort` gives the keys: `sort_by_key(mut people, age)`. Stable, as `sort_by` is. |
 | `heap_push(mut h, x)`, `heap_pop(mut h) -> T` | A list kept as a binary heap, a priority queue: `heap_push` adds `x` (traps if full, R0004), `heap_pop` removes and returns the smallest element in the order of `sort` (traps if empty, R0012), and `h[0]` is always the smallest. With a third (second) argument `before`, a function `fn(T, T) -> bool` as for `sort_by`, they order by it; pass the same one to both. About log2(len(h)) comparisons each. |
 | `binary_search(xs, x) -> i64` | In an array or list sorted as `sort` sorts it, the position of the first element `e` with `compare(e, x) == 0`, or -1. It looks at about log2(len(xs)) elements; on one that is not sorted it may miss an equal element, the same way on every backend. |
-| `any(xs, f) -> bool`, `all(xs, f) -> bool` | Whether `f(x)` is true for some (every) element `x` of an array or list; `f` is a function `fn(T) -> bool` passed by name: `any(xs, is_even)`. They call `f` from the first element on and stop at the first true (false); `any` of an empty one is false, `all` true. |
+| `any(xs, f) -> bool`, `all(xs, f) -> bool` | Whether `f(x)` is true for some (every) element `x` of an array or list; `f` is a function `fn(T) -> bool` passed by name or written as a closure: `any(xs, is_even)`. They call `f` from the first element on and stop at the first true (false); `any` of an empty one is false, `all` true. |
 | `count_if(xs, f) -> i64` | How many elements `x` of an array or list have `f(x)` true. |
 | `find_index(xs, f) -> i64` | The position of the first element `x` with `f(x)` true, or -1. |
 | `retain(mut xs, keep)` | Keeps the elements `x` of a list for which `keep(x)` is true, in their order, and removes the rest; `keep` is called once per element, first to last. |
@@ -1055,8 +1093,8 @@ the character classes (`is_alpha`, `to_upper`, ...) stay ASCII.
 | `is_sorted(xs) -> bool` | Whether the list, array or str `xs` is in the order of `sort`: no element comes after the one that follows it. True for fewer than two. |
 | `min_index(xs) -> i64`, `max_index(xs) -> i64` | The position of the element `min(xs)` (`max(xs)`) returns: the first smallest (largest) of a non-empty array or list of numbers, a NaN only when it is first. Traps (R0013) if it is empty. |
 | `lower_bound(xs, x) -> i64`, `upper_bound(xs, x) -> i64` | In an array or list sorted as `sort` sorts it, the first position whose element `e` has `compare(e, x) >= 0` (`> 0`), or `len(xs)`: where `x` would be inserted before (after) the elements equal to it, so `upper_bound(xs, x) - lower_bound(xs, x)` counts them. About log2(len(xs)) elements are looked at, as by `binary_search`. |
-| `fold(xs, init, f) -> A` | `f(...f(f(init, xs[0]), xs[1])..., xs[n - 1])`: the elements of an array or list combined first to last, with `f` a function `fn(A, T) -> A` passed by name; `init` when it is empty. `A` is the result type of `f`, which a literal `init` takes: `fold(xs, "", f)` with `f` returning a `str[32]`. |
-| `transform(xs, f)` | `f(x)` for each element `x` of an array or list, in order, with `f` a function `fn(T) -> U` passed by name: a `list[U; N]` of the length and capacity of the `list[T; N]` `xs`, or a `[U; N]` for an array. |
+| `fold(xs, init, f) -> A` | `f(...f(f(init, xs[0]), xs[1])..., xs[n - 1])`: the elements of an array or list combined first to last, with `f` a function `fn(A, T) -> A` passed by name or written as a closure; `init` when it is empty. `A` is the result type of `f`, which a literal `init` takes: `fold(xs, "", f)` with `f` returning a `str[32]`. |
+| `transform(xs, f)` | `f(x)` for each element `x` of an array or list, in order, with `f` a function `fn(T) -> U` passed by name or written as a closure: a `list[U; N]` of the length and capacity of the `list[T; N]` `xs`, or a `[U; N]` for an array. |
 | `zip(a, b) -> list[(A, B); N]` | The pairs `(a[i], b[i])` of two arrays or lists, as far as the shorter goes, in a list whose capacity `N` is the smaller of theirs (an array's is its length): `for (x, y) in zip(xs, ys) { }`. |
 | `read_le(data, i) -> T`, `read_be(data, i) -> T` | The integer whose bytes are those of `data`, a str or an array or list of `u8`, from position `i` on, least significant first (little-endian) or most significant first (big-endian, the network order), `T` being the integer type wanted there, as many bytes as it has: `let n: u32 = read_le(header, 4);` reads `header[4]` to `header[7]`. For the fields of a binary format. `T` is `i8` to `i64` or `u8` to `u64`; elsewhere E0201. Traps (R0003) unless `0 <= i` and `i` + the size `<= len(data)`. |
 | `push_le(mut data, x)`, `push_be(mut data, x)` | Appends the bytes of the integer `x`, in that order, to `data`, a list of `u8` or a str: as many as its type has, so a literal needs one, `push_le(mut out, u32(n))` adds 4 (E0201 otherwise). `read_le` and `read_be` read them back. Traps (R0004), adding nothing, if they do not all fit. |
@@ -1097,8 +1135,8 @@ of your own, and is stable.
 The function passed to `any`, `all`, `count_if`, `find_index`, `retain`, `sort_by`, `min_by`, `max_by`, `fold`
 or `transform` follows the rules of a parameter of a function type (§5): a function of exactly the type wanted
 (its parameters the element type, and `bool` back; for `fold` the accumulator and the element type, and the
-accumulator back; for `transform` the element type, and anything back), passed by its name, or a parameter of a
-function type passed on. It is called once per element, first to last (`any`, `all` and `find_index` stop
+accumulator back; for `transform` the element type, and anything back), passed by its name, written in place as a
+closure, `count_if(xs, fn(x: i64) -> bool => x > limit)`, or a parameter of a function type passed on. It is called once per element, first to last (`any`, `all` and `find_index` stop
 early). A trap in it stops the call where it is, as a trap in any call does.
 
 ### 9.6 Text formatting
@@ -1132,13 +1170,36 @@ with `format_duration` (§9.7):
 | `to_base(n, base)` | The integer `n` in a base from 2 to 36 (otherwise R0013), with the digits `0`-`9` then `a`-`z`, no prefix, and a `-` before a negative `n`: `to_base(255, 16)` is `ff`, `to_base(-5, 2)` is `-101`. `pad_left(to_base(b, 16), 2, '0')` gives two hex digits. |
 | `variant_name(e)` | The name of the variant of the enum value `e`: `variant_name(Color.Red)` is `Red` (§9.4). |
 | `to_json(v)` | The JSON text of `v` (§9.4): `print(to_json(order));`. |
+| `concat(v...)` | The text of each value as `print` writes it, one after another, with no separator: `concat("n = ", 42)` is `n = 42`. |
 | `repeat(p, n)` | The pattern `p`, a str or `u8` byte, `n` times: `repeat("ab", 3)` is `ababab`, `repeat('-', 20)` a rule. Traps (R0013) unless `0 <= n <= 1048576` (`n` of any integer type), and when the text would be longer than 1 048 576 bytes. |
 
-They build no str when they are an argument of `print` or `append`, or the value `pad_left` or
+They build no str when they are an argument of `print`, `append`, `concat` or `panic`, or the value `pad_left` or
 `pad_right` pads (the others too): the text is written straight out, `append(mut s, "$", c / 100, ".", pad_left(c % 100, 2, '0'))`.
 Anywhere else they take the type of a typed str they are stored in, as `join` does (§9.4), and trap
 (R0004) when the text does not fit it: `let cell: str[8] = pad_left(n, 6, ' ');`. Elsewhere they are
 E0216. Their arguments are evaluated and checked before any of the text is written.
+
+**f-strings.** `f"total: {n} items, {fixed(t, 2)} EUR"` is `concat("total: ", n, " items, ", fixed(t, 2), " EUR")`: the
+text between the braces, with the escapes of a `"..."` literal, and the value of each `{expression}` as `print` writes
+it, so it goes wherever `concat` does: `print(f"n = {n}")`, `append(mut s, f" [{i}]")`, `panic(f"bad id {id}")`,
+`let line: str[64] = f"{name}: {score}";` (R0004 if the text is longer), `return f"#{n}";`. A brace of the text is
+written `{{` or `}}`. Each `{...}` holds one expression, which may not contain a quote, a brace or a line break (E0001):
+store such a part first, `let tag: str[8] = "new"; print(f"[{tag}]");`. A character literal in one is a number, as in
+`print` (W0303), but may be any character: `{count(s, '}')}`. There are no format specs: write `{fixed(x, 2)}`,
+`{pad_left(n, 3, '0')}`, `{to_base(n, 16)}`.
+
+```alang
+fn receipt(name: str[16], cents: i64) -> str[48] {
+    return f"{pad_right(name, 8, '.')} {format_decimal(cents, 2)}";
+}
+
+test "an f-string is its parts' text" {
+    let n: i64 = 3;
+    let tea: str[16] = "tea";
+    let line: str[32] = f"{n} x {receipt(tea, 350)}";
+    assert line == "3 x tea..... 3.50";
+}
+```
 
 ### 9.7 Dates
 
@@ -1167,6 +1228,15 @@ Times are counted in seconds since 1970-01-01T00:00:00Z, an `i64`, in UTC, with 
 |----------|-------------|
 | `parse_datetime(s) -> Option<i64>` | The seconds of an ISO 8601 / RFC 3339 date and time: `YYYY-MM-DD`, `T` (or `t` or a space), `HH:MM` or `HH:MM:SS` with any fraction of a second (dropped), then `Z` (or `z`), `+HH:MM`, `-HH:MM`, or nothing for UTC: `parse_datetime("2026-11-27T10:30:00+01:00")` is 1795771800. `Option.None` for any other text, or a date or time that does not exist (hours 0 to 23, minutes and seconds 0 to 59). |
 | `format_datetime(t) -> str[20]` | The instant as `YYYY-MM-DDTHH:MM:SSZ`, in UTC: `format_datetime(0)` is `1970-01-01T00:00:00Z`. Traps (R0013) outside the years 1 to 9999. |
+| `format_datetime(t, zone) -> str[28]` | The instant on the wall clock of the time zone `zone`, with its offset, as `parse_datetime` reads it: `format_datetime(0, "Asia/Kolkata")` is `1970-01-01T05:30:00+05:30`; `Z` when the offset is 0, and `+HH:MM:SS` for the offsets of seconds some zones had before 1900. Traps (R0013) outside the years 1 to 9999, or if there is no zone of that name. |
+| `utc_offset(t, zone) -> Option<i64>` | The offset from UTC, in seconds east of it, of the time zone `zone` at the instant `t`, daylight saving time included: `Option.Some(7200)` for `"Europe/Warsaw"` in July, `Option.Some(3600)` in January. `t + offset` is the time on the zone's clock. `Option.None` if there is no zone of that name. Traps (R0013) outside the years 1 to 9999. |
+| `from_local(local, zone) -> Option<i64>` | The instant at which the clock of `zone` reads `local`, seconds since 1970-01-01T00:00 on that clock, as `parse_datetime` gives them for a time written without an offset. When the clock is set back and reads `local` twice, the first instant; when it is set forward past `local`, `local` on the clock before the change, so as much later as the gap is long: in Warsaw 2026-03-29T02:30 is 03:30. `Option.None` if there is no zone of that name. Traps (R0013) outside the years 1 to 9999. |
+
+A time zone is named as in the IANA tz database, `Area/City`: `"Europe/Warsaw"`, `"America/New_York"`,
+`"Asia/Kolkata"`, and `"UTC"`. The database is built in, tzdata 2026f, as java.time has it, so that every run of a
+program gives the same answer wherever it runs; a zone's whole history is there, and its rules for daylight saving time
+go on past its last change. A name written out that is not a zone's is an error (E0202), with the zones that end in
+the same city as a hint.
 | `parse_time(s) -> Option<i64>` | The seconds since midnight of a time of day `HH:MM` or `HH:MM:SS`, 24-hour, two digits each: `parse_time("09:30")` is `Option.Some(34200)`. `Option.None` for other text or a time that does not exist (`24:00`, `12:60`). |
 | `format_time(seconds) -> str[8]` | The time of day `seconds` after midnight as `HH:MM:SS`, as `parse_time` reads it: `format_time(34200)` is `09:30:00`. Traps (R0013) unless `0 <= seconds < 86400`. |
 
@@ -1181,6 +1251,14 @@ test "thirty days after a date" {
 test "an instant in another zone" {
     let t: Option<i64> = parse_datetime("2026-11-27T10:30:00+01:00");
     assert format_datetime(unwrap_or(t, 0)) == "2026-11-27T09:30:00Z";
+    assert format_datetime(unwrap_or(t, 0), "America/New_York") == "2026-11-27T04:30:00-05:00";
+}
+
+test "a meeting at 9:00 in New York, in Warsaw" {
+    let local: Option<i64> = parse_datetime("2026-07-01T09:00");
+    let at: Option<i64> = from_local(unwrap_or(local, 0), "America/New_York");
+    assert format_datetime(unwrap_or(at, 0), "Europe/Warsaw") == "2026-07-01T15:00:00+02:00";
+    assert utc_offset(unwrap_or(at, 0), "Europe/Warsaw") == Option.Some(7200);
 }
 ```
 

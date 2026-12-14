@@ -210,18 +210,22 @@ test "counts repeated words" {
     `if c then a else b`. One case: `if let Option.Some(v) = m { }`, or
     `let Option.Some(v): Option<i64> = m else { return 0; };`, whose block must leave.
 15. **Functions with a return type return on every path.** Add a final `return` after loops.
-16. **No methods, classes or closures.** `len(xs)`, `push(mut xs, v)`, `trim(s)`, not `xs.len()`. A `struct` and
+16. **No methods or classes.** `len(xs)`, `push(mut xs, v)`, `trim(s)`, not `xs.len()`. A `struct` and
     functions that take it replace a class. Generics: `fn biggest<T>(xs: list[T; _]) -> T`, ordering with
     `compare(a, b) < 0`, not `<`; `struct Pair<A, B> { first: A, second: B }`. To need more of `T`, declare an
     `interface Priced { fn cost(x: Self) -> i64; }`, bind a function to it per type, `impl Priced for Item { cost =
     item_cost; }`, and bound the parameter: `fn total<T: Priced>(xs: list[T; _])` may call `cost(x)`. A function value is a
-    parameter `f: fn(T) -> U`, passed by name, and must have exactly that type. Parameters may have a
+    parameter `f: fn(T) -> U`, passed by name, and must have exactly that type, or a closure written in place, with
+    every type: `count_if(xs, fn(x: i64) -> bool => x > limit)`, `fn(a: P, b: P) -> bool { ... }`. A closure reads a
+    copy of the variables around it, and one that reads any can only be passed, not stored or returned. Parameters may have a
     constant default after the others: `fn f(x: i64, y: i64 = 2)`. Tuples: `-> (i64, i64)`,
     `return (a, b);`, `let (q, r): (i64, i64) = divmod(a, b);`, `p.0`.
 17. **Strings are byte buffers**: `s[i]` is a `u8`; `'a'` is a `u8` constant, `"a"` a str. Build text with
-    `append(mut s, "x = ", x)` (no format or template strings) and add a byte with `push(mut s, 'a')`. `==`
-    and `<` compare strs byte by byte. Beyond ASCII: `char_count(s)`, `for c in chars(s) { }` (each a `u32`),
-    `slice_chars`.
+    an f-string, `f"x = {x}, total: {fixed(t, 2)}"` (print, append, panic, or store it in a typed str:
+    `let line: str[64] = f"{name}: {n}";`), or `append(mut s, "x = ", x)`; add a byte with `push(mut s, 'a')`. `==`
+    and `<` compare strs byte by byte. Beyond ASCII: `char_count(s)`, `for c in chars(s) { }` (each a `u32`
+    code point, which `is_alpha`, `to_upper` and the others class by Unicode; on a `u8` byte they are ASCII),
+    `slice_chars`; `to_upper(s)`, `to_lower(s)`, `eq_ignore_case(a, b)` are Unicode.
 18. **No exceptions, no null.** `Option<T>` (`Option.Some(x)`, `Option.None`) for a value that may be absent,
     `Result<T, E>` (`Result.Ok(x)`, `Result.Err(why)`) for one that can fail. `let n: i64 = parse_i64(s)?;`
     returns the `Option.None` (`Result.Err`) from a function returning an `Option` (a `Result` whose error
@@ -245,7 +249,7 @@ own may take a builtin's name (E0108), though a variable may. Before writing a h
 
 - [docs/STDLIB.md](docs/STDLIB.md): every builtin by area (math, text, parsing, regular expressions, JSON,
   dates, lists, maps, sets, secrets), and a table that turns familiar habits into ALang: `d.get(k, 0)` is
-  `get_or(m, k, 0)`, `f"x = {x}"` is `append(mut s, "x = ", x);`, `int(s)` is `parse_i64(trim(s))` (an
+  `get_or(m, k, 0)`, `f"{x:.2f}"` is `f"{fixed(x, 2)}"`, `int(s)` is `parse_i64(trim(s))` (an
   `Option`), `s.split(",")` is `split(s, ",")` into a typed `let`, `xs.sort(key=f)` is `sort_by_key(mut xs, f);`.
 - [docs/PATTERNS.md](docs/PATTERNS.md): generic functions and `Option`, a work stack in place of recursion,
   reading stdin line by line, contracts, and packages (`import "@name/file.al"`, pinned in `alang.json`).

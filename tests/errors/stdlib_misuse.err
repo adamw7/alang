@@ -32,12 +32,12 @@ error[E0203]: join() needs an array or list of str, found list[i64; 4]
 13 |     let line: str[16] = join(xs, ",");
    |                              ^^
 
-error[E0201]: is_digit() needs a u8 byte, found i64
+error[E0201]: is_digit() needs a u8 byte or a u32 code point, found i64
   --> tests/errors/stdlib_misuse.al:14:32
    |
 14 |     let digit: bool = is_digit(len(s));
    |                                ^^^^^^
-  = hint: convert it: is_digit(u8(len(s)))
+  = hint: convert it: is_digit(u8(len(s))) for a byte, or is_digit(u32(len(s))) for a code point
 
 error[E0201]: contains() looks for an element of type i64, found str[1]
   --> tests/errors/stdlib_misuse.al:15:34

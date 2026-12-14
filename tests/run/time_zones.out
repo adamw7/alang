@@ -1,0 +1,13 @@
+Europe/Warsaw Option.Some(7200) Option.Some(3600) 2026-07-01T14:00:00+02:00
+America/New_York Option.Some(-14400) Option.Some(-18000) 2026-07-01T08:00:00-04:00
+Asia/Kolkata Option.Some(19800) Option.Some(19800) 2026-07-01T17:30:00+05:30
+Australia/Sydney Option.Some(36000) Option.Some(39600) 2026-07-01T22:00:00+10:00
+UTC Option.Some(0) Option.Some(0) 2026-07-01T12:00:00Z
+Pacific/Chatham Option.Some(45900) Option.Some(49500) 2026-07-02T00:45:00+12:45
+2026-07-01T15:00:00+02:00
+2026-12-01T23:00:00+09:00
+2026-03-29T03:30:00+02:00
+2026-10-25T00:30:00Z
+2026-03-08T03:30:00-04:00
+no such time or zone
+1880-01-01T01:24:00+01:24 1969-12-31T23:15:30-00:44:30

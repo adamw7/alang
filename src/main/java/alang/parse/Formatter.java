@@ -199,6 +199,9 @@ public final class Formatter {
         int depth = 0;
         // The lines of the ( and [ still open: brackets opened on one line indent what follows once.
         Deque<Integer> brackets = new ArrayDeque<>();
+        // A block opened inside brackets, a closure's body passed to a call: its lines indent by the block alone, and
+        // the brackets around it count again after its `}`.
+        Deque<Deque<Integer>> outerBrackets = new ArrayDeque<>();
         Token prev = null;
         Token prevCode = null;
         int prevIndex = -1;
@@ -249,8 +252,15 @@ public final class Formatter {
             openedBlock = k == ALangLexer.LBRACE;
             sign = (k == ALangLexer.MINUS || k == ALangLexer.TILDE) && unary(tokens, i, prevCode);
             switch (k) {
-                case ALangLexer.LBRACE -> depth++;
-                case ALangLexer.RBRACE -> depth--;
+                case ALangLexer.LBRACE -> {
+                    depth++;
+                    outerBrackets.push(brackets);
+                    brackets = new ArrayDeque<>();
+                }
+                case ALangLexer.RBRACE -> {
+                    depth--;
+                    if (!outerBrackets.isEmpty()) brackets = outerBrackets.pop();
+                }
                 case ALangLexer.LPAREN, ALangLexer.LBRACK -> brackets.push(t.getLine());
                 case ALangLexer.RPAREN, ALangLexer.RBRACK -> {
                     if (!brackets.isEmpty()) brackets.pop();

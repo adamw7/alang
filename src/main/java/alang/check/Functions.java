@@ -880,7 +880,7 @@ final class Functions {
             ck.diags.error(Code.E0201, at.span, "`" + d.name + "` cannot be " + want);
             return null;
         }
-        if (ck.ctx.fn != null && ck.ctx.fn.generic()) return null;
+        if (ck.asWritten()) return null;
         List<Integer> known = new ArrayList<>();
         int nc = Checker.anyCapacities(d);
         for (int i = 0; i < nc; i++) {

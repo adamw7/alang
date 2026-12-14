@@ -1,0 +1,6 @@
+error[E0101]: unknown name `missing`
+ --> tests/errors/E0101_fstring.al:3:18
+  |
+3 |     print(f"x = {missing}");
+  |                  ^^^^^^^
+

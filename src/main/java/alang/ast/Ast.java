@@ -359,6 +359,19 @@ public final class Ast {
          */
         public final Map<List<Object>, FnDecl> instances = new LinkedHashMap<>();
 
+        /** For a closure: the expression that writes it; null for a declared function. */
+        public Lambda closure;
+        /**
+         * For a closure: each variable around it that it reads, as its own read-only local, to the variable it copies,
+         * in the order it first names them. A copy is made each time the closure is evaluated.
+         */
+        public final Map<LocalVar, LocalVar> captures = new LinkedHashMap<>();
+        /**
+         * For a closure in an instance: each parameter of a function type around it that it names, which the instance was
+         * given a function for, as its own local to that parameter. It holds no value: a call of it calls that function.
+         */
+        public final Map<LocalVar, LocalVar> boundCaptures = new LinkedHashMap<>();
+
         /** The type of the function as a value: its parameters' types and its result's. */
         public Type.FnT fnType() {
             List<Type> ps = new ArrayList<>();
@@ -1368,6 +1381,8 @@ public final class Ast {
         public Expr asExpr;
         /** variants(E): the enum E, once the checker has replaced the argument with its variants, E.A, E.B, ... */
         public EnumDecl variantsOf;
+        /** An f-string, f"x = {x}", which the parser makes a call of concat: its diagnostics speak of the f-string. */
+        public boolean fstring;
 
         public Call(Span span, String name, Span nameSpan, List<Arg> args) {
             super(span);
@@ -1409,6 +1424,21 @@ public final class Ast {
     }
 
     public record FieldInit(Span span, String name, Expr value) {}
+
+    /**
+     * `fn(a: i64, b: i64) -> bool => a < b`, or with a block: a closure. Its function, {@link #fn}, is checked where the
+     * closure is written, and may read the variables around it: each such capture is a local of its own, which holds a
+     * copy of the variable made when the closure is evaluated ({@link FnDecl#captures}).
+     */
+    public static final class Lambda extends Expr {
+        public final FnDecl fn;
+
+        public Lambda(Span span, FnDecl fn) {
+            super(span);
+            this.fn = fn;
+            fn.closure = this;
+        }
+    }
 
     /** `callee(args)`, where callee is any expression that gives a function value: `ops[i](x)`, `s.handler(x)`. */
     public static final class CallValue extends Expr {

@@ -1,0 +1,7 @@
+error[E0803]: a closure here reads `to`, which may come from the untrusted reply of fetch (line 6); a closure takes no untrusted data in the variables it reads
+ --> tests/errors/E0803_closure_untrusted.al:7:36
+  |
+7 |     let sent: i64 = count_if(urls, fn(u: str[64]) -> bool {
+  |                                    ^^
+  = hint: check the value and turn it into one of the program's own before the closure reads it, e.g. match it against what you accept; or, where that is intended, vouch for it with trust(...)
+

@@ -63,7 +63,7 @@ final class Uses {
                 for (Expr e : f.ensures) s.read(e);
                 boolean main = r.span.file() == null || program.files.indexOf(r.span.file()) <= 0;
                 // A private function of an imported file can be called by nothing but its own file.
-                if ((main || f.priv) && !f.tool && !f.name.equals("main") && !f.name.startsWith("_") && !called.contains(f)) {
+                if ((main || f.priv) && f.closure == null && !f.tool && !f.name.equals("main") && !f.name.startsWith("_") && !called.contains(f)) {
                     diags.warning(Code.W0306, f.nameSpan, "function `" + f.name + "` is never called",
                         "call it, test it from a test block, or remove it");
                 }
@@ -260,6 +260,11 @@ final class Uses {
                 case LoopExpr l -> {
                     stmt(l.loop);
                     read(l.otherwise);
+                }
+                // A closure reads the variables it copies; its body is a routine of its own.
+                case Lambda l -> {
+                    read.addAll(l.fn.captures.values());
+                    read.addAll(l.fn.boundCaptures.values());
                 }
                 case IntLit i -> { }
                 case FloatLit f -> { }

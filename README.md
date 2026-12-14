@@ -108,7 +108,7 @@ guarantee is in the language and its runtime, not in a review step:
   (E0803), recursion (E0401), a stack past its budget (E0402) and a tampered package (E0706) are errors from
   `alang check`, each with a hint to fix it.
 - **Bounded when it runs.** Bad indexes, full collections and overflow trap; every loop has a limit and every
-  call a step budget; regular expressions run in linear time. A trap, a host call's record, a failing host
+  call a step budget; regular expressions run in linear time (those with backreferences have a step limit). A trap, a host call's record, a failing host
   command's message and the debugger never show a secret.
 - **Two escape hatches, easy to find.** `declassify(s)` and `trust(x)` are the only ways around those checks:
   `grep -rn 'declassify(\|trust(' *.al` starts a review.
@@ -397,7 +397,8 @@ spelling:
 | `null`, exceptions | `Option<T>`, `Result<T, E>`, `?` | no hidden failure paths |
 | `while cond { }` | `while cond limit 1000 { }` | every loop ends |
 | recursion | a loop over a `list` used as a stack | bounded stack, checked before the run |
-| `f"total: {x}"` | `append(mut s, "total: ", x);` | no format strings |
+| `f"total: {x:.2f}"` | `f"total: {fixed(x, 2)}"` | f-strings take expressions, no format specs |
+| `xs.iter().any(\|x\| x > k)` | `any(xs, fn(x: i64) -> bool => x > k)` | closures have typed parameters and read copies of the variables around them |
 
 A whole program, using most of it:
 

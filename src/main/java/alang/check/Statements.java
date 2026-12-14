@@ -372,6 +372,14 @@ final class Statements {
 
     /** How to change {@code place}, whose root is the immutable {@code v}; the advice depends on what declared it. */
     String immutableHint(LocalVar v, Expr place) {
+        if (ck.captured.contains(v)) {
+            return "a closure reads a copy of `" + v.name + "`, made when it is evaluated, and cannot change it; have it return "
+                + "what it computes, and change " + v.name + " outside it, or copy it: var " + v.name + "2: " + v.type + " = "
+                + v.name + ";";
+        }
+        if (ck.ctx.fn != null && ck.ctx.fn.closure != null && ck.ctx.fn.paramVars.contains(v)) {
+            return "a closure's parameters are read-only; copy it: var " + v.name + "2: " + v.type + " = " + v.name + ";";
+        }
         if (ck.ctx.fn != null && ck.ctx.fn.paramVars.contains(v)) {
             String hint = "parameters are read-only; declare it as `" + v.name + ": mut " + v.type + "` (callers then pass `mut x`)";
             // A variable cannot have a `_` capacity, so a parameter with one cannot be copied as it is.

@@ -292,7 +292,7 @@ Habits agents carry over get the ALang spelling:
 | `x > 0 ? 1 : 2` | E0001: there is no `?:` operator; use if/else or match |
 | `1 if x > 0 else -1` | E0001: there is no `a if c else b`; write `if c then a else b` |
 | `loop { }` | E0001: there is no `loop`; use `while true limit N { ... break; }` |
-| `print(f"x = {x}")` | E0001: there are no format strings; pass the parts in order, `print("x = ", x)` |
+| `print(f"x = {x + "!"}")` | E0001: each `{...}` of an f-string holds one expression with no quotes, braces or line breaks in it |
 | `class Point { }`, `pub fn` | E0001: there are no classes or methods; a `struct` and functions that take it (and no `pub`: remove it) |
 | `const` inside a function | E0001: a const is declared at the top level; inside a function, use `let` |
 | `a and b or c` | E0001: `and` and `or` cannot be mixed without parentheses: `(a and b) or c` |
@@ -342,7 +342,7 @@ deterministic, or explain its failures. ALang gives its guarantees before the co
 - **Fixed capacities:** choose `str[64]` or `list[Item; 16]` up front; going past traps (R0004).
 - **No recursion:** use an explicit work list ([PATTERNS.md](PATTERNS.md#replacing-recursion-with-a-work-stack)).
 - **No I/O beyond `print`:** the host passes data to a `tool fn`, or to `fn main` on stdin.
-- **A small language** and standard library ([SPEC.md](SPEC.md#9-builtins-and-the-standard-library)), generics without closures.
+- **A small language** and standard library ([SPEC.md](SPEC.md#9-builtins-and-the-standard-library)), generics, and closures that read copies and are never stored.
 - **No ecosystem:** no packages to install, and none to vet.
 
 Use Python, Go or Rust for applications and I/O. Use ALang for the self-contained computations an agent

@@ -1,0 +1,7 @@
+error[E0201]: an f-string makes a str[N], but list[i64; 4] is expected
+ --> tests/errors/E0201_fstring.al:4:28
+  |
+4 |     let xs: list[i64; 4] = f"{n}";
+  |                            ^^^^^^
+  = hint: store it in a str: let text: str[64] = f"{n}";
+

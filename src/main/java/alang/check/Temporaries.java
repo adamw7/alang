@@ -185,6 +185,8 @@ final class Temporaries {
             case SliceExpr s -> Layout.add(expr(s.target), Layout.add(s.from == null ? 0 : expr(s.from), s.to == null ? 0 : expr(s.to)));
             // Only the whole value of a let, assignment or return, which value() counts.
             case LoopExpr l -> 0;
+            // Its copies of the variables it reads are static: the memory report counts them.
+            case Lambda l -> 0;
             case TupleLit t -> {
                 List<Type> elems = ((Type.TupleT) t.type).elems();
                 long sum = 0;
@@ -222,7 +224,7 @@ final class Temporaries {
 
     /** What the C backend of some builtins keeps besides their arguments and result, all of it on the stack at once. */
     /** An upper bound on sizeof(al_re) in the C prelude: what re_match, re_find, re_replace and re_split keep on the stack. */
-    static final long RE_STATE = 65536;
+    static final long RE_STATE = 81920;
 
     private static long builtin(Call c) {
         List<Arg> args = c.args;
@@ -253,7 +255,7 @@ final class Temporaries {
                 yield Layout.mul(8, xs instanceof Type.ArrayT a ? a.len() : Type.capacity(xs));
             }
             // The compiled pattern and the state of the machine that runs it: one al_re of the C prelude.
-            case RE_MATCH, RE_FIND, RE_REPLACE, RE_SPLIT -> RE_STATE;
+            case RE_MATCH, RE_FIND, RE_REPLACE, RE_SPLIT, RE_GROUP -> RE_STATE;
             // One al_re, the capture slots of every thread and stack place (AL_RE_CAPS_WORDS in the C prelude), and the
             // list of pieces made.
             case RE_CAPTURES -> {

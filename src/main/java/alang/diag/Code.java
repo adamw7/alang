@@ -106,6 +106,8 @@ public enum Code {
     E0216("type cannot be inferred",
         "The expression needs a type annotation from context, e.g. an empty array literal `[]` must be assigned to a typed list. "
             + "split, words, join and replace take their type from the variable they are stored in; split and words may also be what a for loop goes through. "
+            + "An f-string, f\"n = {n}\", and the other functions that make text (fixed, pad_left, to_json, ...) are written out by "
+            + "print, append and panic, or take the type of the str they are stored in: let line: str[64] = f\"n = {n}\"; then pass line on. "
             + "A value of a struct or enum with type parameters takes their types from where it goes, or from its fields or payload: "
             + "Option.None needs a typed variable, parameter or comparison, and a type parameter must be in a field's or payload's type.",
         "print([]);  // error\nprint(Option.None);  // error\nlet m: Option<i64> = Option.None;  // ok"),
@@ -414,12 +416,14 @@ public enum Code {
             + "0 or text over 1048576 bytes for repeat, a width over 1048576 for pad_left or pad_right, decimals outside 0 "
             + "to 20 for fixed, a modulus that is not above 0 for mul_mod, a number that is not a Unicode code point for "
             + "push_char, a base outside 2 to 36 for to_base or parse_i64, a pattern that is not valid for re_match, "
-            + "re_find, re_replace, re_split or re_captures (or has more than 9 groups that capture, for re_captures), an exponent below 0 or a modulus not above 0 for pow_mod, lo > hi for random_int, an empty list for "
+            + "re_find, re_replace, re_split, re_captures or re_group (or has more than 32 groups that capture, for re_captures, "
+            + "or backtracks more than 1000000 steps, for one with backreferences), no group of the name for re_group, an exponent below 0 or a modulus not above 0 for pow_mod, lo > hi for random_int, an empty list for "
             + "mean, median, variance, stddev, percentile or mode, a percentile outside 0.0 to 100.0, decimals outside 0 "
             + "to 18 for parse_decimal or format_decimal, a negative weight or none above 0 for allocate, a max below the "
             + "length of the suffix for truncate, a size below 1 for windows or chunks, more positions than n for "
             + "next_combination, a month outside 1 to 12 for days_in_month, a date or time outside the years 1 to 9999 for "
-            + "date_from_days, add_months, format_date, format_datetime, day_of_year or iso_week, seconds outside 0 to 86399 "
+            + "date_from_days, add_months, format_date, format_datetime, utc_offset, from_local, day_of_year or iso_week, "
+            + "a time zone that is not one for format_datetime, seconds outside 0 to 86399 "
             + "for format_time, a time below 0 or a key that is not Base32 for totp, a network that is not one for "
             + "cidr_contains, a pattern that is not valid for glob_match, a namespace that is not a UUID for uuid_v5, text that is "
             + "not a URL for query_set, or a step of a range that is not positive.",

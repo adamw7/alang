@@ -69,7 +69,7 @@ final class BuiltinCalls {
         List<String> args = new ArrayList<>();
         for (int i = 0; i < values.length; i++) args.add(Type.isAggregate(f.paramVars.get(i).type) ? "&(" + values[i] + ")" : values[i]);
         if (CGen.takesSite(f)) args.add(gen.loc(c.span));
-        return CGen.fnName(f) + "(" + String.join(", ", args) + ")";
+        return gen.fnName(f) + "(" + String.join(", ", args) + ")";
     }
 
     /** A C bool: whether the element a comes before b in a heap, by the function passed (c.fnArg) or else as sort orders. */
@@ -91,6 +91,10 @@ final class BuiltinCalls {
     String builtin(Call c) {
         List<Arg> args = c.args;
         String at = gen.loc(c.span);
+        // A closure given to sort_by, count_if, ...: it copies the variables it reads before the builtin calls it.
+        if (c.fnArg != null && c.fnArg.closure != null) {
+            for (Arg a : args) if (a.expr() instanceof Lambda l) gen.capture(l);
+        }
         switch (c.builtin) {
             case PRINT -> {
                 List<Consumer<String>> vals = new ArrayList<>();
@@ -501,6 +505,24 @@ final class BuiltinCalls {
                     : "al_sat_u((uint64_t)" + a + ", (uint64_t)" + b + ", " + op + ", UINT" + k.bits + "_MAX)"));
             }
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
+                if (args.get(0).expr().type.equals(Type.U32)) {
+                    // A code point, classed by the Unicode tables of the prelude.
+                    String cp = gen.tmp(Type.U32, gen.lower(args.get(0).expr()));
+                    int cls = switch (c.builtin) {
+                        case IS_ALPHA -> 0;
+                        case IS_DIGIT -> 1;
+                        case IS_UPPER -> 2;
+                        case IS_LOWER -> 3;
+                        case IS_PUNCT -> 4;
+                        case IS_SPACE -> 5;
+                        default -> 6;
+                    };
+                    if (c.builtin == Builtin.IS_HEX_DIGIT) {
+                        return gen.tmp(Type.BOOL, "(" + cp + " >= 48u && " + cp + " <= 57u) || (" + cp + " >= 97u && " + cp + " <= 102u) || ("
+                            + cp + " >= 65u && " + cp + " <= 70u)");
+                    }
+                    return gen.tmp(Type.BOOL, "al_uc_is(" + cls + ", " + cp + ")");
+                }
                 String ch = gen.tmp(Type.U8, gen.lower(args.get(0).expr()));
                 String digit = "(" + ch + " >= 48 && " + ch + " <= 57)";
                 String upper = "(" + ch + " >= 65 && " + ch + " <= 90)";
@@ -525,6 +547,7 @@ final class BuiltinCalls {
                     gen.emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, " + (up ? 1 : 0) + ");");
                     return r;
                 }
+                if (a.type.equals(Type.U32)) return gen.tmp(Type.U32, "al_uc_case(" + gen.lower(a) + ", " + (up ? 1 : 0) + ")");
                 String ch = gen.tmp(Type.U8, gen.lower(a));
                 return gen.tmp(Type.U8, up ? "(uint8_t)(" + ch + " >= 97 && " + ch + " <= 122 ? " + ch + " - 32 : " + ch + ")"
                     : "(uint8_t)(" + ch + " >= 65 && " + ch + " <= 90 ? " + ch + " + 32 : " + ch + ")");
@@ -651,7 +674,7 @@ final class BuiltinCalls {
                 return r;
             }
             case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, TO_JSON, GROUP_DIGITS, BASE64_ENCODE, HEX_ENCODE,
-                 URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD, BASE32_ENCODE, FORMAT_DURATION, QUERY_SET -> {
+                 URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD, BASE32_ENCODE, FORMAT_DURATION, QUERY_SET, CONCAT -> {
                 // Stored in a str: the text is written into it, and must fit.
                 CGen.Into target = gen.takeInto();
                 Consumer<String> w = gen.format(c);
@@ -660,7 +683,7 @@ final class BuiltinCalls {
                 gen.open("{");
                 gen.emit("al_out al_o = {0, " + r + ".b, " + cap + "u, 0u};");
                 w.accept("&al_o");
-                gen.emit("if (al_o.len > " + cap + "u) al_need_trap(\"" + c.name + "\", al_o.len, " + cap + "u, " + at + ");");
+                gen.emit("if (al_o.len > " + cap + "u) al_need_trap(\"" + (c.fstring ? "the f-string" : c.name) + "\", al_o.len, " + cap + "u, " + at + ");");
                 gen.emit(r + ".len = al_o.len;");
                 gen.close("}");
                 return r;
@@ -967,7 +990,7 @@ final class BuiltinCalls {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String p = gen.lowerLvalue(args.get(1).expr());
                 String pos = args.size() == 3 ? gen.position(args.get(2).expr()) : null;
-                String re = gen.fresh(), from = gen.fresh(), to = gen.fresh(), ok = gen.fresh();
+                String re = REGEX_STATE, from = gen.fresh(), to = gen.fresh(), ok = gen.fresh();
                 gen.emit("uint32_t " + from + " = 0, " + to + " = 0;");
                 gen.emit("int " + ok + ";");
                 gen.open("{");
@@ -975,6 +998,7 @@ final class BuiltinCalls {
                 String begin = pos == null ? "0u" : "al_pos_at_most(" + pos + ", (" + v + ").len, \"re_find start\", " + at + ")";
                 gen.emit(ok + " = al_re_run(&" + re + ", (" + v + ").b, (" + v + ").len, " + (c.builtin == Builtin.RE_MATCH ? 1 : 0) + ", "
                     + begin + ", -1, &" + from + ", &" + to + ");");
+                backtracked(c, re, at);
                 gen.close("}");
                 if (c.builtin == Builtin.RE_MATCH) return gen.tmp(Type.BOOL, "(" + ok + " != 0)");
                 Type pair = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
@@ -983,18 +1007,32 @@ final class BuiltinCalls {
                 gen.emit(r + ".e1 = (int64_t)" + to + ";");
                 return optionValue(c.type, ok + " != 0", r);
             }
+            case RE_GROUP -> {
+                String p = gen.lowerLvalue(args.get(0).expr());
+                String name = gen.lowerLvalue(args.get(1).expr());
+                String re = REGEX_STATE;
+                String g = gen.tmp(Type.I64, "0");
+                gen.open("{");
+                compileRegex(c, re, p, at);
+                gen.emit(g + " = (int64_t)al_re_group(&" + re + ", (" + name + ").b, (" + name + ").len);");
+                gen.trapIf(g + " < 0", "R0013", at, CGen.puts("re_group() pattern has no group named \""),
+                    "al_put(&al_e, (const char *)(" + name + ").b, (" + name + ").len);", CGen.puts("\""));
+                gen.close("}");
+                return g;
+            }
             case RE_CAPTURES -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String p = gen.lowerLvalue(args.get(1).expr());
                 String pos = args.size() == 3 ? gen.position(args.get(2).expr()) : null;
                 Type.ListT lt = (Type.ListT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
                 int k = ((Type.Str) lt.elem()).cap();
-                String re = gen.fresh(), from = gen.fresh(), to = gen.fresh(), caps = gen.fresh(), buf = gen.fresh(), g = gen.fresh();
+                String re = REGEX_STATE, from = gen.fresh(), to = gen.fresh(), caps = gen.fresh(), buf = gen.fresh(), g = gen.fresh();
                 String r = gen.tmp(lt, "{0}");
                 String ok = gen.tmp(Type.BOOL, "0");
                 gen.open("{");
                 compileRegex(c, re, p, at);
-                gen.emit("uint32_t " + buf + "[AL_RE_CAPS_WORDS(" + alang.interp.Regex.captureSlots(lt.cap()) + ")];");
+                // Static, as the regex state is: the capture slots of every thread are too large for the stack.
+                gen.emit("static uint32_t " + buf + "[AL_RE_CAPS_WORDS(" + alang.interp.Regex.captureSlots(lt.cap()) + ")];");
                 gen.emit("uint32_t " + from + " = 0, " + to + " = 0, *" + caps + " = NULL, " + g + ";");
                 String begin = pos == null ? "0u" : "al_pos_at_most(" + pos + ", (" + v + ").len, \"re_captures start\", " + at + ")";
                 gen.emit(from + " = " + begin + ";");
@@ -1003,6 +1041,7 @@ final class BuiltinCalls {
                     "al_fmt_u64(&al_e, (uint64_t)" + re + ".groups);", CGen.puts(" group(s), more than the capacity of " + lt));
                 gen.emit(ok + " = al_re_captures(&" + re + ", (" + v + ").b, (" + v + ").len, " + from + ", " + buf + ", &" + from + ", &" + to
                     + ", &" + caps + ") != 0;");
+                backtracked(c, re, at);
                 gen.open("if (" + ok + ") {");
                 gen.open("for (" + g + " = 0; " + g + " <= (uint32_t)" + re + ".groups; " + g + "++) {");
                 gen.emit("uint32_t al_a = " + g + " == 0 ? " + from + " : " + caps + "[2 * (" + g + " - 1)];");
@@ -1055,7 +1094,7 @@ final class BuiltinCalls {
                 String p = gen.lowerLvalue(args.get(1).expr());
                 String[] t = c.builtin == Builtin.RE_REPLACE ? gen.pattern(args.get(2).expr()) : null;
                 String r = gen.dest(c.type, target);
-                String re = gen.fresh(), pos = gen.fresh(), from = gen.fresh(), end = gen.fresh(), noEmpty = gen.fresh(), found = gen.fresh();
+                String re = REGEX_STATE, pos = gen.fresh(), from = gen.fresh(), end = gen.fresh(), noEmpty = gen.fresh(), found = gen.fresh();
                 String need = gen.fresh();
                 gen.open("{");
                 compileRegex(c, re, p, at);
@@ -1068,6 +1107,7 @@ final class BuiltinCalls {
                 gen.open("for (;;) {");
                 gen.emit(found + " = al_re_run(&" + re + ", (" + v + ").b, (" + v + ").len, 0, " + pos + ", " + noEmpty + ", &" + from
                     + ", &" + end + ");");
+                backtracked(c, re, at);
                 gen.emit("if (!" + found + ") " + from + " = (" + v + ").len;");
                 if (t == null) {
                     pushPiece(c, (Type.ListT) c.type, r, v, pos, from, at);
@@ -1562,12 +1602,26 @@ final class BuiltinCalls {
                 String b = gen.tmp(Type.I64, gen.lower(args.get(1).expr()));
                 return gen.tmp(Type.I64, "al_" + c.builtin.name + "(" + a + ", " + b + ", " + at + ")");
             }
-            case FORMAT_DATE, FORMAT_DATETIME -> {
-                String z = gen.tmp(Type.I64, gen.lower(args.get(0).expr()));
+            case FORMAT_DATETIME -> {
+                if (args.size() == 1) return formatDate(c, at);
+                String t = gen.tmp(Type.I64, gen.lower(args.get(0).expr()));
+                String zone = gen.lowerLvalue(args.get(1).expr());
                 String r = gen.tmp(c.type, "{0}");
-                gen.emit("al_" + c.builtin.name + "(" + r + ".b, " + z + ", " + at + ");");
-                gen.emit(r + ".len = " + ((Type.Str) c.type).cap() + "u;");
+                gen.emit(r + ".len = al_tz_format(" + r + ".b, " + t + ", (" + zone + ").b, (" + zone + ").len, " + at + ");");
                 return r;
+            }
+            case UTC_OFFSET, FROM_LOCAL -> {
+                String t = gen.tmp(Type.I64, gen.lower(args.get(0).expr()));
+                String zone = gen.lowerLvalue(args.get(1).expr());
+                gen.emit("al_tz_range(" + t + ", \"" + c.name + "\", " + at + ");");
+                String z = gen.tmp(Type.I64, "al_tz_find((" + zone + ").b, (" + zone + ").len)");
+                String r = gen.tmp(Type.I64, "0");
+                gen.emit("if (" + z + " >= 0) " + r + " = al_tz_" + (c.builtin == Builtin.UTC_OFFSET ? "offset" : "from_local") + "((int)" + z
+                    + ", " + t + ");");
+                return optionValue(c.type, z + " >= 0", r);
+            }
+            case FORMAT_DATE -> {
+                return formatDate(c, at);
             }
             case PARSE_DATETIME -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
@@ -1659,14 +1713,19 @@ final class BuiltinCalls {
             case CAPITALIZE -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String r = gen.tmp(c.type, "{0}");
-                gen.emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, 0);");
-                gen.emit("if (" + r + ".len > 0 && " + r + ".b[0] >= 97 && " + r + ".b[0] <= 122) " + r + ".b[0] = (uint8_t)(" + r + ".b[0] - 32);");
+                gen.emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, 2);");
                 return r;
             }
             case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
             case PANIC -> {
-                String v = gen.lowerLvalue(args.get(0).expr());
-                gen.trapIf(null, "R0010", at, CGen.puts("panic: "), "al_fmt_str(&al_e, (" + v + ").b, (" + v + ").len, 0);");
+                // The message is written into the trap's, as print writes it: an f-string or fixed(...) without a str.
+                Consumer<String> msg = gen.text(args.get(0).expr());
+                gen.open("{");
+                gen.emit("al_out al_e = al_trap_begin(\"R0010\");");
+                gen.emit(CGen.puts("panic: "));
+                msg.accept("&al_e");
+                gen.emit("al_trap_end(&al_e, " + at + ");");
+                gen.close("}");
                 return null;
             }
             default -> {
@@ -2097,12 +2156,34 @@ final class BuiltinCalls {
         return optionValue(c.type, ok, out);
     }
 
+    /** format_date(days) or format_datetime(seconds): a str of a fixed length, YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ. */
+    private String formatDate(Call c, String at) {
+        String z = gen.tmp(Type.I64, gen.lower(c.args.get(0).expr()));
+        String r = gen.tmp(c.type, "{0}");
+        gen.emit("al_" + c.builtin.name + "(" + r + ".b, " + z + ", " + at + ");");
+        gen.emit(r + ".len = " + ((Type.Str) c.type).cap() + "u;");
+        return r;
+    }
+
+    /** Traps (R0013) if the pattern in the al_re re, which has backreferences, backtracked past its limits as it ran. */
+    void backtracked(Call c, String re, String at) {
+        gen.trapIf(re + ".overflow", "R0013", at, CGen.puts(c.name + "() pattern " + alang.interp.Regex.BACKTRACKED));
+    }
+
     /**
-     * Declares the al_re re in the block open now and compiles the pattern in the lvalue p into it, with captures for
+     * The state of the regular expression being run: one for the whole program, as no regex builtin runs while another
+     * uses it (their arguments are worked out first, and they call no function of the program). It is some 80 KB, too
+     * much for the stack of each call: a function with many calls would not fit a 1 MB stack where the C compiler gives
+     * each block's variables a place of their own.
+     */
+    static final String REGEX_STATE = "al_re_state";
+
+    /**
+     * Compiles the pattern in the lvalue p into the al_re re, the program's {@link #REGEX_STATE}, with captures for
      * re_captures; traps if it is not valid.
      */
     void compileRegex(Call c, String re, String p, String at) {
-        gen.emit("al_re " + re + ";");
+        if (gen.doneHelpers.add(REGEX_STATE)) gen.helpers.append("static al_re " + REGEX_STATE + ";\n\n");
         gen.trapIf("al_re_compile(&" + re + ", (" + p + ").b, (" + p + ").len, " + (c.builtin == Builtin.RE_CAPTURES ? 1 : 0) + ") < 0",
             "R0013", at, CGen.puts(c.name + "() pattern is not valid: "), "al_puts_c(&al_e, " + re + ".why);",
             "if (" + re + ".esc != 0) { char al_c = (char)" + re + ".esc; al_put(&al_e, &al_c, 1); }", CGen.puts(" at byte "),

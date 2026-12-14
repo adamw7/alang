@@ -1,0 +1,7 @@
+error[E0801]: the f-string would reveal the secret `api_key()` (Secret<str[32]>)
+ --> tests/errors/E0801_fstring.al:5:20
+  |
+5 |     print(f"key = {api_key()}");
+  |                    ^^^^^^^^^
+  = hint: a secret is never written out: pass it on to a host fn that takes a Secret<T>, check it with secret_eq(a, b), or sign with it: hmac_sha256(key, data)
+

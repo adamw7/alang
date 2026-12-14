@@ -22,7 +22,7 @@ fn same_size<N>(a: str[N], b: str[N]) -> i64 {
     return cap(a) + cap(b) + N;
 }
 
-fn concat<N>(a: list[i64; N], b: list[i64; N]) -> list[i64; N] {
+fn joined<N>(a: list[i64; N], b: list[i64; N]) -> list[i64; N] {
     var out: list[i64; N] = a;
     for x in b {
         if len(out) < cap(out) {
@@ -42,5 +42,5 @@ fn main() {
     print(same_size(a, b));
     let l1: list[i64; 5] = [1, 2];
     let l2: list[i64; 5] = [3, 4, 5, 6];
-    print(concat(l1, l2));
+    print(joined(l1, l2));
 }

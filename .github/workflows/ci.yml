@@ -49,7 +49,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+
+      - uses: actions/cache@v6
+        with:
+          # One cache per Maven command (verify, package or test), not one for every job: a cache is saved
+          # once, by the first job with its key to finish, so a shared one saved by a `mvn test` job left out
+          # the plugins that package the jar, and every job that packaged it fetched them from Maven Central,
+          # which can answer 429 Too Many Requests for minutes. The jobs that share a key run the same command.
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-verify-${{ hashFiles('pom.xml') }}
 
       - name: Require gcc
         # WorkflowIntegrationTest compiles the C it builds, and skips that (instead of failing) without a compiler.
@@ -83,7 +91,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-test-${{ hashFiles('pom.xml') }}
 
       - name: Require gcc and clang
         # CBackendTest skips (instead of failing) when no C compiler is on PATH.
@@ -121,7 +133,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-package-${{ hashFiles('pom.xml') }}
 
       - name: Build the jar and the release archives
         # The test job runs the tests; this one checks what `package` makes.
@@ -596,7 +612,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-package-${{ hashFiles('pom.xml') }}
 
       - uses: actions/setup-python@v7
         with:
@@ -626,7 +646,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '27-ea'
-          cache: maven
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-test-${{ hashFiles('pom.xml') }}
 
       - name: Test HTTPS
         timeout-minutes: 6
@@ -654,7 +678,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-test-${{ hashFiles('pom.xml') }}
 
       - name: Fuzz the checker and interpreter
         timeout-minutes: 10
@@ -677,7 +705,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '25'
-          cache: maven
+
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-package-${{ hashFiles('pom.xml') }}
 
       - uses: actions/setup-node@v7
         with:

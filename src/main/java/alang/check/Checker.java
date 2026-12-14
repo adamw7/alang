@@ -27,6 +27,7 @@ public final class Checker {
     private final BuiltinCalls builtins = new BuiltinCalls(this);
     final Statements statements = new Statements(this);
     final Functions functions = new Functions(this);
+    final Closures closures = new Closures(this);
     /** Where diagnostics go; while an instance is checked, somewhere else (see {@link #instance}). */
     Diagnostics diags;
 
@@ -118,6 +119,17 @@ public final class Checker {
         Expr text;
         /** While the default value of a parameter is checked: its function, whose parameters it cannot use. */
         FnDecl defaultOf;
+        /** While a closure is checked: the context it is written in, whose variables it may read (a copy of each). */
+        Ctx outer;
+    }
+
+    /**
+     * Whether the code being checked is that of a function as written that takes any capacity, type or function, which
+     * runs only as its instances; also in a closure written there.
+     */
+    boolean asWritten() {
+        for (Ctx c = ctx; c != null; c = c.outer) if (c.fn != null && c.fn.generic()) return true;
+        return false;
     }
 
     Ctx ctx = new Ctx();
@@ -125,6 +137,8 @@ public final class Checker {
     /** The loop that declares each `for` variable, and every match binding: E0205 hints differ for them. */
     final Map<LocalVar, For> loopVars = new HashMap<>();
     final Set<LocalVar> matchBindings = new HashSet<>();
+    /** The captures of closures: a copy of a variable around the closure, which it cannot change. */
+    final Set<LocalVar> captured = new HashSet<>();
     /** What each let/var was initialized with: E0205 says when a variable is a copy of another's element or field. */
     final Map<LocalVar, Expr> letInits = new HashMap<>();
 
@@ -179,6 +193,8 @@ public final class Checker {
         checkInstances(failed);
         // The default values of parameters are constants of the program: the C backend and the memory bound count them.
         program.items.addAll(defaultValues);
+        // So are the closures: each is compiled, and runs, as a function of its own.
+        program.items.addAll(closures.made);
         functions.dynamicCallees();
         boolean recursion = functions.checkRecursion();
         if (!recursion && !diags.hasErrors()) recursion = functions.checkInstanceRecursion();
@@ -1126,13 +1142,10 @@ public final class Checker {
 
     /** As {@link #declare(String, Span, Type, boolean)}; {@code byRef} for a name of storage elsewhere (`for x in mut xs`). */
     LocalVar declare(String name, Span span, Type type, boolean mutable, boolean byRef) {
-        for (Map<String, LocalVar> scope : ctx.scopes) {
-            LocalVar prev = scope.get(name);
-            if (prev != null) {
-                diags.error(Code.E0105, span, "`" + name + "` is already defined at line " + prev.span.line(),
-                    "ALang has no shadowing; choose a new name such as " + name + "2 or a more descriptive one");
-                break;
-            }
+        LocalVar prev = visibleIn(ctx, name);
+        if (prev != null) {
+            diags.error(Code.E0105, span, "`" + name + "` is already defined at line " + prev.span.line(),
+                "ALang has no shadowing; choose a new name such as " + name + "2 or a more descriptive one");
         }
         checkNameFree(name, span);
         LocalVar v = new LocalVar(name, span, type, mutable, byRef, ctx.routine.locals.size());
@@ -1147,6 +1160,19 @@ public final class Checker {
             if (v != null) return v;
         }
         if (ctx.inEnsures && name.equals("result") && ctx.fn != null && ctx.fn.resultVar != null) return ctx.fn.resultVar;
+        // In a closure: a variable around it, which it gets a copy of.
+        if (ctx.outer != null) return closures.capture(name);
+        return null;
+    }
+
+    /** The variable a name names in the context {@code c} or around it, making no capture: null for none. */
+    static LocalVar visibleIn(Ctx c, String name) {
+        for (; c != null; c = c.outer) {
+            for (Map<String, LocalVar> scope : c.scopes) {
+                LocalVar v = scope.get(name);
+                if (v != null) return v;
+            }
+        }
         return null;
     }
 
@@ -1161,7 +1187,7 @@ public final class Checker {
     /** {@code base}, or else base2, base3, ...: the first that names no local in scope, constant, type or function. */
     String freshName(String base) {
         String name = base;
-        for (int k = 2; lookupLocal(name) != null || consts.containsKey(name) || typeExists(name) || fns.containsKey(name); k++) {
+        for (int k = 2; visibleIn(ctx, name) != null || consts.containsKey(name) || typeExists(name) || fns.containsKey(name); k++) {
             name = base + k;
         }
         return name;
@@ -1241,6 +1267,7 @@ public final class Checker {
             case LoopExpr l -> statements.loopExpr(l, expected);
             case CallValue c -> functions.callValue(c);
             case SliceExpr s -> sliceExpr(s);
+            case Lambda l -> closures.value(l);
         };
     }
 
@@ -1312,6 +1339,9 @@ public final class Checker {
         if (v != null && v.type instanceof Type.FnT && boundFunction(v) != null) {
             // A parameter that an instance was given a function by name for, used as a value: that function.
             n.function = boundFunction(v);
+            if (!closures.storable(n.function, n.span, "`" + n.name + "`, the closure at line " + n.function.span.line() + ",")) {
+                return Type.ERROR;
+            }
             functions.escape(n.function);
             return v.type;
         }
@@ -1635,9 +1665,18 @@ public final class Checker {
 
     /** The function that the parameter {@code fv} of a function type stands for in the instance being checked, or null. */
     private FnDecl boundFunction(LocalVar fv) {
-        if (ctx.fn == null || ctx.fn.origin == null) return null;
-        int i = ctx.fn.paramVars.indexOf(fv);
-        return i >= 0 && i < ctx.fn.fnArgs.size() ? ctx.fn.fnArgs.get(i) : null;
+        return boundIn(ctx, fv);
+    }
+
+    /** As {@link #boundFunction}, in the context {@code c}: a closure's capture of such a parameter stands for it too. */
+    static FnDecl boundIn(Ctx c, LocalVar fv) {
+        while (c != null && c.fn != null && c.fn.boundCaptures.containsKey(fv)) {
+            fv = c.fn.boundCaptures.get(fv);
+            c = c.outer;
+        }
+        if (c == null || c.fn == null || c.fn.origin == null) return null;
+        int i = c.fn.paramVars.indexOf(fv);
+        return i >= 0 && i < c.fn.fnArgs.size() ? c.fn.fnArgs.get(i) : null;
     }
 
     /** A call of a parameter of a function type, in a function checked as written: its arguments against the type. */
@@ -1757,7 +1796,7 @@ public final class Checker {
         if (ctx.routine != null) {
             for (FnDecl v : fnArgs) if (v != null && v != DYNAMIC) ctx.routine.fnValues.add(v);
         }
-        if (f.generic() && diags.errorCount() == before && ctx.routine != null && !(ctx.fn != null && ctx.fn.generic())) {
+        if (f.generic() && diags.errorCount() == before && ctx.routine != null && !asWritten()) {
             // Every capacity, type and function of the call is known: run the copy of `f` made for them. In a function
             // that is generic itself they are not known yet; its instances make theirs when they are checked. An
             // argument whose type failed to resolve binds nothing, and the program does not run.
@@ -1809,6 +1848,19 @@ public final class Checker {
      * a function checked as written) or after reporting an error.
      */
     FnDecl functionValue(Arg a, Type.FnT want, FnDecl owner, Map<Integer, Integer> caps, Map<Integer, Type> types) {
+        if (a.expr() instanceof Lambda l) {
+            // A closure: the instance of a function that takes it calls it, as a builtin does; a function whose
+            // parameter's type is an alias of a function type takes it as a value.
+            if (a.mut()) extraMut(a, "a closure is passed without `mut`", null);
+            Type.FnT given = closures.check(l);
+            if (given == null) return null;
+            if (!bindFn(a, "the closure", want, given, owner, caps, types)) return null;
+            if (owner != null && !owner.generic()) {
+                if (!closures.storable(l.fn, l.span, "this closure")) return null;
+                functions.escape(l.fn);
+            }
+            return l.fn;
+        }
         if (a.expr() instanceof FieldAccess fa && fa.target instanceof Name q && lookupLocal(q.name) == null
             && aliasScope(q.name) != null && fns.in(aliasScope(q.name), fa.name) != null) {
             // ns.f: a function of the file imported as ns.
@@ -1882,6 +1934,13 @@ public final class Checker {
         n.type = given;
         a.expr().type = given;
         if (!bindFn(a, n.name, want, given, owner, caps, types)) return null;
+        if (lv != null && fn != null && owner != null && !owner.generic()) {
+            // A parameter an instance was given a function for, passed on to one whose type is an alias: a value.
+            if (!closures.storable(fn, n.span, "`" + n.name + "`, the closure at line " + fn.span.line() + ",")) return null;
+            n.local = null;
+            n.function = fn;
+            functions.escape(fn);
+        }
         if (lv == null && owner != null && !owner.generic()) {
             // A parameter whose type is an alias of a function type, `fn apply(f: Op, x: i64)` with `type Op =
             // fn(i64) -> i64;`: the parser makes no copy of `apply` for each function it is given, so the function
@@ -1900,8 +1959,10 @@ public final class Checker {
             ok = Type.bind(want.params().get(i), given.params().get(i), true, caps, owner, types);
         }
         if (ok && Type.bind(want.ret(), given.ret(), true, caps, owner, types)) return true;
-        diags.error(Code.E0201, a.span(), "`" + name + "` is " + given + ", but " + Type.substituteTypes(want, owner, types)
-            + " is expected");
+        String hint = a.expr() instanceof Lambda && given.ret() instanceof Type.Void && !(want.ret() instanceof Type.Void)
+            ? "write the type of its result: fn(...) -> " + Type.substituteTypes(want.ret(), owner, types) + " => ..." : null;
+        diags.error(Code.E0201, a.span(), (a.expr() instanceof Lambda ? "this closure" : "`" + name + "`") + " is " + given + ", but "
+            + Type.substituteTypes(want, owner, types) + " is expected", hint);
         return false;
     }
 
@@ -2379,6 +2440,8 @@ public final class Checker {
             case SliceExpr s -> mentions(s.target, v) || s.from != null && mentions(s.from, v) || s.to != null && mentions(s.to, v);
             case CallValue c -> mentions(c.callee, v) || c.args.stream().anyMatch(a -> mentions(a.expr(), v));
             case Try t -> mentions(t.inner, v);
+            // A closure reads a copy of each variable it names.
+            case Lambda l -> l.fn.captures.containsValue(v);
             default -> false;
         };
     }
@@ -2473,7 +2536,7 @@ public final class Checker {
             if (t == null || !Type.holdsSecret(t)) continue;
             String what = Type.isSecret(t) ? "the secret `" + exprText(a.expr()) + "`" : "`" + exprText(a.expr()) + "`, which holds a secret";
             String hint = switch (b) {
-                case PRINT, APPEND, ASSERT_EQ, TO_JSON, PANIC -> "a secret is never written out: pass it on to a host fn that takes a "
+                case PRINT, APPEND, ASSERT_EQ, TO_JSON, PANIC, CONCAT -> "a secret is never written out: pass it on to a host fn that takes a "
                     + "Secret<T>, check it with secret_eq(a, b), or sign with it: hmac_sha256(key, data)";
                 default -> "a secret can be stored, copied and passed on, and used by secret_eq and hmac_sha256; where reading it "
                     + "is intended, take its value with declassify(s)";
@@ -2481,7 +2544,7 @@ public final class Checker {
             // That it is secret says more than that the builtin wants another type.
             diags.dropSince(mark, Code.E0203, a.span());
             diags.dropSince(mark, Code.E0201, a.span());
-            diags.error(Code.E0801, a.span(), b.name + "() would reveal " + what + " (" + t + ")", hint);
+            diags.error(Code.E0801, a.span(), (c.fstring ? "the f-string" : b.name + "()") + " would reveal " + what + " (" + t + ")", hint);
         }
     }
 
@@ -3737,6 +3800,8 @@ public final class Checker {
             // It runs statements, in a frame.
             case LoopExpr l -> false;
             case CallValue c -> false;
+            // A closure that reads no variable is a function.
+            case Lambda l -> l.fn.captures.isEmpty() && l.fn.boundCaptures.isEmpty();
             case TupleLit t -> t.elems.stream().allMatch(x -> isConst(x, calls));
             case SliceExpr s -> isConst(s.target, calls) && (s.from == null || isConst(s.from, calls))
                 && (s.to == null || isConst(s.to, calls));

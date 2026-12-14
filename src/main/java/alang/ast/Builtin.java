@@ -195,25 +195,35 @@ public enum Builtin {
     IS_NAN(Group.MATH, true, "is_nan", "is_nan(x) -> bool", "Whether an f32/f64 is NaN."),
     IS_FINITE(Group.MATH, true, "is_finite", "is_finite(x) -> bool", "Whether an f32/f64 is neither NaN nor infinite."),
 
-    // ---- characters: ASCII, on one u8 byte
-    IS_DIGIT(Group.CHARS, true, "is_digit", "is_digit(c) -> bool", "Whether the u8 byte c is an ASCII digit 0-9."),
-    IS_ALPHA(Group.CHARS, true, "is_alpha", "is_alpha(c) -> bool", "Whether the u8 byte c is an ASCII letter a-z or A-Z."),
-    IS_ALNUM(Group.CHARS, true, "is_alnum", "is_alnum(c) -> bool", "Whether the u8 byte c is an ASCII letter or digit."),
+    // ---- characters: ASCII on one u8 byte, Unicode on a u32 code point
+    IS_DIGIT(Group.CHARS, true, "is_digit", "is_digit(c) -> bool", "Whether the u8 byte c is an ASCII digit 0-9; of a u32 code point, whether it is a decimal digit of any script "
+        + "(Unicode category Nd): is_digit('٣') is true."),
+    IS_ALPHA(Group.CHARS, true, "is_alpha", "is_alpha(c) -> bool", "Whether the u8 byte c is an ASCII letter a-z or A-Z; of a u32 code point, whether it is a letter (Unicode "
+        + "category L): is_alpha('é') is true."),
+    IS_ALNUM(Group.CHARS, true, "is_alnum", "is_alnum(c) -> bool", "Whether the u8 byte c is an ASCII letter or digit; of a u32 code point, whether is_alpha or is_digit of it is."),
     IS_SPACE(Group.CHARS, true, "is_space", "is_space(c) -> bool",
-        "Whether the u8 byte c is ASCII whitespace: space, \\t, \\n, \\r, \\x0b or \\x0c."),
-    IS_UPPER(Group.CHARS, true, "is_upper", "is_upper(c) -> bool", "Whether the u8 byte c is an ASCII uppercase letter A-Z."),
-    IS_LOWER(Group.CHARS, true, "is_lower", "is_lower(c) -> bool", "Whether the u8 byte c is an ASCII lowercase letter a-z."),
+        "Whether the u8 byte c is ASCII whitespace: space, \\t, \\n, \\r, \\x0b or \\x0c; of a u32 code point, whether "
+            + "it has the Unicode property White_Space (also U+00A0, U+2003, U+3000, ...)."),
+    IS_UPPER(Group.CHARS, true, "is_upper", "is_upper(c) -> bool", "Whether the u8 byte c is an ASCII uppercase letter A-Z; of a u32 code point, whether it has the "
+        + "Unicode property Uppercase: is_upper('Ж') is true."),
+    IS_LOWER(Group.CHARS, true, "is_lower", "is_lower(c) -> bool", "Whether the u8 byte c is an ASCII lowercase letter a-z; of a u32 code point, whether it has the "
+        + "Unicode property Lowercase."),
     IS_HEX_DIGIT(Group.CHARS, true, "is_hex_digit", "is_hex_digit(c) -> bool",
-        "Whether the u8 byte c is a hexadecimal digit: 0-9, a-f or A-F."),
+        "Whether the u8 byte or u32 code point c is a hexadecimal digit: 0-9, a-f or A-F."),
     IS_PUNCT(Group.CHARS, true, "is_punct", "is_punct(c) -> bool",
         "Whether the u8 byte c is ASCII punctuation, a printable character that is no letter, digit or space: "
-            + "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"),
+            + "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~; of a u32 code point, whether it is punctuation or a symbol "
+            + "(Unicode categories P and S): is_punct('€') is true."),
     IS_ASCII(Group.CHARS, true, "is_ascii", "is_ascii(c) -> bool",
-        "Whether the u8 byte c is ASCII, below 128; is_ascii(s) of a str, whether every byte is."),
+        "Whether the u8 byte or u32 code point c is ASCII, below 128; is_ascii(s) of a str, whether every byte is."),
     TO_UPPER(Group.CHARS, true, "to_upper", "to_upper(x) -> T",
-        "A u8 byte or a str[N] with ASCII a-z changed to A-Z; other bytes are kept."),
+        "A u8 byte with ASCII a-z changed to A-Z; a u32 code point with Unicode's simple uppercase mapping "
+            + "(to_upper('ж') is 'Ж'); a str[N] with each character changed as a code point is, but for one whose "
+            + "uppercase has another length in UTF-8 (ı, ſ), so the text keeps its length: to_upper(\"café\") is \"CAFÉ\"."),
     TO_LOWER(Group.CHARS, true, "to_lower", "to_lower(x) -> T",
-        "A u8 byte or a str[N] with ASCII A-Z changed to a-z; other bytes are kept."),
+        "A u8 byte with ASCII A-Z changed to a-z; a u32 code point with Unicode's simple lowercase mapping; "
+            + "a str[N] with each character changed as a code point is, but for one whose lowercase has another length "
+            + "in UTF-8 (the Kelvin sign), so the text keeps its length: to_lower(\"ÉCOLE\") is \"école\"."),
 
     // ---- text
     CONTAINS(Group.TEXT, true, "contains", "contains(xs, x) -> bool",
@@ -243,9 +253,13 @@ public enum Builtin {
     RE_MATCH(Group.TEXT, true, "re_match", "re_match(s, pattern) -> bool",
         "Whether the regular expression pattern matches all of the str s: re_match(s, r\"\\d{3}-\\d{4}\"). The syntax: a "
             + "byte matches itself; . any byte but a newline; [abc], [a-z], [^...] a class; \\d \\w \\s (and \\D \\W \\S) "
-            + "digits, word characters and spaces; ^ and $ the start and end; ( ) a group, (?: ) one that captures nothing (see re_captures); | alternatives; * + ? and {m}, "
-            + "{m,}, {m,n} (up to 100) repetition, greedy; \\ before a symbol the symbol. It runs in time linear in the "
-            + "length of s. Traps (R0013) if the pattern is not valid, or longer than 256 bytes."),
+            + "digits, word characters and spaces; ^ and $ the start and end; ( ) a group, (?: ) one that captures nothing, "
+            + "(?<name> ) one with a name (see re_captures and re_group); (?= ) and (?! ) lookaheads, (?<= ) and (?<! ) "
+            + "lookbehinds (of any length); \\1 to \\9 and \\k<name> backreferences, the text a group matched again; "
+            + "| alternatives; * + ? and {m}, {m,}, {m,n} (up to 100) repetition, greedy; \\ before a symbol the symbol. "
+            + "It runs in time linear in the length of s, and at most quadratic with lookarounds. A pattern with "
+            + "backreferences is run by backtracking, as in Perl: it traps (R0013) rather than take more than 1000000 steps. "
+            + "Traps (R0013) if the pattern is not valid, or longer than 256 bytes."),
     RE_FIND(Group.TEXT, true, "re_find", "re_find(s, pattern) -> Option<(i64, i64)>",
         "Where the regular expression pattern (see re_match) first matches in the str s: Option.Some((start, end)), the "
             + "byte positions of the match, s[start..end], or Option.None. re_find(s, pattern, from) looks for a match "
@@ -270,6 +284,11 @@ public enum Builtin {
             + "pieces included: re_split(\"a, b;c\", r\"[,;] *\") is [\"a\", \"b\", \"c\"]. Its type is that of the "
             + "variable it is stored in. Traps (R0013) if the pattern is not valid, and (R0004) if a piece or the count does "
             + "not fit."),
+    RE_GROUP(Group.TEXT, true, "re_group", "re_group(pattern, name) -> i64",
+        "The number of the group named name, (?<name>...), in the regular expression pattern (see re_match): the index of "
+            + "what it matched in the list re_captures makes. re_group(r\"(?<y>\\d{4})-(?<m>\\d\\d)\", \"m\") is 2. Traps "
+            + "(R0013) if the pattern is not valid or has no group named name; when both are written out, that is an error "
+            + "instead."),
     RE_CAPTURES(Group.TEXT, true, "re_captures", "re_captures(s, pattern) -> Option<list[str[K]; M]>",
         "The text of the first match of the regular expression pattern (see re_match) in the str s, the match re_find "
             + "finds, and of each of its groups: Option.Some of a list whose element 0 is the whole match and element i what "
@@ -277,7 +296,7 @@ public enum Builtin {
             + "its last iteration matched. (?:...) is a group that captures nothing. Option.None if it does not match. The "
             + "list type is that of the Option it is stored in: let m: Option<list[str[16]; 3]> = re_captures(line, "
             + "r\"(\\w+)=(\\d+)\");. re_captures(s, pattern, from) looks from the position from on, as re_find does. Traps "
-            + "(R0013) if the pattern is not valid or has more than 9 groups that capture, (R0003) unless 0 <= from <= len(s), "
+            + "(R0013) if the pattern is not valid or has more than 32 groups that capture, (R0003) unless 0 <= from <= len(s), "
             + "and (R0004) if the list cannot hold the match and every group, or a piece does not fit its str."),
     TO_JSON(Group.TEXT, true, "to_json", "to_json(v) -> str[N]",
         "The JSON text of the value v, on one line, in the forms tool results and from_json use: numbers, bools, strs as "
@@ -419,6 +438,9 @@ public enum Builtin {
     REPLACE(Group.TEXT, true, "replace", "replace(s, from, to) -> str[N]",
         "s with every occurrence of from (a non-empty str or a u8 byte) replaced by to, left to right. Its type is "
             + "that of the variable it is stored in. Traps if the result does not fit."),
+    CONCAT(Group.TEXT, true, "concat", "concat(values...) -> str[N]",
+        "The text of each value as print writes it, one after another: concat(\"n = \", 42) is \"n = 42\". An f-string is "
+            + "a call of it: f\"n = {n}\" is concat(\"n = \", n). " + Builtin.TEXT_USE),
     FIXED(Group.TEXT, true, "fixed", "fixed(x, decimals) -> str[N]",
         "The text of the f32/f64 x with exactly `decimals` digits after the point, 0 to 20 (traps (R0013) otherwise), "
             + "rounded half to even on its exact value as print rounds: fixed(3.14159, 2) is \"3.14\", fixed(2.5, 0) is "
@@ -435,10 +457,12 @@ public enum Builtin {
         "As pad_left, with the fill split around the text, the odd one after it: pad_center(\"ab\", 5, '*') is "
             + "\"*ab**\". " + Builtin.TEXT_USE),
     EQ_IGNORE_CASE(Group.TEXT, true, "eq_ignore_case", "eq_ignore_case(a, b) -> bool",
-        "Whether two strs are the same but for the case of ASCII letters: eq_ignore_case(\"Yes\", \"YES\") is true."),
+        "Whether two strs are the same text but for case, character by character with Unicode's case mappings "
+            + "(to_lower(to_upper(c)) of each the same): eq_ignore_case(\"Straße\", \"STRAßE\") is true. Bytes that "
+            + "are not UTF-8 equal only themselves."),
     CAPITALIZE(Group.TEXT, true, "capitalize", "capitalize(s) -> str[N]",
-        "s with its first byte made uppercase and the rest lowercase (ASCII letters only), of the type of s: "
-            + "capitalize(\"hELLO\") is \"Hello\"."),
+        "s with its first character made uppercase and the rest lowercase, as to_upper and to_lower change a str, "
+            + "of the type of s: capitalize(\"hELLO\") is \"Hello\", capitalize(\"éCOLE\") is \"École\"."),
     COUNT(Group.TEXT, true, "count", "count(xs, x) -> i64",
         "How often x occurs: in a str, the non-overlapping occurrences of a str or u8 byte, left to right "
             + "(traps (R0013) if the str is empty); in an array or list, the elements equal to x."),
@@ -501,7 +525,25 @@ public enum Builtin {
             + "does not exist."),
     FORMAT_DATETIME(Group.DATES, true, "format_datetime", "format_datetime(seconds) -> str[20]",
         "The instant seconds (since 1970-01-01T00:00:00Z) as YYYY-MM-DDTHH:MM:SSZ, in UTC: format_datetime(0) is "
-            + "\"1970-01-01T00:00:00Z\". Traps (R0013) unless it is in the years 1 to 9999."),
+            + "\"1970-01-01T00:00:00Z\". format_datetime(seconds, zone) -> str[28] writes it on the wall clock of the "
+            + "IANA time zone zone, with its offset, as parse_datetime reads it: format_datetime(0, \"Europe/Warsaw\") is "
+            + "\"1970-01-01T01:00:00+01:00\" (Z when the offset is 0, and +HH:MM:SS for the offsets of seconds some "
+            + "zones had before 1900). Traps (R0013) unless it is in the years 1 to 9999, or if there is no zone of that "
+            + "name."),
+    UTC_OFFSET(Group.DATES, true, "utc_offset", "utc_offset(seconds, zone) -> Option<i64>",
+        "The offset from UTC, in seconds east of it, of the IANA time zone named zone (\"Europe/Warsaw\", "
+            + "\"America/New_York\", \"UTC\") at the instant seconds (since 1970-01-01T00:00:00Z), daylight saving time "
+            + "included: utc_offset(parse_datetime(\"2026-07-01T12:00:00Z\")?, \"Europe/Warsaw\") is Option.Some(7200). "
+            + "Add it to seconds for the time on the zone's clock. Option.None if there is no zone of that name; a name "
+            + "written out that is not one is an error. The zones are those of tzdata 2026f, built in, so that every run "
+            + "gives the same answer. Traps (R0013) unless seconds is in the years 1 to 9999."),
+    FROM_LOCAL(Group.DATES, true, "from_local", "from_local(local, zone) -> Option<i64>",
+        "The instant (seconds since 1970-01-01T00:00:00Z) at which the clock of the IANA time zone named zone reads "
+            + "local, the seconds since 1970-01-01T00:00 on that clock, such as parse_datetime gives for a time written "
+            + "without an offset: from_local(parse_datetime(\"2026-07-01T09:00\")?, \"America/New_York\") is the instant "
+            + "of 9:00 in New York. When the clock is set back and reads local twice, the first; when it is set forward "
+            + "past local, local on the clock before the change, so 02:30 on a night that skips from 02:00 to 03:00 is "
+            + "03:30. Option.None if there is no zone of that name. Traps (R0013) unless local is in the years 1 to 9999."),
     PARSE_DATE(Group.DATES, true, "parse_date", "parse_date(s) -> Option<i64>",
         "The date written YYYY-MM-DD in the str s, as days_from_date counts it: parse_date(\"1970-01-31\") is "
             + "Option.Some(30). Option.None for any other text, or a date that does not exist (2026-02-30). Strict: "
@@ -648,11 +690,11 @@ public enum Builtin {
         "Removes each element of a list (byte of a str) equal to the one before it, keeping the first of each run. "
             + "After sort(mut xs), every value is left once."),
     SORT_BY(Group.COLLECTIONS, false, "sort_by", "sort_by(mut xs, before)",
-        "Sorts a list or array in place into the order that before, a function fn(T, T) -> bool passed by name, gives: "
+        "Sorts a list or array in place into the order that before, a function fn(T, T) -> bool passed by name or as a closure, gives: "
             + "before(a, b) is true when a must come before b. Stable: elements neither comes before keep their order, so "
             + "sorting by one key and then by another sorts by both. A binary insertion sort: about n log2(n) calls of before."),
     SORT_BY_KEY(Group.COLLECTIONS, false, "sort_by_key", "sort_by_key(mut xs, key)",
-        "Sorts a list or array in place by key(x), a function fn(T) -> K passed by name, in the order sort gives the keys: "
+        "Sorts a list or array in place by key(x), a function fn(T) -> K passed by name or as a closure, in the order sort gives the keys: "
             + "sort_by_key(mut people, age). Stable, as sort_by is: elements with equal keys keep their order."),
     HEAP_PUSH(Group.COLLECTIONS, false, "heap_push", "heap_push(mut heap, x)",
         "Adds x to a list kept as a binary heap, a priority queue whose smallest element (in the order of sort) is "
@@ -698,21 +740,21 @@ public enum Builtin {
     LAST(Group.COLLECTIONS, true, "last", "last(xs) -> Option<T>",
         "Option.Some of the last element of an array or list (byte of a str), or Option.None if it is empty."),
     ANY(Group.COLLECTIONS, false, "any", "any(xs, f) -> bool",
-        "Whether f(x) is true for some element x of an array or list, f being a function fn(T) -> bool passed by name: "
+        "Whether f(x) is true for some element x of an array or list, f being a function fn(T) -> bool passed by name or as a closure: "
             + "any(xs, is_even). Calls f from the first element on, and stops at the first true; false if xs is empty."),
     ALL(Group.COLLECTIONS, false, "all", "all(xs, f) -> bool",
         "Whether f(x) is true for every element x of an array or list (as for any); stops at the first false; true if "
             + "xs is empty."),
     COUNT_IF(Group.COLLECTIONS, false, "count_if", "count_if(xs, f) -> i64",
-        "How many elements x of an array or list have f(x) true, f being a function fn(T) -> bool passed by name."),
+        "How many elements x of an array or list have f(x) true, f being a function fn(T) -> bool passed by name or as a closure."),
     FIND_INDEX(Group.COLLECTIONS, false, "find_index", "find_index(xs, f) -> i64",
         "The position of the first element x of an array or list with f(x) true (as for any), or -1 if there is none."),
     RETAIN(Group.COLLECTIONS, false, "retain", "retain(mut xs, keep)",
         "Keeps the elements x of a list for which keep(x) is true, in their order, and removes the rest; keep is a "
-            + "function fn(T) -> bool passed by name, called once per element, first to last."),
+            + "function fn(T) -> bool passed by name or as a closure, called once per element, first to last."),
     MIN_BY(Group.COLLECTIONS, false, "min_by", "min_by(xs, before) -> T",
         "The first element of an array or list that no other comes before, in the order that before, a function "
-            + "fn(T, T) -> bool passed by name, gives (as for sort_by): the smallest by any key. Traps (R0013) if xs is empty."),
+            + "fn(T, T) -> bool passed by name or as a closure, gives (as for sort_by): the smallest by any key. Traps (R0013) if xs is empty."),
     MAX_BY(Group.COLLECTIONS, false, "max_by", "max_by(xs, before) -> T",
         "The first element of an array or list that comes before no other, in the order of before (as for min_by): the "
             + "largest by any key. Traps (R0013) if xs is empty."),
@@ -813,9 +855,9 @@ public enum Builtin {
             + "> 0), or len(xs): where x would be inserted after any equal elements. upper_bound - lower_bound counts them."),
     FOLD(Group.COLLECTIONS, false, "fold", "fold(xs, init, f) -> A",
         "Combines the elements of an array or list, first to last, into one value: acc starts as init, and each "
-            + "element x makes it f(acc, x), with f a function fn(A, T) -> A passed by name."),
+            + "element x makes it f(acc, x), with f a function fn(A, T) -> A passed by name or as a closure."),
     TRANSFORM(Group.COLLECTIONS, false, "transform", "transform(xs, f) -> list[U; N]",
-        "f(x) of each element x of an array or list, in order, with f a function fn(T) -> U passed by name: a "
+        "f(x) of each element x of an array or list, in order, with f a function fn(T) -> U passed by name or as a closure: a "
             + "list[U; N] of the same length and capacity N as the list xs, or a [U; N] for an array."),
     ZIP(Group.COLLECTIONS, true, "zip", "zip(a, b) -> list[(A, B); N]",
         "The pairs (a[i], b[i]) of two arrays or lists, as far as the shorter goes, as a list whose capacity N is the "
@@ -871,7 +913,7 @@ public enum Builtin {
             + "it to a value of the program's own, with a match or an if.");
 
     /** Where fixed, pad_left and pad_right may be used. */
-    private static final String TEXT_USE = "Pass it to print or append, as the value of pad_left or pad_right, or store it "
+    private static final String TEXT_USE = "Pass it to print, append or panic, as the value of pad_left or pad_right, or store it "
         + "in a typed str, whose capacity it then has (traps (R0004) if it does not fit).";
 
     /** Where the documentation lists a builtin. */
@@ -924,7 +966,7 @@ public enum Builtin {
     }
 
     /**
-     * Whether it makes text: fixed, pad_left, pad_right, to_base, repeat, variant_name, to_json, group_digits,
+     * Whether it makes text: concat (and so every f-string), fixed, pad_left, pad_right, to_base, repeat, variant_name, to_json, group_digits,
      * format_decimal, html_escape, csv_field and the encoders base64_encode, base64url_encode, hex_encode and url_encode,
      * which print and append write out directly.
      */
@@ -932,7 +974,7 @@ public enum Builtin {
         return this == FIXED || this == PAD_LEFT || this == PAD_RIGHT || this == PAD_CENTER || this == TO_BASE || this == REPEAT || this == VARIANT_NAME
             || this == TO_JSON || this == GROUP_DIGITS || this == BASE64_ENCODE || this == HEX_ENCODE || this == URL_ENCODE
             || this == BASE64URL_ENCODE || this == FORMAT_DECIMAL || this == HTML_ESCAPE || this == CSV_FIELD
-            || this == BASE32_ENCODE || this == FORMAT_DURATION || this == QUERY_SET;
+            || this == BASE32_ENCODE || this == FORMAT_DURATION || this == QUERY_SET || this == CONCAT;
     }
 
     /**

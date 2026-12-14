@@ -1,0 +1,7 @@
+error[E0001]: the {...} of an f-string is not an expression: unexpected end of `a +`
+ --> tests/errors/E0001_fstring_syntax.al:4:21
+  |
+4 |     print(f"a = {a +}");
+  |                     ^
+  = hint: write one whole value between the braces, as after `=` in a let: f"total: {a + b}"
+

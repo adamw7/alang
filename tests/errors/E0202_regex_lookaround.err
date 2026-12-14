@@ -1,0 +1,28 @@
+error[E0202]: this pattern is not a valid regular expression: a group inside a lookaround cannot capture: write (?:...) at byte 3
+ --> tests/errors/E0202_regex_lookaround.al:3:26
+  |
+3 |     print(re_match("ab", r"(?=(a))ab"));
+  |                          ^^^^^^^^^^^^
+  = hint: write a group that only groups as (?:...), which captures nothing
+
+error[E0202]: this pattern is not a valid regular expression: a lookaround inside a lookaround at byte 4
+ --> tests/errors/E0202_regex_lookaround.al:4:26
+  |
+4 |     print(re_match("ab", r"(?=a(?!b))ab"));
+  |                          ^^^^^^^^^^^^^^^
+  = hint: a lookaround only asks whether its pattern matches there: give it no groups that capture, backreferences or lookarounds of its own
+
+error[E0202]: this pattern is not a valid regular expression: no group for the backreference \2 at byte 4
+ --> tests/errors/E0202_regex_lookaround.al:5:28
+  |
+5 |     print(re_match("abab", r"(ab)\2"));
+  |                            ^^^^^^^^^
+  = hint: groups are numbered by their ( from 1, and \1 to \9 refer to them; name one (?<name>...), a letter or _ then letters, digits and _, and refer to it as \k<name>
+
+error[E0202]: this pattern is not a valid regular expression: unknown kind of group: after (? comes :, <name>, =, !, <= or <! at byte 0
+ --> tests/errors/E0202_regex_lookaround.al:6:26
+  |
+6 |     print(re_match("Ab", r"(?i)ab"));
+  |                          ^^^^^^^^^
+  = hint: there are no flags such as (?i): write [Aa] for a letter in either case
+

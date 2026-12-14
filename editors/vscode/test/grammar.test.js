@@ -141,3 +141,13 @@ test('the builtins table matches the toolchain', () => {
   const { execFileSync } = require('child_process');
   execFileSync(process.execPath, [path.join(root, 'scripts', 'gen-builtins.js'), '--check'], { stdio: 'pipe' });
 });
+
+test('f-strings: text, escaped braces and the expressions between braces', () => {
+  const t = tokenize(grammar, 'print(f"{{n}} = {len(xs) + 1}, {fixed(x, 2)}\\n");');
+  assert.match(scopeOf(t, 'f"'), /string\.interpolated/);
+  assert.match(scopeOf(t, '{{'), /string\.interpolated.*constant\.character\.escape/);
+  assert.match(scopeOf(t, 'len'), /string\.interpolated.*meta\.interpolation.*support\.function/);
+  assert.match(scopeOf(t, '1'), /meta\.interpolation.*constant\.numeric/);
+  assert.match(scopeOf(t, '\\n'), /string\.interpolated.*constant\.character\.escape/);
+  assert.ok(!scopeOf(t, ';').includes('string'), 'the f-string ends at its quote');
+});

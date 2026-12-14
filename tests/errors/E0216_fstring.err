@@ -1,0 +1,7 @@
+error[E0216]: an f-string makes text: write it out, or store it in a typed str
+ --> tests/errors/E0216_fstring.al:8:11
+  |
+8 |     greet(f"hi {name}");
+  |           ^^^^^^^^^^^^
+  = hint: pass it to print, append or panic, as in print(f"hi {name}"), or make it the whole right-hand side of a typed let/var, an assignment or a return, and pass on the variable: let text: str[64] = f"hi {name}";
+

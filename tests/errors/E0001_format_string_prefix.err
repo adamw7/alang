@@ -1,0 +1,7 @@
+error[E0001]: unexpected '"x = {x}"', expected ')'
+ --> tests/errors/E0001_format_string_prefix.al:4:12
+  |
+4 |     print(F"x = {x}");
+  |            ^^^^^^^^^
+  = hint: a format string is f"x = {x}", with a lowercase f; there are no other string prefixes but r for raw text, r"C:\dir"
+

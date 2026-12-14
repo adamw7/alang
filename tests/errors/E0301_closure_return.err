@@ -1,0 +1,7 @@
+error[E0301]: this closure does not return a value on every path
+ --> tests/errors/E0301_closure_return.al:3:28
+  |
+3 |     print(count_if([1, 2], fn(x: i64) -> bool {
+  |                            ^^
+  = hint: end it with `return <bool>;`, or give it an expression: fn(x: i64) -> bool => ...
+
