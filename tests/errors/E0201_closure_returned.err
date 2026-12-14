@@ -1,0 +1,7 @@
+error[E0201]: `f`, the closure at line 8, reads `k`, a variable around it, so it cannot be a value: stored, returned, or passed to a parameter whose type is an alias (in keep(closure at 8:16))
+ --> tests/errors/E0201_closure_returned.al:3:12
+  |
+3 |     return f;
+  |            ^
+  = hint: pass it straight to a parameter written as a function type, as in fn apply(f: fn(i64) -> i64, x: i64), or to a builtin such as sort_by or count_if; or have it read only its parameters, and declare it as a function
+

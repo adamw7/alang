@@ -1,0 +1,7 @@
+error[E0205]: cannot assign to `seen`, it is immutable
+ --> tests/errors/E0205_closure_capture.al:5:9
+  |
+5 |         seen += 1;
+  |         ^^^^
+  = hint: a closure reads a copy of `seen`, made when it is evaluated, and cannot change it; have it return what it computes, and change seen outside it, or copy it: var seen2: i64 = seen;
+

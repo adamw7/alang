@@ -703,7 +703,7 @@ public final class Main {
         Program p = r.program();
         int imported = p.files.size() - 1;
         String with = imported == 0 ? "" : " with " + imported + " imported file(s)";
-        line(out, "ok: " + src.path + with + ": " + p.itemsOf(FnDecl.class).size() + " function(s), "
+        line(out, "ok: " + src.path + with + ": " + p.itemsOf(FnDecl.class).stream().filter(f -> f.closure == null).count() + " function(s), "
             + p.itemsOf(TestDecl.class).size() + " test(s), " + r.diags().warningCount() + " warning(s)");
         if (mem != null) {
             line(out, "memory: heap 0 B, static " + mem.staticBytes + " B, worst-case stack " + mem.maxStack() + " B");

@@ -658,12 +658,21 @@ final class SyntaxErrorListener extends BaseErrorListener {
         if (t == ALangLexer.LBRACE && whileWithoutLimit(ts, tok)) return WHILE_LIMIT;
         if (named && structBraces(ts, tok, true)) return structValues(prev.getText());
         // `|a, b| a < b` where an argument or value starts.
-        if (t == ALangLexer.PIPE && expected != null && expected.contains(ALangLexer.INT_LIT) && switch (p) {
+        if (t == ALangLexer.PIPE && switch (p) {
             case ALangLexer.LPAREN, ALangLexer.COMMA, ALangLexer.ASSIGN, ALangLexer.RETURN -> true;
             default -> false;
         }) {
-            return "there are no closures or lambdas; declare a function and pass it by name: "
-                + "fn before(a: T, b: T) -> bool { ... } then sort_by(mut xs, before)";
+            return "a closure is written as a function without a name, with every type: "
+                + "sort_by(mut xs, fn(a: i64, b: i64) -> bool => a < b)";
+        }
+        // `fn(x) => x > 0`: a closure's parameter without its type.
+        if ((t == ALangLexer.RPAREN || t == ALangLexer.COMMA) && p == ALangLexer.IDENT) {
+            Token open = opener(ts, tok);
+            if (open != null && open.getType() == ALangLexer.LPAREN && open.getTokenIndex() > 0
+                && ts.get(open.getTokenIndex() - 1).getType() == ALangLexer.FN) {
+                return "each parameter of a closure has its type, and so does its result: fn(" + prev.getText()
+                    + ": i64) -> bool => " + prev.getText() + " > 0";
+            }
         }
         String missing = missingFeature(ts, tok, prev, prev2, expected);
         if (missing != null) return missing;
@@ -817,11 +826,19 @@ final class SyntaxErrorListener extends BaseErrorListener {
             // Where an operand must start: an if expression is a whole expression.
             return "an if expression is never an operand; put it in parentheses: 1 + (if c then 2 else 3)";
         }
+        // `fn helper(...) { }` inside a body: `fn` starts a closure there, which has no name.
+        if (p == ALangLexer.FN && Formatter.nameLike(t) && expected != null && expected.contains(ALangLexer.LPAREN)) {
+            return "functions cannot be nested; declare every fn at the top level, or write a closure where it is used, "
+                + "which has no name: count_if(xs, fn(x: i64) -> bool => x > 0)";
+        }
         if (t == ALangLexer.FN) {
-            if (expected.contains(ALangLexer.LET)) return "functions cannot be nested; declare every fn at the top level";
+            if (expected.contains(ALangLexer.LET)) {
+                return "functions cannot be nested; declare every fn at the top level, or write a closure where it is "
+                    + "used: count_if(xs, fn(x: i64) -> bool => x > 0)";
+            }
             if (expected.contains(ALangLexer.I64)) {
-                return "a function type is only the type of a parameter: fn apply(f: fn(i64) -> i64, x: i64); there are "
-                    + "no closures, so pass a function declared at the top level by its name";
+                return "a function type is written fn(i64) -> i64; a closure has no name, and every type: "
+                    + "fn(x: i64) -> i64 => x + 1";
             }
         }
         if (t == ALangLexer.COMMA) {

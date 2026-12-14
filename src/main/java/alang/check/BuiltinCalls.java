@@ -1876,6 +1876,10 @@ final class BuiltinCalls {
      */
     private Type resultOfFnArg(Arg a) {
         if (a.mut()) return null;
+        if (a.expr() instanceof Lambda l) {
+            Type.FnT t = ck.closures.check(l);
+            return t == null ? null : t.ret();
+        }
         if (a.expr() instanceof Name n) {
             LocalVar lv = ck.lookupLocal(n.name);
             if (lv != null) return lv.type instanceof Type.FnT ft ? ft.ret() : null;

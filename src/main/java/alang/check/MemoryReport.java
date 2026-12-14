@@ -32,6 +32,10 @@ public final class MemoryReport {
     static MemoryReport compute(Program program) {
         long statics = 0;
         for (ConstDecl c : program.itemsOf(ConstDecl.class)) statics = Layout.add(statics, Layout.size(c.type));
+        // A closure's copies of the variables it reads are static: one of each is enough, as nothing recurses.
+        for (FnDecl f : program.itemsOf(FnDecl.class)) {
+            for (LocalVar c : f.captures.keySet()) statics = Layout.add(statics, Layout.size(c.type));
+        }
         MemoryReport r = new MemoryReport(statics);
         for (FnDecl f : program.itemsOf(FnDecl.class)) {
             if (f.generic()) {
@@ -60,6 +64,7 @@ public final class MemoryReport {
         int params = r instanceof FnDecl f ? f.paramVars.size() : 0;
         for (int i = 0; i < r.locals.size(); i++) {
             LocalVar v = r.locals.get(i);
+            if (r instanceof FnDecl f && (f.captures.containsKey(v) || f.boundCaptures.containsKey(v))) continue;
             bytes = Layout.add(bytes, i < params ? Layout.paramSize(v.type, v.byRef) : Layout.size(v.type));
         }
         if (r instanceof FnDecl f) bytes = Layout.add(bytes, Layout.size(f.ret));

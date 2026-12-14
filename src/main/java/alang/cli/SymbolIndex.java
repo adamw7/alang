@@ -87,8 +87,12 @@ final class SymbolIndex {
         occurrences.add(new Occurrence(at, symbol, true));
     }
 
+    /** Each capture of a closure, to the variable it copies: a name in the closure names that variable. */
+    private final Map<LocalVar, LocalVar> captureOf = new HashMap<>();
+
     private void use(Object symbol, Span at) {
         if (at == null || symbol == null || at.file() == null) return;
+        while (symbol instanceof LocalVar v && captureOf.containsKey(v)) symbol = captureOf.get(v);
         occurrences.add(new Occurrence(at, symbol, false));
     }
 
@@ -135,6 +139,8 @@ final class SymbolIndex {
         for (Item item : program.items) {
             if (item.builtin || item.span == null || item.span.file() == null) continue;
             switch (item) {
+                // A closure is indexed where it is written.
+                case FnDecl f when f.closure != null -> { }
                 case FnDecl f -> {
                     for (int i = 0; i < f.boundSpans.size() && i < f.boundIfaces.size(); i++) {
                         for (int j = 0; j < f.bounds.get(i).size(); j++) {
@@ -510,6 +516,17 @@ final class SymbolIndex {
                     expr(i.cond);
                     expr(i.then);
                     expr(i.otherwise);
+                }
+                case Lambda l -> {
+                    FnDecl f = l.fn;
+                    captureOf.putAll(f.captures);
+                    captureOf.putAll(f.boundCaptures);
+                    for (int i = 0; i < f.params.size(); i++) {
+                        if (i < f.paramVars.size()) declare(f.paramVars.get(i), f.params.get(i).span());
+                        type(f.params.get(i).typeRef());
+                    }
+                    type(f.retRef);
+                    block(f.body);
                 }
                 default -> { }
             }

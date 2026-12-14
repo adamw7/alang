@@ -286,6 +286,8 @@ public sealed interface Type {
             // Option<T> and Option<i64>: instances of one declaration, whose type arguments bind as a tuple's elements do.
             case StructT p when arg instanceof StructT a && Ast.origin(p.decl()) == Ast.origin(a.decl()) -> bindAll(typeArgs(p), typeArgs(a), caps, owner, types);
             case EnumT p when arg instanceof EnumT a && Ast.origin(p.decl()) == Ast.origin(a.decl()) -> bindAll(typeArgs(p), typeArgs(a), caps, owner, types);
+            // A type parameter of the function the call is in, `T` of a generic function passing its own T on: itself.
+            case TypeVar p -> p.equals(arg);
             default -> false;
         };
     }

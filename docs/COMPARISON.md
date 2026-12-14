@@ -342,7 +342,7 @@ deterministic, or explain its failures. ALang gives its guarantees before the co
 - **Fixed capacities:** choose `str[64]` or `list[Item; 16]` up front; going past traps (R0004).
 - **No recursion:** use an explicit work list ([PATTERNS.md](PATTERNS.md#replacing-recursion-with-a-work-stack)).
 - **No I/O beyond `print`:** the host passes data to a `tool fn`, or to `fn main` on stdin.
-- **A small language** and standard library ([SPEC.md](SPEC.md#9-builtins-and-the-standard-library)), generics without closures.
+- **A small language** and standard library ([SPEC.md](SPEC.md#9-builtins-and-the-standard-library)), generics, and closures that read copies and are never stored.
 - **No ecosystem:** no packages to install, and none to vet.
 
 Use Python, Go or Rust for applications and I/O. Use ALang for the self-contained computations an agent

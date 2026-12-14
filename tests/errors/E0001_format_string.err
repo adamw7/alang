@@ -1,4 +1,4 @@
-error[E0001]: unexpected '"name = {name + "', expected a statement or expression
+error[E0001]: unexpected '"name = {name + "', expected one of ')', ',', an operator
  --> tests/errors/E0001_format_string.al:4:12
   |
 4 |     print(f"name = {name + "!"}");

@@ -231,7 +231,15 @@ final class Taint {
             if (o != null && reported.add(at.where(null) + ":" + at.length() + ":" + sink)) {
                 String path = sink.via.isEmpty() ? "" : "goes there through " + String.join("() and ", sink.via) + "(), and ";
                 String from = o.source.isEmpty() ? "" : ", from untrusted<" + o.source + ">";
-                if (sink.accepts.isEmpty()) {
+                if (sink.host.isEmpty()) {
+                    String reads = sink.via.isEmpty() ? "a closure here reads `" + sink.param + "`, which "
+                        : "a closure in " + sink.via.get(sink.via.size() - 1) + "() reads `" + sink.param + "`, and this " + path;
+                    diags.error(Code.E0803, at, reads + "may come from the "
+                            + "untrusted reply of " + o.host + from + " (" + line(o.call, at) + "); a closure takes no untrusted data "
+                            + "in the variables it reads",
+                        "check the value and turn it into one of the program's own before the closure reads it, e.g. match it "
+                            + "against what you accept; or, where that is intended, vouch for it with trust(...)");
+                } else if (sink.accepts.isEmpty()) {
                     diags.error(Code.E0803, at, "`" + sink.param + "` of host fn " + sink.host + " takes no untrusted data, but this "
                             + path + "may come from the untrusted reply of " + o.host + from + " (" + line(o.call, at) + ")",
                         "check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the "
@@ -437,6 +445,14 @@ final class Taint {
                 case IfExpr i -> {
                     expr(i.cond);
                     yield expr(i.then).join(expr(i.otherwise));
+                }
+                case Lambda l -> {
+                    // A closure takes no untrusted data in the variables it copies: a call of it, by whatever it is
+                    // passed to, follows its parameters only.
+                    for (LocalVar outer : l.fn.captures.values()) {
+                        reaches(of(outer), new Sink("", outer.name, List.of(), Set.of()), l.span);
+                    }
+                    yield fnValue(l.fn);
                 }
             };
         }

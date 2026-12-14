@@ -506,8 +506,8 @@ call with new types runs an instance made for them, checked again with the types
 `first_where(xs, is_even, 0)`, and the body calls it, `keep(x)`. The function's parameter and result types must be the
 parameter's exactly (type parameters aside, which they can fix), it cannot have `mut` parameters, and it cannot be
 a builtin (wrap one in a function of your own) or itself take a `_`, type parameter or function. A parameter of a
-function type can be passed on to another function, but not stored, returned or put in a variable: there are no
-closures. Each call with a new function runs an instance that calls that function directly, so the call graph
+function type can be passed on to another function, but not stored, returned or put in a variable. It also takes a
+closure (below). Each call with a new function runs an instance that calls that function directly, so the call graph
 stays known, and passing a function to something that calls it back is recursion (E0401).
 
 ```
@@ -518,6 +518,31 @@ fn first_where<T>(xs: list[T; _], keep: fn(T) -> bool, otherwise: T) -> T {
         }
     }
     return otherwise;
+}
+```
+
+**Closures.** `fn(x: i64) -> bool => x > limit` is a function written where it is used: its parameters and result
+type as a function's (all written out; the parameters are read-only, without defaults), then `=>` and the expression
+it returns, or a block, `fn(x: i64) -> i64 { ... }`. Without a result type, `fn(x: i64) => print(x)` runs the
+expression. Its body may read the variables around it, the enclosing function's parameters and locals and the
+enclosing closure's: each one it names is a **copy**, made when the closure is evaluated (where it is written, each time
+that runs), which it cannot change (E0205), so what the closure computes does not depend on when it is called. It
+cannot read a variable that a `for x in mut xs` around it is changing (E0208), nor one that may hold untrusted data
+(E0803, §10.3), and its own names may not shadow theirs (E0105).
+
+A closure goes where a function is passed: to a parameter of a function type, whose instance calls it, or to the
+builtins that take a function (`sort_by`, `count_if`, `any`, `all`, `find_index`, `retain`, `transform`, `fold`,
+`min_by`, `max_by`, `sort_by_key`, `heap_push`, `heap_pop`). One that reads variables around it is never a value: it
+cannot be stored, returned, put in a field or passed to a parameter whose type is an alias (E0201), so it is only ever
+called while the function that made it is still running, and its copies need no memory but a static one of each
+(`alang check --memory` counts them). A closure that reads none is a function value like a named one. Each closure is
+a function of its own for the recursion check: a closure that calls the function that passes it is recursion (E0401).
+
+```
+fn nearest(people: list[Person; _], target: i64) -> list[Person; 16] {
+    var out: list[Person; 16] = list[Person; 16](people);
+    sort_by(mut out, fn(a: Person, b: Person) -> bool => abs(a.age - target) < abs(b.age - target));
+    return out;
 }
 ```
 
@@ -1049,11 +1074,11 @@ take ASCII whitespace only.
 | `unique(mut xs)` | Removes each element of a list (byte of a str) that is `==` to any before it, keeping the first of each and their order, with no sort needed: `[3, 1, 3, 2, 1]` becomes `[3, 1, 2]`. About n * k comparisons, for k values kept. |
 | `next_permutation(mut xs) -> bool` | Rearranges a list, array or str into the next permutation in the order of `sort`, and returns true; from the last (descending) it goes back to the first (ascending) and returns false. Sorted first, `var more: bool = true; while more limit N { ...; more = next_permutation(mut xs); }` visits each distinct order once; equal elements give no repeats. |
 | `next_combination(mut idx, n) -> bool` | Advances `idx`, a list or array of k increasing `i64` positions in 0 to n - 1, to the next k of n in lexicographic order, and returns true; from the last one it goes back to `[0, 1, ..., k - 1]` and returns false. Start from `[0, 1, ..., k - 1]`. Traps (R0013) unless `0 <= k <= n`. |
-| `sort_by(mut xs, before)` | Sorts a list or array in place into the order of `before`, a function `fn(T, T) -> bool` passed by name that is true when its first argument must come before its second. Stable: elements neither comes before keep their order. A binary insertion sort: about n log2(n) calls of `before`, made in the same order on every backend. |
-| `sort_by_key(mut xs, key)` | Sorts a list or array in place by `key(x)`, a function `fn(T) -> K` passed by name, in the order `sort` gives the keys: `sort_by_key(mut people, age)`. Stable, as `sort_by` is. |
+| `sort_by(mut xs, before)` | Sorts a list or array in place into the order of `before`, a function `fn(T, T) -> bool` passed by name or written as a closure, that is true when its first argument must come before its second. Stable: elements neither comes before keep their order. A binary insertion sort: about n log2(n) calls of `before`, made in the same order on every backend. |
+| `sort_by_key(mut xs, key)` | Sorts a list or array in place by `key(x)`, a function `fn(T) -> K` passed by name or written as a closure, in the order `sort` gives the keys: `sort_by_key(mut people, age)`. Stable, as `sort_by` is. |
 | `heap_push(mut h, x)`, `heap_pop(mut h) -> T` | A list kept as a binary heap, a priority queue: `heap_push` adds `x` (traps if full, R0004), `heap_pop` removes and returns the smallest element in the order of `sort` (traps if empty, R0012), and `h[0]` is always the smallest. With a third (second) argument `before`, a function `fn(T, T) -> bool` as for `sort_by`, they order by it; pass the same one to both. About log2(len(h)) comparisons each. |
 | `binary_search(xs, x) -> i64` | In an array or list sorted as `sort` sorts it, the position of the first element `e` with `compare(e, x) == 0`, or -1. It looks at about log2(len(xs)) elements; on one that is not sorted it may miss an equal element, the same way on every backend. |
-| `any(xs, f) -> bool`, `all(xs, f) -> bool` | Whether `f(x)` is true for some (every) element `x` of an array or list; `f` is a function `fn(T) -> bool` passed by name: `any(xs, is_even)`. They call `f` from the first element on and stop at the first true (false); `any` of an empty one is false, `all` true. |
+| `any(xs, f) -> bool`, `all(xs, f) -> bool` | Whether `f(x)` is true for some (every) element `x` of an array or list; `f` is a function `fn(T) -> bool` passed by name or written as a closure: `any(xs, is_even)`. They call `f` from the first element on and stop at the first true (false); `any` of an empty one is false, `all` true. |
 | `count_if(xs, f) -> i64` | How many elements `x` of an array or list have `f(x)` true. |
 | `find_index(xs, f) -> i64` | The position of the first element `x` with `f(x)` true, or -1. |
 | `retain(mut xs, keep)` | Keeps the elements `x` of a list for which `keep(x)` is true, in their order, and removes the rest; `keep` is called once per element, first to last. |
@@ -1068,8 +1093,8 @@ take ASCII whitespace only.
 | `is_sorted(xs) -> bool` | Whether the list, array or str `xs` is in the order of `sort`: no element comes after the one that follows it. True for fewer than two. |
 | `min_index(xs) -> i64`, `max_index(xs) -> i64` | The position of the element `min(xs)` (`max(xs)`) returns: the first smallest (largest) of a non-empty array or list of numbers, a NaN only when it is first. Traps (R0013) if it is empty. |
 | `lower_bound(xs, x) -> i64`, `upper_bound(xs, x) -> i64` | In an array or list sorted as `sort` sorts it, the first position whose element `e` has `compare(e, x) >= 0` (`> 0`), or `len(xs)`: where `x` would be inserted before (after) the elements equal to it, so `upper_bound(xs, x) - lower_bound(xs, x)` counts them. About log2(len(xs)) elements are looked at, as by `binary_search`. |
-| `fold(xs, init, f) -> A` | `f(...f(f(init, xs[0]), xs[1])..., xs[n - 1])`: the elements of an array or list combined first to last, with `f` a function `fn(A, T) -> A` passed by name; `init` when it is empty. `A` is the result type of `f`, which a literal `init` takes: `fold(xs, "", f)` with `f` returning a `str[32]`. |
-| `transform(xs, f)` | `f(x)` for each element `x` of an array or list, in order, with `f` a function `fn(T) -> U` passed by name: a `list[U; N]` of the length and capacity of the `list[T; N]` `xs`, or a `[U; N]` for an array. |
+| `fold(xs, init, f) -> A` | `f(...f(f(init, xs[0]), xs[1])..., xs[n - 1])`: the elements of an array or list combined first to last, with `f` a function `fn(A, T) -> A` passed by name or written as a closure; `init` when it is empty. `A` is the result type of `f`, which a literal `init` takes: `fold(xs, "", f)` with `f` returning a `str[32]`. |
+| `transform(xs, f)` | `f(x)` for each element `x` of an array or list, in order, with `f` a function `fn(T) -> U` passed by name or written as a closure: a `list[U; N]` of the length and capacity of the `list[T; N]` `xs`, or a `[U; N]` for an array. |
 | `zip(a, b) -> list[(A, B); N]` | The pairs `(a[i], b[i])` of two arrays or lists, as far as the shorter goes, in a list whose capacity `N` is the smaller of theirs (an array's is its length): `for (x, y) in zip(xs, ys) { }`. |
 | `read_le(data, i) -> T`, `read_be(data, i) -> T` | The integer whose bytes are those of `data`, a str or an array or list of `u8`, from position `i` on, least significant first (little-endian) or most significant first (big-endian, the network order), `T` being the integer type wanted there, as many bytes as it has: `let n: u32 = read_le(header, 4);` reads `header[4]` to `header[7]`. For the fields of a binary format. `T` is `i8` to `i64` or `u8` to `u64`; elsewhere E0201. Traps (R0003) unless `0 <= i` and `i` + the size `<= len(data)`. |
 | `push_le(mut data, x)`, `push_be(mut data, x)` | Appends the bytes of the integer `x`, in that order, to `data`, a list of `u8` or a str: as many as its type has, so a literal needs one, `push_le(mut out, u32(n))` adds 4 (E0201 otherwise). `read_le` and `read_be` read them back. Traps (R0004), adding nothing, if they do not all fit. |
@@ -1110,8 +1135,8 @@ of your own, and is stable.
 The function passed to `any`, `all`, `count_if`, `find_index`, `retain`, `sort_by`, `min_by`, `max_by`, `fold`
 or `transform` follows the rules of a parameter of a function type (§5): a function of exactly the type wanted
 (its parameters the element type, and `bool` back; for `fold` the accumulator and the element type, and the
-accumulator back; for `transform` the element type, and anything back), passed by its name, or a parameter of a
-function type passed on. It is called once per element, first to last (`any`, `all` and `find_index` stop
+accumulator back; for `transform` the element type, and anything back), passed by its name, written in place as a
+closure, `count_if(xs, fn(x: i64) -> bool => x > limit)`, or a parameter of a function type passed on. It is called once per element, first to last (`any`, `all` and `find_index` stop
 early). A trap in it stops the call where it is, as a trap in any call does.
 
 ### 9.6 Text formatting

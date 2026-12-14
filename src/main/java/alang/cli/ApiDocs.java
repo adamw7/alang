@@ -47,7 +47,7 @@ final class ApiDocs {
     private static boolean documented(Item item) {
         if (item instanceof TestDecl) return false;
         if (item instanceof ConstDecl c && (c.defaultOf != null || c.fieldOf != null)) return false;
-        if (item instanceof FnDecl f && f.origin != null) return false;
+        if (item instanceof FnDecl f && (f.origin != null || f.closure != null)) return false;
         return !item.priv;
     }
 

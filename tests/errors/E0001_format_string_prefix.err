@@ -1,4 +1,4 @@
-error[E0001]: unexpected '"x = {x}"', expected a statement or expression
+error[E0001]: unexpected '"x = {x}"', expected ')'
  --> tests/errors/E0001_format_string_prefix.al:4:12
   |
 4 |     print(F"x = {x}");

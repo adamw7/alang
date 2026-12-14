@@ -69,7 +69,7 @@ final class BuiltinCalls {
         List<String> args = new ArrayList<>();
         for (int i = 0; i < values.length; i++) args.add(Type.isAggregate(f.paramVars.get(i).type) ? "&(" + values[i] + ")" : values[i]);
         if (CGen.takesSite(f)) args.add(gen.loc(c.span));
-        return CGen.fnName(f) + "(" + String.join(", ", args) + ")";
+        return gen.fnName(f) + "(" + String.join(", ", args) + ")";
     }
 
     /** A C bool: whether the element a comes before b in a heap, by the function passed (c.fnArg) or else as sort orders. */
@@ -91,6 +91,10 @@ final class BuiltinCalls {
     String builtin(Call c) {
         List<Arg> args = c.args;
         String at = gen.loc(c.span);
+        // A closure given to sort_by, count_if, ...: it copies the variables it reads before the builtin calls it.
+        if (c.fnArg != null && c.fnArg.closure != null) {
+            for (Arg a : args) if (a.expr() instanceof Lambda l) gen.capture(l);
+        }
         switch (c.builtin) {
             case PRINT -> {
                 List<Consumer<String>> vals = new ArrayList<>();

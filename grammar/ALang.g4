@@ -440,6 +440,13 @@ primary
     | LPAREN expression (COMMA expression)+ COMMA? RPAREN               # tupleExpr
     | LBRACK expression SEMI expression RBRACK                          # repeatExpr
     | LBRACK (expression (COMMA expression)* COMMA?)? RBRACK            # arrayExpr
+    // fn(a: i64, b: i64) -> bool => a < b, or with a block: a closure, which reads a copy of the variables it names
+    | FN LPAREN paramList? RPAREN (ARROW type)? (block | FAT_ARROW expression)   # lambdaExpr
+    ;
+
+// The {...} of an f-string: one whole expression.
+fstringExpr
+    : expression EOF
     ;
 
 // Point(..p, y: 0): the fields it does not name are those of p.

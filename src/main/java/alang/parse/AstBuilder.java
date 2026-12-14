@@ -896,10 +896,32 @@ final class AstBuilder {
             return new TupleLit(sp, elems);
         }
         if (ctx instanceof RepeatExprContext r) return new Repeat(sp, expr(r.expression(0)), expr(r.expression(1)));
+        if (ctx instanceof LambdaExprContext l) return lambda(sp, l);
         ArrayExprContext a = (ArrayExprContext) ctx;
         List<Expr> elems = new ArrayList<>();
         for (ExpressionContext e : a.expression()) elems.add(expr(e));
         return new ArrayLit(sp, elems);
+    }
+
+    /**
+     * `fn(x: i64) -> i64 => x + k`, or with a block: a closure, whose function is named after where it is written. The
+     * form with `=>` is the block that returns the expression, or for one without a result type, runs it.
+     */
+    private Expr lambda(Span sp, LambdaExprContext l) {
+        TypeRef ret = l.type() == null ? null : type(l.type());
+        Block body;
+        if (l.block() != null) {
+            body = block(l.block());
+        } else {
+            Expr value = expr(l.expression());
+            List<Stmt> stmts = new ArrayList<>();
+            stmts.add(ret == null ? new ExprStmt(value.span, value) : new Return(value.span, value));
+            body = new Block(value.span, stmts);
+        }
+        Span at = span(l.FN().getSymbol());
+        FnDecl fn = new FnDecl(sp, at, "closure at " + at.line() + ":" + at.col(), false, List.of(), List.of(),
+            params(l.paramList()), ret, List.of(), List.of(), List.of(), List.of(), body);
+        return new Lambda(sp, fn);
     }
 
     /** The names of the constants of the integer types, and of the float types. */
@@ -1095,19 +1117,19 @@ final class AstBuilder {
                 Token tok = offending instanceof Token t ? t : null;
                 boolean end = tok == null || tok.getType() == Token.EOF;
                 Span where = end ? new Span(line, col + Source.columns(code) + 1, 1, file) : span(tok);
+                if (!end && r instanceof ALangParser p && p.getExpectedTokens().contains(Token.EOF)) {
+                    // A whole expression, then more: `{a b}`.
+                    diags.error(Code.E0001, where, "unexpected " + quoted(tok) + " in an f-string: each {...} holds one expression",
+                        "write one value between each pair of braces: f\"{a} {b}\"");
+                    return;
+                }
                 diags.error(Code.E0001, where, "the {...} of an f-string is not an expression: unexpected "
                     + (end ? "end of `" + code.strip() + "`" : quoted(tok)),
                     "write one whole value between the braces, as after `=` in a let: f\"total: {a + b}\"");
             }
         });
-        ExpressionContext ctx = parser.expression();
+        ExpressionContext ctx = parser.fstringExpr().expression();
         if (failed[0]) return null;
-        Token next = parser.getCurrentToken();
-        if (next.getType() != Token.EOF) {
-            diags.error(Code.E0001, span(next), "unexpected " + quoted(next) + " in an f-string: each {...} holds one expression",
-                "write one value between each pair of braces: f\"{a} {b}\"");
-            return null;
-        }
         // The expression's tokens are its own stream, which what reads tokens around a node then reads.
         BufferedTokenStream outer = tokens;
         tokens = ts;

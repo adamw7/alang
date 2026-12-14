@@ -1,0 +1,7 @@
+error[E0001]: unexpected ')', expected a statement or expression
+ --> tests/errors/E0001_closure_untyped.al:4:28
+  |
+4 |     print(count_if(xs, fn(x) => x > 1));
+  |                            ^
+  = hint: each parameter of a closure has its type, and so does its result: fn(x: i64) -> bool => x > 0
+

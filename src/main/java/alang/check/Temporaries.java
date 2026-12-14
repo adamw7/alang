@@ -185,6 +185,8 @@ final class Temporaries {
             case SliceExpr s -> Layout.add(expr(s.target), Layout.add(s.from == null ? 0 : expr(s.from), s.to == null ? 0 : expr(s.to)));
             // Only the whole value of a let, assignment or return, which value() counts.
             case LoopExpr l -> 0;
+            // Its copies of the variables it reads are static: the memory report counts them.
+            case Lambda l -> 0;
             case TupleLit t -> {
                 List<Type> elems = ((Type.TupleT) t.type).elems();
                 long sum = 0;

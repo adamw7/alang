@@ -398,6 +398,7 @@ spelling:
 | `while cond { }` | `while cond limit 1000 { }` | every loop ends |
 | recursion | a loop over a `list` used as a stack | bounded stack, checked before the run |
 | `f"total: {x:.2f}"` | `f"total: {fixed(x, 2)}"` | f-strings take expressions, no format specs |
+| `xs.iter().any(\|x\| x > k)` | `any(xs, fn(x: i64) -> bool => x > k)` | closures have typed parameters and read copies of the variables around them |
 
 A whole program, using most of it:
 

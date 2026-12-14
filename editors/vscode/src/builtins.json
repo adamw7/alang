@@ -1203,13 +1203,13 @@
     "name": "sort_by",
     "group": "collections",
     "signature": "sort_by(mut xs, before)",
-    "description": "Sorts a list or array in place into the order that before, a function fn(T, T) -> bool passed by name, gives: before(a, b) is true when a must come before b. Stable: elements neither comes before keep their order, so sorting by one key and then by another sorts by both. A binary insertion sort: about n log2(n) calls of before."
+    "description": "Sorts a list or array in place into the order that before, a function fn(T, T) -> bool passed by name or as a closure, gives: before(a, b) is true when a must come before b. Stable: elements neither comes before keep their order, so sorting by one key and then by another sorts by both. A binary insertion sort: about n log2(n) calls of before."
   },
   {
     "name": "sort_by_key",
     "group": "collections",
     "signature": "sort_by_key(mut xs, key)",
-    "description": "Sorts a list or array in place by key(x), a function fn(T) -> K passed by name, in the order sort gives the keys: sort_by_key(mut people, age). Stable, as sort_by is: elements with equal keys keep their order."
+    "description": "Sorts a list or array in place by key(x), a function fn(T) -> K passed by name or as a closure, in the order sort gives the keys: sort_by_key(mut people, age). Stable, as sort_by is: elements with equal keys keep their order."
   },
   {
     "name": "heap_push",
@@ -1287,7 +1287,7 @@
     "name": "any",
     "group": "collections",
     "signature": "any(xs, f) -> bool",
-    "description": "Whether f(x) is true for some element x of an array or list, f being a function fn(T) -> bool passed by name: any(xs, is_even). Calls f from the first element on, and stops at the first true; false if xs is empty."
+    "description": "Whether f(x) is true for some element x of an array or list, f being a function fn(T) -> bool passed by name or as a closure: any(xs, is_even). Calls f from the first element on, and stops at the first true; false if xs is empty."
   },
   {
     "name": "all",
@@ -1299,7 +1299,7 @@
     "name": "count_if",
     "group": "collections",
     "signature": "count_if(xs, f) -> i64",
-    "description": "How many elements x of an array or list have f(x) true, f being a function fn(T) -> bool passed by name."
+    "description": "How many elements x of an array or list have f(x) true, f being a function fn(T) -> bool passed by name or as a closure."
   },
   {
     "name": "find_index",
@@ -1311,13 +1311,13 @@
     "name": "retain",
     "group": "collections",
     "signature": "retain(mut xs, keep)",
-    "description": "Keeps the elements x of a list for which keep(x) is true, in their order, and removes the rest; keep is a function fn(T) -> bool passed by name, called once per element, first to last."
+    "description": "Keeps the elements x of a list for which keep(x) is true, in their order, and removes the rest; keep is a function fn(T) -> bool passed by name or as a closure, called once per element, first to last."
   },
   {
     "name": "min_by",
     "group": "collections",
     "signature": "min_by(xs, before) -> T",
-    "description": "The first element of an array or list that no other comes before, in the order that before, a function fn(T, T) -> bool passed by name, gives (as for sort_by): the smallest by any key. Traps (R0013) if xs is empty."
+    "description": "The first element of an array or list that no other comes before, in the order that before, a function fn(T, T) -> bool passed by name or as a closure, gives (as for sort_by): the smallest by any key. Traps (R0013) if xs is empty."
   },
   {
     "name": "max_by",
@@ -1521,13 +1521,13 @@
     "name": "fold",
     "group": "collections",
     "signature": "fold(xs, init, f) -> A",
-    "description": "Combines the elements of an array or list, first to last, into one value: acc starts as init, and each element x makes it f(acc, x), with f a function fn(A, T) -> A passed by name."
+    "description": "Combines the elements of an array or list, first to last, into one value: acc starts as init, and each element x makes it f(acc, x), with f a function fn(A, T) -> A passed by name or as a closure."
   },
   {
     "name": "transform",
     "group": "collections",
     "signature": "transform(xs, f) -> list[U; N]",
-    "description": "f(x) of each element x of an array or list, in order, with f a function fn(T) -> U passed by name: a list[U; N] of the same length and capacity N as the list xs, or a [U; N] for an array."
+    "description": "f(x) of each element x of an array or list, in order, with f a function fn(T) -> U passed by name or as a closure: a list[U; N] of the same length and capacity N as the list xs, or a [U; N] for an array."
   },
   {
     "name": "zip",

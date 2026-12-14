@@ -690,11 +690,11 @@ public enum Builtin {
         "Removes each element of a list (byte of a str) equal to the one before it, keeping the first of each run. "
             + "After sort(mut xs), every value is left once."),
     SORT_BY(Group.COLLECTIONS, false, "sort_by", "sort_by(mut xs, before)",
-        "Sorts a list or array in place into the order that before, a function fn(T, T) -> bool passed by name, gives: "
+        "Sorts a list or array in place into the order that before, a function fn(T, T) -> bool passed by name or as a closure, gives: "
             + "before(a, b) is true when a must come before b. Stable: elements neither comes before keep their order, so "
             + "sorting by one key and then by another sorts by both. A binary insertion sort: about n log2(n) calls of before."),
     SORT_BY_KEY(Group.COLLECTIONS, false, "sort_by_key", "sort_by_key(mut xs, key)",
-        "Sorts a list or array in place by key(x), a function fn(T) -> K passed by name, in the order sort gives the keys: "
+        "Sorts a list or array in place by key(x), a function fn(T) -> K passed by name or as a closure, in the order sort gives the keys: "
             + "sort_by_key(mut people, age). Stable, as sort_by is: elements with equal keys keep their order."),
     HEAP_PUSH(Group.COLLECTIONS, false, "heap_push", "heap_push(mut heap, x)",
         "Adds x to a list kept as a binary heap, a priority queue whose smallest element (in the order of sort) is "
@@ -740,21 +740,21 @@ public enum Builtin {
     LAST(Group.COLLECTIONS, true, "last", "last(xs) -> Option<T>",
         "Option.Some of the last element of an array or list (byte of a str), or Option.None if it is empty."),
     ANY(Group.COLLECTIONS, false, "any", "any(xs, f) -> bool",
-        "Whether f(x) is true for some element x of an array or list, f being a function fn(T) -> bool passed by name: "
+        "Whether f(x) is true for some element x of an array or list, f being a function fn(T) -> bool passed by name or as a closure: "
             + "any(xs, is_even). Calls f from the first element on, and stops at the first true; false if xs is empty."),
     ALL(Group.COLLECTIONS, false, "all", "all(xs, f) -> bool",
         "Whether f(x) is true for every element x of an array or list (as for any); stops at the first false; true if "
             + "xs is empty."),
     COUNT_IF(Group.COLLECTIONS, false, "count_if", "count_if(xs, f) -> i64",
-        "How many elements x of an array or list have f(x) true, f being a function fn(T) -> bool passed by name."),
+        "How many elements x of an array or list have f(x) true, f being a function fn(T) -> bool passed by name or as a closure."),
     FIND_INDEX(Group.COLLECTIONS, false, "find_index", "find_index(xs, f) -> i64",
         "The position of the first element x of an array or list with f(x) true (as for any), or -1 if there is none."),
     RETAIN(Group.COLLECTIONS, false, "retain", "retain(mut xs, keep)",
         "Keeps the elements x of a list for which keep(x) is true, in their order, and removes the rest; keep is a "
-            + "function fn(T) -> bool passed by name, called once per element, first to last."),
+            + "function fn(T) -> bool passed by name or as a closure, called once per element, first to last."),
     MIN_BY(Group.COLLECTIONS, false, "min_by", "min_by(xs, before) -> T",
         "The first element of an array or list that no other comes before, in the order that before, a function "
-            + "fn(T, T) -> bool passed by name, gives (as for sort_by): the smallest by any key. Traps (R0013) if xs is empty."),
+            + "fn(T, T) -> bool passed by name or as a closure, gives (as for sort_by): the smallest by any key. Traps (R0013) if xs is empty."),
     MAX_BY(Group.COLLECTIONS, false, "max_by", "max_by(xs, before) -> T",
         "The first element of an array or list that comes before no other, in the order of before (as for min_by): the "
             + "largest by any key. Traps (R0013) if xs is empty."),
@@ -855,9 +855,9 @@ public enum Builtin {
             + "> 0), or len(xs): where x would be inserted after any equal elements. upper_bound - lower_bound counts them."),
     FOLD(Group.COLLECTIONS, false, "fold", "fold(xs, init, f) -> A",
         "Combines the elements of an array or list, first to last, into one value: acc starts as init, and each "
-            + "element x makes it f(acc, x), with f a function fn(A, T) -> A passed by name."),
+            + "element x makes it f(acc, x), with f a function fn(A, T) -> A passed by name or as a closure."),
     TRANSFORM(Group.COLLECTIONS, false, "transform", "transform(xs, f) -> list[U; N]",
-        "f(x) of each element x of an array or list, in order, with f a function fn(T) -> U passed by name: a "
+        "f(x) of each element x of an array or list, in order, with f a function fn(T) -> U passed by name or as a closure: a "
             + "list[U; N] of the same length and capacity N as the list xs, or a [U; N] for an array."),
     ZIP(Group.COLLECTIONS, true, "zip", "zip(a, b) -> list[(A, B); N]",
         "The pairs (a[i], b[i]) of two arrays or lists, as far as the shorter goes, as a list whose capacity N is the "
