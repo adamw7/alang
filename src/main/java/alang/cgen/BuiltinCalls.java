@@ -990,7 +990,7 @@ final class BuiltinCalls {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String p = gen.lowerLvalue(args.get(1).expr());
                 String pos = args.size() == 3 ? gen.position(args.get(2).expr()) : null;
-                String re = gen.fresh(), from = gen.fresh(), to = gen.fresh(), ok = gen.fresh();
+                String re = REGEX_STATE, from = gen.fresh(), to = gen.fresh(), ok = gen.fresh();
                 gen.emit("uint32_t " + from + " = 0, " + to + " = 0;");
                 gen.emit("int " + ok + ";");
                 gen.open("{");
@@ -1010,7 +1010,7 @@ final class BuiltinCalls {
             case RE_GROUP -> {
                 String p = gen.lowerLvalue(args.get(0).expr());
                 String name = gen.lowerLvalue(args.get(1).expr());
-                String re = gen.fresh();
+                String re = REGEX_STATE;
                 String g = gen.tmp(Type.I64, "0");
                 gen.open("{");
                 compileRegex(c, re, p, at);
@@ -1026,12 +1026,13 @@ final class BuiltinCalls {
                 String pos = args.size() == 3 ? gen.position(args.get(2).expr()) : null;
                 Type.ListT lt = (Type.ListT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
                 int k = ((Type.Str) lt.elem()).cap();
-                String re = gen.fresh(), from = gen.fresh(), to = gen.fresh(), caps = gen.fresh(), buf = gen.fresh(), g = gen.fresh();
+                String re = REGEX_STATE, from = gen.fresh(), to = gen.fresh(), caps = gen.fresh(), buf = gen.fresh(), g = gen.fresh();
                 String r = gen.tmp(lt, "{0}");
                 String ok = gen.tmp(Type.BOOL, "0");
                 gen.open("{");
                 compileRegex(c, re, p, at);
-                gen.emit("uint32_t " + buf + "[AL_RE_CAPS_WORDS(" + alang.interp.Regex.captureSlots(lt.cap()) + ")];");
+                // Static, as the regex state is: the capture slots of every thread are too large for the stack.
+                gen.emit("static uint32_t " + buf + "[AL_RE_CAPS_WORDS(" + alang.interp.Regex.captureSlots(lt.cap()) + ")];");
                 gen.emit("uint32_t " + from + " = 0, " + to + " = 0, *" + caps + " = NULL, " + g + ";");
                 String begin = pos == null ? "0u" : "al_pos_at_most(" + pos + ", (" + v + ").len, \"re_captures start\", " + at + ")";
                 gen.emit(from + " = " + begin + ";");
@@ -1093,7 +1094,7 @@ final class BuiltinCalls {
                 String p = gen.lowerLvalue(args.get(1).expr());
                 String[] t = c.builtin == Builtin.RE_REPLACE ? gen.pattern(args.get(2).expr()) : null;
                 String r = gen.dest(c.type, target);
-                String re = gen.fresh(), pos = gen.fresh(), from = gen.fresh(), end = gen.fresh(), noEmpty = gen.fresh(), found = gen.fresh();
+                String re = REGEX_STATE, pos = gen.fresh(), from = gen.fresh(), end = gen.fresh(), noEmpty = gen.fresh(), found = gen.fresh();
                 String need = gen.fresh();
                 gen.open("{");
                 compileRegex(c, re, p, at);
@@ -2170,11 +2171,19 @@ final class BuiltinCalls {
     }
 
     /**
-     * Declares the al_re re in the block open now and compiles the pattern in the lvalue p into it, with captures for
+     * The state of the regular expression being run: one for the whole program, as no regex builtin runs while another
+     * uses it (their arguments are worked out first, and they call no function of the program). It is some 80 KB, too
+     * much for the stack of each call: a function with many calls would not fit a 1 MB stack where the C compiler gives
+     * each block's variables a place of their own.
+     */
+    static final String REGEX_STATE = "al_re_state";
+
+    /**
+     * Compiles the pattern in the lvalue p into the al_re re, the program's {@link #REGEX_STATE}, with captures for
      * re_captures; traps if it is not valid.
      */
     void compileRegex(Call c, String re, String p, String at) {
-        gen.emit("al_re " + re + ";");
+        if (gen.doneHelpers.add(REGEX_STATE)) gen.helpers.append("static al_re " + REGEX_STATE + ";\n\n");
         gen.trapIf("al_re_compile(&" + re + ", (" + p + ").b, (" + p + ").len, " + (c.builtin == Builtin.RE_CAPTURES ? 1 : 0) + ") < 0",
             "R0013", at, CGen.puts(c.name + "() pattern is not valid: "), "al_puts_c(&al_e, " + re + ".why);",
             "if (" + re + ".esc != 0) { char al_c = (char)" + re + ".esc; al_put(&al_e, &al_c, 1); }", CGen.puts(" at byte "),

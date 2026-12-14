@@ -120,7 +120,7 @@ class TimeZonesTest {
         String ccOut = new String(cc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertTrue(cc.waitFor(120, TimeUnit.SECONDS) && cc.exitValue() == 0, ccOut);
         Process run = new ProcessBuilder(dir.resolve("tz").toString()).start();
-        String[] lines = new String(run.getInputStream().readAllBytes(), StandardCharsets.UTF_8).split("\n");
+        String[] lines = new String(run.getInputStream().readAllBytes(), StandardCharsets.UTF_8).split("\r?\n");
         assertTrue(run.waitFor(60, TimeUnit.SECONDS));
         assertEquals(cases.size(), lines.length);
         for (int i = 0; i < cases.size(); i++) {
