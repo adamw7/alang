@@ -134,10 +134,11 @@ python3 bench/bench.py run --base-url http://127.0.0.1:8080/v1 --model qwen3-1.7
 ```
 
 The ALang system prompt is about 14,000 tokens, so give the server a context of 24k tokens or more. Use
-`--jobs 1` with a single local model: the server then reuses the shared system prompt of consecutive
-conversations instead of reading it again, which on a CPU takes minutes. With 4 cores a 1.7B model reads
-about 100 prompt tokens and writes about 10 tokens a second; a thinking model can spend many minutes on
-one reply, so ` /no_think` (Qwen3) keeps a full run to hours. Ollama serves the same API at
+`--jobs 1` with a single local model: the harness runs one language's conversations after the other, and
+the server then reuses their shared system prompt instead of reading it again. On 4 cores, Qwen3-1.7B
+(4-bit) reads that prompt at about 45 tokens a second, 5 minutes the first time, and writes about 5 tokens a
+second at that length. With its thinking on, one reply can take over half an hour; ` /no_think` brings a
+conversation down to a few minutes. Ollama serves the same API at
 `http://127.0.0.1:11434/v1`.
 
 ## Fairness and limits

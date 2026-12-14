@@ -602,7 +602,9 @@ def cmd_run(a) -> int:
                   "alang_max_steps": ALANG_MAX_STEPS, "python_cpu_seconds": PYTHON_CPU_SECONDS,
                   "started": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
         out.write_text(json.dumps(header) + "\n")
-    units = [(t, lang, s) for s in range(1, a.samples + 1) for t in tasks for lang in langs
+    # One language after the other: consecutive conversations share the system prompt, which a local server
+    # (see --base-url) can then reuse instead of reading the long ALang guide again.
+    units = [(t, lang, s) for lang in langs for s in range(1, a.samples + 1) for t in tasks
              if (t.name, lang, s) not in done]
     print(f"bench: {len(units)} conversations with {a.model} -> {out}", file=sys.stderr)
     lock = threading.Lock()
