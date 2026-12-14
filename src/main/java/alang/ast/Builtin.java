@@ -195,25 +195,35 @@ public enum Builtin {
     IS_NAN(Group.MATH, true, "is_nan", "is_nan(x) -> bool", "Whether an f32/f64 is NaN."),
     IS_FINITE(Group.MATH, true, "is_finite", "is_finite(x) -> bool", "Whether an f32/f64 is neither NaN nor infinite."),
 
-    // ---- characters: ASCII, on one u8 byte
-    IS_DIGIT(Group.CHARS, true, "is_digit", "is_digit(c) -> bool", "Whether the u8 byte c is an ASCII digit 0-9."),
-    IS_ALPHA(Group.CHARS, true, "is_alpha", "is_alpha(c) -> bool", "Whether the u8 byte c is an ASCII letter a-z or A-Z."),
-    IS_ALNUM(Group.CHARS, true, "is_alnum", "is_alnum(c) -> bool", "Whether the u8 byte c is an ASCII letter or digit."),
+    // ---- characters: ASCII on one u8 byte, Unicode on a u32 code point
+    IS_DIGIT(Group.CHARS, true, "is_digit", "is_digit(c) -> bool", "Whether the u8 byte c is an ASCII digit 0-9; of a u32 code point, whether it is a decimal digit of any script "
+        + "(Unicode category Nd): is_digit('٣') is true."),
+    IS_ALPHA(Group.CHARS, true, "is_alpha", "is_alpha(c) -> bool", "Whether the u8 byte c is an ASCII letter a-z or A-Z; of a u32 code point, whether it is a letter (Unicode "
+        + "category L): is_alpha('é') is true."),
+    IS_ALNUM(Group.CHARS, true, "is_alnum", "is_alnum(c) -> bool", "Whether the u8 byte c is an ASCII letter or digit; of a u32 code point, whether is_alpha or is_digit of it is."),
     IS_SPACE(Group.CHARS, true, "is_space", "is_space(c) -> bool",
-        "Whether the u8 byte c is ASCII whitespace: space, \\t, \\n, \\r, \\x0b or \\x0c."),
-    IS_UPPER(Group.CHARS, true, "is_upper", "is_upper(c) -> bool", "Whether the u8 byte c is an ASCII uppercase letter A-Z."),
-    IS_LOWER(Group.CHARS, true, "is_lower", "is_lower(c) -> bool", "Whether the u8 byte c is an ASCII lowercase letter a-z."),
+        "Whether the u8 byte c is ASCII whitespace: space, \\t, \\n, \\r, \\x0b or \\x0c; of a u32 code point, whether "
+            + "it has the Unicode property White_Space (also U+00A0, U+2003, U+3000, ...)."),
+    IS_UPPER(Group.CHARS, true, "is_upper", "is_upper(c) -> bool", "Whether the u8 byte c is an ASCII uppercase letter A-Z; of a u32 code point, whether it has the "
+        + "Unicode property Uppercase: is_upper('Ж') is true."),
+    IS_LOWER(Group.CHARS, true, "is_lower", "is_lower(c) -> bool", "Whether the u8 byte c is an ASCII lowercase letter a-z; of a u32 code point, whether it has the "
+        + "Unicode property Lowercase."),
     IS_HEX_DIGIT(Group.CHARS, true, "is_hex_digit", "is_hex_digit(c) -> bool",
-        "Whether the u8 byte c is a hexadecimal digit: 0-9, a-f or A-F."),
+        "Whether the u8 byte or u32 code point c is a hexadecimal digit: 0-9, a-f or A-F."),
     IS_PUNCT(Group.CHARS, true, "is_punct", "is_punct(c) -> bool",
         "Whether the u8 byte c is ASCII punctuation, a printable character that is no letter, digit or space: "
-            + "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"),
+            + "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~; of a u32 code point, whether it is punctuation or a symbol "
+            + "(Unicode categories P and S): is_punct('€') is true."),
     IS_ASCII(Group.CHARS, true, "is_ascii", "is_ascii(c) -> bool",
-        "Whether the u8 byte c is ASCII, below 128; is_ascii(s) of a str, whether every byte is."),
+        "Whether the u8 byte or u32 code point c is ASCII, below 128; is_ascii(s) of a str, whether every byte is."),
     TO_UPPER(Group.CHARS, true, "to_upper", "to_upper(x) -> T",
-        "A u8 byte or a str[N] with ASCII a-z changed to A-Z; other bytes are kept."),
+        "A u8 byte with ASCII a-z changed to A-Z; a u32 code point with Unicode's simple uppercase mapping "
+            + "(to_upper('ж') is 'Ж'); a str[N] with each character changed as a code point is, but for one whose "
+            + "uppercase has another length in UTF-8 (ı, ſ), so the text keeps its length: to_upper(\"café\") is \"CAFÉ\"."),
     TO_LOWER(Group.CHARS, true, "to_lower", "to_lower(x) -> T",
-        "A u8 byte or a str[N] with ASCII A-Z changed to a-z; other bytes are kept."),
+        "A u8 byte with ASCII A-Z changed to a-z; a u32 code point with Unicode's simple lowercase mapping; "
+            + "a str[N] with each character changed as a code point is, but for one whose lowercase has another length "
+            + "in UTF-8 (the Kelvin sign), so the text keeps its length: to_lower(\"ÉCOLE\") is \"école\"."),
 
     // ---- text
     CONTAINS(Group.TEXT, true, "contains", "contains(xs, x) -> bool",
@@ -419,6 +429,9 @@ public enum Builtin {
     REPLACE(Group.TEXT, true, "replace", "replace(s, from, to) -> str[N]",
         "s with every occurrence of from (a non-empty str or a u8 byte) replaced by to, left to right. Its type is "
             + "that of the variable it is stored in. Traps if the result does not fit."),
+    CONCAT(Group.TEXT, true, "concat", "concat(values...) -> str[N]",
+        "The text of each value as print writes it, one after another: concat(\"n = \", 42) is \"n = 42\". An f-string is "
+            + "a call of it: f\"n = {n}\" is concat(\"n = \", n). " + Builtin.TEXT_USE),
     FIXED(Group.TEXT, true, "fixed", "fixed(x, decimals) -> str[N]",
         "The text of the f32/f64 x with exactly `decimals` digits after the point, 0 to 20 (traps (R0013) otherwise), "
             + "rounded half to even on its exact value as print rounds: fixed(3.14159, 2) is \"3.14\", fixed(2.5, 0) is "
@@ -435,10 +448,12 @@ public enum Builtin {
         "As pad_left, with the fill split around the text, the odd one after it: pad_center(\"ab\", 5, '*') is "
             + "\"*ab**\". " + Builtin.TEXT_USE),
     EQ_IGNORE_CASE(Group.TEXT, true, "eq_ignore_case", "eq_ignore_case(a, b) -> bool",
-        "Whether two strs are the same but for the case of ASCII letters: eq_ignore_case(\"Yes\", \"YES\") is true."),
+        "Whether two strs are the same text but for case, character by character with Unicode's case mappings "
+            + "(to_lower(to_upper(c)) of each the same): eq_ignore_case(\"Straße\", \"STRAßE\") is true. Bytes that "
+            + "are not UTF-8 equal only themselves."),
     CAPITALIZE(Group.TEXT, true, "capitalize", "capitalize(s) -> str[N]",
-        "s with its first byte made uppercase and the rest lowercase (ASCII letters only), of the type of s: "
-            + "capitalize(\"hELLO\") is \"Hello\"."),
+        "s with its first character made uppercase and the rest lowercase, as to_upper and to_lower change a str, "
+            + "of the type of s: capitalize(\"hELLO\") is \"Hello\", capitalize(\"éCOLE\") is \"École\"."),
     COUNT(Group.TEXT, true, "count", "count(xs, x) -> i64",
         "How often x occurs: in a str, the non-overlapping occurrences of a str or u8 byte, left to right "
             + "(traps (R0013) if the str is empty); in an array or list, the elements equal to x."),
@@ -871,7 +886,7 @@ public enum Builtin {
             + "it to a value of the program's own, with a match or an if.");
 
     /** Where fixed, pad_left and pad_right may be used. */
-    private static final String TEXT_USE = "Pass it to print or append, as the value of pad_left or pad_right, or store it "
+    private static final String TEXT_USE = "Pass it to print, append or panic, as the value of pad_left or pad_right, or store it "
         + "in a typed str, whose capacity it then has (traps (R0004) if it does not fit).";
 
     /** Where the documentation lists a builtin. */
@@ -924,7 +939,7 @@ public enum Builtin {
     }
 
     /**
-     * Whether it makes text: fixed, pad_left, pad_right, to_base, repeat, variant_name, to_json, group_digits,
+     * Whether it makes text: concat (and so every f-string), fixed, pad_left, pad_right, to_base, repeat, variant_name, to_json, group_digits,
      * format_decimal, html_escape, csv_field and the encoders base64_encode, base64url_encode, hex_encode and url_encode,
      * which print and append write out directly.
      */
@@ -932,7 +947,7 @@ public enum Builtin {
         return this == FIXED || this == PAD_LEFT || this == PAD_RIGHT || this == PAD_CENTER || this == TO_BASE || this == REPEAT || this == VARIANT_NAME
             || this == TO_JSON || this == GROUP_DIGITS || this == BASE64_ENCODE || this == HEX_ENCODE || this == URL_ENCODE
             || this == BASE64URL_ENCODE || this == FORMAT_DECIMAL || this == HTML_ESCAPE || this == CSV_FIELD
-            || this == BASE32_ENCODE || this == FORMAT_DURATION || this == QUERY_SET;
+            || this == BASE32_ENCODE || this == FORMAT_DURATION || this == QUERY_SET || this == CONCAT;
     }
 
     /**

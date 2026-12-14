@@ -397,7 +397,7 @@ spelling:
 | `null`, exceptions | `Option<T>`, `Result<T, E>`, `?` | no hidden failure paths |
 | `while cond { }` | `while cond limit 1000 { }` | every loop ends |
 | recursion | a loop over a `list` used as a stack | bounded stack, checked before the run |
-| `f"total: {x}"` | `append(mut s, "total: ", x);` | no format strings |
+| `f"total: {x:.2f}"` | `f"total: {fixed(x, 2)}"` | f-strings take expressions, no format specs |
 
 A whole program, using most of it:
 

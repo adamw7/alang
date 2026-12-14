@@ -7,7 +7,7 @@ true true false true
 ["abcd", "efgh"] abcd,efgh a--b--c xyzb
 [Hello] [World] [] [Hello, World]
 [padded] [] [] [x]
-MIXED 123 ä mixed 123 Ä 81 113 63
+MIXED 123 Ä mixed 123 ä 81 113 63
 ["one", "two", "", "three"] 4
 [""] 1
 ["", "x", ""]

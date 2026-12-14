@@ -230,12 +230,15 @@ final class BuiltinCalls {
                 return t;
             }
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
+                // A u8 byte is ASCII; a u32 is a code point (of chars(s), or a literal such as 'é'), classed by Unicode.
                 if (!arity(c, 1)) return Type.BOOL;
-                Type t = ck.value(args.get(0), Type.U8);
-                if (!t.equals(Type.U8) && !Type.isError(t)) {
-                    ck.diags.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte, found " + t,
-                        Type.isInt(t) ? "convert it: " + b.name + "(u8(" + ck.exprText(args.get(0).expr()) + "))"
-                            : t instanceof Type.Str ? "pass one byte, s[i], or loop over the string: for ch in s { }" : null);
+                Expr e = args.get(0).expr();
+                Type t = ck.value(args.get(0), codePointLiteral(e) ? Type.U32 : Type.U8);
+                if (!t.equals(Type.U8) && !t.equals(Type.U32) && !Type.isError(t)) {
+                    ck.diags.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte or a u32 code point, found " + t,
+                        Type.isInt(t) ? "convert it: " + b.name + "(u8(" + ck.exprText(e) + ")) for a byte, or " + b.name + "(u32("
+                            + ck.exprText(e) + ")) for a code point"
+                            : t instanceof Type.Str ? "pass one byte, s[i], or go through the characters: for ch in chars(s) { }" : null);
                 }
                 return Type.BOOL;
             }
@@ -243,10 +246,10 @@ final class BuiltinCalls {
                 if (!arity(c, 1)) return Type.ERROR;
                 ck.noMut(args.get(0));
                 Expr e = args.get(0).expr();
-                Type t = ck.expr(e, Checker.isUntyped(e) ? Type.U8 : null);
+                Type t = ck.expr(e, Checker.isUntyped(e) ? (codePointLiteral(e) ? Type.U32 : Type.U8) : null);
                 if (Type.isError(t)) return t;
-                if (!t.equals(Type.U8) && !(t instanceof Type.Str)) {
-                    return ck.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte or a str, found " + t);
+                if (!t.equals(Type.U8) && !t.equals(Type.U32) && !(t instanceof Type.Str)) {
+                    return ck.error(Code.E0201, args.get(0).span(), b.name + "() needs a u8 byte, a u32 code point or a str, found " + t);
                 }
                 return t;
             }
@@ -570,6 +573,11 @@ final class BuiltinCalls {
                 keyArg(b, args.get(1), mt.key());
                 keyArg(b, args.get(2), mt.value());
                 return mt.value();
+            }
+            case CONCAT -> {
+                boolean asText = ck.ctx.text == c;
+                for (Arg a : args) printable(a);
+                return formatted(c, b, expected, asText);
             }
             case FIXED -> {
                 boolean asText = ck.ctx.text == c;
@@ -1284,10 +1292,10 @@ final class BuiltinCalls {
             case IS_ASCII -> {
                 if (!arity(c, 1)) return Type.BOOL;
                 Expr e = args.get(0).expr();
-                Type t = ck.value(args.get(0), Checker.isUntyped(e) ? Type.U8 : null);
+                Type t = ck.value(args.get(0), Checker.isUntyped(e) ? (codePointLiteral(e) ? Type.U32 : Type.U8) : null);
                 Checker.readInPlace(e);
-                if (!t.equals(Type.U8) && !(t instanceof Type.Str) && !Type.isError(t)) {
-                    ck.diags.error(Code.E0201, args.get(0).span(), "is_ascii() needs a u8 byte or a str, found " + t,
+                if (!t.equals(Type.U8) && !t.equals(Type.U32) && !(t instanceof Type.Str) && !Type.isError(t)) {
+                    ck.diags.error(Code.E0201, args.get(0).span(), "is_ascii() needs a u8 byte, a u32 code point or a str, found " + t,
                         Type.isInt(t) ? "convert it: is_ascii(u8(" + ck.exprText(e) + "))" : null);
                 }
                 return Type.BOOL;
@@ -1578,7 +1586,12 @@ final class BuiltinCalls {
             }
             case PANIC -> {
                 if (!arity(c, 1)) return Type.VOID;
-                Type t = ck.value(args.get(0), null);
+                // The message is written out, as print writes it: f"bad {x}" and fixed(x, 2) need no str of their own.
+                ck.noMut(args.get(0));
+                Expr outer = ck.ctx.text;
+                ck.ctx.text = args.get(0).expr();
+                Type t = ck.expr(args.get(0).expr(), null);
+                ck.ctx.text = outer;
                 if (!(t instanceof Type.Str) && !Type.isError(t)) {
                     ck.diags.error(Code.E0201, args.get(0).span(), "panic() needs a string message, found " + t);
                 }
@@ -1606,6 +1619,11 @@ final class BuiltinCalls {
             ck.expr(args.get(1).expr(), null);
             if (!Type.isError(t)) ck.diags.error(Code.E0203, args.get(0).span(), b.name + "() needs a str, array or list, found " + t);
         }
+    }
+
+    /** A character literal beyond ASCII, 'é' or '\\u{20AC}': a code point, which a u8 cannot hold. */
+    private static boolean codePointLiteral(Expr e) {
+        return e instanceof IntLit lit && lit.codePoint;
     }
 
     private void printable(Arg a) {
@@ -1982,8 +2000,14 @@ final class BuiltinCalls {
             case JOIN -> "let line: str[256] = ";
             case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, GROUP_DIGITS, FORMAT_DECIMAL -> "let text: str[32] = ";
             case TO_JSON -> "let json: str[256] = ";
+            case CONCAT -> "let text: str[64] = ";
             default -> "let text: str[256] = ";
         } + ck.exprText(c) + ";";
+        if (c.fstring && (ck.ctx.stored != c || expected == null)) {
+            return ck.error(Code.E0216, c.span, "an f-string makes text: write it out, or store it in a typed str",
+                "pass it to print, append or panic, as in print(" + ck.exprText(c) + "), or make it the whole right-hand side "
+                    + "of a typed let/var, an assignment or a return, and pass on the variable: " + example);
+        }
         if (b.formats() && (ck.ctx.stored != c || expected == null)) {
             return ck.error(Code.E0216, c.span, b.name + "() makes text: write it out, or store it in a typed str",
                 "pass it to print or append, as in append(mut s, " + ck.exprText(c) + "), or make it the whole right-hand "
@@ -1998,6 +2022,10 @@ final class BuiltinCalls {
         }
         boolean ok = b == Builtin.CHARS ? expected instanceof Type.ListT l && l.elem().equals(Type.U32)
             : list ? expected instanceof Type.ListT l && l.elem() instanceof Type.Str : expected instanceof Type.Str;
+        if (!ok && c.fstring) {
+            return ck.error(Code.E0201, c.span, "an f-string makes a str[N], but " + expected + " is expected",
+                "store it in a str: " + example);
+        }
         if (!ok) {
             return ck.error(Code.E0201, c.span, b.name + "() builds a " + (b == Builtin.CHARS ? "list[u32; M]" : list ? "list[str[K]; M]" : "str[N]")
                 + ", but " + expected + " is expected", "store it in a variable of that type: " + example);

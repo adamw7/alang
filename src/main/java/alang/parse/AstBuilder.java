@@ -2,6 +2,7 @@ package alang.parse;
 
 import alang.ast.Ast.*;
 import alang.ast.Ast;
+import alang.ast.Builtin;
 import alang.diag.*;
 import alang.parser.*;
 import alang.parser.ALangParser.*;
@@ -16,7 +17,7 @@ import org.antlr.v4.runtime.*;
 final class AstBuilder {
     private final Diagnostics diags;
     private final Source file;
-    private final BufferedTokenStream tokens;
+    private BufferedTokenStream tokens;
     private final boolean imported;
 
     AstBuilder(Diagnostics diags, Source file, BufferedTokenStream tokens, boolean imported) {
@@ -994,6 +995,7 @@ final class AstBuilder {
                 yield new FloatLit(sp, Double.parseDouble(text), Float.parseFloat(text));
             }
             case ALangLexer.STRING_LIT -> new StrLit(sp, literalBytes(t));
+            case ALangLexer.FSTRING_LIT -> fstring(t);
             case ALangLexer.CHAR_LIT -> {
                 IntLit lit = new IntLit(sp, BigInteger.valueOf(charValue(t)), true);
                 lit.codePoint = codePointLiteral(t);
@@ -1002,6 +1004,122 @@ final class AstBuilder {
             case ALangLexer.TRUE -> new BoolLit(sp, true);
             default -> new BoolLit(sp, false);
         };
+    }
+
+    /**
+     * An f-string, f"x = {x}": the call concat("x = ", x) of the text between the braces and the expressions in them,
+     * in order. Each expression is parsed on its own, where it stands in the line, so that its diagnostics and the
+     * names in it point into the f-string; `{{` and `}}` are a brace of the text.
+     */
+    private Expr fstring(Token t) {
+        Span sp = span(t);
+        String body = t.getText().substring(2, t.getText().length() - 1);
+        List<Arg> parts = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        // The column of the first character of the body: after f".
+        int col = t.getCharPositionInLine() + 2;
+        int i = 0;
+        while (i < body.length()) {
+            char c = body.charAt(i);
+            if (c == '\\') {
+                // An escape of the text, kept for escapes() to read: \{ is no escape, so a brace after one is the f-string's.
+                int end = body.charAt(i + 1) == 'u' ? body.indexOf('}', i) + 1 : body.charAt(i + 1) == 'x' ? i + 4 : i + 2;
+                text.append(body, i, end);
+                i = end;
+                continue;
+            }
+            if ((c == '{' || c == '}') && i + 1 < body.length() && body.charAt(i + 1) == c) {
+                text.append(c);
+                i += 2;
+                continue;
+            }
+            if (c != '{') {
+                text.append(c);
+                i++;
+                continue;
+            }
+            int end = i + 1;
+            while (body.charAt(end) != '}') {
+                if (body.charAt(end) == '\'') end = charLiteralEnd(body, end);
+                else end++;
+            }
+            if (!text.isEmpty()) {
+                parts.add(new Arg(sp, false, new StrLit(sp, escapes(text.toString(), diags, sp))));
+                text.setLength(0);
+            }
+            String code = body.substring(i + 1, end);
+            int at = col + body.codePointCount(0, i + 1);
+            Expr e = fstringPart(code, t.getLine(), at);
+            if (e != null) parts.add(new Arg(e.span, false, e));
+            i = end + 1;
+        }
+        if (!text.isEmpty() || parts.isEmpty()) parts.add(new Arg(sp, false, new StrLit(sp, escapes(text.toString(), diags, sp))));
+        Call call = new Call(sp, Builtin.CONCAT.name, sp, parts);
+        call.fstring = true;
+        return call;
+    }
+
+    /** The index just past the char literal that starts at {@code from} in an f-string's expression. */
+    private static int charLiteralEnd(String body, int from) {
+        int i = from + 1;
+        if (body.charAt(i) == '\\') i++;
+        // The character itself (one UTF-16 unit or a surrogate pair), then up to the closing quote.
+        i = body.indexOf('\'', i + 1);
+        return i < 0 ? body.length() : i + 1;
+    }
+
+    /**
+     * The expression {@code code} of an f-string, which starts on {@code line} at the 0-based column {@code col}; null,
+     * with an error reported, when it is not one whole expression.
+     */
+    private Expr fstringPart(String code, int line, int col) {
+        Span at = new Span(line, col + 1, Math.max(1, Source.columns(code)), file);
+        if (code.isBlank()) {
+            diags.error(Code.E0001, at, "an f-string has `{}` with no expression in it",
+                "put a value between the braces, f\"n = {n}\", or write a brace of the text as {{ or }}");
+            return null;
+        }
+        ALangLexer lexer = new ALangLexer(CharStreams.fromString(code, file.path));
+        lexer.removeErrorListeners();
+        lexer.setLine(line);
+        lexer.setCharPositionInLine(col);
+        CommonTokenStream ts = new CommonTokenStream(lexer);
+        ALangParser parser = new ALangParser(ts);
+        parser.removeErrorListeners();
+        boolean[] failed = {false};
+        parser.addErrorListener(new BaseErrorListener() {
+            @Override
+            public void syntaxError(Recognizer<?, ?> r, Object offending, int l, int c, String msg, RecognitionException e) {
+                if (failed[0]) return;
+                failed[0] = true;
+                Token tok = offending instanceof Token t ? t : null;
+                boolean end = tok == null || tok.getType() == Token.EOF;
+                Span where = end ? new Span(line, col + Source.columns(code) + 1, 1, file) : span(tok);
+                diags.error(Code.E0001, where, "the {...} of an f-string is not an expression: unexpected "
+                    + (end ? "end of `" + code.strip() + "`" : quoted(tok)),
+                    "write one whole value between the braces, as after `=` in a let: f\"total: {a + b}\"");
+            }
+        });
+        ExpressionContext ctx = parser.expression();
+        if (failed[0]) return null;
+        Token next = parser.getCurrentToken();
+        if (next.getType() != Token.EOF) {
+            diags.error(Code.E0001, span(next), "unexpected " + quoted(next) + " in an f-string: each {...} holds one expression",
+                "write one value between each pair of braces: f\"{a} {b}\"");
+            return null;
+        }
+        // The expression's tokens are its own stream, which what reads tokens around a node then reads.
+        BufferedTokenStream outer = tokens;
+        tokens = ts;
+        try {
+            return expr(ctx);
+        } finally {
+            tokens = outer;
+        }
+    }
+
+    private static String quoted(Token t) {
+        return "'" + t.getText() + "'";
     }
 
     // ------------------------------------------------------------------ literal decoding

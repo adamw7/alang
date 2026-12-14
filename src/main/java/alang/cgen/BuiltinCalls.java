@@ -501,6 +501,24 @@ final class BuiltinCalls {
                     : "al_sat_u((uint64_t)" + a + ", (uint64_t)" + b + ", " + op + ", UINT" + k.bits + "_MAX)"));
             }
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
+                if (args.get(0).expr().type.equals(Type.U32)) {
+                    // A code point, classed by the Unicode tables of the prelude.
+                    String cp = gen.tmp(Type.U32, gen.lower(args.get(0).expr()));
+                    int cls = switch (c.builtin) {
+                        case IS_ALPHA -> 0;
+                        case IS_DIGIT -> 1;
+                        case IS_UPPER -> 2;
+                        case IS_LOWER -> 3;
+                        case IS_PUNCT -> 4;
+                        case IS_SPACE -> 5;
+                        default -> 6;
+                    };
+                    if (c.builtin == Builtin.IS_HEX_DIGIT) {
+                        return gen.tmp(Type.BOOL, "(" + cp + " >= 48u && " + cp + " <= 57u) || (" + cp + " >= 97u && " + cp + " <= 102u) || ("
+                            + cp + " >= 65u && " + cp + " <= 70u)");
+                    }
+                    return gen.tmp(Type.BOOL, "al_uc_is(" + cls + ", " + cp + ")");
+                }
                 String ch = gen.tmp(Type.U8, gen.lower(args.get(0).expr()));
                 String digit = "(" + ch + " >= 48 && " + ch + " <= 57)";
                 String upper = "(" + ch + " >= 65 && " + ch + " <= 90)";
@@ -525,6 +543,7 @@ final class BuiltinCalls {
                     gen.emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, " + (up ? 1 : 0) + ");");
                     return r;
                 }
+                if (a.type.equals(Type.U32)) return gen.tmp(Type.U32, "al_uc_case(" + gen.lower(a) + ", " + (up ? 1 : 0) + ")");
                 String ch = gen.tmp(Type.U8, gen.lower(a));
                 return gen.tmp(Type.U8, up ? "(uint8_t)(" + ch + " >= 97 && " + ch + " <= 122 ? " + ch + " - 32 : " + ch + ")"
                     : "(uint8_t)(" + ch + " >= 65 && " + ch + " <= 90 ? " + ch + " + 32 : " + ch + ")");
@@ -651,7 +670,7 @@ final class BuiltinCalls {
                 return r;
             }
             case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, TO_JSON, GROUP_DIGITS, BASE64_ENCODE, HEX_ENCODE,
-                 URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD, BASE32_ENCODE, FORMAT_DURATION, QUERY_SET -> {
+                 URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD, BASE32_ENCODE, FORMAT_DURATION, QUERY_SET, CONCAT -> {
                 // Stored in a str: the text is written into it, and must fit.
                 CGen.Into target = gen.takeInto();
                 Consumer<String> w = gen.format(c);
@@ -660,7 +679,7 @@ final class BuiltinCalls {
                 gen.open("{");
                 gen.emit("al_out al_o = {0, " + r + ".b, " + cap + "u, 0u};");
                 w.accept("&al_o");
-                gen.emit("if (al_o.len > " + cap + "u) al_need_trap(\"" + c.name + "\", al_o.len, " + cap + "u, " + at + ");");
+                gen.emit("if (al_o.len > " + cap + "u) al_need_trap(\"" + (c.fstring ? "the f-string" : c.name) + "\", al_o.len, " + cap + "u, " + at + ");");
                 gen.emit(r + ".len = al_o.len;");
                 gen.close("}");
                 return r;
@@ -1659,14 +1678,19 @@ final class BuiltinCalls {
             case CAPITALIZE -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String r = gen.tmp(c.type, "{0}");
-                gen.emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, 0);");
-                gen.emit("if (" + r + ".len > 0 && " + r + ".b[0] >= 97 && " + r + ".b[0] <= 122) " + r + ".b[0] = (uint8_t)(" + r + ".b[0] - 32);");
+                gen.emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, 2);");
                 return r;
             }
             case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
             case PANIC -> {
-                String v = gen.lowerLvalue(args.get(0).expr());
-                gen.trapIf(null, "R0010", at, CGen.puts("panic: "), "al_fmt_str(&al_e, (" + v + ").b, (" + v + ").len, 0);");
+                // The message is written into the trap's, as print writes it: an f-string or fixed(...) without a str.
+                Consumer<String> msg = gen.text(args.get(0).expr());
+                gen.open("{");
+                gen.emit("al_out al_e = al_trap_begin(\"R0010\");");
+                gen.emit(CGen.puts("panic: "));
+                msg.accept("&al_e");
+                gen.emit("al_trap_end(&al_e, " + at + ");");
+                gen.close("}");
                 return null;
             }
             default -> {

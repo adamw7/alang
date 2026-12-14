@@ -1542,8 +1542,9 @@ public final class Interpreter {
         if (c.asText) return new StrV(bytes, bytes.length);
         int cap = ((Type.Str) c.type).cap();
         if (bytes.length > cap) {
-            throw new Trap(Code.R0004, c.span, c.name + " needs " + bytes.length + " bytes, more than str capacity " + cap,
-                TrapHints.resultText(c.name));
+            String what = c.fstring ? "the f-string" : c.name;
+            throw new Trap(Code.R0004, c.span, what + " needs " + bytes.length + " bytes, more than str capacity " + cap,
+                TrapHints.resultText(what));
         }
         meter.bytes(cap);
         return new StrV(Arrays.copyOf(bytes, cap), bytes.length);

@@ -331,14 +331,67 @@ final class Stdlib {
         return isUpper(c) ? c + 32 : c;
     }
 
-    static StrV mapCase(StrV s, boolean upper, Meter cost) {
+    static boolean isHexDigit(long c) {
+        return isDigit(c) || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F';
+    }
+
+    /**
+     * s with the case of each character changed (upper 1: to uppercase, 0: to lowercase, 2: the first to uppercase and
+     * the rest to lowercase) where its new case has as many bytes in UTF-8, so that the text keeps its length; bytes
+     * that are not UTF-8 are kept. As the C backend's al_case_into.
+     */
+    static StrV mapCase(StrV s, int upper, Meter cost) {
         cost.bytes((long) s.b.length + s.len);
+        return mapCase(s, upper);
+    }
+
+    /** As {@link #mapCase(StrV, int, Meter)}, its cost counted by the caller. */
+    static StrV mapCase(StrV s, int upper) {
         StrV r = new StrV(s.b.clone(), s.len);
-        for (int i = 0; i < r.len; i++) {
-            long c = r.b[i] & 0xFF;
-            r.b[i] = (byte) (upper ? toUpper(c) : toLower(c));
+        for (int i = 0; i < s.len; ) {
+            long d = utf8Next(s.b, s.len, i);
+            int len = (int) (d & 7);
+            if ((d & 0x80) != 0) {
+                long cp = d >>> 8;
+                boolean up = upper == 2 ? i == 0 : upper == 1;
+                long m = cp < 0x80 ? (up ? toUpper(cp) : toLower(cp)) : (up ? Unicode.toUpper(cp) : Unicode.toLower(cp));
+                if (Unicode.utf8Length(m) == len) put(r.b, i, m, len);
+            }
+            i += len;
         }
         return r;
+    }
+
+    private static void put(byte[] b, int at, long cp, int len) {
+        if (len == 1) {
+            b[at] = (byte) cp;
+            return;
+        }
+        long v = cp;
+        for (int k = len - 1; k > 0; k--) {
+            b[at + k] = (byte) (0x80 | (v & 0x3F));
+            v >>= 6;
+        }
+        b[at] = (byte) ((len == 2 ? 0xC0 : len == 3 ? 0xE0 : 0xF0) | v);
+    }
+
+    /** Whether a and b are the same text but for case: character by character, Unicode.fold of each the same. */
+    static boolean eqIgnoreCase(StrV a, StrV b) {
+        int i = 0;
+        int j = 0;
+        while (i < a.len && j < b.len) {
+            long x = utf8Next(a.b, a.len, i);
+            long y = utf8Next(b.b, b.len, j);
+            if (fold(a.b, i, x) != fold(b.b, j, y)) return false;
+            i += (int) (x & 7);
+            j += (int) (y & 7);
+        }
+        return i == a.len && j == b.len;
+    }
+
+    /** The fold of the character utf8Next decoded at b[i], or 0x110000 + the byte that is not UTF-8. */
+    private static long fold(byte[] b, int i, long d) {
+        return (d & 0x80) == 0 ? 0x110000 + (b[i] & 0xFF) : Unicode.fold(d >>> 8);
     }
 
     // =================================================================== text

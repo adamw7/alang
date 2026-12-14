@@ -2473,7 +2473,7 @@ public final class Checker {
             if (t == null || !Type.holdsSecret(t)) continue;
             String what = Type.isSecret(t) ? "the secret `" + exprText(a.expr()) + "`" : "`" + exprText(a.expr()) + "`, which holds a secret";
             String hint = switch (b) {
-                case PRINT, APPEND, ASSERT_EQ, TO_JSON, PANIC -> "a secret is never written out: pass it on to a host fn that takes a "
+                case PRINT, APPEND, ASSERT_EQ, TO_JSON, PANIC, CONCAT -> "a secret is never written out: pass it on to a host fn that takes a "
                     + "Secret<T>, check it with secret_eq(a, b), or sign with it: hmac_sha256(key, data)";
                 default -> "a secret can be stored, copied and passed on, and used by secret_eq and hmac_sha256; where reading it "
                     + "is intended, take its value with declassify(s)";
@@ -2481,7 +2481,7 @@ public final class Checker {
             // That it is secret says more than that the builtin wants another type.
             diags.dropSince(mark, Code.E0203, a.span());
             diags.dropSince(mark, Code.E0201, a.span());
-            diags.error(Code.E0801, a.span(), b.name + "() would reveal " + what + " (" + t + ")", hint);
+            diags.error(Code.E0801, a.span(), (c.fstring ? "the f-string" : b.name + "()") + " would reveal " + what + " (" + t + ")", hint);
         }
     }
 

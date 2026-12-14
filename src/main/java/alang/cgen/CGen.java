@@ -2769,6 +2769,13 @@ public final class CGen {
     Consumer<String> format(Call c) {
         List<Arg> args = c.args;
         String at = loc(c.span);
+        if (c.builtin == Builtin.CONCAT) {
+            List<Consumer<String>> parts = new ArrayList<>();
+            for (Arg a : args) parts.add(text(a.expr()));
+            return sink -> {
+                for (Consumer<String> p : parts) p.accept(sink);
+            };
+        }
         if (c.builtin == Builtin.FIXED) {
             String x = tmp(Type.F64, "(double)(" + lower(args.get(0).expr()) + ")");
             Type dt = args.get(1).expr().type;

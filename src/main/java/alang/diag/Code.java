@@ -106,6 +106,8 @@ public enum Code {
     E0216("type cannot be inferred",
         "The expression needs a type annotation from context, e.g. an empty array literal `[]` must be assigned to a typed list. "
             + "split, words, join and replace take their type from the variable they are stored in; split and words may also be what a for loop goes through. "
+            + "An f-string, f\"n = {n}\", and the other functions that make text (fixed, pad_left, to_json, ...) are written out by "
+            + "print, append and panic, or take the type of the str they are stored in: let line: str[64] = f\"n = {n}\"; then pass line on. "
             + "A value of a struct or enum with type parameters takes their types from where it goes, or from its fields or payload: "
             + "Option.None needs a typed variable, parameter or comparison, and a type parameter must be in a field's or payload's type.",
         "print([]);  // error\nprint(Option.None);  // error\nlet m: Option<i64> = Option.None;  // ok"),

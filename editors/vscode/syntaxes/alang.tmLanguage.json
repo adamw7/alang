@@ -34,6 +34,31 @@
         { "name": "string.quoted.triple.raw.alang", "begin": "r\"\"\"", "end": "\"\"\"" },
         { "name": "string.quoted.triple.alang", "begin": "\"\"\"", "end": "\"\"\"", "patterns": [{ "include": "#escapes" }] },
         { "name": "string.quoted.double.raw.alang", "match": "\\br\"[^\"]*\"" },
+        {
+          "name": "string.interpolated.alang",
+          "begin": "\\bf\"",
+          "end": "\"|$",
+          "patterns": [
+            { "name": "constant.character.escape.alang", "match": "\\{\\{|\\}\\}" },
+            {
+              "name": "meta.interpolation.alang",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.alang" } },
+              "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.alang" } },
+              "contentName": "source.alang",
+              "patterns": [
+                { "include": "#chars" },
+                { "include": "#numbers" },
+                { "include": "#keywords" },
+                { "include": "#types" },
+                { "include": "#calls" },
+                { "include": "#operators" }
+              ]
+            },
+            { "include": "#escapes" }
+          ]
+        },
         { "name": "string.quoted.double.alang", "begin": "\"", "end": "\"|$", "patterns": [{ "include": "#escapes" }] }
       ]
     },

@@ -38,6 +38,7 @@ syntax; this document describes semantics. Diagnostic codes are listed in [ERROR
 | integer | `42`, `-7`, `1_000_000`, `0xFF`, `0b1010` | typed by context, default `i64` |
 | float | `1.0`, `0.5`, `2.5e-3`, `1e9` | digits required on both sides of `.`; `f64` unless the context is `f32` |
 | string | `"hello\n"` | escapes `\n \t \r \0 \\ \" \' \xHH`; type `str[N]`, N its byte length |
+| f-string | `f"x = {x}, {fixed(t, 2)}"` | text with values: `concat` of its parts (§9.6) |
 | character | `'a'`, `'\n'`, `'\x7f'` | one byte; an **integer** constant (usually used as `u8`) |
 | bool | `true`, `false` | |
 
@@ -854,18 +855,28 @@ stored in: `let b: u8 = pow(2, 7);`.
 
 ### 9.3 Characters
 
-On one byte, a `u8` such as `s[i]`, a loop variable of `for c in s`, or a character literal; ASCII only,
-so every other byte is not a letter, digit or space and is left as it is.
+On one byte, a `u8` such as `s[i]`, a loop variable of `for c in s`, or an ASCII character literal, they are ASCII
+only, so every other byte is not a letter, digit or space and is left as it is. On a `u32` code point, such as a
+character of `for c in chars(s)` or a literal beyond ASCII (`'é'`), they follow Unicode 16.0, whose tables are part of
+the toolchain, so the answers are the same on every machine; on ASCII they are those of the byte. A str is changed
+character by character (§9.4).
 
-| Function | Description |
-|----------|-------------|
-| `is_digit(c)`, `is_alpha(c)`, `is_alnum(c)` | `0-9`; `a-z` and `A-Z`; either. |
-| `is_upper(c)`, `is_lower(c)` | `A-Z`; `a-z`. |
-| `is_space(c)` | Space, `\t`, `\n`, `\r`, `\x0b` or `\x0c`. |
-| `is_hex_digit(c)` | `0-9`, `a-f` or `A-F`. |
-| `is_punct(c)` | A printable ASCII character that is no letter, digit or space: ``!"#$%&'()*+,-./:;<=>?@[\]^_`{\|}~``. |
-| `is_ascii(x)` | A `u8` below 128, or a str whose every byte is. |
-| `to_upper(x)`, `to_lower(x)` | A `u8`, or every byte of a `str[N]`, with its case changed; the same type back. |
+| Function | On a `u8` byte | On a `u32` code point |
+|----------|----------------|-----------------------|
+| `is_digit(c)` | `0-9` | a decimal digit of any script (category Nd): `'٣'` |
+| `is_alpha(c)` | `a-z`, `A-Z` | a letter (category L): `'é'`, `'Ж'`, `'中'` |
+| `is_alnum(c)` | either | either |
+| `is_upper(c)`, `is_lower(c)` | `A-Z`; `a-z` | the properties Uppercase and Lowercase |
+| `is_space(c)` | space, `\t`, `\n`, `\r`, `\x0b`, `\x0c` | the property White_Space: also U+00A0, U+2003, U+3000, ... |
+| `is_hex_digit(c)` | `0-9`, `a-f`, `A-F` | the same ASCII digits |
+| `is_punct(c)` | a printable ASCII character that is no letter, digit or space: ``!"#$%&'()*+,-./:;<=>?@[\]^_`{\|}~`` | punctuation or a symbol (categories P and S): `'€'`, `'¿'` |
+| `is_ascii(x)` | below 128 (also of a str: every byte) | below 128 |
+| `to_upper(x)`, `to_lower(x)` | `a-z` and `A-Z` changed | the simple case mapping of Unicode: `to_upper('ж')` is `'Ж'`, `'ß'` is kept |
+
+`to_upper(s)` and `to_lower(s)` of a `str[N]` change every character as a code point is changed, and give back the same
+type: a character whose other case takes another number of bytes in UTF-8 (`ı`, `ſ`, the Kelvin sign, a few rare
+letters) is kept, so the text keeps its length and never traps; bytes that are not UTF-8 are kept.
+`to_upper("straße, café")` is `STRAßE, CAFÉ`.
 
 ### 9.4 Text
 
@@ -1023,8 +1034,9 @@ Text is bytes, and these read and write it as UTF-8:
 | `collapse_space(s) -> str[N]` | `s` without the ASCII whitespace at its ends, each run inside it replaced by one space: `collapse_space("  a \n\t b ")` is `a b`. |
 
 A byte that does not start a well-formed sequence is one code point of its own, U+FFFD (65533), so every
-byte belongs to exactly one code point and the same bytes always decode the same way. Case changes and
-the character classes (`is_alpha`, `to_upper`, ...) stay ASCII.
+byte belongs to exactly one code point and the same bytes always decode the same way. The character classes
+and case of a code point are Unicode's (§9.3); `trim`, `words`, `collapse_space` and the `\s` of a regular expression
+take ASCII whitespace only.
 
 ### 9.5 Collections
 
@@ -1132,13 +1144,36 @@ with `format_duration` (§9.7):
 | `to_base(n, base)` | The integer `n` in a base from 2 to 36 (otherwise R0013), with the digits `0`-`9` then `a`-`z`, no prefix, and a `-` before a negative `n`: `to_base(255, 16)` is `ff`, `to_base(-5, 2)` is `-101`. `pad_left(to_base(b, 16), 2, '0')` gives two hex digits. |
 | `variant_name(e)` | The name of the variant of the enum value `e`: `variant_name(Color.Red)` is `Red` (§9.4). |
 | `to_json(v)` | The JSON text of `v` (§9.4): `print(to_json(order));`. |
+| `concat(v...)` | The text of each value as `print` writes it, one after another, with no separator: `concat("n = ", 42)` is `n = 42`. |
 | `repeat(p, n)` | The pattern `p`, a str or `u8` byte, `n` times: `repeat("ab", 3)` is `ababab`, `repeat('-', 20)` a rule. Traps (R0013) unless `0 <= n <= 1048576` (`n` of any integer type), and when the text would be longer than 1 048 576 bytes. |
 
-They build no str when they are an argument of `print` or `append`, or the value `pad_left` or
+They build no str when they are an argument of `print`, `append`, `concat` or `panic`, or the value `pad_left` or
 `pad_right` pads (the others too): the text is written straight out, `append(mut s, "$", c / 100, ".", pad_left(c % 100, 2, '0'))`.
 Anywhere else they take the type of a typed str they are stored in, as `join` does (§9.4), and trap
 (R0004) when the text does not fit it: `let cell: str[8] = pad_left(n, 6, ' ');`. Elsewhere they are
 E0216. Their arguments are evaluated and checked before any of the text is written.
+
+**f-strings.** `f"total: {n} items, {fixed(t, 2)} EUR"` is `concat("total: ", n, " items, ", fixed(t, 2), " EUR")`: the
+text between the braces, with the escapes of a `"..."` literal, and the value of each `{expression}` as `print` writes
+it, so it goes wherever `concat` does: `print(f"n = {n}")`, `append(mut s, f" [{i}]")`, `panic(f"bad id {id}")`,
+`let line: str[64] = f"{name}: {score}";` (R0004 if the text is longer), `return f"#{n}";`. A brace of the text is
+written `{{` or `}}`. Each `{...}` holds one expression, which may not contain a quote, a brace or a line break (E0001):
+store such a part first, `let tag: str[8] = "new"; print(f"[{tag}]");`. A character literal in one is a number, as in
+`print` (W0303), but may be any character: `{count(s, '}')}`. There are no format specs: write `{fixed(x, 2)}`,
+`{pad_left(n, 3, '0')}`, `{to_base(n, 16)}`.
+
+```alang
+fn receipt(name: str[16], cents: i64) -> str[48] {
+    return f"{pad_right(name, 8, '.')} {format_decimal(cents, 2)}";
+}
+
+test "an f-string is its parts' text" {
+    let n: i64 = 3;
+    let tea: str[16] = "tea";
+    let line: str[32] = f"{n} x {receipt(tea, 350)}";
+    assert line == "3 x tea..... 3.50";
+}
+```
 
 ### 9.7 Dates
 

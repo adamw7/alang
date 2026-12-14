@@ -462,10 +462,12 @@ arg
     | expression                         # valueArg
     ;
 
+// f"x = {x}": the text of each {expression} in place, as print writes it; {{ and }} are a brace.
 literal
     : INT_LIT
     | FLOAT_LIT
     | STRING_LIT
+    | FSTRING_LIT
     | CHAR_LIT
     | TRUE
     | FALSE
@@ -643,6 +645,12 @@ STRING_LIT
     | 'r"""' .*? '"""'
     ;
 
+// f"total: {sum(xs)} of {len(xs)}": text with an expression between each { and }, which may hold no quotes,
+// braces or line breaks; {{ and }} write a brace. The parser reads each expression; the checker types the whole.
+FSTRING_LIT
+    : 'f"' (ESCAPE | '{{' | '}}' | '{' FSTRING_PART '}' | ~["\\\r\n{}])* '"'
+    ;
+
 // One character: 'a', '\n', '\x41', or one beyond ASCII, 'é', '\u{20AC}', whose value is its code point.
 // Its value is an integer constant.
 CHAR_LIT
@@ -678,6 +686,9 @@ ERROR_CHAR
     : .
     ;
 
+// The expression of an f-string: anything but quotes, braces and line breaks; a char literal may hold any of them
+// but a line break, so f"{pad_left(n, 3, '0')}" and f"{count(s, '}')}" read as written.
+fragment FSTRING_PART : (~["'{}\r\n] | '\'' (ESCAPE | ~['\\\r\n]) '\'')+ ;
 fragment DIGITS    : [0-9] ('_'? [0-9])* ;
 fragment EXPONENT  : [eE] [+-]? DIGITS ;
 fragment HEX_DIGIT : [0-9a-fA-F] ;

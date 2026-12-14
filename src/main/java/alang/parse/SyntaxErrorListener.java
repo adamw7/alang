@@ -619,7 +619,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
         if (t == ALangLexer.ERROR_CHAR) {
             String s = tok.getText();
             if (s.equals("#")) return "comments start with //";
-            if (s.equals("`")) return FORMAT_STRINGS;
+            if (s.equals("`")) return "a template string is an f-string: f\"x = {x}\"";
             if (s.equals("\"") || s.equals("'")) {
                 String escape = badEscape(tok, s.charAt(0));
                 if (escape != null) {
@@ -714,8 +714,12 @@ final class SyntaxErrorListener extends BaseErrorListener {
 
     private static final String LOOP = "there is no `loop`; use `while true limit N { ... break; }` or `for i in 0..n { ... }`";
 
-    private static final String FORMAT_STRINGS = "there are no format or template strings; pass the parts in order, "
-        + "print(\"x = \", x), or build a str with append(mut s, \"x = \", x); for decimals, fixed(x, 2)";
+    private static final String FORMAT_STRINGS = "a format string is f\"x = {x}\", with a lowercase f; there are no other "
+        + "string prefixes but r for raw text, r\"C:\\dir\"";
+
+    private static final String FSTRING = "each {...} of an f-string holds one expression with no quotes, braces or line breaks "
+        + "in it (store such a part first: let part: str[16] = ...; then f\"... {part}\"), and a brace of the text is "
+        + "written {{ or }}: f\"{{\\\"n\\\": {n}}}\"";
 
     private static final String TUPLES ="a tuple is built as (a, b), read as t.0 and t.1, and taken apart with a typed "
         + "let: let (a, b): (i64, i64) = pair;";
@@ -752,7 +756,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
                 case "f", "F", "r", "b", "s" -> true;
                 default -> false;
             }) {
-            return FORMAT_STRINGS; // f"{x}", r"...", b"...", s"..."
+            return prev.getText().equals("f") ? FSTRING : FORMAT_STRINGS; // f"{"x"}", F"{x}", b"...", s"..."
         }
         if (t == ALangLexer.CONST && expected.contains(ALangLexer.LET)) {
             return "a const is declared at the top level of the file; inside a function, use let NAME: T = value;";

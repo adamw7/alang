@@ -1,7 +1,7 @@
-error[E0001]: unexpected '"x = {x}"', expected a statement or expression
+error[E0001]: unexpected '"name = {name + "', expected a statement or expression
  --> tests/errors/E0001_format_string.al:4:12
   |
-4 |     print(f"x = {x}");
-  |            ^^^^^^^^^
-  = hint: there are no format or template strings; pass the parts in order, print("x = ", x), or build a str with append(mut s, "x = ", x); for decimals, fixed(x, 2)
+4 |     print(f"name = {name + "!"}");
+  |            ^^^^^^^^^^^^^^^^^
+  = hint: each {...} of an f-string holds one expression with no quotes, braces or line breaks in it (store such a part first: let part: str[16] = ...; then f"... {part}"), and a brace of the text is written {{ or }}: f"{{\"n\": {n}}}"
 

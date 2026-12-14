@@ -479,13 +479,25 @@ final class BuiltinCalls {
         return switch (c.builtin) {
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
                 long ch = (Long) interp.eval(args.get(0).expr(), slots);
+                if (args.get(0).expr().type.equals(Type.U32)) {
+                    yield switch (c.builtin) {
+                        case IS_DIGIT -> Unicode.isDigit(ch);
+                        case IS_ALPHA -> Unicode.isAlpha(ch);
+                        case IS_ALNUM -> Unicode.isAlnum(ch);
+                        case IS_SPACE -> Unicode.isSpace(ch);
+                        case IS_UPPER -> Unicode.isUpper(ch);
+                        case IS_HEX_DIGIT -> ch < 128 && Stdlib.isHexDigit(ch);
+                        case IS_PUNCT -> Unicode.isPunct(ch);
+                        default -> Unicode.isLower(ch);
+                    };
+                }
                 yield switch (c.builtin) {
                     case IS_DIGIT -> Stdlib.isDigit(ch);
                     case IS_ALPHA -> Stdlib.isAlpha(ch);
                     case IS_ALNUM -> Stdlib.isAlpha(ch) || Stdlib.isDigit(ch);
                     case IS_SPACE -> Stdlib.isSpace(ch);
                     case IS_UPPER -> Stdlib.isUpper(ch);
-                    case IS_HEX_DIGIT -> Stdlib.isDigit(ch) || ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F';
+                    case IS_HEX_DIGIT -> Stdlib.isHexDigit(ch);
                     case IS_PUNCT -> ch > ' ' && ch < 127 && !Stdlib.isAlpha(ch) && !Stdlib.isDigit(ch);
                     default -> Stdlib.isLower(ch);
                 };
@@ -493,7 +505,8 @@ final class BuiltinCalls {
             case TO_UPPER, TO_LOWER -> {
                 Object v = interp.eval(args.get(0).expr(), slots);
                 boolean upper = c.builtin == Builtin.TO_UPPER;
-                if (v instanceof StrV s) yield Stdlib.mapCase(s, upper, interp.meter);
+                if (v instanceof StrV s) yield Stdlib.mapCase(s, upper ? 1 : 0, interp.meter);
+                if (args.get(0).expr().type.equals(Type.U32)) yield upper ? Unicode.toUpper((Long) v) : Unicode.toLower((Long) v);
                 yield upper ? Stdlib.toUpper((Long) v) : Stdlib.toLower((Long) v);
             }
             case LAST_INDEX_OF -> {
@@ -587,6 +600,14 @@ final class BuiltinCalls {
                 StrV s = (StrV) interp.eval(args.get(1).expr(), slots);
                 byte[] sep = c.builtin == Builtin.TRY_SPLIT ? Stdlib.pattern(interp.eval(args.get(2).expr(), slots), interp.meter) : null;
                 yield Stdlib.trySplit(parts, s, sep, (Type.ListT) args.get(0).expr().type, c.span, interp.meter);
+            }
+            case CONCAT -> {
+                // Every part is evaluated before any is written, as print does, so a trap in one writes none of them.
+                Object[] values = new Object[args.size()];
+                for (int i = 0; i < values.length; i++) values[i] = interp.eval(args.get(i).expr(), slots);
+                ByteArrayOutputStream text = new ByteArrayOutputStream();
+                for (int i = 0; i < values.length; i++) Format.format(ByteSink.of(text), values[i], args.get(i).expr().type, false, interp.meter);
+                yield interp.text(c, text.toByteArray());
             }
             case FIXED -> {
                 double x = (Double) interp.eval(args.get(0).expr(), slots);
@@ -1422,20 +1443,14 @@ final class BuiltinCalls {
             case EQ_IGNORE_CASE -> {
                 StrV a = (StrV) interp.eval(args.get(0).expr(), slots);
                 StrV b = (StrV) interp.eval(args.get(1).expr(), slots);
-                if (a.len != b.len) yield false;
-                interp.meter.bytesOneByOne(a.len);
-                for (int i = 0; i < a.len; i++) if (Stdlib.toLower(a.b[i] & 0xFF) != Stdlib.toLower(b.b[i] & 0xFF)) yield false;
-                yield true;
+                interp.meter.bytesOneByOne((long) a.len + b.len);
+                yield Stdlib.eqIgnoreCase(a, b);
             }
             case CAPITALIZE -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 interp.meter.bytesOneByOne(s.len);
-                byte[] out = Arrays.copyOf(s.b, ((Type.Str) c.type).cap());
-                for (int i = 0; i < s.len; i++) {
-                    int ch = s.b[i] & 0xFF;
-                    out[i] = (byte) (i == 0 ? Stdlib.toUpper(ch) : Stdlib.toLower(ch));
-                }
-                yield new StrV(out, s.len);
+                StrV r = Stdlib.mapCase(s, 2);
+                yield new StrV(Arrays.copyOf(r.b, ((Type.Str) c.type).cap()), r.len);
             }
             case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
             case PANIC -> {

@@ -1368,6 +1368,8 @@ public final class Ast {
         public Expr asExpr;
         /** variants(E): the enum E, once the checker has replaced the argument with its variants, E.A, E.B, ... */
         public EnumDecl variantsOf;
+        /** An f-string, f"x = {x}", which the parser makes a call of concat: its diagnostics speak of the f-string. */
+        public boolean fstring;
 
         public Call(Span span, String name, Span nameSpan, List<Arg> args) {
             super(span);
