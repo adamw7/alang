@@ -1796,7 +1796,8 @@ public final class Checker {
         if (ctx.routine != null) {
             for (FnDecl v : fnArgs) if (v != null && v != DYNAMIC) ctx.routine.fnValues.add(v);
         }
-        if (f.generic() && diags.errorCount() == before && ctx.routine != null && !asWritten()) {
+        if (f.generic() && diags.errorCount() == before && ctx.routine != null && !asWritten()
+                && f.paramVars.stream().noneMatch(pv -> Type.isError(pv.type))) {
             // Every capacity, type and function of the call is known: run the copy of `f` made for them. In a function
             // that is generic itself they are not known yet; its instances make theirs when they are checked. An
             // argument whose type failed to resolve binds nothing, and the program does not run.
@@ -1814,6 +1815,9 @@ public final class Checker {
         }
         if (ctx.routine != null) ctx.routine.callees.add(c.fn);
         else if (computing != null && c.fn != null) computing.callees.add(c.fn);
+        // A parameter whose type failed to resolve (reported where it is declared) binds none of the capacities
+        // and types it names, so the result cannot be worked out: an error, which the caller reports nothing more of.
+        if (f.generic() && f.paramVars.stream().anyMatch(pv -> Type.isError(pv.type))) return Type.ERROR;
         // A result with capacity parameters, -> list[T; N], has what the arguments gave them.
         Type result = Type.substituteCaps(Type.substituteTypes(f.ret, f, types), caps);
         // A type parameter the arguments did not fix was reported; its type variable must not reach the caller.
