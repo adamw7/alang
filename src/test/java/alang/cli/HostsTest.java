@@ -234,6 +234,22 @@ class HostsTest {
     }
 
     @Test
+    void aRecordedCallWithoutItsReplyAnswersNothing() throws IOException {
+        Path p = write("shop.al", SHOP);
+        // A reply of null is recorded as one, and replays as one.
+        Path nothing = write("null.json", "[{\"fn\": \"price\", \"args\": {\"sku\": \"tea\"}, \"result\": null}]");
+        CliRun r = run("call", p.toString(), "total", "{\"skus\": [\"tea\"]}", "--replay", nothing.toString());
+        assertEquals("[{\"fn\": \"price\", \"args\": {\"sku\": \"tea\"}, \"result\": null}]", Json.write(report(r).get("host_calls")));
+        // A record with no "result", as one whose key is misspelled, does not answer null.
+        Path misspelled = write("typo.json", "[{\"fn\": \"price\", \"args\": {\"sku\": \"tea\"}, \"reslt\": 350}]");
+        Map<?, ?> error = (Map<?, ?>) report(run("call", p.toString(), "total", "{\"skus\": [\"tea\"]}", "--replay",
+            misspelled.toString())).get("error");
+        assertEquals("R0015", error.get("code"));
+        assertTrue(((String) error.get("message")).contains("call 1 of the recording, price({\"sku\": \"tea\"}), has neither a "
+            + "\"result\" nor an \"error\""), error.toString());
+    }
+
+    @Test
     void fuzzRepliesWithEveryValueOfTheResultType() throws IOException {
         Path p = write("shop.al", SHOP);
         CliRun r = run("fuzz", p.toString(), "--json");

@@ -1429,7 +1429,10 @@ final class BuiltinCalls {
                         StandardCharsets.UTF_8) + "\"");
                 }
                 long off = TimeZones.offset(z, t);
-                seconds(c, t + off);
+                if (t + off < Codecs.MIN_SECONDS || t + off > Codecs.MAX_SECONDS) {
+                    throw new Trap(Code.R0013, c.span, "format_datetime() needs a time in the years 1 to 9999 on the clock of the "
+                        + "zone, and " + t + " is " + (t + off) + " there");
+                }
                 byte[] out = Arrays.copyOf(Codecs.formatDateTime(t + off), 28);
                 int n = 20;
                 if (off != 0) {

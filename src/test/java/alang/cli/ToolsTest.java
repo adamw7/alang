@@ -158,6 +158,17 @@ class ToolsTest {
         assertEquals("{\"type\": \"number\", \"minimum\": 0.5, \"maximum\": 0.5}", param("""
             tool fn f(r: f64) -> f64 requires r == 0.5 { return r; }
             """, "r"));
+        // An f32 reads any number up to its largest, and refuses one that would round to an infinity: its range is in
+        // the schema, and a bound in a contract replaces the side it tightens, inclusive or exclusive.
+        assertEquals("{\"type\": \"number\", \"minimum\": -3.4028235E+38, \"maximum\": 3.4028235E+38}", param("""
+            tool fn f(r: f32) -> f32 { return r; }
+            """, "r"));
+        assertEquals("{\"type\": \"number\", \"exclusiveMinimum\": 0.0, \"maximum\": 3.4028235E+38}", param("""
+            tool fn f(r: f32) -> f32 requires r > 0.0 { return r; }
+            """, "r"));
+        assertEquals("{\"type\": \"number\", \"minimum\": -3.4028235E+38, \"exclusiveMaximum\": 1.0}", param("""
+            tool fn f(r: f32) -> f32 requires r <= 2.0 and r < 1.0 and r <= 1.0 { return r; }
+            """, "r"));
         // No JSON number is NaN or infinite: such a bound is left to the contract.
         assertEquals("{\"type\": \"number\"}", param("""
             const INF: f64 = 1.0 / 0.0;

@@ -870,7 +870,8 @@ final class Functions {
             ck.diags.error(Code.E0201, at.span, "`" + d.name + "` cannot be " + want);
             return null;
         }
-        if (ck.asWritten()) return null;
+        // A parameter whose type failed to resolve (reported where it is declared) binds nothing: there is no instance.
+        if (ck.asWritten() || d.paramVars.stream().anyMatch(p -> Type.isError(p.type))) return null;
         List<Integer> known = new ArrayList<>();
         int nc = Checker.anyCapacities(d);
         for (int i = 0; i < nc; i++) {

@@ -1092,6 +1092,9 @@ class CliTest {
             assertEquals(1, r.code(), r.out());
             assertTrue(r.out().startsWith("{\"ok\": false, \"error\": {\"code\": \"bad_result\", \"message\": \"result[1]: "), r.out());
         }
+        // The largest f32, as the schema gives it, reads as one; a number just past it rounds to an infinity.
+        assertEquals("{\"ok\": true, \"result\": 3.4028235E+38, \"stdout\": \"\", \"steps\": 1}\n",
+            run("call", p.toString(), "narrow", "{\"x\": 3.4028235E+38}").out());
         // A number too large for the type rounded to an infinity.
         for (String[] call : new String[][] {{"ratio", "{\"a\": 1e400, \"b\": 1}"}, {"narrow", "{\"x\": 1e39}"}}) {
             CliRun r = run("call", p.toString(), call[0], call[1]);

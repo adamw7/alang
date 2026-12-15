@@ -192,11 +192,17 @@ public final class JsonValues {
      * The JSON Schema of a type's JSON form. The `///` doc comments of structs, enums, fields and variants
      * become descriptions; every call returns new maps, which the caller may change.
      */
+    /** The largest f32, as it prints: every number up to it reads as a finite f32. */
+    static final BigDecimal F32_LIMIT = new BigDecimal(Float.toString(Float.MAX_VALUE));
+
     public static Map<String, Object> schema(Type t) {
         return switch (t) {
             case Type.Prim p -> {
                 PrimKind k = p.kind();
                 if (k == PrimKind.BOOL) yield Json.obj("type", "boolean");
+                // An f32 reads any number up to its largest, 3.4028235e38 as it prints, and refuses one beyond, which would
+                // round to an infinity: the schema says so, as it gives each integer type its range.
+                if (k == PrimKind.F32) yield Json.obj("type", "number", "minimum", F32_LIMIT.negate(), "maximum", F32_LIMIT);
                 if (k.isFloat) yield Json.obj("type", "number");
                 yield Json.obj("type", "integer", "minimum", k.min(), "maximum", k.max());
             }

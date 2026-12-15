@@ -2093,7 +2093,15 @@ static uint32_t al_tz_format(uint8_t *out, int64_t t, const uint8_t *zone, uint3
         al_trap_end(&e, line, col);
     }
     off = al_tz_offset(z, t);
-    al_tz_range(t + off, "format_datetime", line, col);
+    if (t + off < INT64_C(-62135596800) || t + off > INT64_C(253402300799)) {
+        al_out e = al_trap_begin("R0013");
+        AL_PUTS(&e, "format_datetime() needs a time in the years 1 to 9999 on the clock of the zone, and ");
+        al_fmt_i64(&e, t);
+        AL_PUTS(&e, " is ");
+        al_fmt_i64(&e, t + off);
+        AL_PUTS(&e, " there");
+        al_trap_end(&e, line, col);
+    }
     al_format_datetime(out, t + off, line, col);
     if (off == 0) return 20;
     a = off < 0 ? -off : off;

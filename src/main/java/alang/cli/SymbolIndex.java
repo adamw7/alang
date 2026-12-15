@@ -82,7 +82,7 @@ final class SymbolIndex {
     // ------------------------------------------------------------------ collecting
 
     private void declare(Object symbol, Span at) {
-        if (at == null || symbol == null) return;
+        if (at == null || symbol == null || made(symbol)) return;
         declarations.putIfAbsent(symbol, at);
         occurrences.add(new Occurrence(at, symbol, true));
     }
@@ -91,17 +91,37 @@ final class SymbolIndex {
     private final Map<LocalVar, LocalVar> captureOf = new HashMap<>();
 
     private void use(Object symbol, Span at) {
-        if (at == null || symbol == null || at.file() == null) return;
+        if (at == null || symbol == null || at.file() == null || made(symbol)) return;
         while (symbol instanceof LocalVar v && captureOf.containsKey(v)) symbol = captureOf.get(v);
+        symbol = canonical(symbol);
         occurrences.add(new Occurrence(at, symbol, false));
     }
 
-    private static Object canonical(Object symbol) {
+    /**
+     * Whether a symbol is one the checker made rather than a name written in the source: the variable a `for _` or a
+     * `for (a, b)` loop takes each element into, `$item...`, or a closure. It has no name to go to or rename.
+     */
+    private static boolean made(Object symbol) {
+        return symbol instanceof LocalVar v && v.name.startsWith("$") || symbol instanceof FnDecl f && f.closure != null;
+    }
+
+    /** The functions of each file, by name: what a name passed as a function value names. */
+    private final Map<Source, Map<String, FnDecl>> functions = new HashMap<>();
+
+    /** Each variant as declared, by where it is declared: an instance of a generic enum has copies of them. */
+    private final Map<Place, Variant> variantsAt = new HashMap<>();
+
+    private Object canonical(Object symbol) {
+        if (symbol instanceof Variant v) {
+            Variant declared = v.span == null ? null : variantsAt.get(key(v.span));
+            return declared != null ? declared : v;
+        }
         if (symbol instanceof FnDecl f) {
             while (f.origin != null) f = f.origin;
             return f;
         }
-        if (symbol instanceof Item i) return Ast.origin(i);
+        // An instance of a generic struct or enum stands for the declaration it is made from; other items are their own.
+        if (symbol instanceof StructDecl || symbol instanceof EnumDecl) return Ast.origin((Item) symbol);
         return symbol;
     }
 
@@ -116,7 +136,10 @@ final class SymbolIndex {
                 }
                 case EnumDecl e -> {
                     declare(e, word(e.span, e.name, 0));
-                    for (Variant v : e.variants) declare(v, word(v.span, v.name, 0));
+                    for (Variant v : e.variants) {
+                        declare(v, word(v.span, v.name, 0));
+                        if (v.span != null) variantsAt.putIfAbsent(key(v.span), v);
+                    }
                 }
                 case ConstDecl c -> {
                     if (c.defaultOf == null && c.fieldOf == null) declare(c, word(c.span, c.name, 0));
@@ -133,6 +156,11 @@ final class SymbolIndex {
         for (Item item : program.items) {
             if (item instanceof StructDecl || item instanceof EnumDecl || item instanceof TypeAlias) {
                 types.computeIfAbsent(item.name, k -> new ArrayList<>()).add(item);
+            }
+        }
+        for (Item item : program.items) {
+            if (item instanceof FnDecl f && f.closure == null && f.origin == null && !f.builtin && f.span != null && f.span.file() != null) {
+                functions.computeIfAbsent(f.span.file(), k -> new HashMap<>()).putIfAbsent(f.name, f);
             }
         }
         Walker w = new Walker(types);
@@ -158,7 +186,14 @@ final class SymbolIndex {
                     w.type(f.retRef);
                     for (Expr e : f.requires) w.expr(e);
                     for (Expr e : f.ensures) w.expr(e);
-                    for (Expr e : f.limits) w.expr(e);
+                    for (Expr e : f.limits) {
+                        // limit sum(cents) <= N: `cents` names a parameter of the host fn, which the checker reads by name.
+                        if (e instanceof Binary b && b.left instanceof Call c && c.name.equals("sum") && c.args.size() == 1
+                            && c.args.get(0).expr() instanceof Name n && n.local == null) {
+                            for (LocalVar v : f.paramVars) if (v.name.equals(n.name)) use(v, n.span);
+                        }
+                        w.expr(e);
+                    }
                     if (f.uses != null) {
                         for (UsedFn u : f.uses) {
                             for (FnDecl h : f.usesFns) {
@@ -243,6 +278,12 @@ final class SymbolIndex {
         return null;
     }
 
+    /** The span of {@code name} where {@code s} starts, if the source has exactly that word there; else null. */
+    static Span exact(Span s, String name) {
+        Span w = word(s, name, 0);
+        return w != null && w.line() == s.line() && w.col() == s.col() ? w : null;
+    }
+
     private static boolean matches(int[] cps, int at, String name) {
         int[] want = name.codePoints().toArray();
         for (int i = 0; i < want.length; i++) if (cps[at + i] != want[i]) return false;
@@ -313,6 +354,7 @@ final class SymbolIndex {
                     }
                 }
                 case TuplePat t -> t.elems.forEach(this::pattern);
+                case OrPat o -> o.alts.forEach(this::pattern);
                 case ListPat l -> {
                     l.prefix.forEach(this::pattern);
                     l.suffix.forEach(this::pattern);
@@ -321,7 +363,40 @@ final class SymbolIndex {
             }
         }
 
-        private EnumDecl enumOf(Variant v) {
+        /**
+         * `s.f(x)` or `ns.s.f(x)`, which parse as Enum.Variant(...), as the call of the function value in the field f of
+         * the variable s: the nodes the checker made for it all have the span of the whole call, so each name is found
+         * in its text.
+         */
+        private void valueCall(VariantCall v) {
+            CallValue cv = v.asValueCall;
+            if (cv.callee instanceof FieldAccess call) {
+                Span holder;
+                Span field;
+                if (call.target instanceof FieldAccess outer) {
+                    Span q = word(v.span, v.qualifier, 0);
+                    holder = word(v.span, v.enumName, v.qualifier.length() + 1);
+                    if (outer.target instanceof Name n && n.local != null) use(n.local, q);
+                    use(fieldOf(outer), holder);
+                } else {
+                    holder = word(v.span, v.enumName, 0);
+                    if (call.target instanceof Name n && n.local != null) use(n.local, holder);
+                }
+                field = holder == null ? null : word(holder, v.variantName, v.enumName.length() + 1);
+                use(fieldOf(call), field);
+            }
+            args(cv.args);
+        }
+
+        /** The field of a struct that {@code f} reads, as declared, or null. */
+        private Field fieldOf(FieldAccess f) {
+            if (f.fieldIndex < 0 || !(f.target.type instanceof alang.types.Type.StructT st)) return null;
+            StructDecl d = (StructDecl) Ast.origin(st.decl());
+            return f.fieldIndex < d.fields.size() ? d.fields.get(f.fieldIndex) : null;
+        }
+
+        private EnumDecl enumOf(Variant variant) {
+            Object v = canonical(variant);
             for (List<Item> items : types.values()) {
                 for (Item i : items) if (i instanceof EnumDecl e && e.variants.contains(v)) return e;
             }
@@ -342,14 +417,29 @@ final class SymbolIndex {
                     if (pick != null) use(pick, word(n.span(), n.name(), n.qualifier() == null ? 0 : n.qualifier().length() + 1));
                     for (TypeRef a : n.args()) type(a);
                 }
-                case ListRef l -> type(l.elem());
-                case ArrayRef a -> type(a.elem());
+                // A capacity may name a constant: str[MAX], list[T; MAX].
+                case StrRef st -> expr(st.cap());
+                case ListRef l -> {
+                    type(l.elem());
+                    expr(l.cap());
+                }
+                case ArrayRef a -> {
+                    type(a.elem());
+                    expr(a.len());
+                }
                 case MapRef m -> {
                     type(m.key());
                     type(m.value());
+                    expr(m.cap());
                 }
-                case SetRef s -> type(s.elem());
-                case DequeRef d -> type(d.elem());
+                case SetRef s -> {
+                    type(s.elem());
+                    expr(s.cap());
+                }
+                case DequeRef d -> {
+                    type(d.elem());
+                    expr(d.cap());
+                }
                 case TupleRef t -> t.elems().forEach(this::type);
                 case FnRef f -> {
                     f.params().forEach(this::type);
@@ -370,6 +460,9 @@ final class SymbolIndex {
                     if (n.local != null) use(n.local, n.span);
                     else if (n.constant != null) use(canonical(n.constant), n.span);
                     else if (n.function != null) use(canonical(n.function), n.span);
+                    // A function passed by its name, any(xs, is_even) or apply(xs, double): the checker gives it to the
+                    // call or its instance rather than to the name, which, as names are never shadowed, is the file's function.
+                    else if (functions.get(n.span.file()) != null) use(functions.get(n.span.file()).get(n.name), n.span);
                 }
                 case FieldAccess f -> {
                     if (f.variant != null) {
@@ -406,6 +499,7 @@ final class SymbolIndex {
                         return;
                     }
                     args(c.args);
+
                 }
                 case VariantCall v -> {
                     if (v.asCall != null) {
@@ -413,7 +507,7 @@ final class SymbolIndex {
                         return;
                     }
                     if (v.asValueCall != null) {
-                        expr(v.asValueCall);
+                        valueCall(v);
                         return;
                     }
                     if (v.variant != null) {
@@ -429,8 +523,13 @@ final class SymbolIndex {
                     use(decl, word(s.span, s.name, s.qualifier == null ? 0 : s.qualifier.length() + 1));
                     expr(s.base);
                     for (FieldInit fi : s.fields) {
+                        // The checker adds the fields the literal leaves out, from `..base` or the defaults: not written here.
+                        if (fi.value() instanceof FieldAccess fa && s.base != null && fa.target == s.base
+                            || fi.span() == s.span || fi.span().equals(s.span)) {
+                            continue;
+                        }
                         if (decl instanceof StructDecl d) {
-                            for (Field f : d.fields) if (f.name.equals(fi.name())) use(f, word(fi.span(), fi.name(), 0));
+                            for (Field f : d.fields) if (f.name.equals(fi.name())) use(f, exact(fi.span(), fi.name()));
                         }
                         expr(fi.value());
                     }

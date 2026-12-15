@@ -227,6 +227,11 @@ class HttpTransportTest {
         HttpResponse<String> junk = post(session, "not json");
         assertEquals(200, junk.statusCode());
         assertTrue(junk.body().contains("-32700"), junk.body());
+        for (String nothing : List.of("", " \n")) {
+            HttpResponse<String> empty = post(session, nothing);
+            assertEquals(200, empty.statusCode());
+            assertTrue(empty.body().contains("-32700") && empty.body().contains("the message is empty"), empty.body());
+        }
         HttpResponse<String> big = post(session, "[" + "1,".repeat(HttpTransport.MAX_BODY / 2) + "1]");
         assertEquals(413, big.statusCode());
     }
