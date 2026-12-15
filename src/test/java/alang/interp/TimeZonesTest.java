@@ -25,6 +25,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.Timeout;
 
 /**
  * The time zone table and the steps that read it give what java.time gives, for every zone, at every transition and
@@ -84,7 +85,12 @@ class TimeZonesTest {
         }
     }
 
+    /**
+     * Every zone at many local times, against java.time: 3.5 s here, most of the 6 to 9 s this class takes on a macOS
+     * runner, and past JUnit's 10 s default on a slow one, so it gets 30 s.
+     */
     @Test
+    @Timeout(30)
     void local_times_are_found_as_java_time_finds_them() {
         for (String name : TimeZones.names()) {
             ZoneId zone = ZoneId.of(name);

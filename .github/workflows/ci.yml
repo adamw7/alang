@@ -167,8 +167,9 @@ jobs:
         run: mvn -B -ntp -DskipTests package
 
       - name: CLI smoke test
-        # Exercises the packaged jar through bin/alang, which the unit tests do not.
-        timeout-minutes: 3
+        # Exercises the packaged jar through bin/alang, which the unit tests do not. 1 to 2 minutes, but on a slow
+        # macOS runner the examples took 4 to 33 s each and the step ran past 3 minutes, so it gets 5.
+        timeout-minutes: 5
         run: |
           out="$RUNNER_TEMP/alang"
           mkdir -p "$out"
