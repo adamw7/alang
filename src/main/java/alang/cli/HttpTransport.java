@@ -512,6 +512,10 @@ final class HttpTransport implements McpServer.Observer {
         }
         String sessionId = id;
         entry.put("session", sessionId);
+        if (message == null && new String(body, StandardCharsets.UTF_8).isBlank()) {
+            // Over stdio a blank line only separates messages; over HTTP the body is the message, so it is missing.
+            return respond(ex, 200, McpServer.error(null, McpServer.PARSE_ERROR, "the message is empty: a POST carries one JSON-RPC message"));
+        }
         CompletableFuture<Map<String, Object>> later = new CompletableFuture<>();
         Map<String, Object> answer = mcp.handle(session.session, body, later::complete);
         if (answer == McpServer.PENDING) {
