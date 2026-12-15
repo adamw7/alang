@@ -94,7 +94,9 @@ solutions play the model.
 
 | Option | Default | |
 |--------|---------|---|
-| `--model` | `claude-opus-5-5` | any Claude model id, or `reference` |
+| `--model` | `claude-opus-5-5` | any Claude model id, or `reference`; with `--base-url`, the model the server serves |
+| `--base-url` | | an OpenAI-compatible server to ask instead of the Claude API; see [A small model on a CPU](#a-small-model-on-a-cpu) |
+| `--system-suffix` | | with `--base-url`: text appended to the system prompt, such as ` /no_think` |
 | `--effort` | `high` | `low` to `max`, or `default` to leave it to the model |
 | `--attempts` | 3 | replies per conversation, feedback rounds included |
 | `--samples` | 1 | conversations per task and language; use 3 or more, sampling varies |
@@ -115,6 +117,29 @@ Run a single task first and scale from there.
 declines falls back to another model on the server (`fallbacks: "default"`). Coding tasks should never
 trigger that, but every reply records which model served it, and the report counts refusals and fallback
 replies so they cannot skew a comparison silently. `--no-fallbacks` turns it off.
+
+### A small model on a CPU
+
+`--base-url` points the harness at any server that speaks the OpenAI chat completions API, such as
+llama.cpp, Ollama or vLLM, so a small open model can take the benchmark on a laptop with no API key and no
+GPU. The client uses only the Python standard library; `--effort` and fallbacks do not apply. A reasoning
+model's `<think>` block is removed from each reply before the code is looked for, and is not sent back.
+
+```sh
+pip install 'llama-cpp-python[server]'                 # builds llama.cpp for this CPU
+python3 -m llama_cpp.server --model Qwen3-1.7B-Q4_K_M.gguf --model_alias qwen3-1.7b \
+    --n_ctx 24576 --logits_all false --port 8080 &
+python3 bench/bench.py run --base-url http://127.0.0.1:8080/v1 --model qwen3-1.7b \
+    --system-suffix ' /no_think' --jobs 1 --langs alang
+```
+
+The ALang system prompt is about 14,000 tokens, so give the server a context of 24k tokens or more. Use
+`--jobs 1` with a single local model: the harness runs one language's conversations after the other, and
+the server then reuses their shared system prompt instead of reading it again. On 4 cores, Qwen3-1.7B
+(4-bit) reads that prompt at about 45 tokens a second, 5 minutes the first time, and writes about 5 tokens a
+second at that length. With its thinking on, one reply can take over half an hour; ` /no_think` brings a
+conversation down to a few minutes. Ollama serves the same API at
+`http://127.0.0.1:11434/v1`.
 
 ## Fairness and limits
 

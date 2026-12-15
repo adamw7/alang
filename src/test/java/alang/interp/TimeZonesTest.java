@@ -3,11 +3,13 @@ package alang.interp;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import alang.Harness;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -19,7 +21,10 @@ import java.time.zone.ZoneRulesProvider;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
 
 /**
  * The time zone table and the steps that read it give what java.time gives, for every zone, at every transition and
@@ -97,8 +102,16 @@ class TimeZonesTest {
         }
     }
 
-    @Test
-    void the_c_functions_give_the_same() throws Exception {
+    /**
+     * Compiling tz.c with -O2 takes most of 10 s on a Windows runner, past the default limit of a test method
+     * (junit-platform.properties), so this test gets the limit of its waits for the compiler and the program.
+     */
+    @TestFactory
+    Stream<DynamicTest> the_c_functions_give_the_same() {
+        return Stream.of(Harness.dynamicTest("tz.c", Duration.ofSeconds(180), this::compareWithC));
+    }
+
+    private void compareWithC() throws Exception {
         assumeTrue(available("cc"), "no C compiler");
         List<long[]> cases = new ArrayList<>();
         for (String name : TimeZones.names()) {

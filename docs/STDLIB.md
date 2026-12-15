@@ -1,11 +1,11 @@
 # The standard library
 
-The builtins of ALang, by area, and how the names you know from other languages translate. The guide to
-writing ALang is [AGENTS.md](../AGENTS.md); every rule is in [SPEC.md](SPEC.md#9-builtins-and-the-standard-library).
+ALang's builtins by area, and how familiar names translate. Guide: [AGENTS.md](../AGENTS.md); rules:
+[SPEC.md](SPEC.md#9-builtins-and-the-standard-library).
 
 ## Translating habits
 
-Most library names are the familiar ones, called as functions (table below). These are not:
+Most names are the familiar ones, called as functions (table below). These are not:
 
 | You might write | Write in ALang |
 |-----------------|----------------|
@@ -58,9 +58,8 @@ Most library names are the familiar ones, called as functions (table below). The
 
 ## By area
 
-Builtins work on any type and capacity; no function of your own may take a builtin's name (E0108),
-though a variable may. [examples/helpers.al](../examples/helpers.al) adds tested helpers (an
-insertion-ordered map, ...).
+Builtins work on any type and capacity; no function of yours may take a builtin's name (E0108), though a
+variable may. [examples/helpers.al](../examples/helpers.al) adds tested helpers (an insertion-ordered map, ...).
 
 | Area | Functions |
 |------|-----------|
@@ -87,12 +86,12 @@ insertion-ordered map, ...).
 | Maps, sets | `var m: map[str[8], i64; 16] = [];` `m[k] = v;` `m[k]` `get(m, k)` (an `Option`) `get_or(m, k, d)` `keys(m)` `values(m)` (in key order) `first_key` `last_key` `floor_key(m, k)` `ceil_key(m, k)` (an `Option`) `insert(mut s, x)` `remove(mut m, k)` `contains` `len` `clear` `union` `intersection` `difference` `symmetric_difference` `is_subset(a, b)`; flags, a `set[E]` of an enum: `complement(s)` `to_bits(s)` `from_bits(n)` (an `Option`) |
 
 - `split`, `words`, `join`, `replace`, `split_csv`, `re_replace`, `re_split`, `frequencies` take their type
-  from the typed `let`/`var`/assignment/`return` they are the whole right side of. Pieces that do not fit
-  trap (R0004; `check` warns W0307), so on input use `try_split`/`try_words` (false, list left empty), or
-  iterate: `for p in split(s, sep) { }` builds no list and never traps; each piece has the capacity of `s`,
-  so check `len(p)` and narrow with `str[16](p)`.
-- A separator or pattern is a str or a character. `before(a, b)` is true when `a` must come first; `key(x)`
-  gives the sort key. Permutations: `sort(mut xs); var more: bool = true; while more limit 5040 { ...;
+  from the typed `let`/`var`/assignment/`return` whose whole right side they are. Pieces that do not fit trap
+  (R0004; `check` warns W0307), so on input use `try_split`/`try_words` (false, list left empty), or iterate:
+  `for p in split(s, sep) { }` builds no list and never traps; each piece has the capacity of `s`, so check
+  `len(p)` and narrow with `str[16](p)`.
+- A separator or pattern is a str or a character. `before(a, b)` is true when `a` comes first; `key(x)` gives
+  the sort key. Permutations: `sort(mut xs); var more: bool = true; while more limit 5040 { ...;
   more = next_permutation(mut xs); }`; combinations the same with `var idx: [i64; 3] = [0, 1, 2];` and
   `more = next_combination(mut idx, n);`.
 

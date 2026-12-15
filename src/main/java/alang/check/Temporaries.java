@@ -122,13 +122,7 @@ final class Temporaries {
     /** What {@link #expr} counts for {@code e} but the value of e itself: what its parts build. */
     private static long inner(Expr e) {
         return switch (e) {
-            case IntLit i -> 0;
-            case FloatLit f -> 0;
-            case StrLit s -> 0;
-            case BoolLit b -> 0;
-            case Name n -> 0;
             case FieldAccess f -> f.variant != null || f.constant != null ? 0 : expr(f.target);
-            case Index i -> Layout.add(expr(i.target), expr(i.index));
             case Call c when c.asExpr != null -> inner(c.asExpr);
             case Call c -> call(c);
             case VariantCall v when v.asCall != null -> call(v.asCall);
@@ -153,10 +147,6 @@ final class Temporaries {
                 for (FieldInit f : s.fields) t = Layout.add(t, part(f.value(), s.decl.fields.get(s.decl.fieldIndex(f.name())).type));
                 yield t;
             }
-            case Convert c -> expr(c.arg);
-            case Resize z -> expr(z.arg);
-            case Unary u -> expr(u.operand);
-            case Binary b -> Layout.add(expr(b.left), expr(b.right));
             // The Option.None or Result.Err it may return is built as the function's return type.
             case Try t -> Layout.add(expr(t.inner), t.ret == null ? 0 : Layout.size(t.ret));
             case ArrayLit a -> {
@@ -182,7 +172,6 @@ final class Temporaries {
                 }
                 yield t;
             }
-            case SliceExpr s -> Layout.add(expr(s.target), Layout.add(s.from == null ? 0 : expr(s.from), s.to == null ? 0 : expr(s.to)));
             // Only the whole value of a let, assignment or return, which value() counts.
             case LoopExpr l -> 0;
             // Its copies of the variables it reads are static: the memory report counts them.
@@ -192,6 +181,11 @@ final class Temporaries {
                 long sum = 0;
                 for (int i = 0; i < t.elems.size(); i++) sum = Layout.add(sum, part(t.elems.get(i), elems.get(i)));
                 yield sum;
+            }
+            default -> {
+                long t = 0;
+                for (Expr x : e.parts()) t = Layout.add(t, expr(x));
+                yield t;
             }
         };
     }

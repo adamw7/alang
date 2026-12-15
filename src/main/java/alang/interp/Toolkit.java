@@ -1,5 +1,6 @@
 package alang.interp;
 
+import alang.util.Json;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -19,10 +20,6 @@ public final class Toolkit {
 
     private static boolean digit(int c) {
         return c >= '0' && c <= '9';
-    }
-
-    private static int hexValue(int c) {
-        return digit(c) ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
     }
 
     /** The IPv4 address in b[from..to]: four decimal numbers 0 to 255, no 0 before another digit; or null. */
@@ -59,7 +56,7 @@ public final class Toolkit {
             if (k == 16) return null;
             int start = i;
             int v = 0;
-            while (i < to && hexValue(b[i]) >= 0 && i - start < 5) v = v * 16 + hexValue(b[i++]);
+            while (i < to && Json.hexDigit(b[i]) >= 0 && i - start < 5) v = v * 16 + Json.hexDigit(b[i++]);
             if (i < to && b[i] == '.') {
                 if (k > 12) return null;
                 byte[] four = ipv4(b, start, to);
@@ -292,7 +289,7 @@ public final class Toolkit {
         if (n != 36) return false;
         for (int i = 0; i < 36; i++) {
             boolean dash = i == 8 || i == 13 || i == 18 || i == 23;
-            if (dash ? b[i] != '-' : hexValue(b[i]) < 0) return false;
+            if (dash ? b[i] != '-' : Json.hexDigit(b[i]) < 0) return false;
         }
         return true;
     }
@@ -303,7 +300,7 @@ public final class Toolkit {
         byte[] raw = new byte[16];
         for (int i = 0, k = 0; i < 36; i++) {
             if (ns[i] == '-') continue;
-            raw[k / 2] |= (byte) (hexValue(ns[i]) << (k % 2 == 0 ? 4 : 0));
+            raw[k / 2] |= (byte) (Json.hexDigit(ns[i]) << (k % 2 == 0 ? 4 : 0));
             k++;
         }
         md.update(raw);

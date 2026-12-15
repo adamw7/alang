@@ -1,6 +1,7 @@
 package alang.interp;
 
 import alang.interp.Values.StrV;
+import alang.util.Json;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
@@ -32,10 +33,6 @@ final class WebText {
         return c >= '0' && c <= '9';
     }
 
-    private static boolean hexDigit(int c) {
-        return digit(c) || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F';
-    }
-
     /** The URL in the first n bytes of b, or null: see url_scheme for what is one. */
     static Url parseUrl(byte[] b, int n) {
         for (int i = 0; i < n; i++) {
@@ -62,7 +59,7 @@ final class WebText {
         int k = hostFrom;
         if (k < end && b[k] == '[') {
             k++;
-            while (k < end && (hexDigit(b[k]) || b[k] == ':' || b[k] == '.')) k++;
+            while (k < end && (Json.hexDigit(b[k]) >= 0 || b[k] == ':' || b[k] == '.')) k++;
             if (k >= end || b[k] != ']' || k == hostFrom + 1) return null;
             hostTo = ++k;
         } else {
@@ -131,18 +128,14 @@ final class WebText {
         };
     }
 
-    private static int hexValue(int c) {
-        return digit(c) ? c - '0' : (c | 0x20) - 'a' + 10;
-    }
-
     /** b[from..to] with + as a space and %XX as its byte, into out from 0; its length, or -1 for a bad %. */
     private static int formDecode(byte[] b, int from, int to, byte[] out) {
         int n = 0;
         for (int i = from; i < to; i++) {
             int c = b[i] & 0xff;
             if (c == '%') {
-                if (i + 2 >= to || !hexDigit(b[i + 1]) || !hexDigit(b[i + 2])) return -1;
-                out[n++] = (byte) (hexValue(b[i + 1]) * 16 + hexValue(b[i + 2]));
+                if (i + 2 >= to || Json.hexDigit(b[i + 1]) < 0 || Json.hexDigit(b[i + 2]) < 0) return -1;
+                out[n++] = (byte) (Json.hexDigit(b[i + 1]) * 16 + Json.hexDigit(b[i + 2]));
                 i += 2;
             } else {
                 out[n++] = (byte) (c == '+' ? ' ' : c);
@@ -189,8 +182,8 @@ final class WebText {
         if (i + 4 > n) return -1;
         int v = 0;
         for (int k = 0; k < 4; k++) {
-            if (!hexDigit(b[i + k])) return -1;
-            v = v * 16 + hexValue(b[i + k]);
+            if (Json.hexDigit(b[i + k]) < 0) return -1;
+            v = v * 16 + Json.hexDigit(b[i + k]);
         }
         return v;
     }

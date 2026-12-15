@@ -5,8 +5,10 @@ import alang.ast.Ast.*;
 import alang.diag.*;
 import alang.interp.*;
 import alang.types.*;
+import alang.util.Spelling;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.BiFunction;
 
 /**
  * Semantic analysis: name resolution, type checking, mutability, aliasing, exhaustiveness,
@@ -786,6 +788,12 @@ public final class Checker {
         return false;
     }
 
+    /** The list, array, set or deque type {@code make} builds of elements elem and the size {@code cap} gives, or ERROR. */
+    private Type sized(Type elem, Expr cap, Span span, String open, String what, BiFunction<Type, Integer, Type> make) {
+        int n = functions.capacity(cap, span, open + elem + "; _]", what);
+        return n == BAD_SIZE || Type.isError(elem) ? Type.ERROR : make.apply(elem, n);
+    }
+
     Type resolveType(TypeRef ref) {
         return switch (ref) {
             case PrimRef p -> Type.prim(p.kind());
@@ -793,16 +801,8 @@ public final class Checker {
                 int cap = functions.capacity(s.cap(), s.span(), "str[_]", "string capacity");
                 yield cap == BAD_SIZE ? Type.ERROR : new Type.Str(cap);
             }
-            case ListRef l -> {
-                Type elem = resolveType(l.elem());
-                int cap = functions.capacity(l.cap(), l.span(), "list[" + elem + "; _]", "list capacity");
-                yield cap == BAD_SIZE || Type.isError(elem) ? Type.ERROR : new Type.ListT(elem, cap);
-            }
-            case ArrayRef a -> {
-                Type elem = resolveType(a.elem());
-                int len = functions.capacity(a.len(), a.span(), "[" + elem + "; _]", "array length");
-                yield len == BAD_SIZE || Type.isError(elem) ? Type.ERROR : new Type.ArrayT(elem, len);
-            }
+            case ListRef l -> sized(resolveType(l.elem()), l.cap(), l.span(), "list[", "list capacity", Type.ListT::new);
+            case ArrayRef a -> sized(resolveType(a.elem()), a.len(), a.span(), "[", "array length", Type.ArrayT::new);
             case MapRef m -> {
                 Type k = resolveType(m.key());
                 if (!orderable(k, m.key().span(), "the keys of a map",
@@ -829,14 +829,9 @@ public final class Checker {
                     }
                     yield new Type.SetT(e, n);
                 }
-                int cap = functions.capacity(st.cap(), st.span(), "set[" + e + "; _]", "set capacity");
-                yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.SetT(e, cap);
+                yield sized(e, st.cap(), st.span(), "set[", "set capacity", Type.SetT::new);
             }
-            case DequeRef dq -> {
-                Type e = resolveType(dq.elem());
-                int cap = functions.capacity(dq.cap(), dq.span(), "deque[" + e + "; _]", "deque capacity");
-                yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.DequeT(e, cap);
-            }
+            case DequeRef dq -> sized(resolveType(dq.elem()), dq.cap(), dq.span(), "deque[", "deque capacity", Type.DequeT::new);
             case TupleRef t -> {
                 List<Type> elems = resolveTypes(t.elems());
                 yield elems.stream().anyMatch(Type::isError) ? Type.ERROR : new Type.TupleT(elems);
@@ -937,15 +932,9 @@ public final class Checker {
     static boolean hasFunction(Type t) {
         return switch (t) {
             case Type.FnT f -> true;
-            case Type.ListT l -> hasFunction(l.elem());
-            case Type.ArrayT a -> hasFunction(a.elem());
-            case Type.TupleT tt -> tt.elems().stream().anyMatch(Checker::hasFunction);
-            case Type.MapT m -> hasFunction(m.key()) || hasFunction(m.value());
-            case Type.SetT st -> hasFunction(st.elem());
-            case Type.DequeT d -> hasFunction(d.elem());
             case Type.StructT st -> st.decl().fields.stream().anyMatch(f -> hasFunction(f.type));
             case Type.EnumT et -> et.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(Checker::hasFunction));
-            default -> false;
+            default -> Type.elems(t).stream().anyMatch(Checker::hasFunction);
         };
     }
 
@@ -1086,17 +1075,7 @@ public final class Checker {
                 key = e.decl();
                 for (Variant v : e.decl().variants) children.addAll(v.payload);
             }
-            case Type.ArrayT a -> children.add(a.elem());
-            case Type.ListT l -> children.add(l.elem());
-            case Type.TupleT tt -> children.addAll(tt.elems());
-            case Type.MapT mt -> {
-                children.add(mt.key());
-                children.add(mt.value());
-            }
-            case Type.SetT st -> children.add(st.elem());
-            case Type.DequeT d -> children.add(d.elem());
-            default -> {
-            }
+            default -> children.addAll(Type.elems(t));
         }
         if (key != null && !visiting.add(key)) return false;
         for (Type c : children) {
@@ -1615,15 +1594,9 @@ public final class Checker {
     static boolean holdsWide(Type t) {
         return switch (t) {
             case Type.Prim p -> p.kind().wide();
-            case Type.ListT l -> holdsWide(l.elem());
-            case Type.ArrayT a -> holdsWide(a.elem());
-            case Type.SetT st -> holdsWide(st.elem());
-            case Type.DequeT d -> holdsWide(d.elem());
-            case Type.MapT m -> holdsWide(m.key()) || holdsWide(m.value());
-            case Type.TupleT tt -> tt.elems().stream().anyMatch(Checker::holdsWide);
             case Type.StructT st -> st.decl().fields.stream().anyMatch(f -> f.type != null && holdsWide(f.type));
             case Type.EnumT et -> et.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(Checker::holdsWide));
-            default -> false;
+            default -> Type.elems(t).stream().anyMatch(Checker::holdsWide);
         };
     }
 
@@ -2013,13 +1986,8 @@ public final class Checker {
         Type shallow = literalExpectedShallow(param, arg);
         if (shallow != null) return shallow;
         if (arg instanceof ArrayLit a && !a.elems.isEmpty()) {
-            Type elem = switch (param) {
-                case Type.ListT lt -> lt.elem();
-                case Type.ArrayT at -> at.elem();
-                case Type.SetT st -> st.elem();
-                default -> null;
-            };
-            if (elem == null) return null;
+            if (!(param instanceof Type.ListT || param instanceof Type.ArrayT || param instanceof Type.SetT)) return null;
+            Type elem = Type.elems(param).get(0);
             Type joined = null;
             for (Expr e : a.elems) {
                 Type t = literalExpected(elem, e);
@@ -2029,12 +1997,8 @@ public final class Checker {
             int n = a.elems.size();
             // An array of another length is reported by the literal, checked on its own.
             if (param instanceof Type.ArrayT at && at.len() >= 0 && at.len() != n) return null;
-            return switch (param) {
-                case Type.ListT lt -> new Type.ListT(joined, lt.cap() < 0 ? n : lt.cap());
-                case Type.ArrayT at -> new Type.ArrayT(joined, at.len() < 0 ? n : at.len());
-                case Type.SetT st -> new Type.SetT(joined, st.cap() < 0 ? n : st.cap());
-                default -> null;
-            };
+            Type joinedElem = joined;
+            return Type.map(param, e -> joinedElem, c -> c < 0 ? n : c);
         }
         if (arg instanceof TupleLit tl && param instanceof Type.TupleT tt && tt.elems().size() == tl.elems.size()) {
             List<Type> elems = new ArrayList<>();
@@ -2426,27 +2390,11 @@ public final class Checker {
     private static boolean mentions(Expr e, LocalVar v) {
         return switch (e) {
             case Name n -> n.local == v;
-            case FieldAccess f -> mentions(f.target, v);
-            case Index i -> mentions(i.target, v) || mentions(i.index, v);
-            case Call c -> c.args.stream().anyMatch(a -> mentions(a.expr(), v));
-            case VariantCall c -> c.args.stream().anyMatch(a -> mentions(a.expr(), v));
-            case StructLit s -> s.fields.stream().anyMatch(f -> mentions(f.value(), v));
-            case Convert c -> mentions(c.arg, v);
-            case Resize r -> mentions(r.arg, v);
-            case Unary u -> mentions(u.operand, v);
-            case Binary b -> mentions(b.left, v) || mentions(b.right, v);
-            case ArrayLit a -> a.elems.stream().anyMatch(x -> mentions(x, v));
-            case Repeat r -> mentions(r.value, v);
-            case IfExpr i -> mentions(i.cond, v) || mentions(i.then, v) || mentions(i.otherwise, v);
-            case MatchExpr m -> mentions(m.subject, v) || m.arms.stream().anyMatch(a -> a.guard() != null && mentions(a.guard(), v)
-                || mentions(a.value(), v));
-            case TupleLit t -> t.elems.stream().anyMatch(x -> mentions(x, v));
-            case SliceExpr s -> mentions(s.target, v) || s.from != null && mentions(s.from, v) || s.to != null && mentions(s.to, v);
-            case CallValue c -> mentions(c.callee, v) || c.args.stream().anyMatch(a -> mentions(a.expr(), v));
-            case Try t -> mentions(t.inner, v);
             // A closure reads a copy of each variable it names.
             case Lambda l -> l.fn.captures.containsValue(v);
-            default -> false;
+            // A repeat count is a constant.
+            case Repeat r -> mentions(r.value, v);
+            default -> e.parts().stream().anyMatch(x -> mentions(x, v));
         };
     }
 
@@ -2740,16 +2688,10 @@ public final class Checker {
     private static boolean typeVarsOwnedBy(Type t, Object owner) {
         return switch (t) {
             case Type.TypeVar v -> v.owner() == owner;
-            case Type.ListT l -> typeVarsOwnedBy(l.elem(), owner);
-            case Type.ArrayT a -> typeVarsOwnedBy(a.elem(), owner);
-            case Type.TupleT tt -> tt.elems().stream().allMatch(e -> typeVarsOwnedBy(e, owner));
-            case Type.MapT m -> typeVarsOwnedBy(m.key(), owner) && typeVarsOwnedBy(m.value(), owner);
-            case Type.SetT st -> typeVarsOwnedBy(st.elem(), owner);
-            case Type.DequeT d -> typeVarsOwnedBy(d.elem(), owner);
             case Type.FnT fn -> fn.params().stream().allMatch(e -> typeVarsOwnedBy(e, owner)) && typeVarsOwnedBy(fn.ret(), owner);
             case Type.StructT st -> Type.typeArgs(st).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
             case Type.EnumT et -> Type.typeArgs(et).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
-            default -> true;
+            default -> Type.elems(t).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
         };
     }
 
@@ -3624,22 +3566,12 @@ public final class Checker {
             case Type.Str a when to instanceof Type.Str b -> {
                 return a.cap() >= 0 && b.cap() >= 0 ? new Type[] {a, b} : null;
             }
-            case Type.ListT a when to instanceof Type.ListT b -> {
-                if (a.cap() != b.cap()) return a.elem().equals(b.elem()) && a.cap() >= 0 && b.cap() >= 0 ? new Type[] {a, b} : null;
-                fs = List.of(a.elem());
-                ts = List.of(b.elem());
-            }
-            case Type.SetT a when to instanceof Type.SetT b -> {
-                if (a.cap() != b.cap()) return a.elem().equals(b.elem()) && a.cap() >= 0 && b.cap() >= 0 ? new Type[] {a, b} : null;
-                fs = List.of(a.elem());
-                ts = List.of(b.elem());
-            }
-            case Type.MapT a when to instanceof Type.MapT b -> {
-                if (a.cap() != b.cap()) {
-                    return a.key().equals(b.key()) && a.value().equals(b.value()) && a.cap() >= 0 && b.cap() >= 0 ? new Type[] {a, b} : null;
-                }
-                fs = List.of(a.key(), a.value());
-                ts = List.of(b.key(), b.value());
+            case Type.ListT _, Type.SetT _, Type.MapT _ when to.getClass() == from.getClass() -> {
+                int a = Type.capacity(from);
+                int b = Type.capacity(to);
+                fs = Type.elems(from);
+                ts = Type.elems(to);
+                if (a != b) return fs.equals(ts) && a >= 0 && b >= 0 ? new Type[] {from, to} : null;
             }
             case Type.ArrayT a when to instanceof Type.ArrayT b && a.len() == b.len() -> {
                 fs = List.of(a.elem());
@@ -3776,10 +3708,6 @@ public final class Checker {
      */
     static boolean isConst(Expr e, boolean calls) {
         return switch (e) {
-            case IntLit i -> true;
-            case FloatLit f -> true;
-            case StrLit s -> true;
-            case BoolLit b -> true;
             case Name n -> n.capacity != null || n.function != null || n.constant != null && (n.constant.value != null
                 || calls && n.constant.computed);
             case FieldAccess f -> f.function != null || (f.constant != null ? f.constant.value != null || calls && f.constant.computed
@@ -3789,14 +3717,7 @@ public final class Checker {
             case Call c -> (c.builtin != null && c.builtin.pure || calls && c.fn != null && !c.fn.host)
                 && c.args.stream().allMatch(a -> !a.mut() && isConst(a.expr(), calls));
             case VariantCall v -> v.asCall != null ? isConst(v.asCall, calls) : v.args.stream().allMatch(a -> isConst(a.expr(), calls));
-            case StructLit s -> s.fields.stream().allMatch(f -> isConst(f.value(), calls));
-            case Convert c -> isConst(c.arg, calls);
-            case Resize r -> isConst(r.arg, calls);
-            case Unary u -> isConst(u.operand, calls);
-            case Binary b -> isConst(b.left, calls) && isConst(b.right, calls);
-            case ArrayLit a -> a.elems.stream().allMatch(x -> isConst(x, calls));
             case Repeat r -> isConst(r.value, calls);
-            case IfExpr i -> isConst(i.cond, calls) && isConst(i.then, calls) && isConst(i.otherwise, calls);
             // Its arms bind names, which need a frame.
             case MatchExpr m -> false;
             // It returns from a function.
@@ -3806,9 +3727,7 @@ public final class Checker {
             case CallValue c -> false;
             // A closure that reads no variable is a function.
             case Lambda l -> l.fn.captures.isEmpty() && l.fn.boundCaptures.isEmpty();
-            case TupleLit t -> t.elems.stream().allMatch(x -> isConst(x, calls));
-            case SliceExpr s -> isConst(s.target, calls) && (s.from == null || isConst(s.from, calls))
-                && (s.to == null || isConst(s.to, calls));
+            default -> e.parts().stream().allMatch(x -> isConst(x, calls));
         };
     }
 
@@ -3840,35 +3759,7 @@ public final class Checker {
     }
 
     static String didYouMean(String name, Collection<String> candidates) {
-        String best = null;
-        int bestD = Integer.MAX_VALUE;
-        // Sorted so that ties always resolve the same way, independent of map iteration order.
-        for (String c : new java.util.TreeSet<>(candidates)) {
-            int d = editDistance(name.toLowerCase(java.util.Locale.ROOT), c.toLowerCase(java.util.Locale.ROOT));
-            if (d < bestD) {
-                bestD = d;
-                best = c;
-            }
-        }
-        int limit = name.length() <= 3 ? 1 : name.length() <= 6 ? 2 : 3;
-        if (best != null && bestD <= limit) return "did you mean `" + best + "`?";
-        return null;
-    }
-
-    /** Optimal string alignment distance (Levenshtein plus adjacent transpositions). */
-    private static int editDistance(String a, String b) {
-        int[][] d = new int[a.length() + 1][b.length() + 1];
-        for (int i = 0; i <= a.length(); i++) d[i][0] = i;
-        for (int j = 0; j <= b.length(); j++) d[0][j] = j;
-        for (int i = 1; i <= a.length(); i++) {
-            for (int j = 1; j <= b.length(); j++) {
-                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
-                d[i][j] = Math.min(Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1), d[i - 1][j - 1] + cost);
-                if (i > 1 && j > 1 && a.charAt(i - 1) == b.charAt(j - 2) && a.charAt(i - 2) == b.charAt(j - 1)) {
-                    d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
-                }
-            }
-        }
-        return d[a.length()][b.length()];
+        String best = Spelling.closest(name, candidates, name.length());
+        return best == null ? null : "did you mean `" + best + "`?";
     }
 }

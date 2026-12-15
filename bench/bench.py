@@ -447,6 +447,51 @@ class ClaudeModel:
         )
 
 
+THINKING = re.compile(r"<think>.*?(?:</think>|\Z)", re.S)
+
+
+class LocalModel:
+    """A model behind an OpenAI-compatible chat endpoint, such as llama.cpp, Ollama or vLLM on your own machine.
+
+    Small open models run on a CPU this way, with no API key. Reasoning models that write their thinking
+    into the reply between <think> tags (Qwen3, DeepSeek-R1) have it removed before the code is looked for,
+    and it is not sent back in the conversation."""
+
+    def __init__(self, model: str, base_url: str, system_suffix: str = "", max_tokens: int = 16384,
+                 timeout: float = 3600):
+        self.model = model
+        self.system_suffix = system_suffix  # e.g. Qwen3's "/no_think"
+        self.url = base_url.rstrip("/") + "/chat/completions"
+        self.max_tokens = max_tokens
+        self.timeout = timeout  # a CPU can take minutes over one reply
+        self.fallbacks = False
+
+    def reply(self, system: str, messages: list, task: Task, lang: str) -> Reply:
+        import urllib.request
+        body = {"model": self.model, "max_tokens": self.max_tokens,
+                "messages": [{"role": "system", "content": system + self.system_suffix}, *messages]}
+        request = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY', 'none')}"})
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            data = json.load(response)
+        choice = data["choices"][0]
+        text = THINKING.sub("", choice["message"].get("content") or "").strip()
+        reason = choice.get("finish_reason")
+        usage = data.get("usage") or {}
+        cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+        return Reply(
+            text=text,
+            content=text,
+            stop_reason={"stop": "end_turn", "length": "max_tokens", None: "end_turn"}.get(reason, reason),
+            model=data.get("model") or self.model,
+            fallback=False,
+            usage={"input_tokens": (usage.get("prompt_tokens") or 0) - cached,
+                   "output_tokens": usage.get("completion_tokens") or 0,
+                   "cache_read_input_tokens": cached, "cache_creation_input_tokens": 0},
+        )
+
+
 class ScriptedModel:
     """Offline stand-in: replies with given programs in order (the last one repeats)."""
 
@@ -536,21 +581,30 @@ def cmd_run(a) -> int:
         h = lines[0]
         a.model, a.effort, a.attempts, a.samples = h["model"], h["effort"], h["max_attempts"], h["samples"]
         a.tasks, a.langs, a.no_fallbacks = ",".join(h["tasks"]), ",".join(h["langs"]), not h["fallbacks"]
+        a.base_url, a.system_suffix = h.get("base_url"), h.get("system_suffix") or ""
         done = {(r["task"], r["lang"], r["sample"]) for r in lines if r["type"] == "sample"}
     tasks = load_tasks(a.tasks.split(",") if a.tasks else None)
     langs = a.langs.split(",")
-    model = reference_model() if a.model == "reference" else ClaudeModel(a.model, a.effort, not a.no_fallbacks)
+    if a.model == "reference":
+        model = reference_model()
+    elif a.base_url:
+        model = LocalModel(a.model, a.base_url, a.system_suffix)
+        a.effort = "default"  # effort and fallbacks are Claude API settings
+    else:
+        model = ClaudeModel(a.model, a.effort, not a.no_fallbacks)
     if not a.resume:
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
-        out = Path(a.out) if a.out else RESULTS_DIR / f"{stamp}-{a.model}.jsonl"
+        out = Path(a.out) if a.out else RESULTS_DIR / f"{stamp}-{re.sub(r'[^A-Za-z0-9._-]+', '-', a.model)}.jsonl"
         out.parent.mkdir(parents=True, exist_ok=True)
         header = {"type": "run", "model": a.model, "effort": a.effort, "fallbacks": getattr(model, "fallbacks", False),
-                  "max_attempts": a.attempts, "samples": a.samples, "tasks": [t.name for t in tasks], "langs": langs,
+                  "base_url": a.base_url, "system_suffix": a.system_suffix, "max_attempts": a.attempts, "samples": a.samples, "tasks": [t.name for t in tasks], "langs": langs,
                   "alang_revision": git_revision(), "python": sys.version.split()[0], "sdk": sdk_version(),
                   "alang_max_steps": ALANG_MAX_STEPS, "python_cpu_seconds": PYTHON_CPU_SECONDS,
                   "started": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")}
         out.write_text(json.dumps(header) + "\n")
-    units = [(t, lang, s) for s in range(1, a.samples + 1) for t in tasks for lang in langs
+    # One language after the other: consecutive conversations share the system prompt, which a local server
+    # (see --base-url) can then reuse instead of reading the long ALang guide again.
+    units = [(t, lang, s) for lang in langs for s in range(1, a.samples + 1) for t in tasks
              if (t.name, lang, s) not in done]
     print(f"bench: {len(units)} conversations with {a.model} -> {out}", file=sys.stderr)
     lock = threading.Lock()
@@ -754,7 +808,8 @@ def cmd_selftest(a) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "run.jsonl"
         args = argparse.Namespace(tasks="product_mod,top_words", langs="alang,python", model="reference", effort="high",
-                                  no_fallbacks=False, attempts=3, samples=1, jobs=2, out=str(out), resume=None)
+                                  no_fallbacks=False, attempts=3, samples=1, jobs=2, out=str(out), resume=None,
+                                  base_url=None, system_suffix="")
         with open(os.devnull, "w") as devnull, contextlib.redirect_stdout(devnull), \
                 contextlib.redirect_stderr(devnull):
             code = cmd_run(args)
@@ -764,6 +819,8 @@ def cmd_selftest(a) -> int:
 
     print("The Claude API client, against a local mock server:")
     check_api_client(expect)
+    print("The local model client (OpenAI-compatible), against a local mock server:")
+    check_local_client(expect)
 
     print(f"\nselftest: {'FAILED, ' + str(len(failures)) + ' problem(s)' if failures else 'all checks passed'}")
     return 1 if failures else 0
@@ -841,6 +898,54 @@ def check_api_client(expect):
                        "cache_creation_input_tokens": 3} and not r.fallback, "token usage is recorded")
 
 
+def check_local_client(expect):
+    """Sends a conversation through LocalModel to a local server and checks the request and the parsing."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    seen = []
+    content = "<think>\nMaybe:\n```python\nwrong\n```\n</think>\n\nHere it is:\n```python\ndef f():\n    return 1\n```"
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            out = json.dumps({"model": "tiny.gguf", "choices": [{"index": 0, "finish_reason": "stop", "message": {
+                "role": "assistant", "content": content}}], "usage": {
+                "prompt_tokens": 20, "completion_tokens": 9, "prompt_tokens_details": {"cached_tokens": 15}}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        model = LocalModel("tiny", f"http://127.0.0.1:{server.server_port}/v1/")
+        r = model.reply("the system prompt", [{"role": "user", "content": "the task"}], None, "python")
+        model.reply("the system prompt", [{"role": "user", "content": "the task"},
+                                          {"role": "assistant", "content": r.content},
+                                          {"role": "user", "content": "the feedback"}], None, "python")
+    except Exception as e:
+        expect(False, f"the request failed: {type(e).__name__}: {e}")
+        return
+    finally:
+        server.shutdown()
+    path, body = seen[0]
+    expect(path == "/v1/chat/completions" and body.get("model") == "tiny"
+           and body.get("messages") == [{"role": "system", "content": "the system prompt"},
+                                        {"role": "user", "content": "the task"}],
+           "the request goes to /chat/completions with the system prompt first")
+    expect(extract_code(r.text, "python") == "def f():\n    return 1\n" and "<think>" not in r.text
+           and r.stop_reason == "end_turn" and r.model == "tiny.gguf",
+           "the thinking is dropped before the code is extracted")
+    expect(seen[1][1]["messages"][2] == {"role": "assistant", "content": r.text},
+           "the reply, without its thinking, goes back into the conversation")
+    expect(r.usage == {"input_tokens": 5, "output_tokens": 9, "cache_read_input_tokens": 15,
+                       "cache_creation_input_tokens": 0}, "token usage is recorded")
+
+
 # =============================================================================== main
 
 def main() -> int:
@@ -848,6 +953,11 @@ def main() -> int:
     sub = p.add_subparsers(dest="command", required=True)
     r = sub.add_parser("run", help="ask a model to solve the tasks and grade the results")
     r.add_argument("--model", default=DEFAULT_MODEL, help=f"model id, or `reference` for an offline dry run (default {DEFAULT_MODEL})")
+    r.add_argument("--base-url", metavar="URL",
+                   help="ask an OpenAI-compatible server instead of the Claude API, e.g. a local llama.cpp or Ollama "
+                        "at http://127.0.0.1:8080/v1; --model names the model it serves")
+    r.add_argument("--system-suffix", default="", metavar="TEXT",
+                   help="with --base-url: appended to the system prompt, e.g. ' /no_think' to turn off Qwen3's thinking")
     r.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max", "default"],
                    help="output_config.effort; `default` leaves it to the model (default high)")
     r.add_argument("--attempts", type=int, default=3, help="replies per conversation, including feedback rounds (default 3)")

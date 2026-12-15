@@ -101,14 +101,8 @@ final class FuzzInputs {
                 int min = intOf(schema.get("minLength"), 0);
                 yield mutateText(v instanceof String str ? str : "", min, max, rnd, words);
             }
-            case Type.ListT l -> {
-                yield mutateList(l.elem(), v, items(schema, l.elem()), intOf(schema.get("minItems"), 0),
-                    Math.min(l.cap(), intOf(schema.get("maxItems"), l.cap())), rnd, words);
-            }
-            case Type.DequeT d -> {
-                yield mutateList(d.elem(), v, items(schema, d.elem()), intOf(schema.get("minItems"), 0),
-                    Math.min(d.cap(), intOf(schema.get("maxItems"), d.cap())), rnd, words);
-            }
+            case Type.ListT _, Type.DequeT _ -> mutateList(Type.elementOf(t), v, items(schema, Type.elementOf(t)),
+                intOf(schema.get("minItems"), 0), Math.min(Type.capacity(t), intOf(schema.get("maxItems"), Type.capacity(t))), rnd, words);
             case Type.SetT st -> mutateList(st.elem(), v, JsonValues.schema(st.elem()), 0, st.cap(), rnd, words);
             case Type.ArrayT a -> mutateList(a.elem(), v, items(schema, a.elem()), a.len(), a.len(), rnd, words);
             case Type.StructT st -> {

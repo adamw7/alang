@@ -584,6 +584,61 @@ public final class Ast {
         Stmt(Span span) {
             this.span = span;
         }
+
+        /**
+         * Passes the expressions and blocks directly in this statement, in the order they run, to {@code expr} and
+         * {@code block}; no pattern or type, and none of a `continue`.
+         */
+        public void forEachPart(java.util.function.Consumer<Expr> expr, java.util.function.Consumer<Block> block) {
+            java.util.function.Consumer<Expr> e = x -> {
+                if (x != null) expr.accept(x);
+            };
+            java.util.function.Consumer<Block> b = x -> {
+                if (x != null) block.accept(x);
+            };
+            switch (this) {
+                case Let l -> e.accept(l.init);
+                case Destructure d -> {
+                    e.accept(d.init);
+                    b.accept(d.elseBlock);
+                }
+                case Assign a -> {
+                    e.accept(a.value);
+                    e.accept(a.target);
+                }
+                case If i -> {
+                    for (int k = 0; k < i.conds.size(); k++) {
+                        e.accept(i.conds.get(k));
+                        b.accept(i.blocks.get(k));
+                    }
+                    b.accept(i.elseBlock);
+                }
+                case While w -> {
+                    e.accept(w.limit);
+                    e.accept(w.cond);
+                    e.accept(w.guard);
+                    b.accept(w.body);
+                }
+                case For f -> {
+                    e.accept(f.from);
+                    e.accept(f.to);
+                    e.accept(f.step);
+                    b.accept(f.body);
+                }
+                case Match m -> {
+                    e.accept(m.subject);
+                    for (Arm a : m.arms) {
+                        e.accept(a.guard());
+                        b.accept(a.body());
+                    }
+                }
+                case Return r -> e.accept(r.value);
+                case Assert a -> e.accept(a.cond);
+                case ExprStmt x -> e.accept(x.expr);
+                case Break k -> e.accept(k.value);
+                case Continue c -> { }
+            }
+        }
     }
 
     public static final class Let extends Stmt {
@@ -1148,6 +1203,47 @@ public final class Ast {
 
         Expr(Span span) {
             this.span = span;
+        }
+
+        /**
+         * The expressions directly inside this one, in the order they are evaluated. Not among them: the statements of a
+         * loop or closure (a LoopExpr's or Lambda's parts are none), what a call or variant stands for once checked
+         * (asExpr, asCall), or the base of a struct value.
+         */
+        public List<Expr> parts() {
+            List<Expr> out = new ArrayList<>();
+            switch (this) {
+                case FieldAccess f -> out.add(f.target);
+                case Index i -> Collections.addAll(out, i.target, i.index);
+                case SliceExpr s -> Collections.addAll(out, s.target, s.from, s.to);
+                case Call c -> args(c.args, out);
+                case VariantCall v -> args(v.args, out);
+                case CallValue c -> {
+                    out.add(c.callee);
+                    args(c.args, out);
+                }
+                case StructLit s -> s.fields.forEach(f -> out.add(f.value()));
+                case Convert c -> out.add(c.arg);
+                case Resize r -> out.add(r.arg);
+                case Unary u -> out.add(u.operand);
+                case Binary b -> Collections.addAll(out, b.left, b.right);
+                case Try t -> out.add(t.inner);
+                case ArrayLit a -> out.addAll(a.elems);
+                case TupleLit t -> out.addAll(t.elems);
+                case Repeat r -> Collections.addAll(out, r.value, r.count);
+                case IfExpr i -> Collections.addAll(out, i.cond, i.then, i.otherwise);
+                case MatchExpr m -> {
+                    out.add(m.subject);
+                    for (ExprArm a : m.arms) Collections.addAll(out, a.guard(), a.value());
+                }
+                default -> { }
+            }
+            out.removeIf(Objects::isNull);
+            return out;
+        }
+
+        private static void args(List<Arg> args, List<Expr> out) {
+            if (args != null) for (Arg a : args) out.add(a.expr());
         }
 
         /** Places evaluate to the storage they name; everything else builds a new value. */

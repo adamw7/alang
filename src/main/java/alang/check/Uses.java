@@ -115,37 +115,14 @@ final class Uses {
 
         void stmt(Stmt s) {
             switch (s) {
-                case Let l -> {
-                    lets.add(l);
-                    read(l.init);
-                }
-                case Destructure d -> {
-                    patterns.add(d.pattern);
-                    read(d.init);
-                    if (d.elseBlock != null) block(d.elseBlock);
-                }
+                case Let l -> lets.add(l);
+                case Destructure d -> patterns.add(d.pattern);
+                case While w when w.pattern != null -> patterns.add(w.pattern);
                 case Assign a -> {
                     // `x += 1` uses x only to change it, so it is not a read of x.
                     written(a.target);
                     read(a.value);
-                }
-                case If i -> {
-                    for (Expr c : i.conds) read(c);
-                    for (Block b : i.blocks) block(b);
-                    if (i.elseBlock != null) block(i.elseBlock);
-                }
-                case While w -> {
-                    if (w.pattern != null) patterns.add(w.pattern);
-                    read(w.cond);
-                    if (w.guard != null) read(w.guard);
-                    read(w.limit);
-                    block(w.body);
-                }
-                case For f -> {
-                    read(f.from);
-                    if (f.to != null) read(f.to);
-                    if (f.step != null) read(f.step);
-                    block(f.body);
+                    return;
                 }
                 case Match m -> {
                     read(m.subject);
@@ -154,17 +131,11 @@ final class Uses {
                         if (a.guard() != null) read(a.guard());
                         block(a.body());
                     }
+                    return;
                 }
-                case Return r -> {
-                    if (r.value != null) read(r.value);
-                }
-                case Assert a -> read(a.cond);
-                case ExprStmt e -> read(e.expr);
-                case Break b -> {
-                    if (b.value != null) read(b.value);
-                }
-                case Continue c -> { }
+                default -> { }
             }
+            s.forEachPart(this::read, this::block);
         }
 
         /** A place that is stored to: its root changes, and its indexes are read. */
@@ -186,11 +157,6 @@ final class Uses {
             switch (e) {
                 case Name n -> {
                     if (n.local != null) read.add(n.local);
-                }
-                case FieldAccess f -> read(f.target);
-                case Index i -> {
-                    read(i.target);
-                    read(i.index);
                 }
                 case Call c when c.asExpr != null -> read(c.asExpr);
                 case Call c -> {
@@ -215,48 +181,12 @@ final class Uses {
                 }
                 case VariantCall v -> {
                     if (v.asValueCall != null) read(v.asValueCall);
-                    for (Arg a : v.args) read(a.expr());
-                }
-                case CallValue c -> {
-                    read(c.callee);
-                    for (Arg a : c.args) read(a.expr());
-                }
-                case StructLit s -> {
-                    for (FieldInit f : s.fields) read(f.value());
-                }
-                case Convert c -> read(c.arg);
-                case Resize r -> read(r.arg);
-                case Unary u -> read(u.operand);
-                case Binary b -> {
-                    read(b.left);
-                    read(b.right);
-                }
-                case ArrayLit a -> {
-                    for (Expr x : a.elems) read(x);
-                }
-                case Repeat r -> read(r.value);
-                case IfExpr i -> {
-                    read(i.cond);
-                    read(i.then);
-                    read(i.otherwise);
+                    v.parts().forEach(this::read);
                 }
                 case MatchExpr m -> {
-                    read(m.subject);
-                    for (ExprArm a : m.arms) {
-                        patterns.add(a.pattern());
-                        if (a.guard() != null) read(a.guard());
-                        read(a.value());
-                    }
+                    for (ExprArm a : m.arms) patterns.add(a.pattern());
+                    m.parts().forEach(this::read);
                 }
-                case SliceExpr s -> {
-                    read(s.target);
-                    if (s.from != null) read(s.from);
-                    if (s.to != null) read(s.to);
-                }
-                case TupleLit t -> {
-                    for (Expr x : t.elems) read(x);
-                }
-                case Try t -> read(t.inner);
                 case LoopExpr l -> {
                     stmt(l.loop);
                     read(l.otherwise);
@@ -266,10 +196,7 @@ final class Uses {
                     read.addAll(l.fn.captures.values());
                     read.addAll(l.fn.boundCaptures.values());
                 }
-                case IntLit i -> { }
-                case FloatLit f -> { }
-                case StrLit s -> { }
-                case BoolLit b -> { }
+                default -> e.parts().forEach(this::read);
             }
         }
     }
