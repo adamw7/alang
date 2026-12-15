@@ -1609,7 +1609,8 @@ What answers:
   wrote on its standard error; under `serve`, that and the command line go to the server's log instead, and
   the call fails with a brief reason (§10).
 - **`run`, `call` and `debug`**, `--replay FILE`: the calls a run recorded, answered again in order; a call
-  with another name or other arguments than the next one recorded gets no answer.
+  with another name or other arguments than the next one recorded gets no answer, as does one whose record
+  has neither a `"result"` nor an `"error"`.
 - **`fuzz`**, the fuzzer: each host fn replies with values of its result type at their limits, as a tool's
   arguments are chosen, first with the plainest value and then, in up to 200 more calls, each value in turn
   with each set of arguments. A reply that breaks the host fn's own `ensures`, which the program says the

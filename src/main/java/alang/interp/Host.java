@@ -139,6 +139,11 @@ public interface Host {
             throw new Failure("call " + (i + 1) + " is " + call + ", but the recording has " + recorded);
         }
         if (rec.get("error") instanceof String error) throw new Failure(error);
+        // Every call recorded has its reply, null included, or its error: a record with neither, as one whose
+        // "result" is misspelled, would otherwise answer null.
+        if (!rec.containsKey("result")) {
+            throw new Failure("call " + (i + 1) + " of the recording, " + recorded + ", has neither a \"result\" nor an \"error\"");
+        }
         return rec.get("result");
     }
 
