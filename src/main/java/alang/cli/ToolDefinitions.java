@@ -208,13 +208,37 @@ public final class ToolDefinitions {
     /** {@code c} is the bound as JSON: the shortest decimal that reads back as the constant. */
     private static void floatBound(Map<String, Object> node, BinOp op, Object c) {
         switch (op) {
-            case GT -> raise(node, "exclusiveMinimum", c);
-            case GE -> raise(node, "minimum", c);
-            case LT -> lower(node, "exclusiveMaximum", c);
-            case LE -> lower(node, "maximum", c);
+            case GT -> bound(node, "minimum", "exclusiveMinimum", c, true, 1);
+            case GE -> bound(node, "minimum", "exclusiveMinimum", c, false, 1);
+            case LT -> bound(node, "maximum", "exclusiveMaximum", c, true, -1);
+            case LE -> bound(node, "maximum", "exclusiveMaximum", c, false, -1);
             default -> {
-                raise(node, "minimum", c);
-                lower(node, "maximum", c);
+                bound(node, "minimum", "exclusiveMinimum", c, false, 1);
+                bound(node, "maximum", "exclusiveMaximum", c, false, -1);
+            }
+        }
+    }
+
+    /**
+     * A bound on one side of a number, inclusive or exclusive ({@code side} 1 below, -1 above), set unless the schema
+     * already has one as tight: further in, or as far and exclusive. One side keeps one bound, as the f32's range and a
+     * `requires r > 0.0` would otherwise leave both a minimum and an exclusiveMinimum.
+     */
+    private static void bound(Map<String, Object> node, String inclusiveKey, String exclusiveKey, Object c, boolean exclusive, int side) {
+        boolean oldExclusive = node.get(exclusiveKey) != null;
+        Object old = oldExclusive ? node.get(exclusiveKey) : node.get(inclusiveKey);
+        if (old != null) {
+            int k = compare(c, old) * side;
+            if (k < 0 || k == 0 && (oldExclusive || !exclusive)) return;
+        }
+        node.remove(inclusiveKey);
+        node.remove(exclusiveKey);
+        node.put(exclusive ? exclusiveKey : inclusiveKey, c);
+        // The lower bound before the upper, as a range reads.
+        if (side > 0) {
+            for (String k : List.of("maximum", "exclusiveMaximum")) {
+                Object v = node.remove(k);
+                if (v != null) node.put(k, v);
             }
         }
     }

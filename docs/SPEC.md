@@ -1334,7 +1334,7 @@ each within `--max-steps`.
 |------------|------|
 | `bool` | boolean |
 | integers | integer, range-checked (`minimum`/`maximum` in the schema) |
-| floats | number; JSON has no NaN or infinity, so a result holding one fails with `bad_result`, and an argument too large for the type is rejected |
+| floats | number; JSON has no NaN or infinity, so a result holding one fails with `bad_result`, and an argument too large for the type is rejected (an `f32`'s range, ±3.4028235e38, is in the schema) |
 | `str[N]` | string of at most N UTF-8 bytes; a result that is not UTF-8 text fails with `bad_result` |
 | `[T; N]` | array of exactly N items |
 | `list[T; N]` | array of at most N items |
