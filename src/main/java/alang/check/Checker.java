@@ -8,6 +8,7 @@ import alang.types.*;
 import alang.util.Spelling;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.BiFunction;
 
 /**
  * Semantic analysis: name resolution, type checking, mutability, aliasing, exhaustiveness,
@@ -787,6 +788,12 @@ public final class Checker {
         return false;
     }
 
+    /** The list, array, set or deque type {@code make} builds of elements elem and the size {@code cap} gives, or ERROR. */
+    private Type sized(Type elem, Expr cap, Span span, String open, String what, BiFunction<Type, Integer, Type> make) {
+        int n = functions.capacity(cap, span, open + elem + "; _]", what);
+        return n == BAD_SIZE || Type.isError(elem) ? Type.ERROR : make.apply(elem, n);
+    }
+
     Type resolveType(TypeRef ref) {
         return switch (ref) {
             case PrimRef p -> Type.prim(p.kind());
@@ -794,16 +801,8 @@ public final class Checker {
                 int cap = functions.capacity(s.cap(), s.span(), "str[_]", "string capacity");
                 yield cap == BAD_SIZE ? Type.ERROR : new Type.Str(cap);
             }
-            case ListRef l -> {
-                Type elem = resolveType(l.elem());
-                int cap = functions.capacity(l.cap(), l.span(), "list[" + elem + "; _]", "list capacity");
-                yield cap == BAD_SIZE || Type.isError(elem) ? Type.ERROR : new Type.ListT(elem, cap);
-            }
-            case ArrayRef a -> {
-                Type elem = resolveType(a.elem());
-                int len = functions.capacity(a.len(), a.span(), "[" + elem + "; _]", "array length");
-                yield len == BAD_SIZE || Type.isError(elem) ? Type.ERROR : new Type.ArrayT(elem, len);
-            }
+            case ListRef l -> sized(resolveType(l.elem()), l.cap(), l.span(), "list[", "list capacity", Type.ListT::new);
+            case ArrayRef a -> sized(resolveType(a.elem()), a.len(), a.span(), "[", "array length", Type.ArrayT::new);
             case MapRef m -> {
                 Type k = resolveType(m.key());
                 if (!orderable(k, m.key().span(), "the keys of a map",
@@ -830,14 +829,9 @@ public final class Checker {
                     }
                     yield new Type.SetT(e, n);
                 }
-                int cap = functions.capacity(st.cap(), st.span(), "set[" + e + "; _]", "set capacity");
-                yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.SetT(e, cap);
+                yield sized(e, st.cap(), st.span(), "set[", "set capacity", Type.SetT::new);
             }
-            case DequeRef dq -> {
-                Type e = resolveType(dq.elem());
-                int cap = functions.capacity(dq.cap(), dq.span(), "deque[" + e + "; _]", "deque capacity");
-                yield cap == BAD_SIZE || Type.isError(e) ? Type.ERROR : new Type.DequeT(e, cap);
-            }
+            case DequeRef dq -> sized(resolveType(dq.elem()), dq.cap(), dq.span(), "deque[", "deque capacity", Type.DequeT::new);
             case TupleRef t -> {
                 List<Type> elems = resolveTypes(t.elems());
                 yield elems.stream().anyMatch(Type::isError) ? Type.ERROR : new Type.TupleT(elems);

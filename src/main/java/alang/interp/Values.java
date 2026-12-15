@@ -169,13 +169,9 @@ public final class Values {
             m.bytes(s.cap());
             return new StrV(Arrays.copyOf(sv.b, s.cap()), sv.len);
         }
-        if (target instanceof Type.ListT l && v instanceof ListV lv && lv.items.length != l.cap()) {
-            m.slots(l.cap());
-            return new ListV(Arrays.copyOf(lv.items, l.cap()), lv.len);
-        }
-        if (target instanceof Type.SetT s && v instanceof ListV lv && lv.items.length != s.cap()) {
-            m.slots(s.cap());
-            return new ListV(Arrays.copyOf(lv.items, s.cap()), lv.len);
+        if ((target instanceof Type.ListT || target instanceof Type.SetT) && v instanceof ListV lv && lv.items.length != Type.capacity(target)) {
+            m.slots(Type.capacity(target));
+            return new ListV(Arrays.copyOf(lv.items, Type.capacity(target)), lv.len);
         }
         if (target instanceof Type.MapT mt && v instanceof MapV mv && mv.keys.length != mt.cap()) {
             m.slots(2L * mt.cap());

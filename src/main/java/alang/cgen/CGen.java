@@ -2533,20 +2533,11 @@ public final class CGen {
                     .append("        if (!").append(e).append("(j, &out->v[i])) return 0;\n    }\n")
                     .append("    return al_json_eat(j, ']');\n");
             }
-            case Type.DequeT d -> {
-                String e = jsonFn(d.elem());
-                b.append("    out->head = 0;\n    out->len = 0;\n    if (!al_json_eat(j, '[')) return 0;\n    if (al_json_eat(j, ']')) return 1;\n")
-                    .append("    for (;;) {\n        if (out->len >= ").append(d.cap()).append("u || !").append(e)
-                    .append("(j, &out->v[out->len])) return 0;\n")
-                    .append("        out->len++;\n        if (al_json_eat(j, ']')) return 1;\n        if (!al_json_eat(j, ',')) return 0;\n    }\n");
-            }
-            case Type.ListT l -> {
-                String e = jsonFn(l.elem());
-                b.append("    out->len = 0;\n    if (!al_json_eat(j, '[')) return 0;\n    if (al_json_eat(j, ']')) return 1;\n")
-                    .append("    for (;;) {\n        if (out->len >= ").append(l.cap()).append("u || !").append(e)
-                    .append("(j, &out->v[out->len])) return 0;\n")
-                    .append("        out->len++;\n        if (al_json_eat(j, ']')) return 1;\n        if (!al_json_eat(j, ',')) return 0;\n    }\n");
-            }
+            case Type.DequeT _, Type.ListT _ -> b.append(t instanceof Type.DequeT ? "    out->head = 0;\n" : "")
+                .append("    out->len = 0;\n    if (!al_json_eat(j, '[')) return 0;\n    if (al_json_eat(j, ']')) return 1;\n")
+                .append("    for (;;) {\n        if (out->len >= ").append(Type.capacity(t)).append("u || !").append(jsonFn(Type.elementOf(t)))
+                .append("(j, &out->v[out->len])) return 0;\n")
+                .append("        out->len++;\n        if (al_json_eat(j, ']')) return 1;\n        if (!al_json_eat(j, ',')) return 0;\n    }\n");
             case Type.TupleT tt -> {
                 b.append("    if (!al_json_eat(j, '[')) return 0;\n");
                 for (int i = 0; i < tt.elems().size(); i++) {
