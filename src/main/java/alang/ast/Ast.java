@@ -576,7 +576,49 @@ public final class Ast {
 
     // =================================================================== statements
 
-    public record Block(Span span, List<Stmt> stmts) {}
+    /**
+     * A block of statements. Its list is complete when the block is made: nothing adds to it later, so the block keeps
+     * the same statements as an array too, which the interpreter runs through without a call of List.get each.
+     */
+    public static final class Block {
+        private final Span span;
+        private final List<Stmt> stmts;
+        private final Stmt[] array;
+
+        public Block(Span span, List<Stmt> stmts) {
+            this.span = span;
+            this.stmts = stmts;
+            this.array = stmts.toArray(new Stmt[0]);
+        }
+
+        public Span span() {
+            return span;
+        }
+
+        public List<Stmt> stmts() {
+            return stmts;
+        }
+
+        /** The statements, in order: the array itself, which the caller must not change. */
+        public Stmt[] array() {
+            return array;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Block b && Objects.equals(span, b.span) && stmts.equals(b.stmts);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(span, stmts);
+        }
+
+        @Override
+        public String toString() {
+            return "Block[span=" + span + ", stmts=" + stmts + "]";
+        }
+    }
 
     public abstract static sealed class Stmt {
         public final Span span;
