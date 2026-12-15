@@ -80,7 +80,7 @@ jobs:
     name: C backend (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # CBackendTest: every program in tests/run and examples built by gcc and clang and run beside the
-    # interpreter, 1 to 3 minutes. Surefire kills the test JVM after 360 s (pom.xml).
+    # interpreter, 1 to 2 minutes. Surefire kills the test JVM after 360 s (pom.xml).
     timeout-minutes: 12
     strategy:
       fail-fast: false
@@ -115,7 +115,16 @@ jobs:
 
       - name: Test the C backend
         timeout-minutes: 8
-        run: mvn -B -ntp test -Dtest=CBackendTest
+        # Two programs at a time: each test waits on its compilers and programs most of the time, and one at a time
+        # Windows took 254 s of the 360 s Surefire allows (and once went past it), more with each program added.
+        # Two at a time halve that. A pool of 3 threads runs 2 tests: one thread waits on the tests of the class.
+        run: >-
+          mvn -B -ntp test -Dtest=CBackendTest
+          -Djunit.jupiter.execution.parallel.enabled=true
+          -Djunit.jupiter.execution.parallel.mode.default=concurrent
+          -Djunit.jupiter.execution.parallel.config.strategy=fixed
+          -Djunit.jupiter.execution.parallel.config.fixed.parallelism=3
+          -Djunit.jupiter.execution.parallel.config.fixed.max-pool-size=3
 
   package:
     name: Packaged jar (${{ matrix.os }})

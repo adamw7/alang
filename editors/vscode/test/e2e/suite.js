@@ -10,6 +10,7 @@ const vscode = require('vscode');
 const workspace = process.env.ALANG_E2E_WORKSPACE;
 const calls = process.env.ALANG_E2E_CALLS;
 const transcript = process.env.ALANG_E2E_TRANSCRIPT;
+const result = process.env.ALANG_E2E_RESULT;
 const file = (name) => path.join(workspace, name);
 const uri = (name) => vscode.Uri.file(file(name));
 
@@ -153,6 +154,44 @@ async function startingFrom(f, what) {
   return back;
 }
 
+/**
+ * The code actions for a range, as `vscode.executeCodeActionProvider` gives them, asked for again when the answer
+ * is empty. VS Code drops a code action request, and answers it with no actions at all, when the set of code
+ * action providers for the file changes while the request runs: when a built-in extension that started with VS
+ * Code (git, Copilot, ...) registers one. Four times on CI, the first request of "Apply every ALang fix" got nothing
+ * that way, a moment after the extension had published the diagnostics it fixes. Only an empty answer is asked
+ * again, and the provider still has to offer every action the test asserts.
+ */
+async function codeActions(doc, range, kind) {
+  const args = kind === undefined ? [doc.uri, range] : [doc.uri, range, kind];
+  const start = Date.now();
+  let tries = 0;
+  const actions = await until(async () => {
+    tries++;
+    const got = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', ...args);
+    return got && got.length > 0 && got;
+  }, () => `code actions for ${path.basename(doc.uri.fsPath)} ${JSON.stringify(range)}${kind ? ` of kind ${kind}` : ''}`
+    + ` (asked ${tries} times); the diagnostics there: ${JSON.stringify(alangDiagnostics(path.basename(doc.uri.fsPath)).map(codeOf))}`,
+  10000);
+  if (tries > 1) console.log(`        note: VS Code gave no code actions ${tries - 1} time(s), and these after ${Date.now() - start} ms`);
+  return actions;
+}
+
+/**
+ * Waits for the built-in extensions that start with VS Code (activation event `*` or `onStartupFinished`) to be
+ * active before the first test, so that they register their providers before the tests ask VS Code for anything,
+ * rather than during a request (see codeActions). An extension that does not activate in time is named, and the
+ * tests go on.
+ */
+async function settle(ms = 30000) {
+  const starting = () => vscode.extensions.all.filter((e) => !e.isActive
+    && (e.packageJSON.activationEvents || []).some((a) => a === '*' || a === 'onStartupFinished'));
+  const start = Date.now();
+  while (starting().length > 0 && Date.now() - start < ms) await sleep(100);
+  const left = starting().map((e) => e.id);
+  if (left.length > 0) console.log(`  note: still not active after ${ms} ms, the tests go on without them: ${left.join(', ')}`);
+}
+
 /** Runs a command that asks for text in an input box, and accepts what the box offers. */
 async function acceptingInput(run) {
   let done = false;
@@ -199,7 +238,7 @@ test('opening a file reports the first error, at the right place, linked to its 
 test('the quick fix replaces && with and, and saving re-checks', async () => {
   const doc = await open('main.al');
   const andAnd = await startingFrom(() => alangDiagnostics('main.al').find((d) => codeOf(d) === 'E0001'), 'E0001 on main.al');
-  const actions = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri, andAnd.range);
+  const actions = await codeActions(doc, andAnd.range);
   assert.ok(actions.some((a) => a.title === 'Explain E0001'), actions.map((a) => a.title).join(', '));
   const fix = actions.find((a) => a.kind && a.kind.value === 'quickfix' && a.edit);
   assert.ok(fix, 'a quick fix');
@@ -215,8 +254,7 @@ test('Apply every ALang fix, then errors in an imported file show on that file',
   const doc = await open('main.al');
   await startingFrom(() => alangDiagnostics('main.al').find((d) => codeOf(d) === 'E0219'), 'E0219 on main.al');
   // Asked for exactly as "editor.codeActionsOnSave": {"source.fixAll.alang": "explicit"} asks.
-  const actions = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', doc.uri,
-    new vscode.Range(0, 0, 0, 0), vscode.CodeActionKind.SourceFixAll.append('alang').value);
+  const actions = await codeActions(doc, new vscode.Range(0, 0, 0, 0), vscode.CodeActionKind.SourceFixAll.append('alang').value);
   const all = actions.find((a) => a.title === 'Apply every ALang fix');
   assert.ok(all, actions.map((a) => a.title).join(', '));
   assert.ok(await vscode.workspace.applyEdit(all.edit));
@@ -407,6 +445,7 @@ async function run() {
   fs.writeFileSync(file('broken.al'), 'fn main() {\n');
   fs.writeFileSync(file('sig.al'), 'fn main() {\n    let p: i64 = clamp(5, ');
 
+  await settle();
   const failures = [];
   let current = null;
   vscode.workspace.onDidCloseTextDocument((d) => {
@@ -426,6 +465,8 @@ async function run() {
   }
   for (const t of vscode.window.terminals) t.dispose();
   console.log(`\n${tests.length} test(s): ${tests.length - failures.length} passed, ${failures.length} failed`);
+  // For run.js, which then tells a test that failed apart from a VS Code that crashed on its way out.
+  if (result) fs.writeFileSync(result, JSON.stringify({ tests: tests.length, failed: failures }));
   if (failures.length) throw new Error(`failed: ${failures.join('; ')}`);
 }
 

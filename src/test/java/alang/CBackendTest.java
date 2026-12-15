@@ -23,7 +23,9 @@ import org.junit.jupiter.api.*;
  *
  * <p>Tagged {@value #TAG}: CI runs this class in a job of its own, beside the other tests
  * ({@code mvn test -Dtest=CBackendTest}), and leaves it out of theirs ({@code -DexcludedGroups=c-backend}),
- * because it takes as long as all of them together. {@code mvn verify} runs it with the rest.
+ * because it takes as long as all of them together. {@code mvn verify} runs it with the rest. That job runs two of
+ * its tests at a time (JUnit's parallel execution, set on its command line), so each test keeps to a directory of its
+ * own and shares nothing it changes with the others.
  */
 @Tag(CBackendTest.TAG)
 class CBackendTest {

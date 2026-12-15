@@ -120,13 +120,17 @@ async function main() {
     'telemetry.telemetryLevel': 'off',
   }, null, 2));
 
+  // What the suite wrote once every test had run: { tests, failed: [names] }.
+  const result = path.join(root, 'result.json');
   let failed = false;
   try {
     await runTests({
       vscodeExecutablePath,
       extensionDevelopmentPath: extension,
       extensionTestsPath: path.join(__dirname, 'suite.js'),
-      extensionTestsEnv: { ALANG_E2E_WORKSPACE: workspace, ALANG_E2E_CALLS: calls, ALANG_E2E_TRANSCRIPT: transcript },
+      extensionTestsEnv: {
+        ALANG_E2E_WORKSPACE: workspace, ALANG_E2E_CALLS: calls, ALANG_E2E_TRANSCRIPT: transcript, ALANG_E2E_RESULT: result,
+      },
       launchArgs: [
         workspace,
         '--disable-extensions',
@@ -139,11 +143,32 @@ async function main() {
     });
   } catch (err) {
     console.error(err && err.message ? err.message : err);
-    failed = true;
+    failed = !crashedAfterPassing(err, result);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
   process.exit(failed ? 1 : 0);
+}
+
+/**
+ * Whether VS Code was killed by a signal after the suite had run every test and all had passed. Once, VS Code
+ * 1.80.0 hung for minutes on its way out after all 17 tests had passed (its file watcher was killed) and then died of
+ * a SIGSEGV. Its own crash is not a failure of the extension: it is reported as a warning on the run. A failed test, a
+ * suite that did not finish, or VS Code exiting with an error code still fails the run.
+ */
+function crashedAfterPassing(err, result) {
+  if (!err || !err.signal || !fs.existsSync(result)) return false;
+  let report;
+  try {
+    report = JSON.parse(fs.readFileSync(result, 'utf8'));
+  } catch {
+    return false;
+  }
+  if (!(report.tests > 0) || !Array.isArray(report.failed) || report.failed.length > 0) return false;
+  const message = `VS Code ${process.env.ALANG_VSCODE_VERSION || 'stable'} was killed by ${err.signal} after all `
+    + `${report.tests} end-to-end tests had passed`;
+  console.error(process.env.GITHUB_ACTIONS ? `::warning title=VS Code crashed on exit::${message}` : `warning: ${message}`);
+  return true;
 }
 
 function shQuote(s) {
