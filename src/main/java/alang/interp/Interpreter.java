@@ -558,9 +558,8 @@ public final class Interpreter {
 
     private int execBlock(Block b, Object[] slots) {
         if (debugger != null) return debugBlock(b, slots);
-        List<Stmt> stmts = b.stmts();
-        for (int k = 0, n = stmts.size(); k < n; k++) {
-            int r = exec(stmts.get(k), slots);
+        for (Stmt s : b.array()) {
+            int r = exec(s, slots);
             if (r != NORMAL) return r;
         }
         return NORMAL;
@@ -659,7 +658,12 @@ public final class Interpreter {
 
     private int run(Stmt s, Object[] slots) {
         step(s.span);
+        // The switch tries its cases one after another: the commonest statements first.
         return switch (s) {
+            case Assign a -> {
+                assign(a, slots);
+                yield NORMAL;
+            }
             case Let l -> {
                 slots[l.var.slot] = Values.coerce(owned(l.init, slots), l.var.type, meter);
                 if (scoped) {
@@ -669,26 +673,20 @@ public final class Interpreter {
                 }
                 yield NORMAL;
             }
-            case Assign a -> {
-                assign(a, slots);
-                yield NORMAL;
-            }
-            case Destructure d -> {
-                // Matching the pattern binds its names; one that can fail has an else block, which leaves.
-                Object v = Values.coerce(owned(d.init, slots), d.init.type, meter);
-                if (scoped) callStack.peek().truncate(callStack.peek().mark);
-                if (matches(d.pattern, v, slots) || d.elseBlock == null) yield NORMAL;
-                int r = execBlock(d.elseBlock, slots);
-                if (r == NORMAL) throw new IllegalStateException("the else block of a let ran to its end");
-                yield r;
-            }
             case If i -> {
                 for (int k = 0; k < i.conds.size(); k++) if ((Boolean) eval(i.conds.get(k), slots)) yield execBlock(i.blocks.get(k), slots);
                 yield i.elseBlock != null ? execBlock(i.elseBlock, slots) : NORMAL;
             }
-            case While w -> whileLoop(w, slots);
+            case ExprStmt e -> {
+                eval(e.expr, slots);
+                yield NORMAL;
+            }
+            case Return r -> {
+                retVal = r.value == null ? null : owned(r.value, slots);
+                yield RETURN;
+            }
             case For f -> f.isRange() ? rangeLoop(f, slots) : eachLoop(f, slots);
-            case Match m -> match(m, slots);
+            case While w -> whileLoop(w, slots);
             case Break b -> {
                 if (b.value != null) {
                     breakValue = Values.coerce(owned(b.value, slots), b.target.valueType, meter);
@@ -701,16 +699,18 @@ public final class Interpreter {
                 jumpTarget = c.target;
                 yield CONTINUE;
             }
-            case Return r -> {
-                retVal = r.value == null ? null : owned(r.value, slots);
-                yield RETURN;
+            case Match m -> match(m, slots);
+            case Destructure d -> {
+                // Matching the pattern binds its names; one that can fail has an else block, which leaves.
+                Object v = Values.coerce(owned(d.init, slots), d.init.type, meter);
+                if (scoped) callStack.peek().truncate(callStack.peek().mark);
+                if (matches(d.pattern, v, slots) || d.elseBlock == null) yield NORMAL;
+                int r = execBlock(d.elseBlock, slots);
+                if (r == NORMAL) throw new IllegalStateException("the else block of a let ran to its end");
+                yield r;
             }
             case Assert a -> {
                 assertStmt(a, slots);
-                yield NORMAL;
-            }
-            case ExprStmt e -> {
-                eval(e.expr, slots);
                 yield NORMAL;
             }
         };
@@ -1124,12 +1124,9 @@ public final class Interpreter {
                 if (n.local.byRef) yield (Ref) slots[n.local.slot];
                 yield new SlotRef(slots, n.local.slot);
             }
-            case FieldAccess f -> {
-                StructV sv = (StructV) ref(f.target, slots).get();
-                yield new SlotRef(sv.fields, f.fieldIndex);
-            }
+            case FieldAccess f -> new SlotRef(((StructV) placeValue(f.target, slots)).fields, f.fieldIndex);
             case Index ix -> {
-                Object container = ref(ix.target, slots).get();
+                Object container = placeValue(ix.target, slots);
                 if (ix.target.type instanceof Type.MapT mt) {
                     // m[k] as a place is the value k has, so k must be there (R0003), as when it is read; it is looked up
                     // now, where the place is evaluated. Only `m[k] = v` adds a key (see assign). Nothing can add or remove
@@ -1142,6 +1139,40 @@ public final class Interpreter {
             }
             default -> throw new IllegalStateException("not a place");
         };
+    }
+
+    /**
+     * What the place {@code place} holds: {@code ref(place, slots).get()}, with the same checks, in the same order, at
+     * the same cost, but without making a Ref for it or for each place it is part of.
+     */
+    private Object placeValue(Expr place, Object[] slots) {
+        return switch (place) {
+            case Name n -> local(n.local, slots);
+            case FieldAccess f -> ((StructV) placeValue(f.target, slots)).fields[f.fieldIndex];
+            case Index ix -> {
+                Object container = placeValue(ix.target, slots);
+                if (ix.target.type instanceof Type.MapT mt) {
+                    MapV m = (MapV) container;
+                    yield m.vals[Stdlib.mapIndex(m, eval(ix.index, slots), mt.key(), ix.span, meter)];
+                }
+                yield element(container, (Long) eval(ix.index, slots), ix);
+            }
+            default -> throw new IllegalStateException("not a place");
+        };
+    }
+
+    /**
+     * Element i of an array, list, deque or str: {@code elementRef(container, i, ix).get()}, without the Ref. An index
+     * out of bounds traps there, as does every index of a u64 past the largest long, which is negative here.
+     */
+    private Object element(Object container, long i, Index ix) {
+        if (container instanceof ArrV a) {
+            Object[] items = a.items;
+            if (i >= 0 && i < items.length) return items[(int) i];
+        } else if (container instanceof ListV l) {
+            if (i >= 0 && i < l.len) return l.items[(int) i];
+        }
+        return elementRef(container, i, ix).get();
     }
 
     private Ref elementRef(Object container, long i, Index ix) {
@@ -1219,6 +1250,26 @@ public final class Interpreter {
 
     private Object evalNode(Expr e, Object[] slots) {
         return switch (e) {
+            // The switch tries its cases one after another, so the commonest that eval leaves to it come first. One case
+            // for each kind of node, as a guarded case that fails starts the search for a case again.
+            case FieldAccess f -> {
+                if (f.constant != null) yield constant(f.constant);
+                if (f.function != null) yield f.function;
+                yield f.variant != null ? new EnumV(f.variant.index, new Object[0])
+                    : ((StructV) eval(f.target, slots)).fields[f.fieldIndex];
+            }
+            case Index ix -> {
+                Object container = eval(ix.target, slots);
+                if (ix.target.type instanceof Type.MapT mt) {
+                    yield Stdlib.mapGet((MapV) container, eval(ix.index, slots), mt.key(), ix.span, meter);
+                }
+                yield element(container, (Long) eval(ix.index, slots), ix);
+            }
+            case Call c -> {
+                if (c.asExpr != null) yield eval(c.asExpr, slots);
+                if (c.builtin != null) yield builtin(c, slots);
+                yield c.fn != null ? callUser(c, slots) : callValue((FnDecl) local(c.fnParam, slots), c.args, c.span, slots);
+            }
             case IntLit i -> i.runtimeValue();
             case FloatLit f -> f.valueAs(Type.kind(f.type));
             case StrLit s -> {
@@ -1232,26 +1283,6 @@ public final class Interpreter {
                 if (n.local == null) yield constant(n.constant);
                 Object v = slots[n.local.slot];
                 yield n.local.byRef ? ((Ref) v).get() : v;
-            }
-            // One case for each kind of node, as a guarded case that fails starts the search for a case again.
-            case FieldAccess f -> {
-                if (f.constant != null) yield constant(f.constant);
-                if (f.function != null) yield f.function;
-                yield f.variant != null ? new EnumV(f.variant.index, new Object[0])
-                    : ((StructV) eval(f.target, slots)).fields[f.fieldIndex];
-            }
-            case Index ix -> {
-                Object container = eval(ix.target, slots);
-                if (ix.target.type instanceof Type.MapT mt) {
-                    yield Stdlib.mapGet((MapV) container, eval(ix.index, slots), mt.key(), ix.span, meter);
-                }
-                long i = (Long) eval(ix.index, slots);
-                yield elementRef(container, i, ix).get();
-            }
-            case Call c -> {
-                if (c.asExpr != null) yield eval(c.asExpr, slots);
-                if (c.builtin != null) yield builtin(c, slots);
-                yield c.fn != null ? callUser(c, slots) : callValue((FnDecl) local(c.fnParam, slots), c.args, c.span, slots);
             }
             case CallValue c -> callValue((FnDecl) eval(c.callee, slots), c.args, c.span, slots);
             case Lambda l -> {
@@ -1432,8 +1463,9 @@ public final class Interpreter {
      * operands, as (kind << 8) | (class << 4) | operator. For two integers of the same kind (i64, or one narrower
      * than 64 bits) or two floats of the same kind, fast() works out the result in a few instructions; it returns
      * null whenever it cannot be sure of it (an overflow, a division by zero, ...), and arith or compare then runs
-     * the operation as before, trapping as they do. A shift, a u64, an i128 or u128, a bool and anything else run
-     * there too. The results, and the steps a run counts, are the same either way.
+     * the operation as before, trapping as they do. A shift of an integer of 64 bits or fewer has a plan of its own
+     * (C_SHL, C_SHR), whatever the kind of its amount. Any other operator on a u64, an i128 or u128, a bool and anything
+     * else run there too. The results, and the steps a run counts, are the same either way.
      */
     private static final int OP_SLOW = 1;
     private static final int OP_AND = 2;
@@ -1441,9 +1473,24 @@ public final class Interpreter {
     private static final int C_I64 = 1 << 4;
     private static final int C_NARROW = 2 << 4;
     private static final int C_FLOAT = 3 << 4;
+    private static final int C_SHL = 4 << 4;
+    private static final int C_SHR = 5 << 4;
     private static final int ADD = 1, SUB = 2, MUL = 3, DIV = 4, MOD = 5, BAND = 6, BOR = 7, BXOR = 8, EQ = 9,
         NE = 10, LT = 11, LE = 12, GT = 13, GE = 14;
     private static final PrimKind[] KINDS = PrimKind.values();
+    /** For each kind, by its ordinal: its smallest and largest value, its width, as fastNarrow and the shifts use them. */
+    private static final long[] MIN = new long[KINDS.length];
+    private static final long[] MAX = new long[KINDS.length];
+    private static final int[] BITS = new int[KINDS.length];
+
+    static {
+        for (PrimKind k : KINDS) {
+            if (k == PrimKind.BOOL || k.isFloat || k.wide()) continue;
+            MIN[k.ordinal()] = IntOps.minValue(k);
+            MAX[k.ordinal()] = IntOps.maxValue(k);
+            BITS[k.ordinal()] = k.bits;
+        }
+    }
 
     /** For each operator, what works out its plan from the types of its operands: one function each, made once. */
     private static final java.util.function.ToIntBiFunction<Type, Type>[] PLANS = plans();
@@ -1457,9 +1504,15 @@ public final class Interpreter {
     }
 
     /** The plan of op on a left operand of kind k and a right one of kind rk (either null when not a number). */
-    private static int classify(BinOp op, PrimKind k, PrimKind rk) {
+    static int classify(BinOp op, PrimKind k, PrimKind rk) {
         if (op == BinOp.AND) return OP_AND;
         if (op == BinOp.OR) return OP_OR;
+        if ((op == BinOp.SHL || op == BinOp.SHR) && k != null && rk != null && !k.isFloat && !k.wide() && k != PrimKind.BOOL
+            && !rk.isFloat && !rk.wide() && rk != PrimKind.BOOL) {
+            // An integer of 64 bits or fewer shifted by one: the amount's own kind matters only for the trap of one
+            // out of range, which arith makes.
+            return k.ordinal() << 8 | (op == BinOp.SHL ? C_SHL : C_SHR);
+        }
         if (k == null || k != rk || k == PrimKind.BOOL || k.wide() || k == PrimKind.U64) return OP_SLOW;
         int o = switch (op) {
             case ADD -> ADD;
@@ -1483,13 +1536,31 @@ public final class Interpreter {
     }
 
     /** l op r by the fast path of plan f, or null to leave it to arith or compare. */
-    private static Object fast(int f, Object l, Object r) {
+    static Object fast(int f, Object l, Object r) {
         return switch (f & 0xF0) {
             case C_I64 -> fastI64(f & 15, (Long) l, (Long) r);
             case C_NARROW -> fastNarrow(f, (Long) l, (Long) r);
             case C_FLOAT -> fastFloat(f, (Double) l, (Double) r);
+            case C_SHL -> fastShift(f, true, (Long) l, (Long) r);
+            case C_SHR -> fastShift(f, false, (Long) l, (Long) r);
             default -> null;
         };
+    }
+
+    /**
+     * x << n or x >> n of the kind of plan f, as IntOps.shl and IntOps.shr work them out, for an amount from 0 to one
+     * less than the width; null for any other, which traps in arith. A u64 amount past the largest long is negative
+     * here, so it is left to arith too.
+     */
+    private static Object fastShift(int f, boolean left, long x, long n) {
+        int k = f >>> 8;
+        int bits = BITS[k];
+        if (n < 0 || n >= bits) return null;
+        int s = (int) n;
+        if (!left) return MIN[k] < 0 ? x >> s : x >>> s;
+        long r = x << s;
+        if (bits == 64) return r;
+        return MIN[k] < 0 ? (r << (64 - bits)) >> (64 - bits) : r & MAX[k];
     }
 
     private static Object fastI64(int op, long x, long y) {
@@ -1525,8 +1596,8 @@ public final class Interpreter {
             case MOD: return y == 0 ? null : (Object) (x % y);
             default: return bitsOrOrder(op, x, y);
         }
-        PrimKind k = KINDS[f >>> 8];
-        return r < IntOps.minValue(k) || r > IntOps.maxValue(k) ? null : (Object) r;
+        int k = f >>> 8;
+        return r < MIN[k] || r > MAX[k] ? null : (Object) r;
     }
 
     /** x op y for &, |, ^ and the comparisons, of integers other than u64, which compare as signed longs. */

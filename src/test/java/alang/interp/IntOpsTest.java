@@ -146,6 +146,32 @@ class IntOpsTest {
     }
 
     @Test
+    void the_interpreters_fast_shifts_agree_with_shl_and_shr() {
+        for (PrimKind k : INTS) {
+            for (PrimKind amountKind : INTS) {
+                for (Ast.BinOp op : new Ast.BinOp[] {Ast.BinOp.SHL, Ast.BinOp.SHR}) {
+                    int plan = Interpreter.classify(op, k, amountKind);
+                    for (int i = 0; i < 500; i++) {
+                        long a = sample(k);
+                        // Half the amounts in range, half any value of the amount's kind, most of those out of range.
+                        long n = i % 2 == 0 ? Long.remainderUnsigned(next(), k.bits) : sample(amountKind);
+                        Object fast = Interpreter.fast(plan, a, n);
+                        long expected;
+                        try {
+                            expected = op == Ast.BinOp.SHL ? IntOps.shl(k, amountKind, a, n, null) : IntOps.shr(k, amountKind, a, n, null);
+                        } catch (Trap t) {
+                            // An amount out of range is left to the slow path, which traps.
+                            assertNull(fast, k.name + " " + op + " " + n);
+                            continue;
+                        }
+                        assertEquals(expected, fast, k.name + " " + value(k, a) + " " + op + " " + value(amountKind, n));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     void shifts_wrap_to_the_width_and_trap_on_an_amount_out_of_range() {
         for (PrimKind k : INTS) {
             BigInteger modulus = BigInteger.ONE.shiftLeft(k.bits);
