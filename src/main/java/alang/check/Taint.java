@@ -385,21 +385,12 @@ final class Taint {
         private Label expr(Expr e) {
             if (e == null) return Label.CLEAN;
             return switch (e) {
-                case IntLit x -> Label.CLEAN;
-                case FloatLit x -> Label.CLEAN;
-                case StrLit x -> Label.CLEAN;
-                case BoolLit x -> Label.CLEAN;
                 case Name n -> n.local != null ? of(n.local) : n.function != null ? fnValue(n.function) : Label.CLEAN;
                 case FieldAccess f -> f.function != null ? fnValue(f.function) : f.constant != null ? Label.CLEAN : expr(f.target);
-                case Index i -> expr(i.target).join(expr(i.index));
-                case SliceExpr s -> expr(s.target).join(expr(s.from)).join(expr(s.to));
                 case Call c -> call(c);
                 case VariantCall v -> {
                     if (v.asCall != null) yield call(v.asCall);
-                    if (v.asValueCall != null) yield expr(v.asValueCall);
-                    Label l = Label.CLEAN;
-                    if (v.args != null) for (Arg a : v.args) l = l.join(expr(a.expr()));
-                    yield l;
+                    yield v.asValueCall != null ? expr(v.asValueCall) : exprs(v.parts());
                 }
                 case CallValue cv -> {
                     Label callee = expr(cv.callee);
@@ -415,19 +406,12 @@ final class Taint {
                     for (FieldInit f : s.fields) l = l.join(expr(f.value()));
                     yield l;
                 }
-                case Convert c -> expr(c.arg);
-                case Resize r -> expr(r.arg);
-                case Unary u -> expr(u.operand);
-                case Binary b -> expr(b.left).join(expr(b.right));
                 case Try t -> {
                     // A failure is returned as it is: Result.Err(why) of an untrusted reply goes back to the caller.
                     Label l = expr(t.inner);
                     returns(l);
                     yield l;
                 }
-                case TupleLit t -> exprs(t.elems);
-                case ArrayLit a -> exprs(a.elems);
-                case Repeat r -> expr(r.value).join(expr(r.count));
                 case MatchExpr m -> {
                     Label v = expr(m.subject);
                     Label l = Label.CLEAN;
@@ -454,6 +438,7 @@ final class Taint {
                     }
                     yield fnValue(l.fn);
                 }
+                default -> exprs(e.parts());
             };
         }
 

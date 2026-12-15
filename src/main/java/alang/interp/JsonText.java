@@ -37,13 +37,8 @@ public final class JsonText {
                 }
             }
             case Type.Str s -> quote(out, (StrV) v, at, meter);
-            case Type.ArrayT a -> {
-                Object[] items = ((ArrV) v).items;
-                elements(out, items, items.length, a.elem(), at, meter);
-            }
-            case Type.ListT l -> elements(out, ((ListV) v).items, ((ListV) v).len, l.elem(), at, meter);
-            case Type.DequeT d -> elements(out, ((DequeV) v).asList().items, ((DequeV) v).len, d.elem(), at, meter);
-            case Type.SetT st -> elements(out, ((ListV) v).items, ((ListV) v).len, st.elem(), at, meter);
+            case Type.ArrayT _, Type.ListT _, Type.DequeT _, Type.SetT _ ->
+                elements(out, Stdlib.items(v), Stdlib.length(v), Type.elems(t).get(0), at, meter);
             case Type.TupleT tt -> {
                 out.write('[');
                 for (int i = 0; i < tt.elems().size(); i++) {

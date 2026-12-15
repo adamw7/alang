@@ -266,57 +266,26 @@ final class SymbolIndex {
             for (Stmt s : b.stmts()) stmt(s);
         }
 
+        /** A statement's own names, then the expressions and blocks in it. */
         void stmt(Stmt s) {
             switch (s) {
                 case Let l -> {
                     declare(l.var, l.nameSpan);
                     type(l.typeRef);
-                    expr(l.init);
                 }
                 case Destructure d -> {
                     type(d.typeRef);
-                    expr(d.init);
                     pattern(d.pattern);
-                    block(d.elseBlock);
                 }
-                case Assign a -> {
-                    expr(a.target);
-                    expr(a.value);
-                }
-                case If i -> {
-                    for (Expr c : i.conds) expr(c);
-                    for (Block b : i.blocks) block(b);
-                    block(i.elseBlock);
-                }
-                case While w -> {
-                    expr(w.cond);
-                    if (w.pattern != null) pattern(w.pattern);
-                    expr(w.limit);
-                    expr(w.guard);
-                    block(w.body);
-                }
+                case While w -> pattern(w.pattern);
                 case For f -> {
                     declare(f.var, f.nameSpan);
                     declare(f.indexVar, f.indexSpan);
-                    expr(f.from);
-                    expr(f.to);
-                    expr(f.step);
-                    block(f.body);
                 }
-                case Match m -> {
-                    expr(m.subject);
-                    for (Arm a : m.arms) {
-                        pattern(a.pattern());
-                        expr(a.guard());
-                        block(a.body());
-                    }
-                }
-                case Break b -> expr(b.value);
-                case Return r -> expr(r.value);
-                case Assert a -> expr(a.cond);
-                case ExprStmt e -> expr(e.expr);
-                case Continue c -> { }
+                case Match m -> m.arms.forEach(a -> pattern(a.pattern()));
+                default -> { }
             }
+            s.forEachPart(this::expr, this::block);
         }
 
         void pattern(Pattern p) {
@@ -390,10 +359,6 @@ final class SymbolIndex {
             }
         }
 
-        void exprs(List<Expr> es) {
-            if (es != null) for (Expr e : es) expr(e);
-        }
-
         void args(List<Arg> as) {
             if (as != null) for (Arg a : as) expr(a.expr());
         }
@@ -421,15 +386,6 @@ final class SymbolIndex {
                             if (f.fieldIndex < d.fields.size()) use(d.fields.get(f.fieldIndex), f.nameSpan);
                         }
                     }
-                }
-                case Ast.Index i -> {
-                    expr(i.target);
-                    expr(i.index);
-                }
-                case SliceExpr s -> {
-                    expr(s.target);
-                    expr(s.from);
-                    expr(s.to);
                 }
                 case Call c -> {
                     if (c.op != null) use(c.op, c.nameSpan);
@@ -468,10 +424,6 @@ final class SymbolIndex {
                     }
                     args(v.args);
                 }
-                case CallValue c -> {
-                    expr(c.callee);
-                    args(c.args);
-                }
                 case StructLit s -> {
                     Object decl = s.decl == null ? null : canonical(s.decl);
                     use(decl, word(s.span, s.name, s.qualifier == null ? 0 : s.qualifier.length() + 1));
@@ -483,22 +435,9 @@ final class SymbolIndex {
                         expr(fi.value());
                     }
                 }
-                case Convert c -> expr(c.arg);
                 case Resize r -> {
                     type(r.targetRef);
                     expr(r.arg);
-                }
-                case Unary u -> expr(u.operand);
-                case Binary b -> {
-                    expr(b.left);
-                    expr(b.right);
-                }
-                case Try t -> expr(t.inner);
-                case TupleLit t -> exprs(t.elems);
-                case ArrayLit a -> exprs(a.elems);
-                case Repeat r -> {
-                    expr(r.value);
-                    expr(r.count);
                 }
                 case MatchExpr m -> {
                     expr(m.subject);
@@ -512,11 +451,6 @@ final class SymbolIndex {
                     stmt(l.loop);
                     expr(l.otherwise);
                 }
-                case IfExpr i -> {
-                    expr(i.cond);
-                    expr(i.then);
-                    expr(i.otherwise);
-                }
                 case Lambda l -> {
                     FnDecl f = l.fn;
                     captureOf.putAll(f.captures);
@@ -528,7 +462,7 @@ final class SymbolIndex {
                     type(f.retRef);
                     block(f.body);
                 }
-                default -> { }
+                default -> e.parts().forEach(this::expr);
             }
         }
     }

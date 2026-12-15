@@ -2,6 +2,7 @@ package alang.check;
 
 import alang.ast.Ast.*;
 import alang.types.Type;
+import java.util.List;
 
 /**
  * Byte sizes and alignments of ALang values, following the C layout used by the C backend:
@@ -33,42 +34,19 @@ public final class Layout {
             // C has no zero-length arrays, so the C backend gives the str[0] of "" a one-byte buffer.
             case Type.Str s -> align(add(4, Math.max(1, s.cap())), 4);
             case Type.ArrayT a -> mul(size(a.elem()), a.len());
-            case Type.ListT l -> {
-                long al = Math.max(4, align(l.elem()));
-                yield align(add(align(4, align(l.elem())), mul(size(l.elem()), l.cap())), al);
+            // struct { uint32_t len; T v[N]; }, with a uint32_t head before len for a deque.
+            case Type.ListT _, Type.SetT _, Type.DequeT _ -> {
+                Type e = Type.elems(t).get(0);
+                yield align(add(align(t instanceof Type.DequeT ? 8 : 4, align(e)), mul(size(e), Type.capacity(t))), align(t));
             }
-            case Type.StructT s -> {
-                long off = 0;
-                long al = 1;
-                for (Field f : s.decl().fields) {
-                    long fa = align(f.type);
-                    off = add(align(off, fa), size(f.type));
-                    al = Math.max(al, fa);
-                }
-                yield align(Math.max(off, 1), al);
-            }
-            case Type.SetT st -> size(new Type.ListT(st.elem(), st.cap()));
-            // struct { uint32_t head; uint32_t len; T v[N]; }
-            case Type.DequeT d -> {
-                long al = Math.max(4, align(d.elem()));
-                yield align(add(align(8, align(d.elem())), mul(size(d.elem()), d.cap())), al);
-            }
+            case Type.StructT s -> fields(s.decl().fields.stream().map(f -> f.type).toList());
             case Type.MapT mt -> {
                 // struct { uint32_t len; K k[N]; V v[N]; }
                 long keys = add(align(4, align(mt.key())), mul(size(mt.key()), mt.cap()));
                 long vals = add(align(keys, align(mt.value())), mul(size(mt.value()), mt.cap()));
                 yield align(vals, align(t));
             }
-            case Type.TupleT tt -> {
-                long off = 0;
-                long al = 1;
-                for (Type e : tt.elems()) {
-                    long ea = align(e);
-                    off = add(align(off, ea), size(e));
-                    al = Math.max(al, ea);
-                }
-                yield align(Math.max(off, 1), al);
-            }
+            case Type.TupleT tt -> fields(tt.elems());
             case Type.EnumT e -> enumSize(e.decl());
             // Only instances are laid out, whose types are all known. A function value is the number of its function.
             case Type.TypeVar v -> 0;
@@ -76,6 +54,18 @@ public final class Layout {
             case Type.Void v -> 0;
             case Type.Error err -> 0;
         };
+    }
+
+    /** The size of a C struct of members of the given types, in order: at least 1, a multiple of its alignment. */
+    private static long fields(List<Type> types) {
+        long off = 0;
+        long al = 1;
+        for (Type e : types) {
+            long ea = align(e);
+            off = add(align(off, ea), size(e));
+            al = Math.max(al, ea);
+        }
+        return align(Math.max(off, 1), al);
     }
 
     private static long enumSize(EnumDecl d) {
@@ -99,7 +89,6 @@ public final class Layout {
             case Type.Prim p -> p.kind().size;
             case Type.Str s -> 4;
             case Type.ArrayT a -> align(a.elem());
-            case Type.ListT l -> Math.max(4, align(l.elem()));
             case Type.StructT s -> {
                 long al = 1;
                 for (Field f : s.decl().fields) al = Math.max(al, align(f.type));
@@ -110,9 +99,7 @@ public final class Layout {
                 for (Type e : tt.elems()) al = Math.max(al, align(e));
                 yield al;
             }
-            case Type.SetT st -> Math.max(4, align(st.elem()));
-            case Type.DequeT d -> Math.max(4, align(d.elem()));
-            case Type.MapT mt -> Math.max(4, Math.max(align(mt.key()), align(mt.value())));
+            case Type.ListT _, Type.SetT _, Type.DequeT _, Type.MapT _ -> Math.max(4, Type.elems(t).stream().mapToLong(Layout::align).max().orElse(1));
             case Type.EnumT e -> {
                 long al = 4;
                 for (Variant v : e.decl().variants) {

@@ -5,6 +5,7 @@ import alang.ast.Ast.*;
 import alang.diag.*;
 import alang.types.*;
 import java.util.*;
+import java.util.function.BiConsumer;
 
 /**
  * The checks of calls of builtins ({@link Builtin}): the arguments each one takes, the type of its result,
@@ -307,12 +308,7 @@ final class BuiltinCalls {
                 if (!arity(c, 1)) return Type.ERROR;
                 return textArg(b, args.get(0));
             }
-            case IS_INT, IS_FLOAT, IS_UTF8, CHAR_COUNT -> {
-                Type ret = b == Builtin.CHAR_COUNT ? Type.I64 : Type.BOOL;
-                if (!arity(c, 1)) return ret;
-                textArg(b, args.get(0));
-                return ret;
-            }
+            case IS_INT, IS_FLOAT, IS_UTF8, CHAR_COUNT -> { return fixed(c, b == Builtin.CHAR_COUNT ? Type.I64 : Type.BOOL, this::textArg); }
             case PARSE_I64, PARSE_F64, PARSE_DATE, PARSE_DATETIME -> {
                 Type ret = optionOf(b == Builtin.PARSE_F64 ? Type.F64 : Type.I64);
                 if (b == Builtin.PARSE_I64 && args.size() == 2) {
@@ -888,11 +884,7 @@ final class BuiltinCalls {
                 }
                 return a;
             }
-            case MIN_INDEX, MAX_INDEX -> {
-                if (!arity(c, 1)) return Type.I64;
-                numbersArg(b, args.get(0));
-                return Type.I64;
-            }
+            case MIN_INDEX, MAX_INDEX -> { return fixed(c, Type.I64, this::numbersArg); }
             case IS_SORTED -> {
                 if (!arity(c, 1)) return Type.BOOL;
                 Type t = readArg(args.get(0));
@@ -1225,12 +1217,7 @@ final class BuiltinCalls {
                 bytesArg(b, args.get(1));
                 return ret;
             }
-            case SHA256, CRC32 -> {
-                Type ret = b == Builtin.SHA256 ? new Type.Str(64) : Type.U32;
-                if (!arity(c, 1)) return ret;
-                bytesArg(b, args.get(0));
-                return ret;
-            }
+            case SHA256, CRC32 -> { return fixed(c, b == Builtin.SHA256 ? new Type.Str(64) : Type.U32, this::bytesArg); }
             case FORMAT_DATE, FORMAT_DATETIME -> {
                 boolean zoned = b == Builtin.FORMAT_DATETIME && args.size() == 2;
                 Type ret = new Type.Str(b == Builtin.FORMAT_DATE ? 10 : zoned ? 28 : 20);
@@ -1239,13 +1226,7 @@ final class BuiltinCalls {
                 if (zoned) zoneArg(b, args.get(1));
                 return ret;
             }
-            case UTC_OFFSET, FROM_LOCAL -> {
-                Type ret = optionOf(Type.I64);
-                if (!arity(c, 2)) return ret;
-                i64Arg(b, args.get(0));
-                zoneArg(b, args.get(1));
-                return ret;
-            }
+            case UTC_OFFSET, FROM_LOCAL -> { return fixed(c, optionOf(Type.I64), this::i64Arg, this::zoneArg); }
             case NEXT_COMBINATION -> {
                 if (!arity(c, 2)) return Type.BOOL;
                 Arg idx = args.get(0);
@@ -1326,19 +1307,13 @@ final class BuiltinCalls {
                 }
                 return Type.BOOL;
             }
-            case EQ_IGNORE_CASE -> {
-                if (!arity(c, 2)) return Type.BOOL;
-                textArg(b, args.get(0));
-                textArg(b, args.get(1));
-                return Type.BOOL;
-            }
+            case EQ_IGNORE_CASE -> { return fixed(c, Type.BOOL, this::textArg, this::textArg); }
             case DIV_ROUND -> {
                 if (!arity(c, 2)) return Type.ERROR;
                 return ck.sameTwo(c, b, Type.isInt(expected) ? expected : null, Type::isInt, "integers",
                     "for floats, use round(a / b)");
             }
             case ALLOCATE -> {
-                Type ret = new Type.ListT(Type.I64, 1);
                 if (!arity(c, 2)) return Type.ERROR;
                 i64Arg(b, args.get(0));
                 Type t = readArg(args.get(1));
@@ -1401,12 +1376,7 @@ final class BuiltinCalls {
                 Type t = textArg(b, args.get(0));
                 return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
             }
-            case URL_PORT, PARSE_TIME, PARSE_DURATION -> {
-                Type ret = optionOf(Type.I64);
-                if (!arity(c, 1)) return ret;
-                textArg(b, args.get(0));
-                return ret;
-            }
+            case URL_PORT, PARSE_TIME, PARSE_DURATION -> { return fixed(c, optionOf(Type.I64), this::textArg); }
             case QUERY_GET, JSON_GET -> {
                 if (!arity(c, 2)) return Type.ERROR;
                 Type t = textArg(b, args.get(0));
@@ -1426,23 +1396,9 @@ final class BuiltinCalls {
                 bytesArg(b, args.get(0));
                 return formatted(c, b, expected, asText);
             }
-            case DAY_OF_YEAR -> {
-                if (!arity(c, 1)) return Type.I64;
-                i64Arg(b, args.get(0));
-                return Type.I64;
-            }
-            case ISO_WEEK -> {
-                Type ret = new Type.TupleT(List.of(Type.I64, Type.I64));
-                if (!arity(c, 1)) return ret;
-                i64Arg(b, args.get(0));
-                return ret;
-            }
-            case SHA1, SHA512 -> {
-                Type ret = new Type.Str(b == Builtin.SHA1 ? 40 : 128);
-                if (!arity(c, 1)) return ret;
-                bytesArg(b, args.get(0));
-                return ret;
-            }
+            case DAY_OF_YEAR -> { return fixed(c, Type.I64, this::i64Arg); }
+            case ISO_WEEK -> { return fixed(c, new Type.TupleT(List.of(Type.I64, Type.I64)), this::i64Arg); }
+            case SHA1, SHA512 -> { return fixed(c, new Type.Str(b == Builtin.SHA1 ? 40 : 128), this::bytesArg); }
             case HMAC_SHA1, HMAC_SHA512 -> {
                 Type ret = new Type.Str(b == Builtin.HMAC_SHA1 ? 40 : 128);
                 if (!arity(c, 2)) return ret;
@@ -1457,11 +1413,7 @@ final class BuiltinCalls {
                 i64Arg(b, args.get(1));
                 return ret;
             }
-            case IS_IP, IS_PUBLIC_IP, IS_UUID -> {
-                if (!arity(c, 1)) return Type.BOOL;
-                textArg(b, args.get(0));
-                return Type.BOOL;
-            }
+            case IS_IP, IS_PUBLIC_IP, IS_UUID -> { return fixed(c, Type.BOOL, this::textArg); }
             case CIDR_CONTAINS, GLOB_MATCH -> {
                 if (!arity(c, 2)) return Type.BOOL;
                 textArg(b, args.get(b == Builtin.CIDR_CONTAINS ? 1 : 0));
@@ -1479,12 +1431,7 @@ final class BuiltinCalls {
                 }
                 return Type.BOOL;
             }
-            case EDIT_DISTANCE -> {
-                if (!arity(c, 2)) return Type.I64;
-                textArg(b, args.get(0));
-                textArg(b, args.get(1));
-                return Type.I64;
-            }
+            case EDIT_DISTANCE -> { return fixed(c, Type.I64, this::textArg, this::textArg); }
             case UUID_V5 -> {
                 Type ret = new Type.Str(36);
                 if (!arity(c, 2)) return ret;
@@ -1496,13 +1443,7 @@ final class BuiltinCalls {
                 bytesArg(b, args.get(1));
                 return ret;
             }
-            case JSON_LEN -> {
-                Type ret = optionOf(Type.I64);
-                if (!arity(c, 2)) return ret;
-                textArg(b, args.get(0));
-                textArg(b, args.get(1));
-                return ret;
-            }
+            case JSON_LEN -> { return fixed(c, optionOf(Type.I64), this::textArg, this::textArg); }
             case JSON_KEYS -> {
                 if (!arity(c, 2)) return Type.ERROR;
                 textArg(b, args.get(0));
@@ -1538,12 +1479,7 @@ final class BuiltinCalls {
                 i64Arg(b, args.get(0));
                 return formatted(c, b, expected, asText);
             }
-            case FORMAT_TIME -> {
-                Type ret = new Type.Str(8);
-                if (!arity(c, 1)) return ret;
-                i64Arg(b, args.get(0));
-                return ret;
-            }
+            case FORMAT_TIME -> { return fixed(c, new Type.Str(8), this::i64Arg); }
             case TRY_CONVERT -> {
                 if (!arity(c, 1)) return Type.ERROR;
                 Arg a = args.get(0);
@@ -1948,6 +1884,13 @@ final class BuiltinCalls {
         for (Arg a : c.args) elem = ck.expr(a.expr(), null);
         if (Type.isError(elem)) return Type.ERROR;
         return new Type.ArrayT(elem, c.args.size());
+    }
+
+    /** A builtin that takes one argument for each check, which checks it; ret whatever they find. */
+    @SafeVarargs
+    private Type fixed(Call c, Type ret, BiConsumer<Builtin, Arg>... checks) {
+        if (arity(c, checks.length)) for (int i = 0; i < checks.length; i++) checks[i].accept(c.builtin, c.args.get(i));
+        return ret;
     }
 
     private boolean arity(Call c, int n) {

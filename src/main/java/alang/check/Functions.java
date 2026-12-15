@@ -442,16 +442,10 @@ final class Functions {
     static boolean mentionsType(Type t, Type v) {
         if (t.equals(v)) return true;
         return switch (t) {
-            case Type.ListT l -> mentionsType(l.elem(), v);
-            case Type.ArrayT a -> mentionsType(a.elem(), v);
-            case Type.TupleT tt -> tt.elems().stream().anyMatch(e -> mentionsType(e, v));
-            case Type.MapT m -> mentionsType(m.key(), v) || mentionsType(m.value(), v);
-            case Type.SetT st -> mentionsType(st.elem(), v);
-            case Type.DequeT d -> mentionsType(d.elem(), v);
             case Type.FnT fn -> fn.params().stream().anyMatch(e -> mentionsType(e, v)) || mentionsType(fn.ret(), v);
             case Type.StructT st -> Type.typeArgs(st).stream().anyMatch(e -> mentionsType(e, v));
             case Type.EnumT et -> Type.typeArgs(et).stream().anyMatch(e -> mentionsType(e, v));
-            default -> false;
+            default -> Type.elems(t).stream().anyMatch(e -> mentionsType(e, v));
         };
     }
 
@@ -749,12 +743,8 @@ final class Functions {
     /** The capacity of a str, list, map or set, or the length of an array, as a one-element array; null for others. */
     static int[] topCapacity(Type t) {
         return switch (t) {
-            case Type.Str s -> new int[] {s.cap()};
-            case Type.ListT l -> new int[] {l.cap()};
             case Type.ArrayT a -> new int[] {a.len()};
-            case Type.MapT m -> new int[] {m.cap()};
-            case Type.SetT s -> new int[] {s.cap()};
-            case Type.DequeT d -> new int[] {d.cap()};
+            case Type.Str _, Type.ListT _, Type.MapT _, Type.SetT _, Type.DequeT _ -> new int[] {Type.capacity(t)};
             default -> null;
         };
     }

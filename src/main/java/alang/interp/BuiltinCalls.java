@@ -333,10 +333,8 @@ final class BuiltinCalls {
                 interp.meter.units(Meter.FLOAT_MATH);
                 yield Interpreter.round(FloatMath.atan2(y, x), c.type);
             }
-            case IS_NAN, IS_FINITE -> {
-                double d = (Double) interp.eval(args.get(0).expr(), slots);
-                yield c.builtin == Builtin.IS_NAN ? Double.isNaN(d) : Double.isFinite(d);
-            }
+            case IS_NAN -> Double.isNaN((Double) arg(c, 0, slots));
+            case IS_FINITE -> Double.isFinite((Double) arg(c, 0, slots));
             case CLAMP -> Stdlib.clamp(c.type, arg(c, 0, slots), arg(c, 1, slots), arg(c, 2, slots), c.span);
             case POW -> {
                 if (Type.isFloat(c.type)) {
@@ -347,12 +345,8 @@ final class BuiltinCalls {
                 }
                 yield Stdlib.pow(Type.kind(c.type), num(c, 0, slots), Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
             }
-            case GCD, LCM -> {
-                long a = (Long) interp.eval(args.get(0).expr(), slots);
-                long b = (Long) interp.eval(args.get(1).expr(), slots);
-                PrimKind k = Type.kind(c.type);
-                yield c.builtin == Builtin.GCD ? Stdlib.gcd(k, a, b, c.span) : Stdlib.lcm(k, a, b, c.span);
-            }
+            case GCD -> Stdlib.gcd(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
+            case LCM -> Stdlib.lcm(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
             case WRAPPING_ADD, WRAPPING_SUB, WRAPPING_MUL, SATURATING_ADD, SATURATING_SUB, SATURATING_MUL ->
                 Stdlib.wrapOrSaturate(c.builtin, Type.kind(c.type), num(c, 0, slots), num(c, 1, slots));
             case ISQRT -> {
@@ -372,12 +366,8 @@ final class BuiltinCalls {
                 Long r = Stdlib.checked(c.builtin, Type.kind(args.get(0).expr().type), a, b);
                 yield option(r);
             }
-            case REM_EUCLID, DIV_EUCLID -> {
-                long a = (Long) interp.eval(args.get(0).expr(), slots);
-                long m = (Long) interp.eval(args.get(1).expr(), slots);
-                PrimKind k = Type.kind(c.type);
-                yield c.builtin == Builtin.REM_EUCLID ? Stdlib.remEuclid(k, a, m, c.span) : Stdlib.divEuclid(k, a, m, c.span);
-            }
+            case REM_EUCLID -> Stdlib.remEuclid(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
+            case DIV_EUCLID -> Stdlib.divEuclid(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
             case MUL_MOD -> Stdlib.mulMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span);
             case PARSE_I64 -> {
                 StrV s = (StrV) interp.evalRead(args.get(0).expr(), slots);
@@ -773,10 +763,14 @@ final class BuiltinCalls {
                 yield new StructV(new Object[] {ymd[0], ymd[1], ymd[2]});
             }
             case WEEKDAY -> (Math.floorMod(num(c, 0, slots), 7L) + 3) % 7 + 1;
-            case PARSE_DATE -> {
+            case PARSE_DATE, PARSE_TIME, PARSE_DATETIME -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                interp.meter.bytes(Math.min(s.len, 10));
-                long d = Stdlib.parseDate(s);
+                interp.meter.bytes(Math.min(s.len, c.builtin == Builtin.PARSE_DATE ? 10 : c.builtin == Builtin.PARSE_TIME ? 8 : 64));
+                long d = switch (c.builtin) {
+                    case PARSE_DATE -> Stdlib.parseDate(s);
+                    case PARSE_TIME -> Stdlib.parseTime(s);
+                    default -> Codecs.parseDateTime(s);
+                };
                 yield option(d == Long.MIN_VALUE ? null : d);
             }
             case HASH -> {
@@ -1376,7 +1370,7 @@ final class BuiltinCalls {
                 interp.meter.bytes(key.b.length + in.length + 192);
                 yield new StrV(Codecs.hmacSha256(Arrays.copyOf(key.b, key.len), in), 64);
             }
-            case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE, SHA256, CRC32 -> {
+            case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE, SHA256, CRC32, BASE64URL_ENCODE, BASE32_ENCODE -> {
                 Object v = interp.eval(args.get(0).expr(), slots);
                 byte[] in = Codecs.bytesOf(v);
                 interp.meter.bytes(in.length);
@@ -1384,6 +1378,8 @@ final class BuiltinCalls {
                     case BASE64_ENCODE -> interp.text(c, Codecs.base64Encode(in));
                     case HEX_ENCODE -> interp.text(c, Codecs.hexEncode(in));
                     case URL_ENCODE -> interp.text(c, Codecs.urlEncode((StrV) v));
+                    case BASE64URL_ENCODE -> interp.text(c, WebText.base64UrlEncode(in));
+                    case BASE32_ENCODE -> interp.text(c, Toolkit.base32Encode(in));
                     case SHA256 -> new StrV(Codecs.sha256(in), 64);
                     default -> Codecs.crc32(in);
                 };
@@ -1459,12 +1455,6 @@ final class BuiltinCalls {
                 int z = zone(c, zone);
                 if (z < 0) yield option(null);
                 yield option(c.builtin == Builtin.UTC_OFFSET ? TimeZones.offset(z, t) : TimeZones.fromLocal(z, t));
-            }
-            case PARSE_DATETIME -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                interp.meter.bytes(Math.min(s.len, 64));
-                long t = Codecs.parseDateTime(s);
-                yield option(t == Long.MIN_VALUE ? null : t);
             }
             case NEXT_PERMUTATION -> {
                 Object xs = interp.ref(args.get(0).expr(), slots).get();
@@ -1619,15 +1609,10 @@ final class BuiltinCalls {
                 long sep = args.size() == 2 ? num(c, 1, slots) : ',';
                 return interp.text(c, WebText.csvField(s, (int) sep));
             }
-            case BASE64URL_ENCODE -> {
-                byte[] in = Codecs.bytesOf(interp.eval(args.get(0).expr(), slots));
-                interp.meter.bytes(in.length);
-                return interp.text(c, WebText.base64UrlEncode(in));
-            }
-            case BASE64URL_DECODE -> {
+            case BASE64URL_DECODE, BASE32_DECODE -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 interp.meter.bytesOneByOne(s.len);
-                byte[] out = WebText.base64UrlDecode(s);
+                byte[] out = c.builtin == Builtin.BASE32_DECODE ? Toolkit.base32Decode(s.b, s.len) : WebText.base64UrlDecode(s);
                 if (out == null) return option(null);
                 return option(new StrV(Arrays.copyOf(out, s.b.length), out.length));
             }
@@ -1653,12 +1638,6 @@ final class BuiltinCalls {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 interp.meter.bytes(s.b.length);
                 return WebText.collapseSpace(s);
-            }
-            case PARSE_TIME -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                interp.meter.bytes(Math.min(s.len, 8));
-                long t = Stdlib.parseTime(s);
-                return option(t == Long.MIN_VALUE ? null : t);
             }
             case DAY_OF_YEAR -> {
                 return Stdlib.dayOfYear(days(c, num(c, 0, slots)));
@@ -1734,18 +1713,6 @@ final class BuiltinCalls {
                 byte[] code = Toolkit.totp(key.b, key.len, t);
                 if (code == null) throw new Trap(Code.R0013, c.span, "totp() needs the key as Base32 text of at least one byte");
                 return new StrV(code, 6);
-            }
-            case BASE32_ENCODE -> {
-                byte[] in = Codecs.bytesOf(interp.eval(args.get(0).expr(), slots));
-                interp.meter.bytes(in.length);
-                return interp.text(c, Toolkit.base32Encode(in));
-            }
-            case BASE32_DECODE -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                interp.meter.bytesOneByOne(s.len);
-                byte[] out = Toolkit.base32Decode(s.b, s.len);
-                if (out == null) return option(null);
-                return option(new StrV(Arrays.copyOf(out, s.b.length), out.length));
             }
             case IS_IP, IS_PUBLIC_IP, IS_UUID -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);

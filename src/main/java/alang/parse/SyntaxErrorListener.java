@@ -354,7 +354,6 @@ final class SyntaxErrorListener extends BaseErrorListener {
         };
     }
 
-    /** Whether the brackets that {@code close} ends hold a `..` of their own: they slice. */
     /** Whether the `{` at tok ends the head of a `while let` that has no `limit`. */
     private static boolean whileLetWithoutLimit(TokenStream ts, Token tok) {
         for (int i = tok.getTokenIndex() - 1; i >= 1; i--) {

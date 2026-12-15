@@ -532,7 +532,7 @@ final class Stdlib {
 
     /** The storage of an array or list, whose first {@link #length} elements are in use. */
     static Object[] items(Object xs) {
-        return xs instanceof ListV l ? l.items : ((ArrV) xs).items;
+        return xs instanceof ListV l ? l.items : xs instanceof DequeV d ? d.asList().items : ((ArrV) xs).items;
     }
 
     /** The number of elements of an array, list or map, or bytes of a str. */
@@ -1307,12 +1307,9 @@ final class Stdlib {
                 if (k == x.len || k == y.len) yield Integer.compare(x.len, y.len);
                 yield Integer.compare(x.b[k] & 0xFF, y.b[k] & 0xFF);
             }
-            case Type.ArrayT at -> compareAll(((ArrV) a).items, ((ArrV) b).items, at.len(), at.len(), at.elem(), cost);
-            case Type.ListT l -> compareAll(((ListV) a).items, ((ListV) b).items, ((ListV) a).len, ((ListV) b).len, l.elem(), cost);
+            case Type.ArrayT _, Type.ListT _, Type.SetT _, Type.DequeT _ ->
+                compareAll(items(a), items(b), length(a), length(b), Type.elems(t).get(0), cost);
             case Type.StructT st -> compareFields((StructV) a, (StructV) b, i -> st.decl().fields.get(i).type, cost);
-            case Type.SetT st -> compareAll(((ListV) a).items, ((ListV) b).items, ((ListV) a).len, ((ListV) b).len, st.elem(), cost);
-            case Type.DequeT d -> compareAll(((DequeV) a).asList().items, ((DequeV) b).asList().items, ((DequeV) a).len,
-                ((DequeV) b).len, d.elem(), cost);
             case Type.MapT mt -> {
                 // Entry by entry, key then value; a map that is a prefix of the other first.
                 MapV x = (MapV) a;

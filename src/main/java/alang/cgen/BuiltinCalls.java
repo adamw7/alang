@@ -224,14 +224,15 @@ final class BuiltinCalls {
                 if (k.signed) gen.emit("if (" + r + " < 0) " + q + " = (" + CGen.cPrim(k) + ")(" + m + " > 0 ? " + q + " - 1 : " + q + " + 1);");
                 return q;
             }
-            case MUL_MOD -> {
+            case MUL_MOD, POW_MOD -> {
                 PrimKind k = Type.kind(c.type);
                 String a = gen.tmp(c.type, gen.lower(args.get(0).expr()));
                 String b = gen.tmp(c.type, gen.lower(args.get(1).expr()));
                 String m = gen.tmp(c.type, gen.lower(args.get(2).expr()));
+                String fn = c.builtin == Builtin.MUL_MOD ? "al_mul_mod_" : "al_pow_mod_";
                 return gen.tmp(c.type, "(" + CGen.cPrim(k) + ")" + (k.signed
-                    ? "al_mul_mod_s((int64_t)" + a + ", (int64_t)" + b + ", (int64_t)" + m + ", " + at + ")"
-                    : "al_mul_mod_u((uint64_t)" + a + ", (uint64_t)" + b + ", (uint64_t)" + m + ", " + at + ")"));
+                    ? fn + "s((int64_t)" + a + ", (int64_t)" + b + ", (int64_t)" + m + ", " + at + ")"
+                    : fn + "u((uint64_t)" + a + ", (uint64_t)" + b + ", (uint64_t)" + m + ", " + at + ")"));
             }
             case PARSE_I64, PARSE_F64 -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
@@ -1484,15 +1485,6 @@ final class BuiltinCalls {
                 String x = gen.tmp(c.type, gen.lower(args.get(0).expr()));
                 if (k.isFloat) return gen.tmp(c.type, "(" + x + " > 0 ? 1.0 : " + x + " < 0 ? -1.0 : " + x + ")");
                 return gen.tmp(c.type, "(" + CGen.cPrim(k) + ")" + (k.signed ? "((" + x + " > 0) - (" + x + " < 0))" : "(" + x + " != 0)"));
-            }
-            case POW_MOD -> {
-                PrimKind k = Type.kind(c.type);
-                String b = gen.tmp(c.type, gen.lower(args.get(0).expr()));
-                String e = gen.tmp(c.type, gen.lower(args.get(1).expr()));
-                String m = gen.tmp(c.type, gen.lower(args.get(2).expr()));
-                return gen.tmp(c.type, "(" + CGen.cPrim(k) + ")" + (k.signed
-                    ? "al_pow_mod_s((int64_t)" + b + ", (int64_t)" + e + ", (int64_t)" + m + ", " + at + ")"
-                    : "al_pow_mod_u((uint64_t)" + b + ", (uint64_t)" + e + ", (uint64_t)" + m + ", " + at + ")"));
             }
             case MEAN, MEDIAN, VARIANCE, STDDEV -> {
                 Expr xs = args.get(0).expr();
