@@ -90,12 +90,12 @@ final class WebText {
     }
 
     private static StrV part(StrV s, int from, int to, boolean lower) {
-        byte[] out = new byte[s.b.length];
+        byte[] out = new byte[to - from];
         for (int i = from; i < to; i++) {
             int c = s.b[i] & 0xff;
             out[i - from] = (byte) (lower ? Stdlib.toLower(c) : c);
         }
-        return new StrV(out, to - from);
+        return new StrV(out, to - from, s.cap);
     }
 
     /** url_scheme, url_host or url_path (which, 0 to 2) of s, or null. */
@@ -149,7 +149,7 @@ final class WebText {
         cost.bytes(s.len + key.len);
         Url u = parseUrl(s.b, s.len);
         if (u == null || u.queryFrom < 0) return null;
-        byte[] buf = new byte[s.b.length];
+        byte[] buf = new byte[s.len];
         int i = u.queryFrom;
         while (i <= u.queryTo) {
             int end = i;
@@ -160,7 +160,7 @@ final class WebText {
                 int n = formDecode(s.b, i, eq, buf);
                 if (n == key.len && Arrays.equals(buf, 0, n, key.b, 0, n)) {
                     int m = eq < end ? formDecode(s.b, eq + 1, end, buf) : 0;
-                    return m < 0 ? null : new StrV(Arrays.copyOf(buf, s.b.length), m);
+                    return m < 0 ? null : StrV.of(buf, m, s.cap);
                 }
             }
             i = end + 1;
@@ -372,16 +372,16 @@ final class WebText {
         byte[] b = s.b;
         int n = s.len;
         int[] len = new int[1];
-        byte[] out = new byte[b.length];
+        byte[] out = new byte[n];
         if (b[at] == '"') {
             string(b, n, at, out, len);
-            return new StrV(out, len[0]);
+            return new StrV(out, len[0], s.cap);
         }
         int to = skipValue(b, n, at);
         // skipValue also passes the whitespace after the value, which is not part of it: {"a": 1 } has a at "1".
         while (to > at && (b[to - 1] == ' ' || b[to - 1] == '\t' || b[to - 1] == '\n' || b[to - 1] == '\r')) to--;
         System.arraycopy(b, at, out, 0, to - at);
-        return new StrV(out, to - at);
+        return new StrV(out, to - at, s.cap);
     }
 
     /**
@@ -748,7 +748,7 @@ final class WebText {
 
     /** collapse_space(s), into a str of the capacity of s. */
     static StrV collapseSpace(StrV s) {
-        byte[] out = new byte[s.b.length];
+        byte[] out = new byte[s.len];
         int n = 0;
         boolean space = false;
         for (int i = 0; i < s.len; i++) {
@@ -761,6 +761,6 @@ final class WebText {
                 out[n++] = (byte) c;
             }
         }
-        return new StrV(out, n);
+        return new StrV(out, n, s.cap);
     }
 }

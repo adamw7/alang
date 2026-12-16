@@ -10,5 +10,14 @@ rem in these comments: cmd.exe might act on them.)
 setlocal
 set "JAVA=java"
 if defined JAVA_HOME set "JAVA=%JAVA_HOME%\bin\java"
-"%JAVA%" -jar "%~dp0..\lib\alang.jar" %*
+rem Memory: the serial collector, from a young generation of 8 MB, frees the interpreter's short-lived
+rem values as it goes; the default lets a run fill hundreds of MB first, and is slower. Not where a
+rem collector is already chosen in JAVA_TOOL_OPTIONS, _JAVA_OPTIONS or JDK_JAVA_OPTIONS: two would
+rem not start. SET prints each variable as it is, which ECHO of its value with special characters
+rem would not.
+set "ALANG_MEMORY=-XX:+UseSerialGC -XX:NewSize=8m"
+for %%v in (JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS) do (
+  set %%v 2>nul | findstr /r /c:"-XX:+Use[A-Za-z]*GC" >nul && set "ALANG_MEMORY="
+)
+"%JAVA%" %ALANG_MEMORY% -jar "%~dp0..\lib\alang.jar" %*
 exit /b %ERRORLEVEL%

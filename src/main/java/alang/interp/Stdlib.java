@@ -341,13 +341,13 @@ final class Stdlib {
      * that are not UTF-8 are kept. As the C backend's al_case_into.
      */
     static StrV mapCase(StrV s, int upper, Meter cost) {
-        cost.bytes((long) s.b.length + s.len);
+        cost.bytes((long) s.cap + s.len);
         return mapCase(s, upper);
     }
 
     /** As {@link #mapCase(StrV, int, Meter)}, its cost counted by the caller. */
     static StrV mapCase(StrV s, int upper) {
-        StrV r = new StrV(s.b.clone(), s.len);
+        StrV r = StrV.of(s.b, s.len, s.cap);
         for (int i = 0; i < s.len; ) {
             long d = utf8Next(s.b, s.len, i);
             int len = (int) (d & 7);
@@ -651,20 +651,14 @@ final class Stdlib {
         return k;
     }
 
-    /**
-     * trim (both ends), trim_start (only the start) or trim_end (only the end). With {@code compact}, for a caller that
-     * only reads the result (see Interpreter#evalRead), its bytes come in an array of just their length rather than one
-     * of the capacity of s, which costs the same steps but need not be allocated and zeroed in full.
-     */
-    static StrV trim(StrV s, boolean front, boolean back, boolean compact, Meter cost) {
-        cost.bytes((long) s.b.length + s.len);
+    /** trim (both ends), trim_start (only the start) or trim_end (only the end), as a str of the capacity of s. */
+    static StrV trim(StrV s, boolean front, boolean back, Meter cost) {
+        cost.bytes((long) s.cap + s.len);
         int start = 0;
         int end = s.len;
         while (front && start < end && isSpace(s.b[start] & 0xFF)) start++;
         while (back && end > start && isSpace(s.b[end - 1] & 0xFF)) end--;
-        byte[] b = new byte[compact ? end - start : s.b.length];
-        System.arraycopy(s.b, start, b, 0, end - start);
-        return new StrV(b, end - start);
+        return new StrV(Arrays.copyOfRange(s.b, start, end), end - start, s.cap);
     }
 
     /** Whether a position is within 0..len; a u64 above 2^63 is a negative long, and so is not. */
@@ -682,10 +676,8 @@ final class Stdlib {
         int f = (int) from;
         int n = (int) (to - from);
         if (xs instanceof StrV s) {
-            cost.bytes(s.b.length + (long) n);
-            byte[] b = new byte[s.b.length];
-            System.arraycopy(s.b, f, b, 0, n);
-            return new StrV(b, n);
+            cost.bytes(s.cap + (long) n);
+            return new StrV(Arrays.copyOfRange(s.b, f, f + n), n, s.cap);
         }
         Object[] items = items(xs);
         Object[] out = new Object[((Type.ListT) t).cap()];
@@ -761,9 +753,7 @@ final class Stdlib {
                 TrapHints.pieces(name));
         }
         cost.units(Meter.ELEMENT + k);
-        byte[] b = new byte[k];
-        System.arraycopy(s.b, from, b, 0, to - from);
-        r.items[r.len++] = new StrV(b, to - from);
+        r.items[r.len++] = new StrV(Arrays.copyOfRange(s.b, from, to), to - from, k);
         return true;
     }
 
@@ -820,9 +810,7 @@ final class Stdlib {
                     TrapHints.pieces(name));
             }
             cost.units(Meter.ELEMENT + k);
-            byte[] b = new byte[k];
-            System.arraycopy(field, 0, b, 0, len);
-            r.items[r.len++] = new StrV(b, len);
+            r.items[r.len++] = StrV.of(field, len, k);
             pos = i < n ? i + 1 : n + 1;
         }
         return true;
@@ -844,7 +832,7 @@ final class Stdlib {
                 TrapHints.resultText("join"));
         }
         cost.bytes(t.cap() + need);
-        StrV r = new StrV(new byte[t.cap()], 0);
+        StrV r = new StrV(new byte[(int) need], 0, t.cap());
         for (int i = 0; i < n; i++) {
             if (i > 0) put(r, sep, 0, sep.length);
             StrV p = (StrV) items[i];
@@ -869,7 +857,7 @@ final class Stdlib {
                 TrapHints.resultText("replace"));
         }
         cost.bytes(t.cap() + need);
-        StrV r = new StrV(new byte[t.cap()], 0);
+        StrV r = new StrV(new byte[(int) need], 0, t.cap());
         int pos = 0;
         for (int hit = find(s.b, s.len, from, 0, cost); hit >= 0; hit = find(s.b, s.len, from, pos, cost)) {
             put(r, s.b, pos, hit - pos);
@@ -917,7 +905,7 @@ final class Stdlib {
     private static Trap cannotConvert(StrV s, String why, Span at) {
         ByteArrayOutputStream msg = new ByteArrayOutputStream();
         msg.writeBytes("cannot convert ".getBytes(StandardCharsets.UTF_8));
-        Format.format(ByteSink.of(msg), s, new Type.Str(s.b.length), true);
+        Format.format(ByteSink.of(msg), s, new Type.Str(s.cap), true);
         msg.writeBytes(why.getBytes(StandardCharsets.UTF_8));
         return new Trap(Code.R0009, at, msg.toByteArray());
     }
@@ -1145,10 +1133,11 @@ final class Stdlib {
                 + "(55296 to 57343), found " + IntOps.toString(k, c));
         }
         int n = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-        if (s.len + n > s.b.length) {
-            throw new Trap(Code.R0004, at, "push_char exceeds str capacity " + s.b.length + " (length " + s.len + ", appending "
+        if (s.len + n > s.cap) {
+            throw new Trap(Code.R0004, at, "push_char exceeds str capacity " + s.cap + " (length " + s.len + ", appending "
                 + n + " bytes)");
         }
+        s.room(s.len + n);
         int v = (int) c;
         if (n == 1) {
             s.b[s.len++] = (byte) v;
@@ -1173,10 +1162,8 @@ final class Stdlib {
             i += (int) (utf8Next(s.b, s.len, i) & 7);
         }
         if (from == to) start = i;
-        cost.bytes(s.b.length + (long) i);
-        byte[] b = new byte[s.b.length];
-        System.arraycopy(s.b, start, b, 0, i - start);
-        return new StrV(b, i - start);
+        cost.bytes(s.cap + (long) i);
+        return new StrV(Arrays.copyOfRange(s.b, start, i), i - start, s.cap);
     }
 
     /** The integer square root of n, an unsigned 64-bit value: the largest r with r * r <= n. */
@@ -1437,7 +1424,7 @@ final class Stdlib {
     static void insert(Object xs, long i, PrimKind ik, Object v, Span at, Meter cost) {
         boolean str = xs instanceof StrV;
         int len = str ? ((StrV) xs).len : ((ListV) xs).len;
-        int cap = str ? ((StrV) xs).b.length : ((ListV) xs).items.length;
+        int cap = str ? ((StrV) xs).cap : ((ListV) xs).items.length;
         if (!within(i, len)) {
             throw new Trap(Code.R0003, at, "insert position " + IntOps.toString(ik, i) + " is out of range for length " + len);
         }
@@ -1448,6 +1435,7 @@ final class Stdlib {
         int at0 = (int) i;
         cost.slots(len - at0);
         if (xs instanceof StrV s) {
+            s.room(len + 1);
             System.arraycopy(s.b, at0, s.b, at0 + 1, len - at0);
             s.b[at0] = (byte) (long) (Long) v;
             s.len++;

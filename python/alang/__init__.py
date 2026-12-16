@@ -17,6 +17,7 @@ The ``alang`` command is the toolchain itself (``alang check prog.al --json``). 
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -92,6 +93,13 @@ def command():
         if '"' not in value and "'" not in value:
             opts += value.split()
             env.pop(var, None)
+    # Memory: the serial collector, from a young generation of 8 MB, frees the interpreter's short-lived values
+    # as it goes; the default lets a run fill hundreds of MB first, and is slower. Not where a collector is
+    # already chosen, in the options or in the environment: two would not start. First, so that any option a
+    # user gives comes after it and wins.
+    chosen = " ".join([*opts, *(env.get(v, "") for v in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"))])
+    if not re.search(r"-XX:\+Use\w*GC", chosen):
+        opts = ["-XX:+UseSerialGC", "-XX:NewSize=8m", *opts]
     if os.name != "nt":
         # Java decodes command-line arguments with the locale's charset; under a C locale every
         # non-ASCII byte would be replaced.

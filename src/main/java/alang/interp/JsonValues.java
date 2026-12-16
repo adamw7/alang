@@ -102,7 +102,7 @@ public final class JsonValues {
         return switch (t) {
             case Type.Prim p -> p.kind() == PrimKind.BOOL ? (Object) false : p.kind().isFloat ? (Object) 0.0
                 : p.kind().wide() ? (Object) BigInteger.ZERO : (Object) 0L;
-            case Type.Str st -> new StrV(new byte[st.cap()], 0);
+            case Type.Str st -> StrV.empty(st.cap());
             case Type.ListT l -> new ListV(new Object[l.cap()], 0);
             case Type.SetT st -> new ListV(new Object[st.cap()], 0);
             case Type.DequeT d -> new DequeV(new Object[d.cap()], 0, 0);
@@ -540,9 +540,7 @@ public final class JsonValues {
                 if (!(j instanceof String str)) throw fail(path, "expected a string");
                 byte[] b = str.getBytes(StandardCharsets.UTF_8);
                 if (b.length > s.cap()) throw fail(path, "string is " + b.length + " bytes, capacity is " + s.cap());
-                byte[] buf = new byte[s.cap()];
-                System.arraycopy(b, 0, buf, 0, b.length);
-                yield new StrV(buf, b.length);
+                yield new StrV(b, b.length, s.cap());
             }
             case Type.ArrayT a -> {
                 if (!(j instanceof List<?> l)) throw fail(path, "expected an array");

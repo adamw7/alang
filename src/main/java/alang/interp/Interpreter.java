@@ -89,26 +89,27 @@ public final class Interpreter {
      * an append that does not fit is reported with its full length without its text being built.
      */
     static final class StrSink implements ByteSink {
-        private final byte[] dest;
+        private final StrV dest;
         private int pos;
         long count;
 
-        StrSink(byte[] dest, int start) {
+        /** Writes after the text of {@code dest}, without changing its length, up to its capacity. */
+        StrSink(StrV dest) {
             this.dest = dest;
-            this.pos = start;
+            this.pos = dest.len;
         }
 
         @Override
         public void write(int b) {
-            if (pos < dest.length) dest[pos++] = (byte) b;
+            if (pos < dest.cap) dest.room(pos + 1)[pos++] = (byte) b;
             count++;
         }
 
         @Override
         public void write(byte[] b, int off, int n) {
-            int k = Math.min(n, dest.length - pos);
+            int k = Math.min(n, dest.cap - pos);
             if (k > 0) {
-                System.arraycopy(b, off, dest, pos, k);
+                System.arraycopy(b, off, dest.room(pos + k), pos, k);
                 pos += k;
             }
             count += n;
@@ -264,7 +265,7 @@ public final class Interpreter {
                 fillTrace(t);
                 throw t;
             }
-            args[0] = new StrV(Arrays.copyOf(input, cap), input.length);
+            args[0] = StrV.of(input, input.length, cap);
         }
         call(main, args, main.nameSpan);
     }
@@ -901,7 +902,7 @@ public final class Interpreter {
         byte[] sep = c.builtin == Builtin.SPLIT ? Stdlib.pattern(eval(c.args.get(1).expr(), slots), meter) : null;
         if (sep != null && sep.length == 0) throw new Trap(Code.R0013, c.span, "split separator is empty");
         meter.bytes(((Type.Str) src.type).cap());
-        StrV piece = new StrV(new byte[((Type.Str) src.type).cap()], 0);
+        StrV piece = StrV.empty(((Type.Str) src.type).cap());
         int pos = 0;
         while (true) {
             int start;
@@ -927,7 +928,7 @@ public final class Interpreter {
             int before = piece.len;
             meter.bytes(Math.max(before, end - start));
             piece.len = end - start;
-            System.arraycopy(s.b, start, piece.b, 0, piece.len);
+            System.arraycopy(s.b, start, piece.room(piece.len), 0, piece.len);
             if (before > piece.len) Arrays.fill(piece.b, piece.len, before, (byte) 0);
             int r = iteration(f, slots, index++, piece);
             if (r != GO) return r;
@@ -960,9 +961,7 @@ public final class Interpreter {
             meter.elements(len);
             Object piece;
             if (xs instanceof StrV str) {
-                byte[] b = new byte[cap];
-                System.arraycopy(str.b, pos, b, 0, len);
-                piece = new StrV(b, len);
+                piece = new StrV(Arrays.copyOfRange(str.b, pos, pos + len), len, cap);
             } else {
                 Object[] items = items(xs);
                 Object[] out = new Object[cap];
@@ -986,8 +985,7 @@ public final class Interpreter {
     }
 
     private int match(Match m, Object[] slots) {
-        Object v = isTrim(m.subject) && m.arms.stream().allMatch(a -> bindsNothing(a.pattern())) ? evalRead(m.subject, slots)
-            : eval(m.subject, slots);
+        Object v = eval(m.subject, slots);
         for (Arm arm : m.arms) {
             if (matches(arm.pattern(), v, slots) && (arm.guard() == null || (Boolean) eval(arm.guard(), slots))) {
                 return execBlock(arm.body(), slots);
@@ -1193,35 +1191,6 @@ public final class Interpreter {
     // =================================================================== expressions
 
 
-    /**
-     * Evaluates {@code e} for a caller that only reads the value, its length and bytes, and keeps nothing of it: as
-     * {@link #eval}, but trim(s), trim_start(s) and trim_end(s) give their bytes without a str of the capacity of s,
-     * which `len(trim(line))` or `parse_i64(trim(field))` would otherwise make and zero in full for each line of a large
-     * input. The value and the steps are the same.
-     */
-    Object evalRead(Expr e, Object[] slots) {
-        if (!isTrim(e)) return eval(e, slots);
-        Call c = (Call) e;
-        return Stdlib.trim((StrV) eval(c.args.get(0).expr(), slots), c.builtin != Builtin.TRIM_END, c.builtin != Builtin.TRIM_START,
-            true, meter);
-    }
-
-    /** Whether e is a call of trim, trim_start or trim_end, which {@link #evalRead} gives compactly. */
-    private static boolean isTrim(Expr e) {
-        return e instanceof Call c && c.asExpr == null
-            && (c.builtin == Builtin.TRIM || c.builtin == Builtin.TRIM_START || c.builtin == Builtin.TRIM_END);
-    }
-
-    /** Whether pattern p only compares the value it matches with literals, binding no name to it or a part of it. */
-    private static boolean bindsNothing(Pattern p) {
-        return switch (p) {
-            case WildPat w -> true;
-            case StrPat s -> true;
-            case OrPat o -> o.alts.stream().allMatch(Interpreter::bindsNothing);
-            default -> false;
-        };
-    }
-
     /** Evaluates an expression to a value that the caller may store (aggregates are copied). */
     Object owned(Expr e, Object[] slots) {
         Object v = eval(e, slots);
@@ -1305,8 +1274,8 @@ public final class Interpreter {
                 for (int i = 0; i < fields.length; i++) fields[i] = Values.coerce(given[s.order[i]], s.decl.fields.get(i).type, meter);
                 yield new StructV(fields);
             }
-            case Convert c -> convert(c, evalRead(c.arg, slots));
-            case Resize r -> resize(r, evalRead(r.arg, slots));
+            case Convert c -> convert(c, eval(c.arg, slots));
+            case Resize r -> resize(r, eval(r.arg, slots));
             case Unary u -> {
                 Object v = eval(u.operand, slots);
                 yield switch (u.op) {
@@ -1352,8 +1321,7 @@ public final class Interpreter {
             }
             case IfExpr i -> Values.coerce(owned((Boolean) eval(i.cond, slots) ? i.then : i.otherwise, slots), i.type, meter);
             case MatchExpr m -> {
-                Object v = isTrim(m.subject) && m.arms.stream().allMatch(a -> bindsNothing(a.pattern())) ? evalRead(m.subject, slots)
-                    : eval(m.subject, slots);
+                Object v = eval(m.subject, slots);
                 for (ExprArm arm : m.arms) {
                     if (matches(arm.pattern(), v, slots) && (arm.guard() == null || (Boolean) eval(arm.guard(), slots))) {
                         yield Values.coerce(owned(arm.value(), slots), m.type, meter);
@@ -1648,7 +1616,7 @@ public final class Interpreter {
                 TrapHints.resultText(what));
         }
         meter.bytes(cap);
-        return new StrV(Arrays.copyOf(bytes, cap), bytes.length);
+        return new StrV(bytes, bytes.length, cap);
     }
 
     private boolean compare(Binary b, Object l, Object r) {
@@ -1749,8 +1717,8 @@ public final class Interpreter {
             // str[N](x) of a number or bool: its text, as print writes it.
             int cap = Type.capacity(r.type);
             meter.bytes(cap);
-            StrV s = new StrV(new byte[cap], 0);
-            StrSink part = new StrSink(s.b, 0);
+            StrV s = StrV.empty(cap);
+            StrSink part = new StrSink(s);
             Format.format(part, v, r.arg.type, false, meter);
             if (part.count > cap) {
                 throw new Trap(Code.R0004, r.span, "a str of " + part.count + " bytes does not fit in " + r.type,
@@ -1768,7 +1736,7 @@ public final class Interpreter {
         }
         if (v instanceof StrV s) {
             meter.bytes(cap);
-            return new StrV(Arrays.copyOf(s.b, cap), n);
+            return StrV.of(s.b, n, cap);
         }
         ListV l = (ListV) v;
         meter.slots(cap);

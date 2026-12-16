@@ -14,13 +14,48 @@ import java.util.function.IntFunction;
 public final class Values {
     private Values() {}
 
+    /**
+     * A str: its first {@code len} bytes in {@code b}, and the capacity of its type. {@code b} holds at least the
+     * {@code len} bytes and at most {@code cap}: it starts as long as the text and grows, through {@link #room}, only
+     * as the str does, so that a str[4096] holding "ok" keeps 2 bytes, not 4096. What is past {@code len} in it means
+     * nothing. The capacity, never the length of {@code b}, is what bounds the str and what copying it costs.
+     */
     public static final class StrV {
-        public final byte[] b;
-        public int len;
+        private static final byte[] NONE = new byte[0];
 
+        public byte[] b;
+        public int len;
+        public final int cap;
+
+        /** A str of capacity {@code b.length}. */
         public StrV(byte[] b, int len) {
+            this(b, len, b.length);
+        }
+
+        /** A str of capacity {@code cap}, holding {@code b}, which it now owns. */
+        public StrV(byte[] b, int len, int cap) {
             this.b = b;
             this.len = len;
+            this.cap = cap;
+        }
+
+        /** An empty str of capacity {@code cap}. */
+        public static StrV empty(int cap) {
+            return new StrV(NONE, 0, cap);
+        }
+
+        /** A str of capacity {@code cap} holding a copy of the first {@code len} bytes of {@code src}. */
+        public static StrV of(byte[] src, int len, int cap) {
+            return new StrV(len == 0 ? NONE : Arrays.copyOf(src, len), len, cap);
+        }
+
+        /**
+         * Makes {@code b} hold at least {@code n} bytes (at most {@link #cap}), keeping the first {@link #len}, and
+         * returns it. It grows by half again or more, so that a str built a byte at a time is copied O(1) times a byte.
+         */
+        public byte[] room(int n) {
+            if (n > b.length) b = Arrays.copyOf(b, Math.min(cap, Math.max(n, b.length + (b.length >> 1) + 16)));
+            return b;
         }
     }
 
@@ -120,8 +155,8 @@ public final class Values {
         return switch (v) {
             case StrV s -> {
                 m.elements(1);
-                m.bytes(s.b.length);
-                yield new StrV(s.b.clone(), s.len);
+                m.bytes(s.cap);
+                yield StrV.of(s.b, s.len, s.cap);
             }
             case ListV l -> {
                 m.elements(1);
@@ -165,9 +200,9 @@ public final class Values {
 
     /** Adjusts the storage capacity of a str/list value to the target type (widening), at the cost of the new capacity. */
     public static Object coerce(Object v, Type target, Meter m) {
-        if (target instanceof Type.Str s && v instanceof StrV sv && sv.b.length != s.cap()) {
+        if (target instanceof Type.Str s && v instanceof StrV sv && sv.cap != s.cap()) {
             m.bytes(s.cap());
-            return new StrV(Arrays.copyOf(sv.b, s.cap()), sv.len);
+            return StrV.of(sv.b, sv.len, s.cap());
         }
         if ((target instanceof Type.ListT || target instanceof Type.SetT) && v instanceof ListV lv && lv.items.length != Type.capacity(target)) {
             m.slots(Type.capacity(target));

@@ -139,7 +139,10 @@ is on PyPI, `pip` answers `No matching distribution found`: install your platfor
 Apple-silicon macOS and Windows x64 get the native binary; elsewhere the `py3-none-any` wheel runs the jar on
 Java 25+ (`pip install "alang-toolchain[java]"` brings one). On Java, `bin/alang` starts about a third faster
 from the second run on, using an AOT cache of the JVM's start-up (`target/` in a checkout, `~/.cache/alang`
-otherwise; `ALANG_NO_AOT=1` turns it off).
+otherwise; `ALANG_NO_AOT=1` turns it off). The launchers also start the JVM with the serial collector and a young
+generation of 8 MB at first (`-XX:+UseSerialGC -XX:NewSize=8m`), which keeps a run under about 80 MB where the
+default can take several hundred; a collector you choose in `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS` or
+`JDK_JAVA_OPTIONS` is used instead.
 
 `install.sh` installs into `~/.alang`, links `~/.local/bin/alang` and offers to add that to PATH
 (`ALANG_MODIFY_PATH=1` adds it without asking, `0` never). It downloads only over HTTPS with TLS 1.3+ and verifies
