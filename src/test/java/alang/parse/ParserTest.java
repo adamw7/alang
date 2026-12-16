@@ -68,9 +68,11 @@ class ParserTest {
     /**
      * The examples with their operators swapped for others, `not` put in, and tokens dropped or doubled: programs the
      * scans of the quick pass decide differently, many with syntax errors. Where the quick pass parses one, the full
-     * parse parses it to the same tree.
+     * parse parses it to the same tree. A hundred changed programs per example, each parsed twice: 3.5 s here, and past
+     * JUnit's 10 s default on a slow macOS runner, so it gets 30 s.
      */
     @Test
+    @Timeout(30)
     void quickPassAgreesWithTheFullParseOnChangedPrograms() {
         List<String> ops = List.of("+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=",
             "and", "or", "not", "(", ")", "[", "]", "if", "then", "else", "match", "?", ".");
