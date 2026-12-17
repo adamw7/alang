@@ -33,6 +33,7 @@ final class FunctionHints {
             case "reversed", "rev" -> "go through it backwards with for x in rev xs { }, or reverse it in place with reverse(mut xs)";
             case "implode", "join_with", "joined", "concat_with" -> "use join(parts, sep): let line: str[64] = join(parts, \", \");";
             case "includes", "has" -> "use contains(xs, x)";
+            case "contains_key", "containsKey", "has_key", "hasKey", "key_exists" -> "use contains(m, key)";
             case "find", "indexOf", "index", "position", "search" -> "use index_of(xs, x), which is -1 when x is absent; find_index(xs, f) finds the first x with f(x) true";
             case "startswith", "startsWith", "has_prefix" -> "use starts_with(s, prefix)";
             case "endswith", "endsWith", "has_suffix" -> "use ends_with(s, suffix)";

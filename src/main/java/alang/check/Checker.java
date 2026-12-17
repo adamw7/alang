@@ -3189,6 +3189,10 @@ public final class Checker {
             String hint2 = null;
             if (op == BinOp.ADD && (lt instanceof Type.Str || rt instanceof Type.Str)) {
                 hint2 = "strings are joined with append(mut s, a, b)";
+            } else if (op == BinOp.ADD && (lt instanceof Type.ListT || rt instanceof Type.ListT)) {
+                hint2 = "lists are joined with extend(mut xs, ys), and an element added with push(mut xs, x)";
+            } else if (op == BinOp.MUL && (lt instanceof Type.Str && Type.isInt(rt) || rt instanceof Type.Str && Type.isInt(lt))) {
+                hint2 = "repeat(s, n) is n copies of s: print(repeat(\"-\", 10)), or let line: str[64] = repeat(\"-\", 10);";
             } else if (op == BinOp.MOD && Type.isFloat(lt)) {
                 hint2 = "% is only defined for integers";
             }
