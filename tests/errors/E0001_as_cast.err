@@ -1,0 +1,7 @@
+error[E0001]: unexpected 'as', expected ';'
+ --> tests/errors/E0001_as_cast.al:3:14
+  |
+3 |     return x as i32;
+  |              ^^
+  = hint: there is no `as`; convert with the type's name, called as a function: i32(x), f64(n), u8(c); it traps if the value does not fit
+

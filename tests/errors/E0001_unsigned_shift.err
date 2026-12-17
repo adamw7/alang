@@ -1,0 +1,7 @@
+error[E0001]: unexpected '>', expected a statement or expression
+ --> tests/errors/E0001_unsigned_shift.al:3:16
+  |
+3 |     return x >>> 1;
+  |                ^
+  = hint: there is no `>>>`; `>>` shifts zeros in on an unsigned type (u8 to u128) and copies the sign bit on a signed one
+

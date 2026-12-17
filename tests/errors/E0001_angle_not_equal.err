@@ -1,0 +1,8 @@
+error[E0001]: unexpected '>', expected a statement or expression
+ --> tests/errors/E0001_angle_not_equal.al:3:15
+  |
+3 |     return a <> b;
+  |               ^
+  = hint: `<>` is written `!=`
+  = fix: replace `<>` with `!=`
+

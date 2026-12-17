@@ -1,0 +1,8 @@
+error[E0001]: unexpected '=', expected a statement or expression
+ --> tests/errors/E0001_triple_equals.al:3:16
+  |
+3 |     return a === b;
+  |                ^
+  = hint: there is no `===`; `==` compares two values of the same type
+  = fix: replace `===` with `==`
+

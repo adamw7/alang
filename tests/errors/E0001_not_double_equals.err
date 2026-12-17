@@ -1,0 +1,8 @@
+error[E0001]: unexpected '=', expected a statement or expression
+ --> tests/errors/E0001_not_double_equals.al:3:16
+  |
+3 |     return a !== b;
+  |                ^
+  = hint: there is no `!==`; write `!=`
+  = fix: replace `!==` with `!=`
+
