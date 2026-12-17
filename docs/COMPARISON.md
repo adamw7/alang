@@ -1,12 +1,12 @@
 # ALang compared with other languages
 
-ALang is for **code an AI agent writes and someone runs without reading it first**. Four questions matter
-before it runs: will it finish, how much memory can it use, will it give the same answer next time, and
-when it is wrong, will it say how to fix it? Mainstream languages answer "it depends"; ALang's compiler
-enforces a rule for each. The video [demo/why.mp4](demo/why.mp4) shows six cases side by side.
+ALang is for **code an AI agent writes and someone runs unread**. Four questions matter before it runs: will
+it finish, how much memory can it use, will it give the same answer next time, and when wrong, will it say how
+to fix it? Mainstream languages answer "it depends"; ALang's compiler enforces a rule for each. The video
+[demo/why.mp4](demo/why.mp4) shows six cases side by side.
 
-> `DocsTest` checks that every ALang program here compiles and passes, and that every diagnostic and trap
-> shown is exact. Other languages' output: x86-64 Linux, Python 3.13, Node.js 22, Go 1.24, Rust 1.97,
+> `DocsTest` checks that every ALang program here compiles and passes, and every diagnostic and trap shown
+> is exact. Other languages' output: x86-64 Linux, Python 3.13, Node.js 22, Go 1.24, Rust 1.97,
 > GCC 13.3, Clang 18, Java 21.
 
 ## At a glance
@@ -21,7 +21,7 @@ enforces a rule for each. The video [demo/why.mp4](demo/why.mp4) shows six cases
 | Guaranteed to terminate | yes: no recursion, every `while` has a `limit` | no | no | no | no | no |
 | Same output on every run and machine | guaranteed and tested | no: `set` order changes per process | no: `Math.random`, `Date`, engine-specific math | no: map order is randomized | no: `HashMap` order is randomized | no: undefined behavior, FMA contraction, locale |
 | Can reach files, network, clock | only through the `host fn`s its host answers, each call recorded and replayable | yes | yes | yes | yes | yes |
-| Tool schema for an agent | generated from the signature, doc comments and contract | written by hand or with a library | written by hand or with a library | written by hand or with a library | written by hand or with a library | written by hand |
+| Tool schema for an agent | generated from the signature, doc comments and contract | by hand or a library | by hand or a library | by hand or a library | by hand or a library | by hand |
 
 ## 1. Arithmetic never goes wrong quietly
 
@@ -48,9 +48,9 @@ trap[R0001]: integer overflow: result of `+` does not fit in i32
   = hint: check before adding: checked_add(a, b) is Option.None on overflow; or bound the inputs with `requires`, or use a type wider than i32 (wrapping_add or saturating_add when that is meant)
 ```
 
-C (`gcc -O2`), Java, Go `int32` and release-build Rust all print `-97483648` (in C, by undefined
-behavior); debug Rust panics. JavaScript silently rounds above 2^53, and a Python integer grows until memory
-runs out. ALang traps the same way in the interpreter and in compiled C, and the hint names the fix:
+C (`gcc -O2`), Java, Go `int32` and release Rust print `-97483648` (C by undefined behavior); debug Rust
+panics. JavaScript rounds silently above 2^53; a Python integer grows until memory runs out. ALang traps alike in
+the interpreter and compiled C, and the hint names the fix:
 
 ```alang
 fn midpoint(lo: i32, hi: i32) -> i32 {
@@ -64,7 +64,7 @@ test "midpoint of large values" {
 ```
 
 Bad indexes (R0003), division by zero (R0002), lossy conversions like `u8(300)` (R0009) and invalid shifts
-(R0012) trap too: no undefined behavior, no wraparound, no Python-style `xs[-1]` reading the last element.
+(R0012) trap too: no undefined behavior, no wraparound, no Python-style `xs[-1]`.
 
 ## 2. The same answer on every run and every machine
 
@@ -72,9 +72,9 @@ Bad indexes (R0003), division by zero (R0002), lossy conversions like `u8(300)` 
 purpose. ALang lists keep their order, and maps and sets iterate their keys in sorted order.
 
 **Floating point.** C compilers may fuse `a * b + c` into one multiply-add, so the same source prints `0`
-or `5.55112e-17` depending on `-march`. ALang always rounds twice: the C backend turns contraction off and
-refuses `-ffast-math`, and the tests compare it byte for byte with the interpreter under gcc and clang at
-`-O0` to `-O3`, even with `-ffp-contract=fast` on an FMA target.
+or `5.55112e-17` depending on `-march`. ALang always rounds twice: the C backend disables contraction and
+refuses `-ffast-math`, and tests compare it byte for byte with the interpreter under gcc and clang at `-O0` to
+`-O3`, even with `-ffp-contract=fast` on an FMA target.
 
 ```alang
 fn mul_add(a: f64, b: f64, c: f64) -> f64 {
@@ -86,18 +86,18 @@ test "a * b + c rounds twice on every compiler and CPU" {
 }
 ```
 
-Math libraries differ in the last bits of `sin`, `exp` and `pow`, so ALang computes them itself, from
-correctly rounded operations only, identically in both backends.
+Math libraries differ in the last bits of `sin`, `exp` and `pow`, so ALang computes them itself from
+correctly rounded operations, identically in both backends.
 
 **Locale.** Java's `String.format("%.2f", 3.14159)` prints `3,14` under a German locale. ALang formats
-numbers itself, and the tests run every program under several locales.
+numbers itself; tests run every program under several locales.
 
 **No hidden inputs.** No clock, randomness, environment, threads or I/O but `print`; input arrives whole.
 A task that needs randomness takes a seed.
 
 ## 3. Programs that always finish
 
-Recursion overflows the stack at a depth that depends on the platform. In ALang it is a compile error:
+Recursion overflows the stack at a platform-dependent depth. In ALang it is a compile error:
 
 ```alang-rejected fact.al
 fn fact(n: u64) -> u64 {
@@ -180,13 +180,13 @@ test "27 takes 111 steps" {
 }
 ```
 
-A limit too small traps with R0008 instead of hanging. The step budget (`--max-steps`) counts statements
-and the data they touch, so a program stops after the same amount of work on every run.
+A limit too small traps (R0008) instead of hanging. The step budget (`--max-steps`) counts statements and
+the data they touch, so a program stops after the same work on every run.
 
 ## 4. Memory you can read before running
 
-Every type has a compile-time size and there is no heap or recursion, so the checker bounds the memory of
-every entry point:
+Every type has a compile-time size, with no heap or recursion, so the checker bounds each entry point's
+memory:
 
 ```
 $ bin/alang check examples/maze_bfs.al --memory
@@ -200,7 +200,7 @@ memory: heap 0 B, static 96 B, worst-case stack 1466 B
 ```
 
 A program over the budget (8 MiB, or `--max-stack`) does not compile (E0402, E0405). Elsewhere, memory use
-is known only after running, or with external tools.
+is known only after running, or from external tools.
 
 ## 5. No aliasing surprises
 
@@ -226,7 +226,7 @@ test "rows are independent values" {
 }
 ```
 
-A function that changes its caller's data says so with `mut`, and so does the call:
+A function that changes its caller's data says so with `mut`, as does the call:
 
 ```alang
 fn add_tax(price_cents: mut i64, rate_percent: i64) {
@@ -309,7 +309,7 @@ Every diagnostic has a stable code (`alang explain E0306`) and comes as JSON wit
 
 ## 7. Built for agent tool use
 
-A tool usually takes a function, a hand-written JSON Schema and a sandbox. In ALang the signature and
+A tool usually needs a function, a hand-written JSON Schema and a sandbox. In ALang the signature and
 contract are the schema, and the language is the sandbox. With `split_bill` from the
 [README](../README.md), whose `requires people > 0 and people <= 16` becomes `"minimum": 1, "maximum": 16`:
 
@@ -324,10 +324,10 @@ $ bin/alang call bill.al split_bill '{"total_cents": 1000, "people": 0}'
 ```
 
 Arguments are validated against the parameter types; a broken `requires` blames the caller, a broken
-`ensures` the function; a trap comes back as JSON. `alang serve` offers the same tools over MCP.
+`ensures` the function; a trap returns as JSON. `alang serve` offers the same tools over MCP.
 
-**Why not sandbox Python?** A sandbox limits damage, but does not make the program terminate,
-deterministic, or explain its failures. ALang gives its guarantees before the code runs.
+**Why not sandbox Python?** A sandbox limits damage but does not make a program terminate, deterministic, or
+explain its failures. ALang's guarantees hold before the code runs.
 
 ## 8. Its closest relatives
 
@@ -345,6 +345,6 @@ deterministic, or explain its failures. ALang gives its guarantees before the co
 - **A small language** and standard library ([SPEC.md](SPEC.md#9-builtins-and-the-standard-library)), generics, and closures that read copies and are never stored.
 - **No ecosystem:** no packages to install, and none to vet.
 
-Use Python, Go or Rust for applications and I/O. Use ALang for the self-contained computations an agent
-writes and calls (parsing, scoring, validating, pricing) that must be correct, repeatable and safe the
-first time. The [benchmark](../bench) measures whether models actually write better tools in it.
+Use Python, Go or Rust for applications and I/O; use ALang for the self-contained computations an agent
+writes and calls (parsing, scoring, validating, pricing) that must be correct, repeatable and safe the first
+time. The [benchmark](../bench) measures whether models actually write better tools in it.
