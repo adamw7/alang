@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- f-strings are highlighted, `f"n = {n}"`, with the code between braces highlighted as code and `{{` `}}` as
+  escapes; highlighting, hovers and completion know `concat`, the builtin an f-string calls.
+- Hovers of the character builtins (`is_alpha`, `is_digit`, `is_upper`, `to_upper`, `capitalize`,
+  `eq_ignore_case`, ...) describe what they do with a `u32` code point and with Unicode text.
+- Highlighting, hovers and completion know `re_group`; `re_match`'s hover describes named groups, lookarounds
+  and backreferences.
+- Highlighting, hovers and completion know `trust`, which vouches for the untrusted reply of a host fn.
+- Highlighting, hovers and completion know the time-zone builtins (`utc_offset`, `from_local`); the hover of
+  `format_datetime` describes its form with a zone.
+- Hovers of the builtins that take a function (`sort_by`, `any`, `fold`, `transform`, ...) say it may be a
+  closure.
 - Highlighting, hovers and completion know the new builtins for regex groups and for moving between `Option`
   and `Result` (`re_captures`, `ok_or`, `ok`); `re_find`'s hover describes its optional starting position.
 - Highlighting, hovers and completion know the new keywords (`priv`, `distinct`, `interface`, `impl`, `uses`,

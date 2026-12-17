@@ -12,7 +12,7 @@ flowchart TB
     dev("<b>Developer</b><br/><i>[Person]</i>")
 
     subgraph sys ["ALang [Software system]"]
-        launcher["<b>bin/alang</b><br/><i>[Container: POSIX shell]</i><br/><br/>Rebuilds the jar when the sources are newer; runs it with a UTF-8 locale and an AOT cache of its start-up"]
+        launcher["<b>bin/alang</b><br/><i>[Container: POSIX shell]</i><br/><br/>Rebuilds the jar when the sources are newer; runs it with a UTF-8 locale, an AOT cache of its start-up and the serial collector"]
         bench["<b>Benchmark harness</b><br/><i>[Container: Python 3.11, bench/bench.py]</i><br/><br/>Has a model write each task in ALang and in Python, then grades both"]
         toolchain["<b>Toolchain</b><br/><i>[Container: Java 25, target/alang.jar]</i><br/><br/>Parser, checker, reference interpreter and C backend behind one CLI"]
         tasks[("<b>Tasks and results</b><br/><i>[Container: bench/tasks, bench/results]</i><br/><br/>Prompts, signatures, reference solutions, cases; runs as JSONL")]
@@ -49,7 +49,10 @@ starts are the commands a `--hosts` file names, to answer `host fn` calls. It re
 `serve --skills`; the built-in skill, `skill://alang/SKILL.md` (AGENTS.md and the docs it links to), is in the jar.
 It writes stdout, stderr, `build -o` and, for `deps --lock`, `alang.json`. `bin/alang` rebuilds the jar when
 sources are newer and runs it under `LC_ALL=C.UTF-8` from an AOT cache of JVM start-up (`target/alang-*.aot`, one
-per JVM, written by a training run of `fuzz` the first time; `ALANG_NO_AOT=1` turns it off). A compiled program is
+per JVM, written by a training run of `fuzz` the first time; `ALANG_NO_AOT=1` turns it off), with the serial
+collector and an 8 MB young generation (`-XX:+UseSerialGC -XX:NewSize=8m`) unless `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`
+or `JDK_JAVA_OPTIONS` already choose a collector; the release archive's launchers and the Python package do the
+same. A compiled program is
 one C99 file, the program plus the [prelude](../src/main/resources/alang/cgen/prelude.c), writing with `write(2)`
 (`_write` on Windows, `AL_WRITE` freestanding). Only the [benchmark](../bench/README.md) talks to the Claude API.
 
