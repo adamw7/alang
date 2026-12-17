@@ -1485,11 +1485,11 @@ final class BuiltinCalls {
                 }
                 Arg v = args.get(1);
                 ck.noMut(v);
-                if (Checker.isUntyped(v.expr())) {
+                if (Checker.isUntyped(v.expr()) && !hasFloat(v.expr())) {
                     ck.expr(v.expr(), null);
                     ck.diags.error(Code.E0201, v.span(), b.name + "() writes as many bytes as the type of the value has, and "
                         + ck.exprText(v.expr()) + " has none of its own", "give it one: " + b.name + "(mut " + ck.exprText(target.expr())
-                        + ", u32(" + ck.exprText(v.expr()) + "))");
+                        + ", " + bytesType(v.expr()) + "(" + ck.exprText(v.expr()) + "))");
                     return Type.VOID;
                 }
                 Type x = ck.expr(v.expr(), null);
@@ -2145,5 +2145,28 @@ final class BuiltinCalls {
                     : t instanceof Type.SetT ? "add to a set with insert(mut s, x)" : null);
         }
         return t;
+    }
+
+    /** Whether an untyped expression has a float literal in it: 1.5, or 2 * 0.5. */
+    private static boolean hasFloat(Expr e) {
+        return switch (e) {
+            case FloatLit f -> true;
+            case Unary u -> hasFloat(u.operand);
+            case Binary b -> hasFloat(b.left) || hasFloat(b.right);
+            default -> false;
+        };
+    }
+
+    /**
+     * The type the hint of push_le and push_be gives an untyped integer: u32 for a literal it holds, as a byte count
+     * readers expect; i32 for a negative one i32 holds; else i64, which every other one that type-checks fits.
+     */
+    private static String bytesType(Expr e) {
+        java.math.BigInteger v = e instanceof IntLit i ? i.value
+            : e instanceof Unary u && u.op == UnOp.NEG && u.operand instanceof IntLit i ? i.value.negate() : null;
+        if (v == null) return "i64";
+        if (v.signum() >= 0 && v.bitLength() <= 32) return "u32";
+        if (v.signum() < 0 && v.bitLength() <= 31) return "i32";
+        return v.bitLength() <= 63 ? "i64" : "u64";
     }
 }
