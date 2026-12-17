@@ -1,7 +1,7 @@
 # Examples
 
-Complete ALang programs. Each one has a `fn main` and `test` blocks, and most expose `tool fn`s an
-agent can call with JSON. CI type-checks every example, runs its tests, compares its output with
+Complete ALang programs, each with a `fn main` and `test` blocks; most expose `tool fn`s an agent can call
+with JSON. CI type-checks every example, runs its tests, compares its output with
 [`tests/examples/`](../tests/examples), and checks that the C backend prints the same bytes.
 
 | Program | What it shows |
@@ -14,54 +14,52 @@ agent can call with JSON. CI type-checks every example, runs its tests, compares
 | [inventory.al](inventory.al) | State passed as a value and changed through `mut` parameters; results as enums |
 | [rpn_calculator.al](rpn_calculator.al) | A tokenizer and an evaluation stack; errors as enum values instead of exceptions |
 | [maze_bfs.al](maze_bfs.al) | Breadth-first search with a fixed-capacity queue in place of recursion |
-| [primes.al](primes.al) | A sieve over `[bool; N]`, factoring, `ensures` clauses that call functions, loop limits worked out from the math |
-| [game_of_life.al](game_of_life.al) | Two-dimensional arrays, edges that wrap around with `%`, boards as values that `step` never changes |
-| [sudoku.al](sudoku.al) | Backtracking on an explicit stack, `u16` bit sets, a step budget that gives up with a value instead of a trap |
+| [primes.al](primes.al) | A sieve over `[bool; N]`, factoring, `ensures` clauses that call functions, loop limits derived from the math |
+| [game_of_life.al](game_of_life.al) | Two-dimensional arrays, edges wrapping with `%`, boards as values `step` never changes |
+| [sudoku.al](sudoku.al) | Backtracking on an explicit stack, `u16` bit sets, a step budget that gives up with a value, not a trap |
 | [base64.al](base64.al) | Shifts and masks with the required parentheses; raw bytes returned as `list[u8; N]` |
 | [task_scheduler.al](task_scheduler.al) | Topological sort, a tool that takes a list of structs, cycles reported as values |
 | [stats.al](stats.al) | `f64` statistics and least squares, `sqrt`, float comparisons with a tolerance |
 | [vending_machine.al](vending_machine.al) | A state machine: enum events as JSON input, `mut` state, an `ensures` on a `mut` parameter |
 | [sorting.al](sorting.al) | Merge sort and quicksort without recursion, sortedness as a contract, a seeded pseudo-random generator |
-| [helpers.al](helpers.al) | Helpers the standard library leaves out, to import or copy: pseudo-random numbers, a list of entries as a map in insertion order; their parameters take any capacity (`list[Entry; _]`, `str[_]`) |
-| [tally.al](tally.al) | `import "helpers.al";` instead of copying, `parse_i64`, and a `fn main(input: str[N])` that reads the standard input ([tally.in](tally.in)) |
-| [expenses.al](expenses.al) | A data job: a CSV on the standard input ([expenses.in](expenses.in)) summed per category in exact cents, bad rows counted instead of fatal; the same `tool fn` over `alang call` and `alang serve` |
-| [orders.al](orders.al) | A `host fn` for data the caller does not send: prices from the host ([orders_host.py](orders_host.py), named in [orders.hosts.json](orders.hosts.json)), a test that binds it with `with`, an `Option` field that is `null` in JSON |
-| [webhook.al](webhook.al) | A key the caller must never see: a `Secret<str[64]>` from the host, a signature checked with `hmac_sha256` and `secret_eq` in constant time, and the verdict as an enum |
-| [skills/](skills) | [Agent Skills](https://agentskills.io) that tell an agent how to use a program's tools, each served beside its program and the built-in `skill://alang/SKILL.md`: [summarizing-expenses](skills/summarizing-expenses/SKILL.md) for expenses.al's `summarize` (`alang serve examples/expenses.al --skills examples/skills/summarizing-expenses`), [verifying-webhooks](skills/verifying-webhooks/SKILL.md) for webhook.al's `verify`, [ordering-tasks](skills/ordering-tasks/SKILL.md) for task_scheduler.al's `schedule`, and [quoting-orders](skills/quoting-orders/SKILL.md) for orders.al's `quote`. What each one's `examples/request.md` says a request gives is checked against the tool |
+| [helpers.al](helpers.al) | Helpers the standard library leaves out, to import or copy: pseudo-random numbers, a list of entries as an insertion-ordered map; parameters take any capacity (`list[Entry; _]`, `str[_]`) |
+| [tally.al](tally.al) | `import "helpers.al";` instead of copying, `parse_i64`, and a `fn main(input: str[N])` reading stdin ([tally.in](tally.in)) |
+| [expenses.al](expenses.al) | A data job: a CSV on stdin ([expenses.in](expenses.in)) summed per category in exact cents, bad rows counted, not fatal; the same `tool fn` over `alang call` and `alang serve` |
+| [orders.al](orders.al) | A `host fn` for data the caller does not send: prices from the host ([orders_host.py](orders_host.py), named in [orders.hosts.json](orders.hosts.json)), a test binding it with `with`, an `Option` field that is `null` in JSON |
+| [webhook.al](webhook.al) | A key the caller must never see: a `Secret<str[64]>` from the host, a signature checked with `hmac_sha256` and constant-time `secret_eq`, the verdict as an enum |
+| [skills/](skills) | [Agent Skills](https://agentskills.io) telling an agent how to use a program's tools, each served beside its program and the built-in `skill://alang/SKILL.md`: [summarizing-expenses](skills/summarizing-expenses/SKILL.md) for expenses.al's `summarize` (`alang serve examples/expenses.al --skills examples/skills/summarizing-expenses`), [verifying-webhooks](skills/verifying-webhooks/SKILL.md) for webhook.al's `verify`, [ordering-tasks](skills/ordering-tasks/SKILL.md) for task_scheduler.al's `schedule`, [quoting-orders](skills/quoting-orders/SKILL.md) for orders.al's `quote`. Each one's `examples/request.md` is checked against the tool |
 | [scoreboard.al](scoreboard.al) | The collection builtins: a `map` with `get_or` and `values`, `transform`, `retain`, `fold`, `extend`, `zip`, and `floor_key` on a `set`, with functions passed by name |
-| [nbody.al](nbody.al) | The n-body benchmark: floats that are bit-for-bit the same in the interpreter and in C, so a test can match the published figures to nine decimals; constants that call each other |
-| [nqueens.al](nqueens.al) | Fast bitmask backtracking on `u32`s, with no recursion and a loop limit worked out from the search; every answer checked again by a slow `ensures` |
-| [shortest_path.al](shortest_path.al) | Dijkstra's algorithm on `heap_push`/`heap_pop` over a compact adjacency array, held to a slow search between every two places; bad requests come back as values |
-| [checksums.al](checksums.al) | A CRC-32 table computed once by a `const` when the program is checked, tested against the bit-by-bit CRC and the built-in `crc32`; Luhn, ISBN-13 and IBAN checks that say what is wrong and where |
+| [nbody.al](nbody.al) | The n-body benchmark: floats bit-for-bit equal in the interpreter and C, so a test matches the published figures to nine decimals; constants that call each other |
+| [nqueens.al](nqueens.al) | Fast bitmask backtracking on `u32`s, no recursion, a loop limit derived from the search; every answer rechecked by a slow `ensures` |
+| [shortest_path.al](shortest_path.al) | Dijkstra on `heap_push`/`heap_pop` over a compact adjacency array, held to a slow search between every two places; bad requests come back as values |
+| [checksums.al](checksums.al) | A CRC-32 table computed once by a `const` at check time, tested against the bit-by-bit CRC and the built-in `crc32`; Luhn, ISBN-13 and IBAN checks that say what is wrong and where |
 | [ledger.al](ledger.al) | Money that never goes missing: amounts parsed to exact cents, a `distinct` `Cents` type, `checked_add` instead of wrapping, all-or-nothing operations, and an `ensures` that 1000 random runs cannot break |
-| [log_report.al](log_report.al) | A one-pass access-log summary over the standard input ([log_report.in](log_report.in)): percentiles, busiest paths, and every bad line (too long, a 30 February, a status of 999) counted with its line number instead of stopping the report |
-| [retries.al](retries.al) | Retrying a flaky `host fn` safely: busy and timeout are retried, a refusal is not, `uses` states the tool's authority, and `limit calls <= 4` stops even a runaway retry loop (R0017) |
-| [inbox.al](inbox.al) | Prompt injection that gets nowhere: emails are `untrusted<email>`, so no sender can choose where a mail goes or which one is binned (E0803); a mail picks one of the program's own actions, a forward copies its body to the caller's address, sending is `confirm`, and an id the server assigned is vouched for with `trust` in one marked place |
-| [link_preview.al](link_preview.al) | Fetching only what the caller allows: https on port 443, a host matching the caller's `glob_match` patterns, never a private or local address (`is_ip`, `is_public_ip`), and redirects, where a page chooses the next URL, checked again before the program `trust`s them; the title found with `re_find` |
-| [invoices.al](invoices.al) | An `interface` with an `impl` for each of three structs and generic functions bounded by it (`<T: Billable>`); exact cents with `parse_decimal` and `div_round`, money shown with `group_digits`, a due date moved off a weekend with `parse_date` and `weekday` |
-| [rate_limiter.al](rate_limiter.al) | A sliding-window rate limiter on a `deque` per client, ISO 8601 times with offsets (`parse_datetime`), windows as text (`parse_duration`), and a test that holds it to a full recount over 300 random streams |
+| [log_report.al](log_report.al) | A one-pass access-log summary over stdin ([log_report.in](log_report.in)): percentiles, busiest paths, and every bad line (too long, a 30 February, a status of 999) counted with its line number instead of stopping the report |
+| [retries.al](retries.al) | Retrying a flaky `host fn` safely: busy and timeout are retried, a refusal is not; `uses` states the tool's authority; `limit calls <= 4` stops even a runaway retry loop (R0017) |
+| [inbox.al](inbox.al) | Prompt injection that gets nowhere: emails are `untrusted<email>`, so no sender chooses where a mail goes or which is binned (E0803); a mail picks one of the program's own actions, a forward copies its body to the caller's address, sending is `confirm`, and a server-assigned id is vouched for with `trust` in one marked place |
+| [link_preview.al](link_preview.al) | Fetching only what the caller allows: https on port 443, a host matching the caller's `glob_match` patterns, never a private or local address (`is_ip`, `is_public_ip`), and redirects (a page choosing the next URL) rechecked before the program `trust`s them; the title found with `re_find` |
+| [invoices.al](invoices.al) | An `interface` with an `impl` for each of three structs, and generic functions bounded by it (`<T: Billable>`); exact cents with `parse_decimal` and `div_round`, money shown with `group_digits`, a due date moved off a weekend with `parse_date` and `weekday` |
+| [rate_limiter.al](rate_limiter.al) | A sliding-window rate limiter on a `deque` per client, ISO 8601 times with offsets (`parse_datetime`), windows as text (`parse_duration`), held by a test to a full recount over 300 random streams |
 | [config_check.al](config_check.al) | Every problem in a JSON configuration at once, each with its JSON Pointer: `json_keys`, `json_get` and `json_len` to read it, `from_json` into a struct with a default, `parse_variant` and `variants` for an enum, "did you mean" from `edit_distance`, and CIDRs checked before `cidr_contains` sees them |
 | [file_modes.al](file_modes.al) | Flags: chmod's permissions as a `set[Perm]`, octal through `to_bits` and `from_bits`, symbolic changes (`u+x,go-w`) as `union` and `difference`, `complement` for what is left out, and all 512 modes checked both ways |
 
 ## Fast and reliable
 
-The seven programs from nbody.al to retries.al show both at once. Every one of them, as CI checks for each example:
+The seven programs from nbody.al to retries.al show both at once. Each, as CI checks for every example:
 
-- **checks with no warnings**, and its worst-case memory is known before it runs
+- **checks with no warnings**, with worst-case memory known before it runs
   (`bin/alang check examples/shortest_path.al --memory`): no heap, no allocation that can fail;
-- **passes its tests**, which hold each fast answer to a slow, obviously correct one: the n-body
-  energies to the published figures, the bitmask N-Queens to a pairwise check, Dijkstra to Bellman-Ford,
-  the CRC table to the bit-by-bit CRC and the built-in `crc32`, the ledger to its conservation law over
-  1000 seeded random runs;
-- **prints the same bytes** from the interpreter and from the C that `bin/alang build` writes, floats
-  included;
-- **survives `bin/alang fuzz`**: no argument at the tools' limits, and no standard input to
-  `log_report.al`'s main, makes them trap. While these examples were written, fuzzing found that a
-  connection from a place to itself overflowed `shortest_path.al`'s adjacency lists, and the tests caught
-  a Luhn check that doubled the wrong digits.
+- **passes its tests**, which hold each fast answer to a slow, obviously correct one: n-body energies to
+  the published figures, bitmask N-Queens to a pairwise check, Dijkstra to Bellman-Ford, the CRC table to
+  the bit-by-bit CRC and the built-in `crc32`, the ledger to its conservation law over 1000 seeded random
+  runs;
+- **prints the same bytes** from the interpreter and from the C `bin/alang build` writes, floats included;
+- **survives `bin/alang fuzz`**: no argument at the tools' limits, and no stdin to `log_report.al`'s main,
+  makes them trap. While writing them, fuzzing found that a connection from a place to itself overflowed
+  `shortest_path.al`'s adjacency lists, and the tests caught a Luhn check doubling the wrong digits.
 
-Each run costs a number of steps, about one per statement, which `alang call` reports and which is the
-same on every machine, every time. Steps, not seconds, are what a host budgets (100 million by default):
+Each run costs steps, about one per statement, which `alang call` reports and which are the same on every
+machine, every time. Steps, not seconds, are what a host budgets (100 million by default):
 
 ```sh
 bin/alang call examples/nbody.al energy_after '{"steps": 1000}'
@@ -78,13 +76,13 @@ bin/alang build examples/nbody.al -o nbody.c && cc -std=c99 -O2 nbody.c -o nbody
 
 ## Safe with outside data
 
-`inbox.al` and `link_preview.al` read text that strangers wrote: emails, web pages, redirects. The checker
-follows that text and rejects, before anything runs, every path by which it could choose where a mail goes,
-which message is deleted or which URL is fetched next (E0803). What the text may do is pick one of the
-program's own values, `Action.Forward` or `Refused.Internal`, and a forward copies its body only to a host fn
-parameter marked `untrusted<email>`. Where a program does vouch for outside data, a mail server's id or a
-redirect it has checked again, it says so with `trust(...)`, so that `grep trust examples/*.al` finds every
-place. Remove either `trust` and `bin/alang check` fails with E0803.
+`inbox.al` and `link_preview.al` read text strangers wrote: emails, web pages, redirects. Before anything
+runs, the checker follows that text and rejects every path by which it could choose where a mail goes, which
+message is deleted or which URL is fetched next (E0803). The text may only pick one of the program's own
+values, `Action.Forward` or `Refused.Internal`, and a forward copies its body only to a host fn parameter
+marked `untrusted<email>`. Where a program vouches for outside data (a mail server's id, a rechecked
+redirect), it says so with `trust(...)`, so `grep trust examples/*.al` finds every place. Remove either
+`trust` and `bin/alang check` fails with E0803.
 
 ## Try them
 
@@ -119,5 +117,5 @@ bin/alang call examples/orders.al quote '{"lines": [{"sku": "tea", "qty": 2}]}' 
 ```
 
 To add an example, put `NAME.al` here and its exact `bin/alang run` output in `tests/examples/NAME.out`;
-if its main reads the standard input, put that input in `NAME.in` here. It must check without a single
-warning, and its tests must pass.
+if its main reads stdin, put that input in `NAME.in` here. It must check with no warnings, and its tests
+must pass.

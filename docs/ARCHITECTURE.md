@@ -43,14 +43,15 @@ flowchart TB
     style sys fill:none,stroke:#888,stroke-dasharray:6 4
 ```
 
-The toolchain never reaches out on its own: no network, clock, environment or randomness, and the only processes it
-starts are the commands a `--hosts` file names, to answer a program's `host fn` calls. It reads the
-source, its imports and the `alang.json` manifests of the packages they use (and stdin for `call -` and
-`fn main(input)`, and for `serve --skills` the skill directories it serves; the built-in skill `serve` serves,
-`skill://alang/SKILL.md`, is AGENTS.md and the docs it links to, carried in the jar), and writes stdout, stderr, `build -o` and, for `deps --lock`, `alang.json`. `bin/alang` rebuilds the jar when sources are newer and runs it under `LC_ALL=C.UTF-8`, from an AOT cache of the JVM's start-up (`target/alang-*.aot`, one per JVM, written by a training run of `fuzz` the first time; `ALANG_NO_AOT=1` turns it off). A
-compiled program is one C99 file: the program plus the [prelude](../src/main/resources/alang/cgen/prelude.c),
-writing with `write(2)` (`_write` on Windows, `AL_WRITE` freestanding). Only the
-[benchmark](../bench/README.md) talks to the Claude API.
+The toolchain never reaches out on its own: no network, clock, environment or randomness. The only processes it
+starts are the commands a `--hosts` file names, to answer `host fn` calls. It reads the source, its imports, the
+`alang.json` manifests of their packages, stdin (for `call -` and `fn main(input)`) and the skill directories of
+`serve --skills`; the built-in skill, `skill://alang/SKILL.md` (AGENTS.md and the docs it links to), is in the jar.
+It writes stdout, stderr, `build -o` and, for `deps --lock`, `alang.json`. `bin/alang` rebuilds the jar when
+sources are newer and runs it under `LC_ALL=C.UTF-8` from an AOT cache of JVM start-up (`target/alang-*.aot`, one
+per JVM, written by a training run of `fuzz` the first time; `ALANG_NO_AOT=1` turns it off). A compiled program is
+one C99 file, the program plus the [prelude](../src/main/resources/alang/cgen/prelude.c), writing with `write(2)`
+(`_write` on Windows, `AL_WRITE` freestanding). Only the [benchmark](../bench/README.md) talks to the Claude API.
 
 ## Components of the toolchain
 
@@ -101,33 +102,31 @@ flowchart TB
 Every component reports through Diagnostics and may use JSON. The rules, from
 [`ArchitectureTest`](../src/test/java/alang/ArchitectureTest.java):
 
-- **Layers**, bottom-up: JSON, Diagnostics, Model, then Parser, Interpreter, Checker and C backend, then
-  the CLI, with the API on top. Only the API uses the CLI, so a host's call runs exactly as `alang call`;
-  its public methods use only JDK and `alang.api` types.
+- **Layers**, bottom-up: JSON, Diagnostics, Model; Parser, Interpreter, Checker, C backend; CLI; API. Only
+  the API uses the CLI, so a host's call runs exactly as `alang call`; its public methods use only JDK and
+  `alang.api` types.
 - **One value per constant**: the checker evaluates constants with `Interpreter.evalConst`; the C backend
   turns those values into C initializers.
-- **A builtin is a `Builtin` constant and three `BuiltinCalls`**: the constant (in the model) holds its name,
-  signature, documentation and purity; `alang.check.BuiltinCalls` checks a call, `alang.interp.BuiltinCalls`
-  runs it and `alang.cgen.BuiltinCalls` compiles it to C, each keeping to its layer. `BuiltinsTest` (not
-  ArchUnit) fails when one of the three lacks a builtin, or when no program in `tests/run`, which
-  `CBackendTest` runs on both backends, calls it.
+- **A builtin is a `Builtin` constant and three `BuiltinCalls`**: the constant (model) holds name, signature,
+  documentation and purity; `alang.check.BuiltinCalls` checks a call, `alang.interp.BuiltinCalls` runs it,
+  `alang.cgen.BuiltinCalls` compiles it to C. `BuiltinsTest` (not ArchUnit) fails when one of the three lacks
+  a builtin, or no program in `tests/run` (run by `CBackendTest` on both backends) calls it.
 - **ANTLR stays in the parser**; **the AST is written once**, by the parser and the checker.
 - **I/O at the edge**: only the CLI and API touch files, only the CLI stdin or `System.exit`. Nothing reads
-  a clock, randomness or the environment, reflects, logs or depends on the locale. The exceptions are in
-  `serve`: call threads, a `--timeout` watchdog, the `--watch` poller, and `HttpTransport` (clock for logs
-  and metrics, random session and task ids, a shutdown hook) and `Tasks` (clock for the timestamps of MCP tasks and
-  to forget finished ones). Each call is still one run on one thread, which
-  another can only stop through its `Meter`. `volatile` fields and `synchronized` methods appear only where
-  threads meet: the server, `HttpTransport`, `Tasks`, `Meter` and `Cancellation`.
+  a clock, randomness or the environment, reflects, logs or depends on the locale, except in `serve`: call
+  threads, a `--timeout` watchdog, the `--watch` poller, `HttpTransport` (clock for logs and metrics, random
+  session and task ids, a shutdown hook) and `Tasks` (clock to timestamp MCP tasks and forget finished ones).
+  Each call is still one run on one thread, which another can stop only through its `Meter`. `volatile` and
+  `synchronized` appear only where threads meet: the server, `HttpTransport`, `Tasks`, `Meter`, `Cancellation`.
 - **Least authority**: only `Hosts` starts a process (the `--hosts` commands), only `HttpTransport` touches
-  the network, and nothing opens an outbound connection. No Java serialization, no native code, no JDK
-  module a compiler has no use for (AWT, SQL, RMI, management).
-- **Traps belong to the interpreter**: only `alang.interp` makes a `Trap`; before a program runs, a problem
-  is a diagnostic. No `assert` statements, which the JVM skips without `-ea`. API classes are final.
-- **One logger**: everything `serve` tells its operator goes through `ServeLog`, the one `McpServer.Log`
-  and the one writer of its log: text over stdio, JSON lines over `--http`, stamped with a time that only
-  `HttpTransport.jsonLog` supplies. The server's classes and `ToolCommands.serve` print nothing themselves; only
-  the protocol's answers on stdout are written elsewhere.
+  the network, and nothing connects out. No Java serialization, native code, or JDK module a compiler has no
+  use for (AWT, SQL, RMI, management).
+- **Traps belong to the interpreter**: only `alang.interp` makes a `Trap`; before a run, a problem is a
+  diagnostic. No `assert` statements (the JVM skips them without `-ea`). API classes are final.
+- **One logger**: everything `serve` tells its operator goes through `ServeLog`, the one `McpServer.Log` and
+  sole writer of its log: text over stdio, JSON lines over `--http`, timestamped only by
+  `HttpTransport.jsonLog`. The server's classes and `ToolCommands.serve` print nothing themselves; only the
+  protocol's answers go to stdout.
 
 ## A tool call
 
