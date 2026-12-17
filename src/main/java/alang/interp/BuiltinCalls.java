@@ -58,6 +58,10 @@ final class BuiltinCalls {
         return (Long) arg(c, i, slots);
     }
 
+    StrV str(Call c, int i, Object[] slots) {
+        return (StrV) arg(c, i, slots);
+    }
+
     /**
      * Whether the integer {@code v} of kind {@code k} is between 0 and {@code max}; a u64 above 2^63 is negative
      * as a long, and so out of range too.
@@ -120,6 +124,35 @@ final class BuiltinCalls {
         return (int) f;
     }
 
+    /** re_captures (the call c) of the compiled pattern prog in s, from the position from. */
+    private Object captures(Call c, StrV s, Regex.Program prog, int from) {
+        Type.ListT lt = (Type.ListT) optionPayload(c);
+        if (prog.groups + 1 > lt.cap()) {
+            throw new Trap(Code.R0004, c.span, "re_captures makes " + (prog.groups + 1) + " pieces, the match and its "
+                + prog.groups + " group(s), more than the capacity of " + lt, TrapHints.pieces("re_captures"));
+        }
+        int[] m;
+        try {
+            m = Regex.captures(prog, s.b, s.len, from, interp.meter);
+        } catch (Regex.Backtracking e) {
+            throw new Trap(Code.R0013, c.span, c.name + "() pattern " + e.getMessage());
+        }
+        if (m == null) return option(null);
+        interp.meter.slots(lt.cap());
+        ListV parts = new ListV(new Object[lt.cap()], 0);
+        int k = ((Type.Str) lt.elem()).cap();
+        for (int g = 0; g <= prog.groups; g++) {
+            int a = g == 0 ? m[0] : m[2 * g];
+            int b = g == 0 ? m[1] : m[2 * g + 1];
+            if (a < 0 || b < a) {
+                a = 0;
+                b = 0;
+            }
+            Stdlib.piece("re_captures", parts, s, a, b, k, lt, false, c.span, interp.meter);
+        }
+        return option(parts);
+    }
+
     /** Writes n bytes of src at need in out, as many as fit, and returns need + n: the length of all the text. */
     static long put(byte[] out, long need, byte[] src, int from, int n) {
         for (int i = 0; i < n && need + i < out.length; i++) out[(int) need + i] = src[from + i];
@@ -146,11 +179,11 @@ final class BuiltinCalls {
                 interp.meter.release();
                 yield null;
             }
-            case LEN -> (long) length(interp.eval(args.get(0).expr(), slots));
+            case LEN -> (long) length(arg(c, 0, slots));
             case CAP -> {
                 // The capacity is the type's, but the argument is evaluated all the same, as every argument is: cap(xs[9])
                 // traps on a bad index, and cap(m[k]) on a missing key, in both backends.
-                interp.eval(args.get(0).expr(), slots);
+                arg(c, 0, slots);
                 yield (long) Type.capacity(args.get(0).expr().type);
             }
             case PUSH -> {
@@ -259,7 +292,7 @@ final class BuiltinCalls {
                 yield null;
             }
             case ABS -> {
-                Object v = interp.eval(args.get(0).expr(), slots);
+                Object v = arg(c, 0, slots);
                 Type t = c.type;
                 if (Type.isFloat(t)) yield Math.abs((Double) v);
                 if (v instanceof java.math.BigInteger x) {
@@ -271,11 +304,11 @@ final class BuiltinCalls {
             }
             case MIN, MAX, MIN_INDEX, MAX_INDEX -> {
                 if (args.size() == 2) {
-                    Object a = interp.eval(args.get(0).expr(), slots);
-                    Object b = interp.eval(args.get(1).expr(), slots);
+                    Object a = arg(c, 0, slots);
+                    Object b = arg(c, 1, slots);
                     yield takesSecond(c.builtin, c.type, a, b) ? b : a;
                 }
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 Object[] items = items(xs);
                 int n = nonEmpty(c, xs);
                 boolean index = c.builtin == Builtin.MIN_INDEX || c.builtin == Builtin.MAX_INDEX;
@@ -289,7 +322,7 @@ final class BuiltinCalls {
                 yield index ? (Object) (long) best : items[best];
             }
             case SUM, PRODUCT, PREFIX_SUMS -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 Object[] items = items(xs);
                 int n = length(xs);
                 PrimKind k = Type.kind(Type.elementOf(args.get(0).expr().type));
@@ -306,7 +339,7 @@ final class BuiltinCalls {
                 yield xs instanceof ListV ? new ListV(out, n) : new ArrV(out);
             }
             case SQRT, FLOOR, CEIL, ROUND, TRUNC, EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN -> {
-                double d = (Double) interp.eval(args.get(0).expr(), slots);
+                double d = (Double) arg(c, 0, slots);
                 interp.meter.units(Meter.FLOAT_MATH);
                 double r = switch (c.builtin) {
                     case SQRT -> Math.sqrt(d);
@@ -328,8 +361,8 @@ final class BuiltinCalls {
                 yield Interpreter.round(r, c.type);
             }
             case ATAN2 -> {
-                double y = (Double) interp.eval(args.get(0).expr(), slots);
-                double x = (Double) interp.eval(args.get(1).expr(), slots);
+                double y = (Double) arg(c, 0, slots);
+                double x = (Double) arg(c, 1, slots);
                 interp.meter.units(Meter.FLOAT_MATH);
                 yield Interpreter.round(FloatMath.atan2(y, x), c.type);
             }
@@ -338,8 +371,8 @@ final class BuiltinCalls {
             case CLAMP -> Stdlib.clamp(c.type, arg(c, 0, slots), arg(c, 1, slots), arg(c, 2, slots), c.span);
             case POW -> {
                 if (Type.isFloat(c.type)) {
-                    double x = (Double) interp.eval(args.get(0).expr(), slots);
-                    double n = (Double) interp.eval(args.get(1).expr(), slots);
+                    double x = (Double) arg(c, 0, slots);
+                    double n = (Double) arg(c, 1, slots);
                     interp.meter.units(Meter.FLOAT_MATH);
                     yield Interpreter.round(FloatMath.pow(x, n), c.type);
                 }
@@ -350,7 +383,7 @@ final class BuiltinCalls {
             case WRAPPING_ADD, WRAPPING_SUB, WRAPPING_MUL, SATURATING_ADD, SATURATING_SUB, SATURATING_MUL ->
                 Stdlib.wrapOrSaturate(c.builtin, Type.kind(c.type), num(c, 0, slots), num(c, 1, slots));
             case ISQRT -> {
-                long a = (Long) interp.eval(args.get(0).expr(), slots);
+                long a = num(c, 0, slots);
                 PrimKind k = Type.kind(c.type);
                 if (k.signed && a < 0) throw new Trap(Code.R0013, c.span, "isqrt() needs a number >= 0, found " + IntOps.toString(k, a));
                 yield Stdlib.isqrt(a);
@@ -361,8 +394,8 @@ final class BuiltinCalls {
                     num(c, 1, slots));
             }
             case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL -> {
-                long a = (Long) interp.eval(args.get(0).expr(), slots);
-                long b = (Long) interp.eval(args.get(1).expr(), slots);
+                long a = num(c, 0, slots);
+                long b = num(c, 1, slots);
                 Long r = Stdlib.checked(c.builtin, Type.kind(args.get(0).expr().type), a, b);
                 yield option(r);
             }
@@ -370,15 +403,15 @@ final class BuiltinCalls {
             case DIV_EUCLID -> Stdlib.divEuclid(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
             case MUL_MOD -> Stdlib.mulMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span);
             case PARSE_I64 -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 if (args.size() == 1) yield option(Stdlib.parseIntOrNull(s, interp.meter));
-                long base = (Long) interp.eval(args.get(1).expr(), slots);
+                long base = num(c, 1, slots);
                 int radix = radix(c, args.get(1).expr().type, base);
                 yield option(Stdlib.parseIntOrNull(s, radix, interp.meter));
             }
-            case PARSE_F64 -> option(Stdlib.parseFloatOrNull((StrV) interp.eval(args.get(0).expr(), slots), interp.meter));
+            case PARSE_F64 -> option(Stdlib.parseFloatOrNull(str(c, 0, slots), interp.meter));
             case ANY, ALL, COUNT_IF, FIND_INDEX -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 Object[] items = items(xs);
                 int n = length(xs);
                 long count = 0;
@@ -493,7 +526,7 @@ final class BuiltinCalls {
         List<Arg> args = c.args;
         return switch (c.builtin) {
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
-                long ch = (Long) interp.eval(args.get(0).expr(), slots);
+                long ch = num(c, 0, slots);
                 if (args.get(0).expr().type.equals(Type.U32)) {
                     yield switch (c.builtin) {
                         case IS_DIGIT -> Unicode.isDigit(ch);
@@ -518,21 +551,21 @@ final class BuiltinCalls {
                 };
             }
             case TO_UPPER, TO_LOWER -> {
-                Object v = interp.eval(args.get(0).expr(), slots);
+                Object v = arg(c, 0, slots);
                 boolean upper = c.builtin == Builtin.TO_UPPER;
                 if (v instanceof StrV s) yield Stdlib.mapCase(s, upper ? 1 : 0, interp.meter);
                 if (args.get(0).expr().type.equals(Type.U32)) yield upper ? Unicode.toUpper((Long) v) : Unicode.toLower((Long) v);
                 yield upper ? Stdlib.toUpper((Long) v) : Stdlib.toLower((Long) v);
             }
             case LAST_INDEX_OF -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
-                Object x = interp.eval(args.get(1).expr(), slots);
+                Object xs = arg(c, 0, slots);
+                Object x = arg(c, 1, slots);
                 yield xs instanceof StrV s ? (long) Stdlib.findLast(s.b, s.len, Stdlib.pattern(x, interp.meter), interp.meter)
                     : Stdlib.lastIndexOf(xs, x, Type.elementOf(args.get(0).expr().type), interp.meter);
             }
             case CONTAINS, INDEX_OF -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
-                Object x = interp.eval(args.get(1).expr(), slots);
+                Object xs = arg(c, 0, slots);
+                Object x = arg(c, 1, slots);
                 Type ct = args.get(0).expr().type;
                 if (ct instanceof Type.MapT mt) yield Stdlib.find(((MapV) xs).keys, ((MapV) xs).len, x, mt.key(), interp.meter) >= 0;
                 if (ct instanceof Type.SetT st) yield Stdlib.find(((ListV) xs).items, ((ListV) xs).len, x, st.elem(), interp.meter) >= 0;
@@ -545,7 +578,7 @@ final class BuiltinCalls {
                 }
                 int from = 0;
                 if (args.size() == 3) {
-                    long f = (Long) interp.eval(args.get(2).expr(), slots);
+                    long f = num(c, 2, slots);
                     PrimKind fk = Type.kind(args.get(2).expr().type);
                     int n = length(xs);
                     if (!Stdlib.within(f, n) || fk == PrimKind.U64 && f < 0) {
@@ -558,46 +591,45 @@ final class BuiltinCalls {
                 yield c.builtin == Builtin.CONTAINS ? (Object) (at >= 0) : (Object) at;
             }
             case COUNT -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
-                Object x = interp.eval(args.get(1).expr(), slots);
+                Object xs = arg(c, 0, slots);
+                Object x = arg(c, 1, slots);
                 yield xs instanceof StrV s ? Stdlib.count(s, Stdlib.pattern(x, interp.meter), c.span, interp.meter)
                     : Stdlib.count(xs, x, Type.elementOf(args.get(0).expr().type), interp.meter);
             }
             case STARTS_WITH, ENDS_WITH -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                byte[] p = Stdlib.pattern(interp.eval(args.get(1).expr(), slots), interp.meter);
+                StrV s = str(c, 0, slots);
+                byte[] p = Stdlib.pattern(arg(c, 1, slots), interp.meter);
                 yield c.builtin == Builtin.STARTS_WITH ? Stdlib.startsWith(s, p, interp.meter) : Stdlib.endsWith(s, p, interp.meter);
             }
             case SLICE -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
-                long from = (Long) interp.eval(args.get(1).expr(), slots);
-                long to = (Long) interp.eval(args.get(2).expr(), slots);
+                Object xs = arg(c, 0, slots);
+                long from = num(c, 1, slots);
+                long to = num(c, 2, slots);
                 yield Stdlib.slice(xs, c.type, from, Type.kind(args.get(1).expr().type), to,
                     Type.kind(args.get(2).expr().type), c.span, interp.meter);
             }
             case TRIM, TRIM_START, TRIM_END -> {
-                yield Stdlib.trim((StrV) interp.eval(args.get(0).expr(), slots), c.builtin != Builtin.TRIM_END,
-                    c.builtin != Builtin.TRIM_START, interp.meter);
+                yield Stdlib.trim(str(c, 0, slots), c.builtin != Builtin.TRIM_END, c.builtin != Builtin.TRIM_START, interp.meter);
             }
-            case IS_UTF8 -> Stdlib.isUtf8((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
-            case CHAR_COUNT -> Stdlib.charCount((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
-            case CHARS -> Stdlib.chars((StrV) interp.eval(args.get(0).expr(), slots), (Type.ListT) c.type, c.span, interp.meter);
+            case IS_UTF8 -> Stdlib.isUtf8(str(c, 0, slots), interp.meter);
+            case CHAR_COUNT -> Stdlib.charCount(str(c, 0, slots), interp.meter);
+            case CHARS -> Stdlib.chars(str(c, 0, slots), (Type.ListT) c.type, c.span, interp.meter);
             case PUSH_CHAR -> {
                 Interpreter.Ref target = interp.ref(args.get(0).expr(), slots);
-                long cp = (Long) interp.eval(args.get(1).expr(), slots);
+                long cp = num(c, 1, slots);
                 Stdlib.pushChar((StrV) target.get(), cp, Type.kind(args.get(1).expr().type), c.span);
                 yield null;
             }
             case SLICE_CHARS -> {
-                StrV xs = (StrV) interp.eval(args.get(0).expr(), slots);
-                long from = (Long) interp.eval(args.get(1).expr(), slots);
-                long to = (Long) interp.eval(args.get(2).expr(), slots);
+                StrV xs = str(c, 0, slots);
+                long from = num(c, 1, slots);
+                long to = num(c, 2, slots);
                 yield Stdlib.sliceChars(xs, from, Type.kind(args.get(1).expr().type), to, Type.kind(args.get(2).expr().type),
                     c.span, interp.meter);
             }
             case SPLIT_CSV -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                byte sep = args.size() > 1 ? (byte) (long) (Long) interp.eval(args.get(1).expr(), slots) : (byte) ',';
+                StrV s = str(c, 0, slots);
+                byte sep = args.size() > 1 ? (byte) (long) num(c, 1, slots) : (byte) ',';
                 Type.ListT lt = (Type.ListT) c.type;
                 interp.meter.slots(lt.cap());
                 ListV r = new ListV(new Object[lt.cap()], 0);
@@ -606,14 +638,14 @@ final class BuiltinCalls {
             }
             case TRY_SPLIT_CSV -> {
                 ListV parts = (ListV) interp.ref(args.get(0).expr(), slots).get();
-                StrV s = (StrV) interp.eval(args.get(1).expr(), slots);
-                byte sep = args.size() > 2 ? (byte) (long) (Long) interp.eval(args.get(2).expr(), slots) : (byte) ',';
+                StrV s = str(c, 1, slots);
+                byte sep = args.size() > 2 ? (byte) (long) num(c, 2, slots) : (byte) ',';
                 yield Stdlib.csv("split_csv", parts, s, sep, (Type.ListT) args.get(0).expr().type, true, c.span, interp.meter);
             }
             case TRY_SPLIT, TRY_WORDS -> {
                 ListV parts = (ListV) interp.ref(args.get(0).expr(), slots).get();
-                StrV s = (StrV) interp.eval(args.get(1).expr(), slots);
-                byte[] sep = c.builtin == Builtin.TRY_SPLIT ? Stdlib.pattern(interp.eval(args.get(2).expr(), slots), interp.meter) : null;
+                StrV s = str(c, 1, slots);
+                byte[] sep = c.builtin == Builtin.TRY_SPLIT ? Stdlib.pattern(arg(c, 2, slots), interp.meter) : null;
                 yield Stdlib.trySplit(parts, s, sep, (Type.ListT) args.get(0).expr().type, c.span, interp.meter);
             }
             case CONCAT -> {
@@ -625,8 +657,8 @@ final class BuiltinCalls {
                 yield interp.text(c, text.toByteArray());
             }
             case FIXED -> {
-                double x = (Double) interp.eval(args.get(0).expr(), slots);
-                long d = (Long) interp.eval(args.get(1).expr(), slots);
+                double x = (Double) arg(c, 0, slots);
+                long d = num(c, 1, slots);
                 PrimKind k = Type.kind(args.get(1).expr().type);
                 if (!inRange(k, d, Format.MAX_DECIMALS)) {
                     throw new Trap(Code.R0013, c.span, "fixed() needs 0 to " + Format.MAX_DECIMALS + " decimals, found "
@@ -636,8 +668,8 @@ final class BuiltinCalls {
                 yield interp.text(c, Format.formatFixed(x, (int) d).getBytes(StandardCharsets.US_ASCII));
             }
             case TO_BASE -> {
-                long n = (Long) interp.eval(args.get(0).expr(), slots);
-                long base = (Long) interp.eval(args.get(1).expr(), slots);
+                long n = num(c, 0, slots);
+                long base = num(c, 1, slots);
                 int radix = radix(c, args.get(1).expr().type, base);
                 String t = IntOps.toBig(Type.kind(args.get(0).expr().type), n).toString(radix);
                 yield interp.text(c, t.getBytes(StandardCharsets.US_ASCII));
@@ -646,8 +678,8 @@ final class BuiltinCalls {
                 Expr value = args.get(0).expr();
                 ByteArrayOutputStream text = new ByteArrayOutputStream();
                 Format.format(ByteSink.of(text), interp.eval(value, slots), value.type, false, interp.meter);
-                long width = (Long) interp.eval(args.get(1).expr(), slots);
-                byte fill = (byte) (long) (Long) interp.eval(args.get(2).expr(), slots);
+                long width = num(c, 1, slots);
+                byte fill = (byte) (long) num(c, 2, slots);
                 PrimKind k = Type.kind(args.get(1).expr().type);
                 if (!(k.signed && width < 0) && !inRange(k, width, Format.MAX_PAD)) {
                     throw new Trap(Code.R0013, c.span, c.name + "() width must be at most " + Format.MAX_PAD + ", found "
@@ -666,22 +698,22 @@ final class BuiltinCalls {
                 }
                 yield interp.text(c, out);
             }
-            case IS_FLOAT -> Stdlib.isFloat((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
-            case IS_INT -> Stdlib.isInt((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
+            case IS_FLOAT -> Stdlib.isFloat(str(c, 0, slots), interp.meter);
+            case IS_INT -> Stdlib.isInt(str(c, 0, slots), interp.meter);
             case SPLIT, WORDS -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                byte[] sep = c.builtin == Builtin.SPLIT ? Stdlib.pattern(interp.eval(args.get(1).expr(), slots), interp.meter) : null;
+                StrV s = str(c, 0, slots);
+                byte[] sep = c.builtin == Builtin.SPLIT ? Stdlib.pattern(arg(c, 1, slots), interp.meter) : null;
                 yield Stdlib.split(c.name, s, sep, (Type.ListT) c.type, c.span, interp.meter);
             }
             case JOIN -> {
-                Object parts = interp.eval(args.get(0).expr(), slots);
-                byte[] sep = Stdlib.pattern(interp.eval(args.get(1).expr(), slots), interp.meter);
+                Object parts = arg(c, 0, slots);
+                byte[] sep = Stdlib.pattern(arg(c, 1, slots), interp.meter);
                 yield Stdlib.join(parts, sep, (Type.Str) c.type, c.span, interp.meter);
             }
             case REPLACE -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                byte[] from = Stdlib.pattern(interp.eval(args.get(1).expr(), slots), interp.meter);
-                byte[] to = Stdlib.pattern(interp.eval(args.get(2).expr(), slots), interp.meter);
+                StrV s = str(c, 0, slots);
+                byte[] from = Stdlib.pattern(arg(c, 1, slots), interp.meter);
+                byte[] to = Stdlib.pattern(arg(c, 2, slots), interp.meter);
                 yield Stdlib.replace(s, from, to, (Type.Str) c.type, c.span, interp.meter);
             }
             case SORT, REVERSE -> {
@@ -695,9 +727,9 @@ final class BuiltinCalls {
                 yield null;
             }
             case BINARY_SEARCH, LOWER_BOUND, UPPER_BOUND -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 Type elem = Type.elementOf(args.get(0).expr().type);
-                Object x = interp.eval(args.get(1).expr(), slots);
+                Object x = arg(c, 1, slots);
                 // A str is compared as it is, whatever its capacity: copying it to the element's could cut it short.
                 if (!(elem instanceof Type.Str)) x = Values.coerce(x, elem, interp.meter);
                 if (c.builtin == Builtin.BINARY_SEARCH) yield Stdlib.binarySearch(items(xs), length(xs), x, elem, interp.meter);
@@ -717,7 +749,7 @@ final class BuiltinCalls {
                     yield null;
                 }
                 Object xs = interp.ref(args.get(0).expr(), slots).get();
-                long i = (Long) interp.eval(args.get(1).expr(), slots);
+                long i = num(c, 1, slots);
                 Type elem = Type.elementOf(args.get(0).expr().type);
                 Object v = Values.coerce(interp.owned(args.get(2).expr(), slots), elem, interp.meter);
                 Stdlib.insert(xs, i, Type.kind(args.get(1).expr().type), v, c.span, interp.meter);
@@ -726,11 +758,11 @@ final class BuiltinCalls {
             case REMOVE -> {
                 if (args.get(0).expr().type instanceof Type.MapT mt) {
                     MapV m = (MapV) interp.ref(args.get(0).expr(), slots).get();
-                    yield Stdlib.mapRemove(m, interp.eval(args.get(1).expr(), slots), mt.key(), interp.meter);
+                    yield Stdlib.mapRemove(m, arg(c, 1, slots), mt.key(), interp.meter);
                 }
                 if (args.get(0).expr().type instanceof Type.SetT st) {
                     ListV s = (ListV) interp.ref(args.get(0).expr(), slots).get();
-                    yield Stdlib.setRemove(s, interp.eval(args.get(1).expr(), slots), st.elem(), interp.meter);
+                    yield Stdlib.setRemove(s, arg(c, 1, slots), st.elem(), interp.meter);
                 }
                 Object xs = interp.ref(args.get(0).expr(), slots).get();
                 yield Stdlib.remove(xs, num(c, 1, slots), Type.kind(args.get(1).expr().type), c.span, interp.meter);
@@ -738,7 +770,7 @@ final class BuiltinCalls {
             case COMPARE -> (long) Integer.signum(Stdlib.compare(arg(c, 0, slots), arg(c, 1, slots), args.get(0).expr().type, interp.meter));
             case KEYS, VALUES -> {
                 Type.MapT mt = (Type.MapT) args.get(0).expr().type;
-                MapV m = (MapV) interp.eval(args.get(0).expr(), slots);
+                MapV m = (MapV) arg(c, 0, slots);
                 Object[] from = c.builtin == Builtin.KEYS ? m.keys : m.vals;
                 interp.meter.slots(mt.cap());
                 interp.meter.elements(m.len);
@@ -747,9 +779,9 @@ final class BuiltinCalls {
                 yield new ListV(out, m.len);
             }
             case DAYS_FROM_DATE -> {
-                long y = (Long) interp.eval(args.get(0).expr(), slots);
-                long m = (Long) interp.eval(args.get(1).expr(), slots);
-                long d = (Long) interp.eval(args.get(2).expr(), slots);
+                long y = num(c, 0, slots);
+                long m = num(c, 1, slots);
+                long d = num(c, 2, slots);
                 if (!Stdlib.dateExists(y, m, d)) {
                     throw new Trap(Code.R0013, c.span, "days_from_date() needs a date that exists, in the years 1 to 9999, "
                         + "found year " + y + ", month " + m + ", day " + d);
@@ -757,14 +789,14 @@ final class BuiltinCalls {
                 yield Stdlib.daysFromDate(y, m, d);
             }
             case DATE_FROM_DAYS -> {
-                long z = days(c, (Long) interp.eval(args.get(0).expr(), slots));
+                long z = days(c, num(c, 0, slots));
                 interp.meter.elements(1);
                 long[] ymd = Stdlib.dateFromDays(z);
                 yield new StructV(new Object[] {ymd[0], ymd[1], ymd[2]});
             }
             case WEEKDAY -> (Math.floorMod(num(c, 0, slots), 7L) + 3) % 7 + 1;
             case PARSE_DATE, PARSE_TIME, PARSE_DATETIME -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytes(Math.min(s.len, c.builtin == Builtin.PARSE_DATE ? 10 : c.builtin == Builtin.PARSE_TIME ? 8 : 64));
                 long d = switch (c.builtin) {
                     case PARSE_DATE -> Stdlib.parseDate(s);
@@ -774,7 +806,7 @@ final class BuiltinCalls {
                 yield option(d == Long.MIN_VALUE ? null : d);
             }
             case HASH -> {
-                Object v = interp.eval(args.get(0).expr(), slots);
+                Object v = arg(c, 0, slots);
                 long h = 0xcbf29ce484222325L;
                 if (v instanceof StrV s) {
                     interp.meter.bytesOneByOne(s.len);
@@ -800,12 +832,13 @@ final class BuiltinCalls {
     Object runBuiltin3(Call c, Object[] slots) {
         List<Arg> args = c.args;
         return switch (c.builtin) {
-            case GET_OR -> {
+            case GET, GET_OR -> {
                 Type.MapT mt = (Type.MapT) args.get(0).expr().type;
-                MapV m = (MapV) interp.eval(args.get(0).expr(), slots);
-                Object k = interp.eval(args.get(1).expr(), slots);
-                Object d = interp.eval(args.get(2).expr(), slots);
+                MapV m = (MapV) arg(c, 0, slots);
+                Object k = arg(c, 1, slots);
+                Object d = c.builtin == Builtin.GET_OR ? arg(c, 2, slots) : null;
                 int i = Stdlib.find(m.keys, m.len, k, mt.key(), interp.meter);
+                if (c.builtin == Builtin.GET) yield option(i >= 0 ? Values.copy(m.vals[i], interp.meter) : null);
                 // The value found is the map's own, and a default in a variable or constant is that one's: the result is
                 // a copy of either, as the C backend makes, so that storing it and changing it changes neither.
                 Object v = i >= 0 ? m.vals[i] : d;
@@ -829,8 +862,8 @@ final class BuiltinCalls {
                 yield c.builtin == Builtin.IS_SOME || c.builtin == Builtin.IS_OK ? ok : !ok;
             }
             case STRIP_PREFIX, STRIP_SUFFIX -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                byte[] p = Stdlib.pattern(interp.eval(args.get(1).expr(), slots), interp.meter);
+                StrV s = str(c, 0, slots);
+                byte[] p = Stdlib.pattern(arg(c, 1, slots), interp.meter);
                 boolean prefix = c.builtin == Builtin.STRIP_PREFIX;
                 boolean has = prefix ? Stdlib.startsWith(s, p, interp.meter) : Stdlib.endsWith(s, p, interp.meter);
                 int from = has && prefix ? p.length : 0;
@@ -850,7 +883,7 @@ final class BuiltinCalls {
                 yield interp.text(c, ((Type.EnumT) e.type).decl().variants.get(ev.tag).name.getBytes(StandardCharsets.UTF_8));
             }
             case PARSE_VARIANT -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytes(s.len);
                 List<Variant> vs = ((Type.EnumT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)).decl().variants;
                 for (Variant v : vs) {
@@ -860,7 +893,7 @@ final class BuiltinCalls {
                 yield option(null);
             }
             case FROM_JSON -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytes(s.len);
                 Object v = JsonValues.decodeText(s.b, s.len, ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0), interp.meter);
                 if (v == null) yield option(null);
@@ -868,9 +901,9 @@ final class BuiltinCalls {
                 yield option(v);
             }
             case RE_REPLACE, RE_SPLIT -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                Regex.Program prog = regex(c, (StrV) interp.eval(args.get(1).expr(), slots));
-                byte[] to = c.builtin == Builtin.RE_REPLACE ? Stdlib.pattern(interp.eval(args.get(2).expr(), slots), interp.meter) : null;
+                StrV s = str(c, 0, slots);
+                Regex.Program prog = regex(c, str(c, 1, slots));
+                byte[] to = c.builtin == Builtin.RE_REPLACE ? Stdlib.pattern(arg(c, 2, slots), interp.meter) : null;
                 int cap = c.type instanceof Type.Str st ? st.cap() : 0;
                 byte[] out = to != null ? new byte[cap] : null;
                 long need = 0;
@@ -904,12 +937,13 @@ final class BuiltinCalls {
                 interp.meter.bytes(cap + need);
                 yield StrV.of(out, (int) need, cap);
             }
-            case RE_MATCH, RE_FIND -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV p = (StrV) interp.eval(args.get(1).expr(), slots);
-                Object f = args.size() == 3 ? interp.eval(args.get(2).expr(), slots) : null;
+            case RE_MATCH, RE_FIND, RE_CAPTURES -> {
+                StrV s = str(c, 0, slots);
+                StrV p = str(c, 1, slots);
+                Object f = args.size() == 3 ? arg(c, 2, slots) : null;
                 Regex.Program prog = regex(c, p);
                 int from = f == null ? 0 : regexFrom(c, f, s);
+                if (c.builtin == Builtin.RE_CAPTURES) yield captures(c, s, prog, from);
                 long r = regexRun(c, prog, s, c.builtin == Builtin.RE_MATCH, from, -1, interp.meter);
                 if (c.builtin == Builtin.RE_MATCH) yield r >= 0;
                 if (r < 0) yield option(null);
@@ -917,8 +951,8 @@ final class BuiltinCalls {
                 yield option(new StructV(new Object[] {r >>> 32, r & 0xFFFFFFFFL}));
             }
             case RE_GROUP -> {
-                Regex.Program prog = regex(c, (StrV) interp.eval(args.get(0).expr(), slots));
-                StrV name = (StrV) interp.eval(args.get(1).expr(), slots);
+                Regex.Program prog = regex(c, str(c, 0, slots));
+                StrV name = str(c, 1, slots);
                 interp.meter.bytes(name.len);
                 int g = prog.group(name.b, name.len);
                 if (g < 0) {
@@ -926,38 +960,6 @@ final class BuiltinCalls {
                         java.nio.charset.StandardCharsets.UTF_8) + "\"");
                 }
                 yield (long) g;
-            }
-            case RE_CAPTURES -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV p = (StrV) interp.eval(args.get(1).expr(), slots);
-                Object f = args.size() == 3 ? interp.eval(args.get(2).expr(), slots) : null;
-                Regex.Program prog = regex(c, p);
-                int from = f == null ? 0 : regexFrom(c, f, s);
-                Type.ListT lt = (Type.ListT) optionPayload(c);
-                if (prog.groups + 1 > lt.cap()) {
-                    throw new Trap(Code.R0004, c.span, "re_captures makes " + (prog.groups + 1) + " pieces, the match and its "
-                        + prog.groups + " group(s), more than the capacity of " + lt, TrapHints.pieces("re_captures"));
-                }
-                int[] m;
-                try {
-                    m = Regex.captures(prog, s.b, s.len, from, interp.meter);
-                } catch (Regex.Backtracking e) {
-                    throw new Trap(Code.R0013, c.span, c.name + "() pattern " + e.getMessage());
-                }
-                if (m == null) yield option(null);
-                interp.meter.slots(lt.cap());
-                ListV parts = new ListV(new Object[lt.cap()], 0);
-                int k = ((Type.Str) lt.elem()).cap();
-                for (int g = 0; g <= prog.groups; g++) {
-                    int a = g == 0 ? m[0] : m[2 * g];
-                    int b = g == 0 ? m[1] : m[2 * g + 1];
-                    if (a < 0 || b < a) {
-                        a = 0;
-                        b = 0;
-                    }
-                    Stdlib.piece("re_captures", parts, s, a, b, k, lt, false, c.span, interp.meter);
-                }
-                yield option(parts);
             }
             case OK_OR -> {
                 Expr o = args.get(0).expr();
@@ -982,8 +984,8 @@ final class BuiltinCalls {
                 yield option(Values.coerce(v, optionPayload(c), interp.meter));
             }
             case SPLIT_ONCE -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                byte[] sep = Stdlib.pattern(interp.eval(args.get(1).expr(), slots), interp.meter);
+                StrV s = str(c, 0, slots);
+                byte[] sep = Stdlib.pattern(arg(c, 1, slots), interp.meter);
                 if (sep.length == 0) throw new Trap(Code.R0013, c.span, "split_once separator is empty");
                 int at = Stdlib.find(s.b, s.len, sep, 0, interp.meter);
                 if (at < 0) yield option(null);
@@ -998,8 +1000,8 @@ final class BuiltinCalls {
                 yield option(new StructV(new Object[] {before, after}));
             }
             case REPEAT -> {
-                byte[] p = Stdlib.pattern(interp.eval(args.get(0).expr(), slots), interp.meter);
-                long n = (Long) interp.eval(args.get(1).expr(), slots);
+                byte[] p = Stdlib.pattern(arg(c, 0, slots), interp.meter);
+                long n = num(c, 1, slots);
                 PrimKind k = Type.kind(args.get(1).expr().type);
                 if (!inRange(k, n, Format.MAX_PAD)) {
                     throw new Trap(Code.R0013, c.span, "repeat() needs a count of 0 to " + Format.MAX_PAD + ", found "
@@ -1061,19 +1063,19 @@ final class BuiltinCalls {
                     yield null;
                 }
                 Object xs = interp.ref(args.get(0).expr(), slots).get();
-                long i = (Long) interp.eval(args.get(1).expr(), slots);
-                long j = (Long) interp.eval(args.get(2).expr(), slots);
+                long i = num(c, 1, slots);
+                long j = num(c, 2, slots);
                 Stdlib.swap(xs, i, Type.kind(args.get(1).expr().type), j, Type.kind(args.get(2).expr().type), c.span, interp.meter);
                 yield null;
             }
             case UNION, INTERSECTION, DIFFERENCE, SYMMETRIC_DIFFERENCE -> {
                 Type.SetT st = (Type.SetT) c.type;
-                ListV a = (ListV) interp.eval(args.get(0).expr(), slots);
-                ListV b = (ListV) interp.eval(args.get(1).expr(), slots);
+                ListV a = (ListV) arg(c, 0, slots);
+                ListV b = (ListV) arg(c, 1, slots);
                 yield Stdlib.setOp(c.builtin, a, b, st, c.span, interp.meter);
             }
             case IS_SORTED -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 if (xs instanceof StrV str) {
                     interp.meter.bytes(str.len);
                     for (int i = 1; i < str.len; i++) if ((str.b[i - 1] & 0xFF) > (str.b[i] & 0xFF)) yield false;
@@ -1126,7 +1128,7 @@ final class BuiltinCalls {
             }
             case ROTATE -> {
                 Object xs = interp.ref(args.get(0).expr(), slots).get();
-                long k = (Long) interp.eval(args.get(1).expr(), slots);
+                long k = num(c, 1, slots);
                 PrimKind kk = Type.kind(args.get(1).expr().type);
                 int n = length(xs);
                 if (n == 0) yield null;
@@ -1146,15 +1148,8 @@ final class BuiltinCalls {
                 System.arraycopy(head, 0, items, n - r, r);
                 yield null;
             }
-            case GET -> {
-                Type.MapT mt = (Type.MapT) args.get(0).expr().type;
-                MapV m = (MapV) interp.eval(args.get(0).expr(), slots);
-                Object k = interp.eval(args.get(1).expr(), slots);
-                int i = Stdlib.find(m.keys, m.len, k, mt.key(), interp.meter);
-                yield option(i >= 0 ? Values.copy(m.vals[i], interp.meter) : null);
-            }
             case FIRST_KEY, LAST_KEY, FLOOR_KEY, CEIL_KEY -> {
-                Object v = interp.eval(args.get(0).expr(), slots);
+                Object v = arg(c, 0, slots);
                 Object[] keys = v instanceof MapV m ? m.keys : ((ListV) v).items;
                 int n = v instanceof MapV m ? m.len : ((ListV) v).len;
                 Type t = args.get(0).expr().type;
@@ -1163,7 +1158,7 @@ final class BuiltinCalls {
                     case FIRST_KEY -> n > 0 ? 0 : -1;
                     case LAST_KEY -> n - 1;
                     default -> {
-                        Object k = interp.eval(args.get(1).expr(), slots);
+                        Object k = arg(c, 1, slots);
                         int i = Stdlib.find(keys, n, k, kt, interp.meter);
                         if (i >= 0) yield i;
                         // Not there: -i - 1 is where it would go, after the keys before it and before those after it.
@@ -1175,7 +1170,7 @@ final class BuiltinCalls {
             }
             case COMPLEMENT -> {
                 Type.SetT st = (Type.SetT) c.type;
-                ListV a = (ListV) interp.eval(args.get(0).expr(), slots);
+                ListV a = (ListV) arg(c, 0, slots);
                 int n = ((Type.EnumT) st.elem()).decl().variants.size();
                 interp.meter.slots(n);
                 Object[] out = new Object[st.cap()];
@@ -1192,14 +1187,14 @@ final class BuiltinCalls {
                 yield new ListV(out, k);
             }
             case TO_BITS -> {
-                ListV a = (ListV) interp.eval(args.get(0).expr(), slots);
+                ListV a = (ListV) arg(c, 0, slots);
                 interp.meter.elements(a.len);
                 long bits = 0;
                 for (int i = 0; i < a.len; i++) bits |= 1L << ((EnumV) a.items[i]).tag;
                 yield bits;
             }
             case FROM_BITS -> {
-                long bits = (Long) interp.eval(args.get(0).expr(), slots);
+                long bits = num(c, 0, slots);
                 Type.SetT st = (Type.SetT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
                 int n = ((Type.EnumT) st.elem()).decl().variants.size();
                 if (n < 64 && bits >>> n != 0 || Long.bitCount(bits) > st.cap()) yield option(null);
@@ -1211,8 +1206,8 @@ final class BuiltinCalls {
             }
             case IS_SUBSET -> {
                 Type.SetT st = (Type.SetT) args.get(0).expr().type;
-                ListV a = (ListV) interp.eval(args.get(0).expr(), slots);
-                ListV b = (ListV) interp.eval(args.get(1).expr(), slots);
+                ListV a = (ListV) arg(c, 0, slots);
+                ListV b = (ListV) arg(c, 1, slots);
                 int j = 0;
                 for (int i = 0; i < a.len; i++) {
                     int cmp = 1;
@@ -1228,7 +1223,7 @@ final class BuiltinCalls {
                 yield true;
             }
             case FOLD -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 Object acc = Values.coerce(interp.owned(args.get(1).expr(), slots), c.type, interp.meter);
                 Object[] items = items(xs);
                 int n = length(xs);
@@ -1239,7 +1234,7 @@ final class BuiltinCalls {
                 yield acc;
             }
             case TRANSFORM -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 Object[] items = items(xs);
                 int n = length(xs);
                 interp.meter.slots(items.length);
@@ -1251,8 +1246,8 @@ final class BuiltinCalls {
                 yield xs instanceof ListV ? new ListV(out, n) : new ArrV(out);
             }
             case ZIP -> {
-                Object a = interp.eval(args.get(0).expr(), slots);
-                Object b = interp.eval(args.get(1).expr(), slots);
+                Object a = arg(c, 0, slots);
+                Object b = arg(c, 1, slots);
                 Object[] xa = items(a);
                 Object[] xb = items(b);
                 int n = Math.min(length(a), length(b));
@@ -1266,8 +1261,8 @@ final class BuiltinCalls {
                 yield new ListV(out, n);
             }
             case ABS_DIFF -> {
-                Object a = interp.eval(args.get(0).expr(), slots);
-                Object b = interp.eval(args.get(1).expr(), slots);
+                Object a = arg(c, 0, slots);
+                Object b = arg(c, 1, slots);
                 if (Type.isFloat(c.type)) yield Interpreter.round(Math.abs((Double) a - (Double) b), c.type);
                 PrimKind k = Type.kind(c.type);
                 java.math.BigInteger d = IntOps.toBig(k, (Long) a).subtract(IntOps.toBig(k, (Long) b)).abs();
@@ -1275,7 +1270,7 @@ final class BuiltinCalls {
                 yield d.longValue();
             }
             case SIGN -> {
-                Object v = interp.eval(args.get(0).expr(), slots);
+                Object v = arg(c, 0, slots);
                 if (Type.isFloat(c.type)) {
                     double d = (Double) v;
                     yield d > 0 ? 1.0 : d < 0 ? -1.0 : d;
@@ -1292,7 +1287,7 @@ final class BuiltinCalls {
         List<Arg> args = c.args;
         return switch (c.builtin) {
             case MEAN, MEDIAN, VARIANCE, STDDEV -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 Object[] items = items(xs);
                 int n = nonEmpty(c, xs);
                 PrimKind k = Type.kind(Type.elementOf(args.get(0).expr().type));
@@ -1314,8 +1309,8 @@ final class BuiltinCalls {
                 long[] state = {(Long) rng.get()};
                 Object r;
                 if (c.builtin == Builtin.RANDOM_INT) {
-                    long lo = (Long) interp.eval(args.get(1).expr(), slots);
-                    long hi = (Long) interp.eval(args.get(2).expr(), slots);
+                    long lo = num(c, 1, slots);
+                    long hi = num(c, 2, slots);
                     if (lo > hi) throw new Trap(Code.R0013, c.span, "random_int() needs lo <= hi, found lo " + lo + " and hi " + hi);
                     r = Stdlib.randomInt(state, lo, hi);
                 } else {
@@ -1334,8 +1329,8 @@ final class BuiltinCalls {
                 yield null;
             }
             case GROUP_DIGITS -> {
-                long n = (Long) interp.eval(args.get(0).expr(), slots);
-                byte[] sep = Stdlib.pattern(interp.eval(args.get(1).expr(), slots), interp.meter);
+                long n = num(c, 0, slots);
+                byte[] sep = Stdlib.pattern(arg(c, 1, slots), interp.meter);
                 yield interp.text(c, Codecs.groupDigits(IntOps.toString(Type.kind(args.get(0).expr().type), n), sep));
             }
             case SEAL -> {
@@ -1353,20 +1348,20 @@ final class BuiltinCalls {
                 yield Interpreter.stored(s) ? Values.copy(v, interp.meter) : v;
             }
             case SECRET_EQ -> {
-                StrV a = secretText(interp.eval(args.get(0).expr(), slots));
-                StrV b = secretText(interp.eval(args.get(1).expr(), slots));
+                StrV a = secretText(arg(c, 0, slots));
+                StrV b = secretText(arg(c, 1, slots));
                 // Charged by capacity, not length: the steps a call reports must not tell how long a secret is.
                 interp.meter.bytes(Math.max(a.cap, b.cap));
                 yield Codecs.constantTimeEquals(Arrays.copyOf(a.b, a.len), Arrays.copyOf(b.b, b.len));
             }
             case HMAC_SHA256 -> {
-                StrV key = secretText(interp.eval(args.get(0).expr(), slots));
-                byte[] in = Codecs.bytesOf(interp.eval(args.get(1).expr(), slots));
+                StrV key = secretText(arg(c, 0, slots));
+                byte[] in = Codecs.bytesOf(arg(c, 1, slots));
                 interp.meter.bytes(key.cap + in.length + 192);
                 yield new StrV(Codecs.hmacSha256(Arrays.copyOf(key.b, key.len), in), 64);
             }
             case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE, SHA256, CRC32, BASE64URL_ENCODE, BASE32_ENCODE -> {
-                Object v = interp.eval(args.get(0).expr(), slots);
+                Object v = arg(c, 0, slots);
                 byte[] in = Codecs.bytesOf(v);
                 interp.meter.bytes(in.length);
                 yield switch (c.builtin) {
@@ -1380,7 +1375,7 @@ final class BuiltinCalls {
                 };
             }
             case BASE64_DECODE, HEX_DECODE, URL_DECODE -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytesOneByOne(s.len);
                 byte[] out = switch (c.builtin) {
                     case BASE64_DECODE -> Codecs.base64Decode(s);
@@ -1391,28 +1386,28 @@ final class BuiltinCalls {
                 int cap = ((Type.Str) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)).cap();
                 yield option(new StrV(out, out.length, cap));
             }
-            case IS_LEAP_YEAR -> Codecs.isLeapYear((Long) interp.eval(args.get(0).expr(), slots));
+            case IS_LEAP_YEAR -> Codecs.isLeapYear(num(c, 0, slots));
             case DAYS_IN_MONTH -> {
-                long y = (Long) interp.eval(args.get(0).expr(), slots);
-                long m = (Long) interp.eval(args.get(1).expr(), slots);
+                long y = num(c, 0, slots);
+                long m = num(c, 1, slots);
                 if (m < 1 || m > 12) throw new Trap(Code.R0013, c.span, "days_in_month() needs a month from 1 to 12, found " + m);
                 yield Codecs.daysInMonth(y, m);
             }
             case ADD_MONTHS -> {
-                long z = (Long) interp.eval(args.get(0).expr(), slots);
-                long n = (Long) interp.eval(args.get(1).expr(), slots);
+                long z = num(c, 0, slots);
+                long n = num(c, 1, slots);
                 long r = Codecs.addMonths(days(c, z), n);
                 if (r == Long.MIN_VALUE) throw new Trap(Code.R0013, c.span, "add_months() of " + n + " months leaves the years 1 to 9999");
                 yield r;
             }
             case FORMAT_DATE -> {
-                long z = days(c, (Long) interp.eval(args.get(0).expr(), slots));
+                long z = days(c, num(c, 0, slots));
                 interp.meter.bytes(10);
                 yield new StrV(Codecs.formatDate(z), 10);
             }
             case FORMAT_DATETIME -> {
-                long t = (Long) interp.eval(args.get(0).expr(), slots);
-                StrV zone = args.size() == 2 ? (StrV) interp.eval(args.get(1).expr(), slots) : null;
+                long t = num(c, 0, slots);
+                StrV zone = args.size() == 2 ? str(c, 1, slots) : null;
                 seconds(c, t);
                 if (zone == null) {
                     interp.meter.bytes(20);
@@ -1447,8 +1442,8 @@ final class BuiltinCalls {
                 yield new StrV(out, n);
             }
             case UTC_OFFSET, FROM_LOCAL -> {
-                long t = (Long) interp.eval(args.get(0).expr(), slots);
-                StrV zone = (StrV) interp.eval(args.get(1).expr(), slots);
+                long t = num(c, 0, slots);
+                StrV zone = str(c, 1, slots);
                 seconds(c, t);
                 int z = zone(c, zone);
                 if (z < 0) yield option(null);
@@ -1460,7 +1455,7 @@ final class BuiltinCalls {
             }
             case NEXT_COMBINATION -> {
                 Object idx = interp.ref(args.get(0).expr(), slots).get();
-                long n = (Long) interp.eval(args.get(1).expr(), slots);
+                long n = num(c, 1, slots);
                 Object[] items = items(idx);
                 int k = length(idx);
                 if (n < 0 || k > n) {
@@ -1482,18 +1477,18 @@ final class BuiltinCalls {
                 yield null;
             }
             case FREQUENCIES -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 Type.MapT mt = (Type.MapT) c.type;
                 yield Stdlib.frequencies(xs, mt, c.span, interp.meter);
             }
             case FIRST, LAST -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 int n = length(xs);
                 if (n == 0) yield option(null);
                 yield option(Values.copy(Interpreter.element(xs, c.builtin == Builtin.FIRST ? 0 : n - 1), interp.meter));
             }
             case IS_ASCII -> {
-                Object v = interp.eval(args.get(0).expr(), slots);
+                Object v = arg(c, 0, slots);
                 if (v instanceof StrV str) {
                     interp.meter.bytes(str.len);
                     for (int i = 0; i < str.len; i++) if (str.b[i] < 0) yield false;
@@ -1502,20 +1497,20 @@ final class BuiltinCalls {
                 yield (Long) v < 128;
             }
             case EQ_IGNORE_CASE -> {
-                StrV a = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV b = (StrV) interp.eval(args.get(1).expr(), slots);
+                StrV a = str(c, 0, slots);
+                StrV b = str(c, 1, slots);
                 interp.meter.bytesOneByOne((long) a.len + b.len);
                 yield Stdlib.eqIgnoreCase(a, b);
             }
             case CAPITALIZE -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytesOneByOne(s.len);
                 StrV r = Stdlib.mapCase(s, 2);
                 yield StrV.of(r.b, r.len, ((Type.Str) c.type).cap());
             }
             case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
             case PANIC -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 ByteArrayOutputStream msg = new ByteArrayOutputStream();
                 msg.writeBytes(Interpreter.utf8("panic: "));
                 msg.write(s.b, 0, s.len);
@@ -1534,7 +1529,7 @@ final class BuiltinCalls {
             }
             case ALLOCATE -> {
                 long total = num(c, 0, slots);
-                Object ws = interp.eval(args.get(1).expr(), slots);
+                Object ws = arg(c, 1, slots);
                 Object[] items = items(ws);
                 int n = length(ws);
                 long[] w = new long[n];
@@ -1546,7 +1541,7 @@ final class BuiltinCalls {
                 return new ListV(out, n);
             }
             case PARSE_DECIMAL -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 int places = Money.places(c.name, Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
                 return option(Money.parseDecimal(s, places, interp.meter));
             }
@@ -1557,11 +1552,11 @@ final class BuiltinCalls {
                 return interp.text(c, Money.formatDecimal(k, n, places));
             }
             case PERCENTILE, MODE -> {
-                Object xs = interp.eval(args.get(0).expr(), slots);
+                Object xs = arg(c, 0, slots);
                 Object[] items = items(xs);
                 int n = length(xs);
                 PrimKind k = Type.kind(Type.elementOf(args.get(0).expr().type));
-                double p = c.builtin == Builtin.PERCENTILE ? (Double) interp.eval(args.get(1).expr(), slots) : 0.0;
+                double p = c.builtin == Builtin.PERCENTILE ? (Double) arg(c, 1, slots) : 0.0;
                 nonEmpty(c, xs);
                 interp.meter.elements((long) n * (65 - Long.numberOfLeadingZeros(n)));
                 if (c.builtin == Builtin.MODE) {
@@ -1578,47 +1573,47 @@ final class BuiltinCalls {
                 return Stdlib.percentile(d, p);
             }
             case HYPOT -> {
-                double x = (Double) interp.eval(args.get(0).expr(), slots);
-                double y = (Double) interp.eval(args.get(1).expr(), slots);
+                double x = (Double) arg(c, 0, slots);
+                double y = (Double) arg(c, 1, slots);
                 interp.meter.units(Meter.FLOAT_MATH);
                 return Interpreter.round(FloatMath.hypot(x, y), c.type);
             }
             case CBRT, TANH -> {
-                double x = (Double) interp.eval(args.get(0).expr(), slots);
+                double x = (Double) arg(c, 0, slots);
                 interp.meter.units(Meter.FLOAT_MATH);
                 return Interpreter.round(c.builtin == Builtin.CBRT ? FloatMath.cbrt(x) : FloatMath.tanh(x), c.type);
             }
             case URL_SCHEME, URL_HOST, URL_PATH -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 return option(WebText.urlPart(s, c.builtin == Builtin.URL_SCHEME ? 0 : c.builtin == Builtin.URL_HOST ? 1 : 2, interp.meter));
             }
             case URL_PORT -> {
-                return option(WebText.urlPort((StrV) interp.eval(args.get(0).expr(), slots), interp.meter));
+                return option(WebText.urlPort(str(c, 0, slots), interp.meter));
             }
             case QUERY_GET, JSON_GET -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV key = (StrV) interp.eval(args.get(1).expr(), slots);
+                StrV s = str(c, 0, slots);
+                StrV key = str(c, 1, slots);
                 return option(c.builtin == Builtin.QUERY_GET ? WebText.queryGet(s, key, interp.meter) : WebText.jsonGet(s, key, interp.meter));
             }
             case HTML_ESCAPE, CSV_FIELD -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytes(s.len);
                 if (c.builtin == Builtin.HTML_ESCAPE) return interp.text(c, WebText.htmlEscape(s));
                 long sep = args.size() == 2 ? num(c, 1, slots) : ',';
                 return interp.text(c, WebText.csvField(s, (int) sep));
             }
             case BASE64URL_DECODE, BASE32_DECODE -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytesOneByOne(s.len);
                 byte[] out = c.builtin == Builtin.BASE32_DECODE ? Toolkit.base32Decode(s.b, s.len) : WebText.base64UrlDecode(s);
                 if (out == null) return option(null);
                 return option(new StrV(out, out.length, s.cap));
             }
             case TRUNCATE -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 long max = num(c, 1, slots);
                 PrimKind mk = Type.kind(args.get(1).expr().type);
-                StrV suffix = args.size() == 3 ? (StrV) interp.eval(args.get(2).expr(), slots) : new StrV(new byte[0], 0);
+                StrV suffix = args.size() == 3 ? str(c, 2, slots) : new StrV(new byte[0], 0);
                 if (mk == PrimKind.U64 && max < 0) max = Long.MAX_VALUE;
                 if (max < suffix.len) {
                     throw new Trap(Code.R0013, c.span, "truncate() needs at least len(suffix), " + suffix.len + ", bytes, found "
@@ -1632,7 +1627,7 @@ final class BuiltinCalls {
                 return new StrV(out, keep + suffix.len, s.cap);
             }
             case COLLAPSE_SPACE -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytes(s.cap);
                 return WebText.collapseSpace(s);
             }
@@ -1688,21 +1683,21 @@ final class BuiltinCalls {
         List<Arg> args = c.args;
         switch (c.builtin) {
             case SHA1, SHA512 -> {
-                byte[] in = Codecs.bytesOf(interp.eval(args.get(0).expr(), slots));
+                byte[] in = Codecs.bytesOf(arg(c, 0, slots));
                 interp.meter.bytes(in.length + 128);
                 byte[] hex = Toolkit.hex(Toolkit.sha(c.builtin == Builtin.SHA1 ? "SHA-1" : "SHA-512", in));
                 return new StrV(hex, hex.length);
             }
             case HMAC_SHA1, HMAC_SHA512 -> {
-                StrV key = secretText(interp.eval(args.get(0).expr(), slots));
-                byte[] in = Codecs.bytesOf(interp.eval(args.get(1).expr(), slots));
+                StrV key = secretText(arg(c, 0, slots));
+                byte[] in = Codecs.bytesOf(arg(c, 1, slots));
                 interp.meter.bytes(key.cap + in.length + 384);
                 byte[] hex = Toolkit.hex(Toolkit.hmac(c.builtin == Builtin.HMAC_SHA1 ? "SHA-1" : "SHA-512",
                     Arrays.copyOf(key.b, key.len), in));
                 return new StrV(hex, hex.length);
             }
             case TOTP -> {
-                StrV key = secretText(interp.eval(args.get(0).expr(), slots));
+                StrV key = secretText(arg(c, 0, slots));
                 long t = num(c, 1, slots);
                 // Charged by capacity, not length, as secret_eq is: the steps must not tell how long the key is.
                 interp.meter.bytes(key.cap + 192);
@@ -1712,7 +1707,7 @@ final class BuiltinCalls {
                 return new StrV(code, 6);
             }
             case IS_IP, IS_PUBLIC_IP, IS_UUID -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytes(Math.min(s.len, 64));
                 return switch (c.builtin) {
                     case IS_IP -> Toolkit.parseIp(s.b, s.len) != null;
@@ -1721,8 +1716,8 @@ final class BuiltinCalls {
                 };
             }
             case CIDR_CONTAINS -> {
-                StrV net = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV ip = (StrV) interp.eval(args.get(1).expr(), slots);
+                StrV net = str(c, 0, slots);
+                StrV ip = str(c, 1, slots);
                 interp.meter.bytes(Math.min(net.len, 64) + Math.min(ip.len, 64));
                 byte[] parsed = Toolkit.parseCidr(net.b, net.len);
                 if (parsed == null) {
@@ -1731,8 +1726,8 @@ final class BuiltinCalls {
                 return Toolkit.cidrContains(parsed, ip.b, ip.len);
             }
             case GLOB_MATCH -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV p = (StrV) interp.eval(args.get(1).expr(), slots);
+                StrV s = str(c, 0, slots);
+                StrV p = str(c, 1, slots);
                 interp.meter.bytes(Math.min(p.len, Toolkit.GLOB_MAX + 1));
                 Toolkit.Glob g = Toolkit.compileGlob(p.b, p.len);
                 if (g.problem() != null) throw new Trap(Code.R0013, c.span, "glob_match() pattern is not valid: " + g.problem());
@@ -1740,27 +1735,27 @@ final class BuiltinCalls {
                 return Toolkit.globMatch(g, s.b, s.len);
             }
             case EDIT_DISTANCE -> {
-                StrV a = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV b = (StrV) interp.eval(args.get(1).expr(), slots);
+                StrV a = str(c, 0, slots);
+                StrV b = str(c, 1, slots);
                 interp.meter.units(8L * (a.len + 1) * (b.len + 1));
                 return Toolkit.editDistance(a.b, a.len, b.b, b.len);
             }
             case UUID_V5 -> {
-                StrV ns = (StrV) interp.eval(args.get(0).expr(), slots);
-                byte[] name = Codecs.bytesOf(interp.eval(args.get(1).expr(), slots));
+                StrV ns = str(c, 0, slots);
+                byte[] name = Codecs.bytesOf(arg(c, 1, slots));
                 interp.meter.bytes(name.length + 128);
                 if (!Toolkit.isUuid(ns.b, ns.len)) throw new Trap(Code.R0013, c.span, "uuid_v5() needs a UUID as its namespace");
                 return new StrV(Toolkit.uuidV5(ns.b, name), 36);
             }
             case JSON_LEN -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV p = (StrV) interp.eval(args.get(1).expr(), slots);
+                StrV s = str(c, 0, slots);
+                StrV p = str(c, 1, slots);
                 long n = WebText.jsonLen(s, p, interp.meter);
                 return option(n < 0 ? null : n);
             }
             case JSON_KEYS -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV p = (StrV) interp.eval(args.get(1).expr(), slots);
+                StrV s = str(c, 0, slots);
+                StrV p = str(c, 1, slots);
                 Type.ListT lt = (Type.ListT) optionPayload(c);
                 int kcap = ((Type.Str) lt.elem()).cap();
                 List<byte[]> keys = WebText.jsonKeys(s, p, kcap, lt.cap(), interp.meter);
@@ -1774,22 +1769,22 @@ final class BuiltinCalls {
                 return option(new ListV(items, keys.size()));
             }
             case QUERY_SET -> {
-                StrV url = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV key = (StrV) interp.eval(args.get(1).expr(), slots);
-                StrV value = (StrV) interp.eval(args.get(2).expr(), slots);
+                StrV url = str(c, 0, slots);
+                StrV key = str(c, 1, slots);
+                StrV value = str(c, 2, slots);
                 byte[] out = WebText.querySet(url, key, value, interp.meter);
                 if (out == null) throw new Trap(Code.R0013, c.span, "query_set() needs a URL, as url_scheme reads one");
                 return interp.text(c, out);
             }
             case URL_JOIN -> {
-                StrV base = (StrV) interp.eval(args.get(0).expr(), slots);
-                StrV ref = (StrV) interp.eval(args.get(1).expr(), slots);
+                StrV base = str(c, 0, slots);
+                StrV ref = str(c, 1, slots);
                 byte[] out = WebText.urlJoin(base, ref, interp.meter);
                 if (out == null) return option(null);
                 return option(new StrV(out, out.length, ((Type.Str) optionPayload(c)).cap()));
             }
             case PARSE_DURATION -> {
-                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
+                StrV s = str(c, 0, slots);
                 interp.meter.bytes(s.len);
                 long[] out = new long[1];
                 return option(Toolkit.parseDuration(s.b, s.len, out) ? (Object) out[0] : null);

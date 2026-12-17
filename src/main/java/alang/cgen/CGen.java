@@ -2779,6 +2779,13 @@ public final class CGen {
         return sink -> emit(fmtStmt(e.type, sink, v, "0"));
     }
 
+    /** The integer e, lowered into a temporary, as the al_fmt_ helpers take it: its magnitude as a uint64_t, and whether it is negative. */
+    private String magnitude(Expr e) {
+        String n = tmp(e.type, lower(e));
+        boolean signed = Type.kind(e.type).signed;
+        return (signed ? "al_mag((int64_t)" + n + ")" : "(uint64_t)" + n) + ", " + (signed ? "(" + n + " < 0)" : "0");
+    }
+
     /**
      * Lowers the operands of fixed, pad_left or pad_right and checks their range now, before anything is
      * written, as the interpreter evaluates them; returns what writes the text into a sink. Padding measures
@@ -2804,13 +2811,9 @@ public final class CGen {
             return sink -> emit("al_fmt_fixed(" + sink + ", " + x + ", (int64_t)(" + d + "));");
         }
         if (c.builtin == Builtin.TO_BASE) {
-            Type nt = args.get(0).expr().type;
-            String n = tmp(nt, lower(args.get(0).expr()));
+            String n = magnitude(args.get(0).expr());
             String base = radix(c, args.get(1).expr());
-            boolean signed = Type.kind(nt).signed;
-            String mag = signed ? "al_mag((int64_t)" + n + ")" : "(uint64_t)" + n;
-            String neg = signed ? "(" + n + " < 0)" : "0";
-            return sink -> emit("al_fmt_base(" + sink + ", " + mag + ", " + neg + ", (int)" + base + ");");
+            return sink -> emit("al_fmt_base(" + sink + ", " + n + ", (int)" + base + ");");
         }
         if (c.builtin == Builtin.TO_JSON) {
             Expr e = args.get(0).expr();
@@ -2853,13 +2856,9 @@ public final class CGen {
             return sink -> emit("al_repeat(" + sink + ", " + p[0] + ", " + p[1] + ", (uint64_t)(" + n + "));");
         }
         if (c.builtin == Builtin.GROUP_DIGITS) {
-            Type nt = args.get(0).expr().type;
-            String n = tmp(nt, lower(args.get(0).expr()));
+            String n = magnitude(args.get(0).expr());
             String[] p = pattern(args.get(1).expr());
-            boolean signed = Type.kind(nt).signed;
-            String mag = signed ? "al_mag((int64_t)" + n + ")" : "(uint64_t)" + n;
-            String neg = signed ? "(" + n + " < 0)" : "0";
-            return sink -> emit("al_fmt_group(" + sink + ", " + mag + ", " + neg + ", " + p[0] + ", " + p[1] + ");");
+            return sink -> emit("al_fmt_group(" + sink + ", " + n + ", " + p[0] + ", " + p[1] + ");");
         }
         if (c.builtin == Builtin.BASE64_ENCODE || c.builtin == Builtin.HEX_ENCODE || c.builtin == Builtin.URL_ENCODE) {
             String[] d = bytesOf(args.get(0).expr());
@@ -2894,13 +2893,9 @@ public final class CGen {
                 + v[1] + ");");
         }
         if (c.builtin == Builtin.FORMAT_DECIMAL) {
-            Type nt = args.get(0).expr().type;
-            String n = tmp(nt, lower(args.get(0).expr()));
+            String n = magnitude(args.get(0).expr());
             String d = places(c, args.get(1).expr(), at);
-            boolean signed = Type.kind(nt).signed;
-            String mag = signed ? "al_mag((int64_t)" + n + ")" : "(uint64_t)" + n;
-            String neg = signed ? "(" + n + " < 0)" : "0";
-            return sink -> emit("al_fmt_decimal(" + sink + ", " + mag + ", " + neg + ", " + d + ");");
+            return sink -> emit("al_fmt_decimal(" + sink + ", " + n + ", " + d + ");");
         }
         Consumer<String> value = text(args.get(0).expr());
         Type wt = args.get(1).expr().type;

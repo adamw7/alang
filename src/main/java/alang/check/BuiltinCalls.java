@@ -413,16 +413,8 @@ final class BuiltinCalls {
             case ANY, ALL, COUNT_IF, FIND_INDEX -> {
                 Type ret = b == Builtin.ANY || b == Builtin.ALL ? Type.BOOL : Type.I64;
                 if (!arity(c, 2)) return ret;
-                Arg xs = args.get(0);
-                Type t = readArg(xs);
-                if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
-                    if (!Type.isError(t)) {
-                        ck.diags.error(Code.E0203, xs.span(), b.name + "() needs an array or list, found " + t,
-                            t instanceof Type.Str ? "go through the bytes with a loop: for c in s { }" : null);
-                    }
-                    return ret;
-                }
-                fnArg(c, args.get(1), new Type.FnT(List.of(Type.elementOf(t)), Type.BOOL));
+                Type t = listArg(b, args.get(0), "go through the bytes with a loop: for c in s { }");
+                if (t != null) fnArg(c, args.get(1), new Type.FnT(List.of(Type.elementOf(t)), Type.BOOL));
                 return ret;
             }
             case SORT_BY_KEY -> {
@@ -486,11 +478,7 @@ final class BuiltinCalls {
                 fnArg(c, args.get(1), new Type.FnT(b == Builtin.RETAIN ? List.of(elem) : List.of(elem, elem), Type.BOOL));
                 return Type.VOID;
             }
-            case DEDUP, UNIQUE -> {
-                if (!arity(c, 1)) return Type.VOID;
-                collectionArg(c, args.get(0));
-                return Type.VOID;
-            }
+            case DEDUP, UNIQUE -> { return fixed(c, Type.VOID, (x, a) -> collectionArg(c, a)); }
             case INSERT -> {
                 Type keyed = args.isEmpty() ? null : keyedArg(c, args.get(0));
                 if (keyed instanceof Type.MapT mt) {
@@ -756,19 +744,15 @@ final class BuiltinCalls {
                 textArg(b, args.get(0));
                 regexArg(b, args.get(1));
                 if (from) indexArg(b, args.get(2));
-                Type want = ck.successType(expected);
-                if (ck.fallible(expected) != 1 || !(want instanceof Type.ListT lt && lt.elem() instanceof Type.Str st)
-                    || lt.cap() < 0 || st.cap() < 0) {
-                    return ck.error(Code.E0201, c.span, "re_captures() takes its type from the Option<list[str[K]; M]> it is stored in",
-                        "store it in a variable of that type, with room for the match and each group: let m: Option<list[str[32]; 3]> = "
-                            + ck.exprText(c) + ";");
-                }
+                Type.ListT lt = storedStrList(c, expected, "store it in a variable of that type, with room for the match and each "
+                    + "group: let m: Option<list[str[32]; 3]> = " + ck.exprText(c) + ";");
+                if (lt == null) return Type.ERROR;
                 if (args.get(1).expr() instanceof StrLit lit) {
                     int groups = groupsOf(lit);
                     if (groups >= 0 && groups + 1 > lt.cap()) {
                         return ck.error(Code.E0202, lit.span, "this pattern has " + groups + " group(s) that capture, and with the whole "
                                 + "match they need a list of capacity " + (groups + 1) + ", but " + lt + " holds " + lt.cap(),
-                            "store it in an Option<list[" + st + "; " + (groups + 1) + "]>, or make a group that only groups "
+                            "store it in an Option<list[" + lt.elem() + "; " + (groups + 1) + "]>, or make a group that only groups "
                                 + "capture nothing: (?:...)");
                     }
                 }
@@ -834,11 +818,9 @@ final class BuiltinCalls {
             }
             case MIN_BY, MAX_BY -> {
                 if (!arity(c, 2)) return Type.ERROR;
-                Arg xs = args.get(0);
-                Type t = readArg(xs);
-                if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
+                Type t = listArg(b, args.get(0), null);
+                if (t == null) {
                     ck.expr(args.get(1).expr(), null);
-                    if (!Type.isError(t)) ck.diags.error(Code.E0203, xs.span(), b.name + "() needs an array or list, found " + t);
                     return Type.ERROR;
                 }
                 Type elem = Type.elementOf(t);
@@ -1060,14 +1042,9 @@ final class BuiltinCalls {
             }
             case FOLD -> {
                 if (!arity(c, 3)) return Type.ERROR;
-                Arg xs = args.get(0);
-                Type t = readArg(xs);
-                if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
+                Type t = listArg(b, args.get(0), "go through the bytes with a loop: for c in s { }");
+                if (t == null) {
                     ck.value(args.get(1), null);
-                    if (!Type.isError(t)) {
-                        ck.diags.error(Code.E0203, xs.span(), "fold() needs an array or list, found " + t,
-                            t instanceof Type.Str ? "go through the bytes with a loop: for c in s { }" : null);
-                    }
                     return Type.ERROR;
                 }
                 // The accumulator has the type of what the function returns, which a literal start value takes: fold(xs, "",
@@ -1086,14 +1063,8 @@ final class BuiltinCalls {
             case TRANSFORM -> {
                 if (!arity(c, 2)) return Type.ERROR;
                 Arg xs = args.get(0);
-                Type t = readArg(xs);
-                if (!(t instanceof Type.ArrayT) && !(t instanceof Type.ListT)) {
-                    if (!Type.isError(t)) {
-                        ck.diags.error(Code.E0203, xs.span(), "transform() needs an array or list, found " + t,
-                            t instanceof Type.Str ? "for every byte, use a loop: for c in s { push(mut out, f(c)); }" : null);
-                    }
-                    return Type.ERROR;
-                }
+                Type t = listArg(b, xs, "for every byte, use a loop: for c in s { push(mut out, f(c)); }");
+                if (t == null) return Type.ERROR;
                 Type elem = Type.elementOf(t);
                 Type out = resultOfFnArg(args.get(1));
                 if (out instanceof Type.Void) {
@@ -1154,12 +1125,7 @@ final class BuiltinCalls {
                 for (int i = 1; i < args.size(); i++) i64Arg(b, args.get(i));
                 return ret;
             }
-            case SHUFFLE -> {
-                if (!arity(c, 2)) return Type.VOID;
-                sequenceArg(c, args.get(0));
-                rngArg(c, args.get(1));
-                return Type.VOID;
-            }
+            case SHUFFLE -> { return fixed(c, Type.VOID, (x, a) -> sequenceArg(c, a), (x, a) -> rngArg(c, a)); }
             case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE -> {
                 boolean asText = ck.ctx.text == c;
                 if (!arity(c, 1)) return Type.ERROR;
@@ -1167,10 +1133,12 @@ final class BuiltinCalls {
                 else bytesArg(b, args.get(0));
                 return formatted(c, b, expected, asText);
             }
-            case BASE64_DECODE, HEX_DECODE, URL_DECODE -> {
-                if (!arity(c, 1)) return Type.ERROR;
+            case BASE64_DECODE, HEX_DECODE, URL_DECODE, BASE64URL_DECODE, BASE32_DECODE, URL_SCHEME, URL_HOST, URL_PATH, QUERY_GET,
+                 JSON_GET -> {
+                if (!arity(c, b == Builtin.QUERY_GET || b == Builtin.JSON_GET ? 2 : 1)) return Type.ERROR;
                 Type t = textArg(b, args.get(0));
-                // The bytes never outnumber the text, and a str of the text's capacity is what a caller stores them in.
+                if (args.size() == 2) textArg(b, args.get(1));
+                // What is decoded or found never outnumbers the text, so a str of the text's capacity holds it.
                 return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
             }
             case SEAL -> {
@@ -1371,18 +1339,7 @@ final class BuiltinCalls {
                 if (args.size() == 2) byteArg(b, args.get(1), "the separator");
                 return formatted(c, b, expected, asText);
             }
-            case URL_SCHEME, URL_HOST, URL_PATH, BASE64URL_DECODE, BASE32_DECODE -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
-            }
             case URL_PORT, PARSE_TIME, PARSE_DURATION -> { return fixed(c, optionOf(Type.I64), this::textArg); }
-            case QUERY_GET, JSON_GET -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                textArg(b, args.get(1));
-                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
-            }
             case TRUNCATE -> {
                 if (args.size() != 2 && !arity(c, 3)) return Type.ERROR;
                 Type t = textArg(b, args.get(0));
@@ -1448,13 +1405,8 @@ final class BuiltinCalls {
                 if (!arity(c, 2)) return Type.ERROR;
                 textArg(b, args.get(0));
                 textArg(b, args.get(1));
-                Type want = ck.successType(expected);
-                if (ck.fallible(expected) != 1 || !(want instanceof Type.ListT lt && lt.elem() instanceof Type.Str st)
-                    || lt.cap() < 0 || st.cap() < 0) {
-                    return ck.error(Code.E0201, c.span, "json_keys() takes its type from the Option<list[str[K]; M]> it is stored in",
-                        "store it in a variable of that type: let ks: Option<list[str[32]; 16]> = " + ck.exprText(c) + ";");
-                }
-                return expected;
+                return storedStrList(c, expected, "store it in a variable of that type: let ks: Option<list[str[32]; 16]> = "
+                    + ck.exprText(c) + ";") == null ? Type.ERROR : expected;
             }
             case QUERY_SET -> {
                 boolean asText = ck.ctx.text == c;
@@ -1925,6 +1877,26 @@ final class BuiltinCalls {
             ck.diags.error(Code.E0203, target.span(), b.name + "() needs a str[N] target, found " + t,
                 t instanceof Type.ListT ? "use push(mut xs, value) for lists" : null);
         }
+    }
+
+    /** The list[str[K]; M] of expected, the Option<list[str[K]; M]> that the call c is stored in; else null, after E0201 with hint. */
+    private Type.ListT storedStrList(Call c, Type expected, String hint) {
+        Type want = ck.successType(expected);
+        if (ck.fallible(expected) == 1 && want instanceof Type.ListT lt && lt.elem() instanceof Type.Str st && lt.cap() >= 0 && st.cap() >= 0) {
+            return lt;
+        }
+        ck.error(Code.E0201, c.span, c.builtin.name + "() takes its type from the Option<list[str[K]; M]> it is stored in", hint);
+        return null;
+    }
+
+    /** The type of xs, the array or list that b goes through, read in place; else null, after E0203 with strHint for a str. */
+    private Type listArg(Builtin b, Arg xs, String strHint) {
+        Type t = readArg(xs);
+        if (t instanceof Type.ArrayT || t instanceof Type.ListT) return t;
+        if (!Type.isError(t)) {
+            ck.diags.error(Code.E0203, xs.span(), b.name + "() needs an array or list, found " + t, t instanceof Type.Str ? strHint : null);
+        }
+        return null;
     }
 
     /** Checks an argument read in place, such as the collection a search goes through. */
