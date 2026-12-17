@@ -3168,8 +3168,7 @@ public final class Checker {
                     : "values of different types have no order";
                 diags.error(Code.E0203, b.span, "`" + op.text + "` needs two values of the same type, found " + lt + " and " + rt, orderHint);
             } else if (!lt.equals(rt)) {
-                diags.error(Code.E0201, b.span, "cannot compare " + lt + " with " + rt,
-                    "convert one side explicitly, e.g. " + lt + "(" + exprText(b.right) + ")");
+                diags.error(Code.E0201, b.span, "cannot compare " + lt + " with " + rt, mixedHint(b, lt, rt));
             }
             return Type.BOOL;
         }
@@ -3190,10 +3189,37 @@ public final class Checker {
             // float operand to an integer target would drop its fraction early, so that case keeps the old hint.
             String fix = Type.isNumeric(expected) && (Type.isFloat(expected) || Type.isInt(lt) && Type.isInt(rt))
                 ? "convert the operands to " + expected + ": " + convertOperands(b, expected)
-                : "convert one side explicitly, e.g. " + lt + "(" + exprText(b.right) + ")";
+                : mixedHint(b, lt, rt);
             return error(Code.E0201, b.span, "operands of `" + op.text + "` have different types: " + lt + " and " + rt, fix);
         }
         return lt;
+    }
+
+    /**
+     * The hint for the operands of {@code b}, numbers of the types {@code lt} and {@code rt}, where no type is expected
+     * of the result: the side whose every value the other's type holds goes to that type (i32 to i64, f32 to f64), and
+     * an integer to the float's type, which keep their values (i64(0.5) would drop the fraction, i32(n) trap);
+     * otherwise the right side to the left's type.
+     */
+    private String mixedHint(Binary b, Type lt, Type rt) {
+        if (Type.isFloat(lt) != Type.isFloat(rt)) {
+            Type to = Type.isFloat(lt) ? lt : rt;
+            return "convert the integer to " + to + ": " + convertOperands(b, to);
+        }
+        if (holdsAll(lt, rt) || holdsAll(rt, lt)) {
+            Type to = holdsAll(lt, rt) ? lt : rt;
+            return "convert to " + to + ", which holds every value of both: " + convertOperands(b, to);
+        }
+        return "convert one side explicitly, e.g. " + lt + "(" + exprText(b.right) + ")";
+    }
+
+    /** Whether the number type {@code to} holds every value of the number type {@code from}. */
+    private static boolean holdsAll(Type to, Type from) {
+        PrimKind t = Type.kind(to);
+        PrimKind f = Type.kind(from);
+        if (t == null || f == null) return false;
+        if (t.isFloat || f.isFloat) return t.isFloat && f.isFloat && t.bits >= f.bits;
+        return t.signed == f.signed ? t.bits >= f.bits : t.signed && t.bits > f.bits;
     }
 
     /** {@code b} with each operand not already of type {@code to} wrapped in a conversion to it. */

@@ -1,0 +1,21 @@
+error[E0201]: operands of `+` have different types: i64 and f64
+ --> tests/errors/E0201_mixed_operands.al:7:11
+  |
+7 |     print(n + 0.5);
+  |           ^^^^^^^
+  = hint: convert the integer to f64: f64(n) + 0.5
+
+error[E0201]: cannot compare i32 with i64
+ --> tests/errors/E0201_mixed_operands.al:8:11
+  |
+8 |     print(k < n);
+  |           ^^^^^
+  = hint: convert to i64, which holds every value of both: i64(k) < n
+
+error[E0201]: operands of `*` have different types: f32 and f64
+ --> tests/errors/E0201_mixed_operands.al:9:11
+  |
+9 |     print(g * f);
+  |           ^^^^^
+  = hint: convert to f64, which holds every value of both: f64(g) * f
+
