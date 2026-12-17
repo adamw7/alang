@@ -45,6 +45,21 @@ final class BuiltinCalls {
         return "(" + place + ")." + (t instanceof Type.Str ? "b" : "v");
     }
 
+    /**
+     * Argument i of c, converted to elem, to store in a collection: in a temporary, unless an aggregate, which cannot
+     * refer to the target (E0208) and so is stored from where it is.
+     */
+    String element(Call c, int i, Type elem) {
+        Expr e = c.args.get(i).expr();
+        String v = gen.coerce(gen.lower(e), e.type, elem);
+        return Type.isAggregate(elem) ? v : gen.tmp(elem, v);
+    }
+
+    /** Traps (R0004) with "{@code what} (capacity cap)" if the collection at place, of capacity cap, is full. */
+    void full(String place, int cap, String what, String at) {
+        gen.emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"" + what + " (capacity " + cap + ")\", " + at + ");");
+    }
+
     /** Exchanges two places of type t in a block of its own, through the temporary w. */
     void exchange(Type t, String w, String a, String b) {
         gen.open("{");
@@ -126,13 +141,8 @@ final class BuiltinCalls {
             case PUSH -> {
                 Type t = args.get(0).expr().type;
                 String place = gen.lower(args.get(0).expr());
-                Type elem = Type.elementOf(t);
-                String v = gen.coerce(gen.lower(args.get(1).expr()), args.get(1).expr().type, elem);
-                // The value cannot refer to the target (E0208), so an aggregate is stored from where it is.
-                String vt = Type.isAggregate(elem) ? v : gen.tmp(elem, v);
-                int cap = Type.capacity(t);
-                String kind = t instanceof Type.Str ? "str" : t instanceof Type.DequeT ? "deque" : "list";
-                gen.emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"push to a full " + kind + " (capacity " + cap + ")\", " + at + ");");
+                String vt = element(c, 1, Type.elementOf(t));
+                full(place, Type.capacity(t), "push to a full " + (t instanceof Type.Str ? "str" : t instanceof Type.DequeT ? "deque" : "list"), at);
                 if (t instanceof Type.DequeT d) {
                     gen.emit(CGen.dequeAt(place, d, "(" + place + ").len") + " = " + vt + ";");
                     gen.emit("(" + place + ").len++;");
@@ -144,10 +154,9 @@ final class BuiltinCalls {
             case PUSH_FRONT -> {
                 Type.DequeT d = (Type.DequeT) args.get(0).expr().type;
                 String place = gen.lower(args.get(0).expr());
-                String v = gen.coerce(gen.lower(args.get(1).expr()), args.get(1).expr().type, d.elem());
-                String vt = Type.isAggregate(d.elem()) ? v : gen.tmp(d.elem(), v);
+                String vt = element(c, 1, d.elem());
                 int cap = d.cap();
-                gen.emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"push_front to a full deque (capacity " + cap + ")\", " + at + ");");
+                full(place, cap, "push_front to a full deque", at);
                 gen.emit("(" + place + ").head = ((" + place + ").head + " + (cap - 1) + "u) % " + cap + "u;");
                 gen.emit("(" + place + ").v[(" + place + ").head] = " + vt + ";");
                 gen.emit("(" + place + ").len++;");
@@ -276,11 +285,9 @@ final class BuiltinCalls {
                 Type t = args.get(0).expr().type;
                 Type elem = Type.elementOf(t);
                 String place = gen.lower(args.get(0).expr());
-                String v = gen.coerce(gen.lower(args.get(1).expr()), args.get(1).expr().type, elem);
-                String vt = Type.isAggregate(elem) ? v : gen.tmp(elem, v);
-                int cap = Type.capacity(t);
+                String vt = element(c, 1, elem);
                 String sp = gen.fresh(), i = gen.fresh(), p = gen.fresh(), w = gen.fresh();
-                gen.emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"push to a full list (capacity " + cap + ")\", " + at + ");");
+                full(place, Type.capacity(t), "push to a full list", at);
                 gen.open("{");
                 gen.emit(gen.ct(t) + " *" + sp + " = &(" + place + ");");
                 gen.emit("uint32_t " + i + " = " + sp + "->len++, " + p + ";");
@@ -836,14 +843,10 @@ final class BuiltinCalls {
                 String place = gen.lower(args.get(0).expr());
                 String pos = gen.position(args.get(1).expr());
                 Type elem = Type.elementOf(t);
-                String v = gen.coerce(gen.lower(args.get(2).expr()), args.get(2).expr().type, elem);
-                // As in push, the value cannot refer to the target (E0208), so an aggregate is stored from where it is.
-                String vt = Type.isAggregate(elem) ? v : gen.tmp(elem, v);
-                int cap = Type.capacity(t);
-                String kind = t instanceof Type.Str ? "str" : "list";
+                String vt = element(c, 2, elem);
                 String arr = elems(t, place);
                 String i = gen.tmp(Type.U32, "al_pos_at_most(" + pos + ", (" + place + ").len, \"insert position\", " + at + ")");
-                gen.emit("if ((" + place + ").len >= " + cap + "u) AL_TRAP(\"R0004\", \"insert into a full " + kind + " (capacity " + cap + ")\", " + at + ");");
+                full(place, Type.capacity(t), "insert into a full " + (t instanceof Type.Str ? "str" : "list"), at);
                 String k = gen.fresh();
                 gen.scopedLoop(k, "for (" + k + " = (" + place + ").len; " + k + " > " + i + "; " + k + "--) " + arr + "[" + k + "] = " + arr + "[" + k + " - 1];");
                 gen.emit(arr + "[" + i + "] = " + vt + ";");
