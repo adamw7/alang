@@ -1370,6 +1370,20 @@ public final class Checker {
         return Type.ERROR;
     }
 
+    /**
+     * The enum that has a variant named {@code name}, if exactly one that the program can name does: Option for
+     * `Some` and `None`, Result for `Ok` and `Err`.
+     */
+    private EnumDecl variantOwner(String name) {
+        EnumDecl found = null;
+        for (EnumDecl d : enums.values()) {
+            if (enums.get(d.name) != d || d.variants.stream().noneMatch(v -> v.name.equals(name))) continue;
+            if (found != null) return null;
+            found = d;
+        }
+        return found;
+    }
+
     void unknownName(Name n) {
         if (n.name.equals("result")) {
             diags.error(Code.E0501, n.span, "`result` can only be used in `ensures` of a function that returns a value");
@@ -1391,11 +1405,14 @@ public final class Checker {
             case "True", "False", "TRUE", "FALSE" -> "booleans are lowercase: true, false";
             default -> fns.containsKey(n.name) || Builtin.byName(n.name) != null
                 ? "`" + n.name + "` is a function; call it with parentheses: " + n.name + "(...)"
+                : variantOwner(n.name) != null
+                ? "an enum variant is written with its enum's name: " + variantOwner(n.name).name + "." + n.name
                 : didYouMean(n.name, visibleValueNames());
         };
         List<Edit> fix = switch (n.name) {
             case "True", "False", "TRUE", "FALSE" -> List.of(new Edit(n.span, n.name.toLowerCase(java.util.Locale.ROOT)));
-            default -> List.of();
+            default -> variantOwner(n.name) != null && !fns.containsKey(n.name) && Builtin.byName(n.name) == null
+                ? List.of(new Edit(n.span, variantOwner(n.name).name + "." + n.name)) : List.of();
         };
         diags.fixable(Code.E0101, n.span, "unknown name `" + n.name + "`", hint, fix);
     }
@@ -1533,6 +1550,11 @@ public final class Checker {
             } else if (fv != null) {
                 diags.error(Code.E0102, c.nameSpan, "`" + c.name + "` is a " + fv.type + ", not a function",
                     "a parameter can hold a function: fn apply(f: fn(i64) -> i64, x: i64) -> i64 { return f(x); }");
+            } else if (variantOwner(c.name) != null) {
+                // `Some(3)`, `Circle(2.0)`: a variant, which is written with its enum's name.
+                String qualified = variantOwner(c.name).name + "." + c.name;
+                diags.fixable(Code.E0102, c.nameSpan, "unknown function `" + c.name + "`",
+                    "an enum variant is written with its enum's name: " + qualified + "(...)", List.of(new Edit(c.nameSpan, qualified)));
             } else {
                 String to = renamedBuiltin(c.name);
                 diags.fixable(Code.E0102, c.nameSpan, "unknown function `" + c.name + "`", functionHint(c.name),
@@ -3661,11 +3683,53 @@ public final class Checker {
 
     /** E0102 for `receiver.method(...)`, with the call it means as the hint and the fix. */
     private void noMethods(VariantCall v, String receiver, Type receiverType) {
-        String args = v.args.isEmpty() ? "" : ", ...";
-        String mut = modifiesFirstArgument(v.variantName) ? "mut " : "";
         diags.fixable(Code.E0102, v.span, "there are no methods: `" + receiver + "." + v.variantName + "(...)` is not valid",
-            "pass the value as the first argument: " + v.variantName + "(" + mut + receiver + args + ")",
-            methodFix(v, receiver, receiverType));
+            methodHint(receiver, v.variantName, v.args.size(), receiverType), methodFix(v, receiver, receiverType));
+    }
+
+    /**
+     * The hint for `receiver.name(...)` with {@code args} arguments: the call of the function it means, with the value
+     * as the first argument, or, where no function has that name, the one to use instead.
+     */
+    String methodHint(String receiver, String name, int args, Type receiverType) {
+        String fn = methodFunction(name, args, receiverType);
+        if (Builtin.byName(fn) == null && !fns.containsKey(fn)) {
+            // `n.Circle(1.0)`: a variant of an enum, with a variable's name where the enum's goes.
+            if (variantOwner(name) != null) {
+                return "an enum variant is written with its enum's name: " + variantOwner(name).name + "." + name + "(...)";
+            }
+            String instead = FunctionHints.forName(name);
+            return "there is no function `" + name + "` either; " + (instead != null ? instead
+                : "a function takes the value as its first argument, as len(xs) and push(mut xs, x) do");
+        }
+        return "pass the value as the first argument: " + fn + "(" + (modifiesFirstArgument(fn) ? "mut " : "") + receiver
+            + (args == 0 ? "" : ", ...") + ")";
+    }
+
+    /**
+     * The function a method of another language is, with the same arguments after the value and the same result: its
+     * own name, or the builtin it stands for (xs.length() is len(xs), s.toUpperCase() is to_upper(s)).
+     */
+    private static String methodFunction(String name, int args, Type receiverType) {
+        if (args == 0 && (name.equals("length") || name.equals("size"))) return "len";
+        if (args == 0 && name.equals("capacity")) return "cap";
+        if (receiverType instanceof Type.ListT && args == 1 && switch (name) {
+            case "append", "push_back", "add" -> true;
+            default -> false;
+        }) {
+            return "push";
+        }
+        return switch (name) {
+            case "indexOf" -> "index_of";
+            case "lastIndexOf" -> "last_index_of";
+            case "includes" -> "contains";
+            case "startsWith", "startswith" -> "starts_with";
+            case "endsWith", "endswith" -> "ends_with";
+            case "toUpperCase", "upper" -> "to_upper";
+            case "toLowerCase", "lower" -> "to_lower";
+            case "strip" -> "trim";
+            default -> name;
+        };
     }
 
     /**
@@ -3675,11 +3739,7 @@ public final class Checker {
     private List<Edit> methodFix(VariantCall v, String receiver, Type receiverType) {
         String text = exprText(v);
         if (!text.startsWith(receiver + ".") || !text.endsWith(")") || !balanced(text)) return List.of();
-        String name = v.variantName;
-        boolean list = receiverType instanceof Type.ListT;
-        if (v.args.isEmpty() && (name.equals("length") || name.equals("size"))) name = "len";
-        else if (v.args.isEmpty() && name.equals("capacity")) name = "cap";
-        else if (list && v.args.size() == 1 && (name.equals("append") || name.equals("push_back") || name.equals("add"))) name = "push";
+        String name = methodFunction(v.variantName, v.args.size(), receiverType);
         if (Builtin.byName(name) == null && !fns.containsKey(name)) return List.of();
         StringBuilder sb = new StringBuilder(name).append('(');
         if (modifiesFirstArgument(name)) sb.append("mut ");

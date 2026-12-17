@@ -1,0 +1,24 @@
+error[E0102]: unknown function `Some`
+ --> tests/errors/E0102_unqualified_variant.al:8:26
+  |
+8 |     let a: Option<i64> = Some(3);
+  |                          ^^^^
+  = hint: an enum variant is written with its enum's name: Option.Some(...)
+  = fix: replace `Some` with `Option.Some`
+
+error[E0102]: unknown function `Err`
+ --> tests/errors/E0102_unqualified_variant.al:9:34
+  |
+9 |     let b: Result<i64, str[8]> = Err("no");
+  |                                  ^^^
+  = hint: an enum variant is written with its enum's name: Result.Err(...)
+  = fix: replace `Err` with `Result.Err`
+
+error[E0102]: unknown function `Circle`
+  --> tests/errors/E0102_unqualified_variant.al:10:20
+   |
+10 |     let c: Shape = Circle(1.0);
+   |                    ^^^^^^
+  = hint: an enum variant is written with its enum's name: Shape.Circle(...)
+  = fix: replace `Circle` with `Shape.Circle`
+

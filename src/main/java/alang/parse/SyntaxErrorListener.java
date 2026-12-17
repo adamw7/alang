@@ -141,6 +141,11 @@ final class SyntaxErrorListener extends BaseErrorListener {
             return List.of();
         }
         if (expected == null) return List.of();
+        // `let mut x` is `var x`.
+        if (t == ALangLexer.MUT && p == ALangLexer.LET && prev.getLine() == tok.getLine()) {
+            return List.of(new Edit(new Span(prev.getLine(), prev.getCharPositionInLine() + 1,
+                tok.getStopIndex() - prev.getStartIndex() + 1, file), "var"));
+        }
         // `a === b`, `a !== b`, `a <> b`: the two tokens become `==` or `!=`.
         if (equalityOperator(tok, prev, expected)) {
             Span both = new Span(prev.getLine(), prev.getCharPositionInLine() + 1, tok.getStopIndex() - prev.getStartIndex() + 1, file);
@@ -609,6 +614,8 @@ final class SyntaxErrorListener extends BaseErrorListener {
         return (p == ALangLexer.EQ || p == ALangLexer.NEQ) && t == ALangLexer.ASSIGN || p == ALangLexer.LT && t == ALangLexer.GT;
     }
 
+    private static final String LET_MUT = "a variable that changes is declared with `var`: var x: i64 = 0; a `let` never changes";
+
     private static final String TERNARY = "there is no `c ? a : b`; write `if c then a else b`. A `?` after an Option or "
         + "Result, as in `parse_i64(s)?`, takes its value out, or returns its Option.None or Result.Err";
 
@@ -650,6 +657,7 @@ final class SyntaxErrorListener extends BaseErrorListener {
         if (foreign != null) return foreign;
         String operator = foreignOperator(tok, prev, expected);
         if (operator != null) return operator;
+        if (t == ALangLexer.MUT && p == ALangLexer.LET) return LET_MUT;
         // `c ? a : b` reads `c?` as the `?` of an Option or Result, and stops at `a`.
         if (p == ALangLexer.QUESTION) return TERNARY;
         if (elseIf(ts, prev)) return "use `else if`";

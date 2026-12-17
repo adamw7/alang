@@ -1,0 +1,14 @@
+error[E0102]: there are no methods: `xs.map(...)` is not valid
+ --> tests/errors/E0102_method_none.al:8:28
+  |
+8 |     let ys: list[i64; 4] = xs.map(double);
+  |                            ^^^^^^^^^^^^^^
+  = hint: there is no function `map` either; use transform(xs, f) with fn f(x: T) -> U: a list of f(x) for each element, of the capacity of xs
+
+error[E0102]: there are no methods: `xs.frob(...)` is not valid
+ --> tests/errors/E0102_method_none.al:9:18
+  |
+9 |     let n: i64 = xs.frob();
+  |                  ^^^^^^^^^
+  = hint: there is no function `frob` either; a function takes the value as its first argument, as len(xs) and push(mut xs, x) do
+

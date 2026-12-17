@@ -1,0 +1,8 @@
+error[E0101]: unknown name `Dot`
+ --> tests/errors/E0101_unqualified_variant.al:8:20
+  |
+8 |     let d: Shape = Dot;
+  |                    ^^^
+  = hint: an enum variant is written with its enum's name: Shape.Dot
+  = fix: replace `Dot` with `Shape.Dot`
+

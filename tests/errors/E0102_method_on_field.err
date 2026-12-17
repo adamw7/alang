@@ -19,7 +19,7 @@ error[E0102]: there are no methods: `ORIGIN.name.length(...)` is not valid
    |
 15 |     let k: i64 = ORIGIN.name.length();
    |                  ^^^^^^^^^^^^^^^^^^^^
-  = hint: pass the value as the first argument: length(ORIGIN.name)
+  = hint: pass the value as the first argument: len(ORIGIN.name)
   = fix: replace `ORIGIN.name.length()` with `len(ORIGIN.name)`
 
 error[E0106]: struct `Box` has no field `nope`

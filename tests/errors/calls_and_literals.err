@@ -68,7 +68,7 @@ error[E0102]: there are no methods: `n.Circle(...)` is not valid
    |
 32 |     let d: Shape = n.Circle(1.0);
    |                    ^^^^^^^^^^^^^
-  = hint: pass the value as the first argument: Circle(n, ...)
+  = hint: an enum variant is written with its enum's name: Shape.Circle(...)
 
 error[E0103]: unknown enum `Shap`
   --> tests/errors/calls_and_literals.al:33:20
