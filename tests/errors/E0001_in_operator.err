@@ -1,0 +1,7 @@
+error[E0001]: unexpected 'in', expected ';' or an operator
+ --> tests/errors/E0001_in_operator.al:3:16
+  |
+3 |     return "a" in m;
+  |                ^^
+  = hint: there is no `in` operator; contains(xs, x) tells whether a list, set, str or map (its keys) has x
+

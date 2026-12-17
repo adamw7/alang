@@ -3145,8 +3145,19 @@ public final class Checker {
         }
         if (op.isEquality()) {
             if (!Type.comparable(lt, rt)) {
-                diags.error(Code.E0201, b.span, "cannot compare " + lt + " with " + rt,
-                    Type.isNumeric(lt) && Type.isNumeric(rt) ? "convert one side: " + rt + "(...)" : null);
+                // `s[0] == "a"`: a byte, and a str of one ASCII character where its character literal was meant.
+                StrLit one = Type.isInt(lt) && b.right instanceof StrLit r ? r : Type.isInt(rt) && b.left instanceof StrLit l ? l : null;
+                if (one != null && one.value.length == 1 && one.value[0] >= 0) {
+                    String text = exprText(one);
+                    String body = text.length() >= 2 ? text.substring(1, text.length() - 1) : "";
+                    String chr = body.equals("'") ? "'\\''" : "'" + body + "'";
+                    diags.fixable(Code.E0201, b.span, "cannot compare " + lt + " with " + rt,
+                        "a byte is compared with a character literal, in single quotes: " + chr,
+                        text.startsWith("\"") && text.endsWith("\"") ? List.of(new Edit(one.span, chr)) : List.of());
+                } else {
+                    diags.error(Code.E0201, b.span, "cannot compare " + lt + " with " + rt,
+                        Type.isNumeric(lt) && Type.isNumeric(rt) ? mixedHint(b, lt, rt) : null);
+                }
             }
             return Type.BOOL;
         }

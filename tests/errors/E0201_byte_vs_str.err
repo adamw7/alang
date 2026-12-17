@@ -1,0 +1,8 @@
+error[E0201]: cannot compare u8 with str[1]
+ --> tests/errors/E0201_byte_vs_str.al:3:27
+  |
+3 |     return len(s) > 0 and s[0] == "a";
+  |                           ^^^^^^^^^^^
+  = hint: a byte is compared with a character literal, in single quotes: 'a'
+  = fix: replace `"a"` with `'a'`
+

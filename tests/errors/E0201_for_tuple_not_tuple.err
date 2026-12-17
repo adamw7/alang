@@ -1,0 +1,7 @@
+error[E0201]: for (...) takes each element apart as a tuple, but the elements are i64
+ --> tests/errors/E0201_for_tuple_not_tuple.al:4:9
+  |
+4 |     for (i, x) in xs {
+  |         ^^^^^^
+  = hint: for i, x in xs { } gives each element with its index, without parentheses
+

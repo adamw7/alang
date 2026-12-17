@@ -47,7 +47,7 @@ error[E0201]: cannot compare u32 with i64
    |
 19 |     let a8: bool = u == n;
    |                    ^^^^^^
-  = hint: convert one side: i64(...)
+  = hint: convert to i64, which holds every value of both: i64(u) == n
 
 error[E0201]: cannot compare list[i64; 4] with list[str[4]; 4]
   --> tests/errors/operand_types.al:20:20
