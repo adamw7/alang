@@ -25,6 +25,15 @@ for var in JAVA_TOOL_OPTIONS _JAVA_OPTIONS; do
     *) opts="$opts${opts:+${value:+ }}$value"; unset "$var" ;;
   esac
 done
+# Memory: one interpreter thread allocates many short-lived values, which a collector with a small young
+# generation frees as it goes. The JVM's default (G1, its young generation sized from the machine's memory)
+# lets a run fill hundreds of MB before its first collection, and its barriers slow the interpreter. Serial,
+# starting from a young generation of 8 MB, keeps a run that takes seconds under about 80 MB and is faster.
+# A collector chosen in the options, here or in JDK_JAVA_OPTIONS, is left as it is: two would not start.
+case " $opts ${JAVA_TOOL_OPTIONS:-} ${_JAVA_OPTIONS:-} ${JDK_JAVA_OPTIONS:-} " in
+  *-XX:+Use*GC*) ;;
+  *) opts="-XX:+UseSerialGC -XX:NewSize=8m${opts:+ }$opts" ;;
+esac
 JAR="$ROOT/lib/alang.jar"
 JAVA="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 # Start-up: most of a command's time is the JVM loading and linking the toolchain's classes. Java 25 keeps

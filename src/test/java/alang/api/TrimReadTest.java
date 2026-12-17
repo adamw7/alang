@@ -8,8 +8,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * trim, trim_start and trim_end whose result is only read (by len, a conversion, a narrowing, parse_i64 and the like,
- * or a match with literal arms) are worked out without a str of the capacity of their argument. The values, the traps
- * and the steps must be those of the same trim stored in a variable first, which takes one statement more.
+ * or a match with literal arms): the values, the traps and the steps must be those of the same trim stored in a variable
+ * first, which takes one statement more.
  */
 class TrimReadTest {
     private static final String PROGRAM = """

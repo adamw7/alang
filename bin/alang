@@ -16,6 +16,15 @@ for var in JAVA_TOOL_OPTIONS _JAVA_OPTIONS; do
     *) opts="$opts${opts:+${value:+ }}$value"; unset "$var" ;;
   esac
 done
+# Memory: one interpreter thread allocates many short-lived values, which a collector with a small young
+# generation frees as it goes. The JVM's default (G1, its young generation sized from the machine's memory)
+# lets a run fill hundreds of MB before its first collection, and its barriers slow the interpreter. Serial,
+# starting from a young generation of 8 MB, keeps a run that takes seconds under about 80 MB and is faster.
+# A collector chosen in the options, here or in JDK_JAVA_OPTIONS, is left as it is: two would not start.
+case " $opts ${JAVA_TOOL_OPTIONS:-} ${_JAVA_OPTIONS:-} ${JDK_JAVA_OPTIONS:-} " in
+  *-XX:+Use*GC*) ;;
+  *) opts="-XX:+UseSerialGC -XX:NewSize=8m${opts:+ }$opts" ;;
+esac
 # The toolchain needs Java 25 or newer. An older one fails with a Maven or class-version error that does not
 # say so, so its version is looked at, but only where the command is slow anyway: before a build, with the
 # JDK Maven uses (JAVA_HOME's, else the `java` on PATH), and when the start-up cache is made for a new jar or

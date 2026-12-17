@@ -146,7 +146,7 @@ final class BuiltinCalls {
                 interp.meter.release();
                 yield null;
             }
-            case LEN -> (long) length(interp.evalRead(args.get(0).expr(), slots));
+            case LEN -> (long) length(interp.eval(args.get(0).expr(), slots));
             case CAP -> {
                 // The capacity is the type's, but the argument is evaluated all the same, as every argument is: cap(xs[9])
                 // traps on a bad index, and cap(m[k]) on a missing key, in both backends.
@@ -171,11 +171,11 @@ final class BuiltinCalls {
                     l.items[l.len++] = v;
                 } else {
                     StrV s = (StrV) container;
-                    if (s.len == s.b.length) {
-                        throw new Trap(Code.R0004, c.span, "push to a full str (capacity " + s.b.length + ")",
+                    if (s.len == s.cap) {
+                        throw new Trap(Code.R0004, c.span, "push to a full str (capacity " + s.cap + ")",
                             TrapHints.pushFull(interp.text(args.get(0).expr().span)));
                     }
-                    s.b[s.len++] = (byte) (long) (Long) v;
+                    s.room(s.len + 1)[s.len++] = (byte) (long) (Long) v;
                 }
                 yield null;
             }
@@ -247,10 +247,10 @@ final class BuiltinCalls {
                 StrV s = (StrV) target.get();
                 for (int i = 1; i < values.length; i++) {
                     // The text goes straight into the spare capacity; only its length is kept beyond that.
-                    Interpreter.StrSink part = new Interpreter.StrSink(s.b, s.len);
+                    Interpreter.StrSink part = new Interpreter.StrSink(s);
                     Format.format(part, values[i], args.get(i).expr().type, false, interp.meter);
-                    if (part.count > s.b.length - s.len) {
-                        throw new Trap(Code.R0004, c.span, "append exceeds str capacity " + s.b.length
+                    if (part.count > s.cap - s.len) {
+                        throw new Trap(Code.R0004, c.span, "append exceeds str capacity " + s.cap
                             + " (length " + s.len + ", appending " + part.count + " bytes)",
                             TrapHints.appendFull(interp.text(args.get(0).expr().span)));
                     }
@@ -370,13 +370,13 @@ final class BuiltinCalls {
             case DIV_EUCLID -> Stdlib.divEuclid(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
             case MUL_MOD -> Stdlib.mulMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span);
             case PARSE_I64 -> {
-                StrV s = (StrV) interp.evalRead(args.get(0).expr(), slots);
+                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 if (args.size() == 1) yield option(Stdlib.parseIntOrNull(s, interp.meter));
                 long base = (Long) interp.eval(args.get(1).expr(), slots);
                 int radix = radix(c, args.get(1).expr().type, base);
                 yield option(Stdlib.parseIntOrNull(s, radix, interp.meter));
             }
-            case PARSE_F64 -> option(Stdlib.parseFloatOrNull((StrV) interp.evalRead(args.get(0).expr(), slots), interp.meter));
+            case PARSE_F64 -> option(Stdlib.parseFloatOrNull((StrV) interp.eval(args.get(0).expr(), slots), interp.meter));
             case ANY, ALL, COUNT_IF, FIND_INDEX -> {
                 Object xs = interp.eval(args.get(0).expr(), slots);
                 Object[] items = items(xs);
@@ -577,7 +577,7 @@ final class BuiltinCalls {
             }
             case TRIM, TRIM_START, TRIM_END -> {
                 yield Stdlib.trim((StrV) interp.eval(args.get(0).expr(), slots), c.builtin != Builtin.TRIM_END,
-                    c.builtin != Builtin.TRIM_START, false, interp.meter);
+                    c.builtin != Builtin.TRIM_START, interp.meter);
             }
             case IS_UTF8 -> Stdlib.isUtf8((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
             case CHAR_COUNT -> Stdlib.charCount((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
@@ -666,8 +666,8 @@ final class BuiltinCalls {
                 }
                 yield interp.text(c, out);
             }
-            case IS_FLOAT -> Stdlib.isFloat((StrV) interp.evalRead(args.get(0).expr(), slots), interp.meter);
-            case IS_INT -> Stdlib.isInt((StrV) interp.evalRead(args.get(0).expr(), slots), interp.meter);
+            case IS_FLOAT -> Stdlib.isFloat((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
+            case IS_INT -> Stdlib.isInt((StrV) interp.eval(args.get(0).expr(), slots), interp.meter);
             case SPLIT, WORDS -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 byte[] sep = c.builtin == Builtin.SPLIT ? Stdlib.pattern(interp.eval(args.get(1).expr(), slots), interp.meter) : null;
@@ -835,10 +835,8 @@ final class BuiltinCalls {
                 boolean has = prefix ? Stdlib.startsWith(s, p, interp.meter) : Stdlib.endsWith(s, p, interp.meter);
                 int from = has && prefix ? p.length : 0;
                 int to = has && !prefix ? s.len - p.length : s.len;
-                interp.meter.bytes(s.b.length);
-                byte[] b = new byte[s.b.length];
-                System.arraycopy(s.b, from, b, 0, to - from);
-                yield new StrV(b, to - from);
+                interp.meter.bytes(s.cap);
+                yield new StrV(Arrays.copyOfRange(s.b, from, to), to - from, s.cap);
             }
             case TO_JSON -> {
                 Expr e = args.get(0).expr();
@@ -904,7 +902,7 @@ final class BuiltinCalls {
                         TrapHints.resultText("re_replace"));
                 }
                 interp.meter.bytes(cap + need);
-                yield new StrV(out, (int) need);
+                yield StrV.of(out, (int) need, cap);
             }
             case RE_MATCH, RE_FIND -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
@@ -994,13 +992,10 @@ final class BuiltinCalls {
                 int cap0 = ((Type.Str) caps.get(0)).cap();
                 int cap1 = ((Type.Str) caps.get(1)).cap();
                 interp.meter.bytes((long) cap0 + cap1);
-                byte[] before = new byte[cap0];
-                System.arraycopy(s.b, 0, before, 0, at);
-                byte[] after = new byte[cap1];
-                int rest = s.len - at - sep.length;
-                System.arraycopy(s.b, at + sep.length, after, 0, rest);
+                StrV before = new StrV(Arrays.copyOfRange(s.b, 0, at), at, cap0);
+                StrV after = new StrV(Arrays.copyOfRange(s.b, at + sep.length, s.len), s.len - at - sep.length, cap1);
                 interp.meter.elements(1);
-                yield option(new StructV(new Object[] {new StrV(before, at), new StrV(after, rest)}));
+                yield option(new StructV(new Object[] {before, after}));
             }
             case REPEAT -> {
                 byte[] p = Stdlib.pattern(interp.eval(args.get(0).expr(), slots), interp.meter);
@@ -1361,13 +1356,13 @@ final class BuiltinCalls {
                 StrV a = secretText(interp.eval(args.get(0).expr(), slots));
                 StrV b = secretText(interp.eval(args.get(1).expr(), slots));
                 // Charged by capacity, not length: the steps a call reports must not tell how long a secret is.
-                interp.meter.bytes(Math.max(a.b.length, b.b.length));
+                interp.meter.bytes(Math.max(a.cap, b.cap));
                 yield Codecs.constantTimeEquals(Arrays.copyOf(a.b, a.len), Arrays.copyOf(b.b, b.len));
             }
             case HMAC_SHA256 -> {
                 StrV key = secretText(interp.eval(args.get(0).expr(), slots));
                 byte[] in = Codecs.bytesOf(interp.eval(args.get(1).expr(), slots));
-                interp.meter.bytes(key.b.length + in.length + 192);
+                interp.meter.bytes(key.cap + in.length + 192);
                 yield new StrV(Codecs.hmacSha256(Arrays.copyOf(key.b, key.len), in), 64);
             }
             case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE, SHA256, CRC32, BASE64URL_ENCODE, BASE32_ENCODE -> {
@@ -1394,7 +1389,7 @@ final class BuiltinCalls {
                 };
                 if (out == null) yield option(null);
                 int cap = ((Type.Str) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)).cap();
-                yield option(new StrV(Arrays.copyOf(out, cap), out.length));
+                yield option(new StrV(out, out.length, cap));
             }
             case IS_LEAP_YEAR -> Codecs.isLeapYear((Long) interp.eval(args.get(0).expr(), slots));
             case DAYS_IN_MONTH -> {
@@ -1516,7 +1511,7 @@ final class BuiltinCalls {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 interp.meter.bytesOneByOne(s.len);
                 StrV r = Stdlib.mapCase(s, 2);
-                yield new StrV(Arrays.copyOf(r.b, ((Type.Str) c.type).cap()), r.len);
+                yield StrV.of(r.b, r.len, ((Type.Str) c.type).cap());
             }
             case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
             case PANIC -> {
@@ -1551,7 +1546,7 @@ final class BuiltinCalls {
                 return new ListV(out, n);
             }
             case PARSE_DECIMAL -> {
-                StrV s = (StrV) interp.evalRead(args.get(0).expr(), slots);
+                StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
                 int places = Money.places(c.name, Type.kind(args.get(1).expr().type), num(c, 1, slots), c.span);
                 return option(Money.parseDecimal(s, places, interp.meter));
             }
@@ -1617,7 +1612,7 @@ final class BuiltinCalls {
                 interp.meter.bytesOneByOne(s.len);
                 byte[] out = c.builtin == Builtin.BASE32_DECODE ? Toolkit.base32Decode(s.b, s.len) : WebText.base64UrlDecode(s);
                 if (out == null) return option(null);
-                return option(new StrV(Arrays.copyOf(out, s.b.length), out.length));
+                return option(new StrV(out, out.length, s.cap));
             }
             case TRUNCATE -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
@@ -1629,17 +1624,16 @@ final class BuiltinCalls {
                     throw new Trap(Code.R0013, c.span, "truncate() needs at least len(suffix), " + suffix.len + ", bytes, found "
                         + IntOps.toString(mk, max));
                 }
-                interp.meter.bytes(s.b.length);
+                interp.meter.bytes(s.cap);
                 int keep = WebText.truncateKeep(s, max, suffix.len);
-                byte[] out = Arrays.copyOf(s.b, s.b.length);
-                if (keep == s.len) return new StrV(out, s.len);
-                Arrays.fill(out, keep, out.length, (byte) 0);
+                if (keep == s.len) return StrV.of(s.b, s.len, s.cap);
+                byte[] out = Arrays.copyOf(s.b, keep + suffix.len);
                 System.arraycopy(suffix.b, 0, out, keep, suffix.len);
-                return new StrV(out, keep + suffix.len);
+                return new StrV(out, keep + suffix.len, s.cap);
             }
             case COLLAPSE_SPACE -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
-                interp.meter.bytes(s.b.length);
+                interp.meter.bytes(s.cap);
                 return WebText.collapseSpace(s);
             }
             case DAY_OF_YEAR -> {
@@ -1702,7 +1696,7 @@ final class BuiltinCalls {
             case HMAC_SHA1, HMAC_SHA512 -> {
                 StrV key = secretText(interp.eval(args.get(0).expr(), slots));
                 byte[] in = Codecs.bytesOf(interp.eval(args.get(1).expr(), slots));
-                interp.meter.bytes(key.b.length + in.length + 384);
+                interp.meter.bytes(key.cap + in.length + 384);
                 byte[] hex = Toolkit.hex(Toolkit.hmac(c.builtin == Builtin.HMAC_SHA1 ? "SHA-1" : "SHA-512",
                     Arrays.copyOf(key.b, key.len), in));
                 return new StrV(hex, hex.length);
@@ -1711,7 +1705,7 @@ final class BuiltinCalls {
                 StrV key = secretText(interp.eval(args.get(0).expr(), slots));
                 long t = num(c, 1, slots);
                 // Charged by capacity, not length, as secret_eq is: the steps must not tell how long the key is.
-                interp.meter.bytes(key.b.length + 192);
+                interp.meter.bytes(key.cap + 192);
                 if (t < 0) throw new Trap(Code.R0013, c.span, "totp() needs a time of 0 or more, found " + t);
                 byte[] code = Toolkit.totp(key.b, key.len, t);
                 if (code == null) throw new Trap(Code.R0013, c.span, "totp() needs the key as Base32 text of at least one byte");
@@ -1775,7 +1769,7 @@ final class BuiltinCalls {
                 Object[] items = new Object[lt.cap()];
                 for (int i = 0; i < keys.size(); i++) {
                     interp.meter.bytes(kcap);
-                    items[i] = new StrV(Arrays.copyOf(keys.get(i), kcap), keys.get(i).length);
+                    items[i] = new StrV(keys.get(i), keys.get(i).length, kcap);
                 }
                 return option(new ListV(items, keys.size()));
             }
@@ -1792,7 +1786,7 @@ final class BuiltinCalls {
                 StrV ref = (StrV) interp.eval(args.get(1).expr(), slots);
                 byte[] out = WebText.urlJoin(base, ref, interp.meter);
                 if (out == null) return option(null);
-                return option(new StrV(Arrays.copyOf(out, ((Type.Str) optionPayload(c)).cap()), out.length));
+                return option(new StrV(out, out.length, ((Type.Str) optionPayload(c)).cap()));
             }
             case PARSE_DURATION -> {
                 StrV s = (StrV) interp.eval(args.get(0).expr(), slots);
@@ -1816,7 +1810,7 @@ final class BuiltinCalls {
                     StrV s = (StrV) v;
                     if (s.len > st.cap()) return option(null);
                     interp.meter.bytes(st.cap());
-                    return option(new StrV(Arrays.copyOf(s.b, st.cap()), s.len));
+                    return option(StrV.of(s.b, s.len, st.cap()));
                 }
                 if (to instanceof Type.ListT lt) {
                     ListV l = (ListV) v;
@@ -1851,7 +1845,7 @@ final class BuiltinCalls {
                 int size = Type.kind(x.type).bits / 8;
                 boolean le = c.builtin == Builtin.PUSH_LE;
                 int len = length(container);
-                int cap = container instanceof StrV s ? s.b.length : ((ListV) container).items.length;
+                int cap = container instanceof StrV s ? s.cap : ((ListV) container).items.length;
                 if (size > cap - len) {
                     throw new Trap(Code.R0004, c.span, c.name + "() adds " + size + " bytes to " + len + " of capacity " + cap,
                         TrapHints.extendFull(interp.text(args.get(0).expr().span)));
@@ -1860,7 +1854,7 @@ final class BuiltinCalls {
                 for (int j = 0; j < size; j++) {
                     long b = v >>> (8 * (le ? j : size - 1 - j)) & 0xff;
                     if (container instanceof StrV s) {
-                        s.b[s.len++] = (byte) b;
+                        s.room(s.len + 1)[s.len++] = (byte) b;
                     } else {
                         ListV l = (ListV) container;
                         l.items[l.len++] = b;
