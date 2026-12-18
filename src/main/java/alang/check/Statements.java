@@ -439,94 +439,12 @@ final class Statements {
     }
 
     void forLoop(For f) {
-        Type varType;
         if (f.inPlace && f.isRange()) {
             ck.diags.error(Code.E0212, f.from.span, "a range has no elements to change: `mut` goes before an array, list, str or map",
                 "write for i in " + ck.exprText(f.from) + (f.inclusive ? "..=" : "..") + ck.exprText(f.to) + " { }");
             f.inPlace = false;
         }
-        if (f.isRange()) {
-            Type[] ts = ck.sameTypeOperands(f.from, f.to, null);
-            varType = ts[0];
-            if (!Type.isError(ts[0]) && !Type.isError(ts[1])) {
-                if (!Type.isInt(ts[0]) || !Type.isInt(ts[1])) {
-                    ck.diags.error(Code.E0201, f.from.span, "range bounds must be integers, found " + ts[0] + " and " + ts[1]);
-                    varType = Type.ERROR;
-                } else if (!ts[0].equals(ts[1])) {
-                    ck.diags.error(Code.E0201, f.to.span, "range bounds have different types: " + ts[0] + " and " + ts[1],
-                        "convert one bound, e.g. 0..i64(n)");
-                    varType = Type.ERROR;
-                } else if (Checker.wide(ts[0])) {
-                    ck.notWide(f.from.span, "a range", ts[0]);
-                    varType = Type.ERROR;
-                }
-            }
-            if (f.step != null) {
-                Type st = ck.expr(f.step, Type.isError(varType) ? Type.I64 : varType);
-                if (!Type.isError(st) && !Type.isError(varType) && !st.equals(varType)) {
-                    ck.diags.error(Code.E0201, f.step.span, "the step of a range of " + varType + " must be " + varType + ", found " + st,
-                        "convert it: step " + varType + "(" + ck.exprText(f.step) + ")");
-                } else if (f.step instanceof IntLit lit && lit.value.signum() <= 0) {
-                    String hint;
-                    if (lit.value.equals(java.math.BigInteger.ONE.negate()) && f.from instanceof IntLit a && f.to instanceof IntLit b) {
-                        // `10..0 step -1` counts 10 down to 1: the same values as rev 1..=10.
-                        java.math.BigInteger low = f.inclusive ? b.value : b.value.add(java.math.BigInteger.ONE);
-                        hint = "to count down from " + a.value + " to " + low + ", go through the range backwards: for " + f.name
-                            + " in rev " + low + "..=" + a.value + " { }";
-                    } else {
-                        hint = "to count down, go through the range backwards: `for i in rev a..b step k` takes the values "
-                            + "of a..b step k, the last one first";
-                    }
-                    ck.diags.error(Code.E0202, f.step.span, "a range's step must be positive, found " + lit.value, hint);
-                }
-            }
-            if (f.indexName != null) {
-                ck.diags.error(Code.E0212, f.indexSpan, "a range has no index: its values are the indexes",
-                    "write for " + f.name + " in " + ck.exprText(f.from) + (f.inclusive ? "..=" : "..") + ck.exprText(f.to) + " { }");
-            }
-        } else if (f.inPlace) {
-            Type ct = ck.mutPlace(f.from);
-            if (Checker.rootName(f.from) == null && !Type.isError(ct = f.from.type)) {
-                ck.diags.error(Code.E0206, f.from.span, "`for x in mut` changes the elements of a variable, and `"
-                        + ck.exprText(f.from) + "` is not one",
-                    "copy it into a variable first: var xs: " + ct + " = " + ck.exprText(f.from) + ";");
-                ct = Type.ERROR;
-            }
-            varType = Type.elementOf(ct);
-            if (ct instanceof Type.MapT mt) {
-                varType = mt.value();
-                if (f.indexName == null) {
-                    ck.diags.error(Code.E0212, f.from.span, "the keys of a map stay as they are; `for k, v in mut m` changes each value v",
-                        "write for k, v in mut " + ck.exprText(f.from) + " { }");
-                }
-            }
-            if (varType == null) {
-                ck.unlessError(ct, Code.E0212, f.from.span, "`for x in mut` changes the elements of an array, list or str, or the values "
-                        + "of a map, found " + ct,
-                    ct instanceof Type.SetT ? "the values of a set are kept in order; remove one and insert another" : null);
-                varType = Type.ERROR;
-            }
-            if (f.name.startsWith("$")) {
-                ck.diags.error(Code.E0212, f.nameSpan, "`for P in mut xs` takes no pattern: a pattern takes copies apart",
-                    "name the element and change its parts: for x in mut " + ck.exprText(f.from) + " { x.0 += 1; }");
-            }
-        } else {
-            // split and words in a for loop make one piece at a time: there is no list for them to take a type from.
-            Builtin b = f.from instanceof Call c ? Builtin.byName(c.name) : null;
-            if (b == Builtin.SPLIT || b == Builtin.WORDS || b == Builtin.CHARS || b == Builtin.WINDOWS || b == Builtin.CHUNKS) {
-                ck.ctx.pieces = (Call) f.from;
-            }
-            Type ct = ck.expr(f.from, null);
-            ck.ctx.pieces = null;
-            varType = Type.elementOf(ct);
-            if (ct instanceof Type.SetT st) varType = st.elem();
-            if (ct instanceof Type.MapT mt) varType = f.indexName != null ? mt.value() : mt.key();
-            if (varType == null) {
-                ck.unlessError(ct, Code.E0212, f.from.span, "cannot iterate over " + ct,
-                    Type.isInt(ct) ? "to count, use a range: for i in 0..n { }" : "iterate over an array, list or str");
-                varType = Type.ERROR;
-            }
-        }
+        Type varType = f.isRange() ? rangeVarType(f) : f.inPlace ? inPlaceVarType(f) : elementVarType(f);
         if (f.rev && f.pieces() != null) {
             ck.diags.error(Code.E0212, f.from.span, "rev goes through a range, array, list or str backwards, not the pieces of "
                     + f.pieces().name + ", which are made from the front",
@@ -556,6 +474,102 @@ final class Statements {
                 sl.view = sliced == null || sliced.local == null || !Uses.changes(f.body, sliced.local);
             }
         }
+    }
+
+    /** The type of the variable of {@code for x in a..b}: that of the bounds, which must be one integer type. */
+    private Type rangeVarType(For f) {
+        Type[] ts = ck.sameTypeOperands(f.from, f.to, null);
+        Type varType = ts[0];
+        if (!Type.isError(ts[0]) && !Type.isError(ts[1])) {
+            if (!Type.isInt(ts[0]) || !Type.isInt(ts[1])) {
+                ck.diags.error(Code.E0201, f.from.span, "range bounds must be integers, found " + ts[0] + " and " + ts[1]);
+                varType = Type.ERROR;
+            } else if (!ts[0].equals(ts[1])) {
+                ck.diags.error(Code.E0201, f.to.span, "range bounds have different types: " + ts[0] + " and " + ts[1],
+                    "convert one bound, e.g. 0..i64(n)");
+                varType = Type.ERROR;
+            } else if (Checker.wide(ts[0])) {
+                ck.notWide(f.from.span, "a range", ts[0]);
+                varType = Type.ERROR;
+            }
+        }
+        if (f.step != null) rangeStep(f, varType);
+        if (f.indexName != null) {
+            ck.diags.error(Code.E0212, f.indexSpan, "a range has no index: its values are the indexes",
+                "write for " + f.name + " in " + ck.exprText(f.from) + (f.inclusive ? "..=" : "..") + ck.exprText(f.to) + " { }");
+        }
+        return varType;
+    }
+
+    /** Checks the step of {@code for x in a..b step k}: a positive {@code varType}. */
+    private void rangeStep(For f, Type varType) {
+        Type st = ck.expr(f.step, Type.isError(varType) ? Type.I64 : varType);
+        if (!Type.isError(st) && !Type.isError(varType) && !st.equals(varType)) {
+            ck.diags.error(Code.E0201, f.step.span, "the step of a range of " + varType + " must be " + varType + ", found " + st,
+                "convert it: step " + varType + "(" + ck.exprText(f.step) + ")");
+        } else if (f.step instanceof IntLit lit && lit.value.signum() <= 0) {
+            String hint;
+            if (lit.value.equals(java.math.BigInteger.ONE.negate()) && f.from instanceof IntLit a && f.to instanceof IntLit b) {
+                // `10..0 step -1` counts 10 down to 1: the same values as rev 1..=10.
+                java.math.BigInteger low = f.inclusive ? b.value : b.value.add(java.math.BigInteger.ONE);
+                hint = "to count down from " + a.value + " to " + low + ", go through the range backwards: for " + f.name
+                    + " in rev " + low + "..=" + a.value + " { }";
+            } else {
+                hint = "to count down, go through the range backwards: `for i in rev a..b step k` takes the values "
+                    + "of a..b step k, the last one first";
+            }
+            ck.diags.error(Code.E0202, f.step.span, "a range's step must be positive, found " + lit.value, hint);
+        }
+    }
+
+    /** The type of the variable of {@code for x in mut xs}: an element of the array, list or str, or a value of the map. */
+    private Type inPlaceVarType(For f) {
+        Type ct = ck.mutPlace(f.from);
+        if (Checker.rootName(f.from) == null && !Type.isError(ct = f.from.type)) {
+            ck.diags.error(Code.E0206, f.from.span, "`for x in mut` changes the elements of a variable, and `"
+                    + ck.exprText(f.from) + "` is not one",
+                "copy it into a variable first: var xs: " + ct + " = " + ck.exprText(f.from) + ";");
+            ct = Type.ERROR;
+        }
+        Type varType = Type.elementOf(ct);
+        if (ct instanceof Type.MapT mt) {
+            varType = mt.value();
+            if (f.indexName == null) {
+                ck.diags.error(Code.E0212, f.from.span, "the keys of a map stay as they are; `for k, v in mut m` changes each value v",
+                    "write for k, v in mut " + ck.exprText(f.from) + " { }");
+            }
+        }
+        if (varType == null) {
+            ck.unlessError(ct, Code.E0212, f.from.span, "`for x in mut` changes the elements of an array, list or str, or the values "
+                    + "of a map, found " + ct,
+                ct instanceof Type.SetT ? "the values of a set are kept in order; remove one and insert another" : null);
+            varType = Type.ERROR;
+        }
+        if (f.name.startsWith("$")) {
+            ck.diags.error(Code.E0212, f.nameSpan, "`for P in mut xs` takes no pattern: a pattern takes copies apart",
+                "name the element and change its parts: for x in mut " + ck.exprText(f.from) + " { x.0 += 1; }");
+        }
+        return varType;
+    }
+
+    /** The type of the variable of {@code for x in xs}: an element of what it goes through, or a key of a map. */
+    private Type elementVarType(For f) {
+        // split and words in a for loop make one piece at a time: there is no list for them to take a type from.
+        Builtin b = f.from instanceof Call c ? Builtin.byName(c.name) : null;
+        if (b == Builtin.SPLIT || b == Builtin.WORDS || b == Builtin.CHARS || b == Builtin.WINDOWS || b == Builtin.CHUNKS) {
+            ck.ctx.pieces = (Call) f.from;
+        }
+        Type ct = ck.expr(f.from, null);
+        ck.ctx.pieces = null;
+        Type varType = Type.elementOf(ct);
+        if (ct instanceof Type.SetT st) varType = st.elem();
+        if (ct instanceof Type.MapT mt) varType = f.indexName != null ? mt.value() : mt.key();
+        if (varType == null) {
+            ck.unlessError(ct, Code.E0212, f.from.span, "cannot iterate over " + ct,
+                Type.isInt(ct) ? "to count, use a range: for i in 0..n { }" : "iterate over an array, list or str");
+            varType = Type.ERROR;
+        }
+        return varType;
     }
 
     void returnStmt(Return r) {
