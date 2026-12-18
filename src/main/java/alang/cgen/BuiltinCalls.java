@@ -437,6 +437,16 @@ final class BuiltinCalls {
             case ROUND, TRUNC -> {
                 PrimKind k = Type.kind(c.type);
                 String v = gen.lower(args.get(0).expr());
+                if (args.size() == 2) {
+                    String x = gen.tmp(c.type, v);
+                    Type dt = args.get(1).expr().type;
+                    String d = gen.tmp(dt, gen.lower(args.get(1).expr()));
+                    boolean signed = Type.kind(dt).signed;
+                    gen.rangeTrap((signed ? "(" + d + ") < 0 || " : "") + "(" + d + ") > " + Format.MAX_DECIMALS + (signed ? "" : "u"),
+                        "round() needs 0 to " + Format.MAX_DECIMALS + " decimals, found ", dt, d, at);
+                    return gen.tmp(c.type, "(" + CGen.cPrim(k) + ")al_round_to((double)" + x + ", (int64_t)(" + d + "), "
+                        + (k == PrimKind.F32 ? 1 : 0) + ")");
+                }
                 return gen.tmp(c.type, "(" + CGen.cPrim(k) + ")al_" + c.builtin.name + "((double)(" + v + "))");
             }
             case IS_NAN, IS_FINITE -> {
@@ -673,6 +683,12 @@ final class BuiltinCalls {
             }
             case TRIM, TRIM_START, TRIM_END -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
+                if (args.size() == 2) {
+                    String[] p = gen.pattern(args.get(1).expr());
+                    return built(c.type, null, r -> r + ".len = al_trim_chars_into(" + r + ".b, (" + v + ").b, (" + v + ").len, "
+                        + p[0] + ", " + p[1] + ", " + (c.builtin != Builtin.TRIM_END ? 1 : 0) + ", "
+                        + (c.builtin != Builtin.TRIM_START ? 1 : 0) + ");");
+                }
                 return built(c.type, null, r -> r + ".len = al_trim_into(" + r + ".b, (" + v + ").b, (" + v + ").len, "
                     + (c.builtin != Builtin.TRIM_END ? 1 : 0) + ", " + (c.builtin != Builtin.TRIM_START ? 1 : 0) + ");");
             }
@@ -1115,13 +1131,15 @@ final class BuiltinCalls {
                 gen.close("}");
                 return r;
             }
-            case SPLIT_ONCE -> {
+            case SPLIT_ONCE, RSPLIT_ONCE -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String[] p = gen.pattern(args.get(1).expr());
                 if (args.get(1).expr().type instanceof Type.Str) {
-                    gen.emit("if (" + p[1] + " == 0) AL_TRAP(\"R0013\", \"split_once separator is empty\", " + at + ");");
+                    gen.emit("if (" + p[1] + " == 0) AL_TRAP(\"R0013\", \"" + c.builtin.name + " separator is empty\", " + at + ");");
                 }
-                String found = gen.tmp(Type.I64, "al_find_bytes((" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1] + ", 0)");
+                String found = gen.tmp(Type.I64, c.builtin == Builtin.SPLIT_ONCE
+                    ? "al_find_bytes((" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1] + ", 0)"
+                    : "al_find_last_bytes((" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1] + ")");
                 Type pair = ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0);
                 String r = gen.tmp(pair, "{0}");
                 gen.open("if (" + found + " >= 0) {");

@@ -1,6 +1,6 @@
 // Sorting without recursion: a bottom-up merge sort, and a quicksort that keeps the ranges
 // still to sort on an explicit stack. Contracts check every result is sorted, and the tests use
-// a seeded generator, since ALang has no randomness.
+// a seeded generator, so that every run sorts the same numbers.
 
 const N: i64 = 32;
 

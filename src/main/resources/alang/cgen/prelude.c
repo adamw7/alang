@@ -276,10 +276,10 @@ static int al_limbs_decimal(const uint32_t *d, int n, char *out) {
 
 /*
  * Prints d with `decimals` digits after the point (none, and no point, for 0; at most 20): its exact
- * binary value rounded half to even, as the interpreter's Format.formatFixed does. With trim, trailing
+ * binary value rounded half to even (with away, half away from zero, as round(x, decimals) rounds), as the interpreter's Format.formatFixed does. With trim, trailing
  * zeros are dropped but one decimal is kept, print's form: 1.5, 2.0, 0.333333, -0.0. nan, inf, -inf.
  */
-static void al_fmt_dec(al_out *o, double d, int decimals, int trim) {
+static void al_fmt_dec_mode(al_out *o, double d, int decimals, int trim, int away) {
     al_big b;
     int e, i, half = 0, sticky = 0, len = 0, end;
     double fr;
@@ -316,7 +316,7 @@ static void al_fmt_dec(al_out *o, double d, int decimals, int trim) {
             sticky |= half;
             half = al_big_half(&b);
         }
-        if (half && (sticky || (b.n > 0 && (b.d[0] & 1)))) al_big_inc(&b);
+        if (half && (away || sticky || (b.n > 0 && (b.d[0] & 1)))) al_big_inc(&b);
     }
     /* decimal digits, most significant first */
     if (b.n == 0) {
@@ -339,6 +339,10 @@ static void al_fmt_dec(al_out *o, double d, int decimals, int trim) {
         while (end > len - decimals + 1 && digits[end - 1] == '0') end--;
     }
     al_put(o, digits + len - decimals, (uint32_t)(end - (len - decimals)));
+}
+
+static void al_fmt_dec(al_out *o, double d, int decimals, int trim) {
+    al_fmt_dec_mode(o, d, decimals, trim, 0);
 }
 
 static void al_fmt_f64(al_out *o, double d) {
@@ -2092,6 +2096,49 @@ static int al_jnum_float(const al_json *j, const al_jnum *x, int f32, double *ou
         *out = b64.d;
     }
     return 1;
+}
+
+/*
+ * round(d, decimals) after its range check, as Stdlib.roundTo: the float (with f32, the f32) nearest to the exact
+ * value of d rounded to that many decimals, halves away from zero, with the sign of d.
+ */
+static double al_round_to(double d, int64_t decimals, int f32) {
+    uint8_t text[64];
+    al_out o = {0, text, sizeof text, 0u};
+    al_dec a;
+    uint64_t bits;
+    uint32_t i;
+    int inf, seen = 0, point = 0, before = 0;
+    if (!isfinite(d) || fabs(d) >= (f32 ? 8388608.0 : 4503599627370496.0)) return d;
+    al_fmt_dec_mode(&o, fabs(d), (int)decimals, 0, 1);
+    a.nd = 0;
+    a.trunc = 0;
+    for (i = 0; i < o.len && i < sizeof text; i++) {
+        if (text[i] == '.') {
+            point = 1;
+            continue;
+        }
+        if (!seen && text[i] == '0') {
+            if (point) before--;
+            continue;
+        }
+        seen = 1;
+        a.d[a.nd++] = (uint8_t)(text[i] - '0');
+        if (!point) before++;
+    }
+    a.dp = before;
+    al_dec_trim(&a);
+    if (f32) {
+        union { uint32_t u; float f; } b32;
+        bits = al_dec_bits(&a, 23, 8, -127, &inf);
+        b32.u = (uint32_t)bits;
+        return copysign((double)b32.f, d);
+    } else {
+        union { uint64_t u; double d; } b64;
+        bits = al_dec_bits(&a, 52, 11, -1023, &inf);
+        b64.u = bits;
+        return copysign(b64.d, d);
+    }
 }
 
 /* The JSON of a key of a struct or variant: its name, of at most cap bytes (a longer one names none). */
@@ -4955,6 +5002,46 @@ static uint32_t al_trim_into(uint8_t *dst, const uint8_t *s, uint32_t n, int fro
     uint32_t start = 0;
     while (front && start < n && al_is_space(s[start])) start++;
     while (back && n > start && al_is_space(s[n - 1])) n--;
+    return al_copy_bytes(dst, s + start, n - start);
+}
+
+/* Whether the l bytes at c are one of the characters (as al_utf8_next reads them) of the pn bytes at p. */
+static int al_has_char(const uint8_t *p, uint32_t pn, const uint8_t *c, uint32_t l) {
+    uint32_t i = 0, k;
+    int ok;
+    while (i < pn) {
+        (void)al_utf8_next(p, pn, i, &k, &ok);
+        if (al_eq_bytes(p + i, k, c, l)) return 1;
+        i += k;
+    }
+    return 0;
+}
+
+/*
+ * trim(s, chars), trim_start and trim_end of s into dst, as Stdlib.trimChars: the characters of p removed at the
+ * start (front) and end (back). One at the end is the shortest well-formed sequence that ends there, or the last byte.
+ */
+static uint32_t al_trim_chars_into(uint8_t *dst, const uint8_t *s, uint32_t n, const uint8_t *p, uint32_t pn, int front,
+                                   int back) {
+    uint32_t start = 0, l, k;
+    int ok;
+    while (front && start < n) {
+        (void)al_utf8_next(s, n, start, &l, &ok);
+        if (!al_has_char(p, pn, s + start, l)) break;
+        start += l;
+    }
+    while (back && n > start) {
+        uint32_t len = 1;
+        for (k = 1; k <= 4 && n - start >= k; k++) {
+            (void)al_utf8_next(s, n, n - k, &l, &ok);
+            if (ok && l == k) {
+                len = k;
+                break;
+            }
+        }
+        if (!al_has_char(p, pn, s + n - len, len)) break;
+        n -= len;
+    }
     return al_copy_bytes(dst, s + start, n - start);
 }
 

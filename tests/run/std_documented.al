@@ -45,6 +45,9 @@ fn t_math() {
     assert abs_diff(u8(3), u8(10)) == u8(7);
     assert isqrt(99) == 9;
     assert isqrt(100) == 10;
+    assert round(2.345678, 2) == 2.35;
+    assert round(0.125, 2) == 0.13;
+    assert round(2.5, 0) == round(2.5);
     assert pow_mod(2, 62, 1000000007) == 145586002;
     assert mul_mod(i64.MAX, i64.MAX, 1000000007) == 737564071;
     assert gcd(0, 0) == 0;
@@ -78,6 +81,10 @@ fn t_text() {
     assert strip_suffix("file.al", ".al") == "file";
     assert split_once("k=v=w", '=') == Option.Some(("k", "v=w"));
     assert is_none(split_once("kv", '='));
+    assert rsplit_once("a.tar.gz", '.') == Option.Some(("a.tar", "gz"));
+    assert trim("//a/b//", '/') == "a/b";
+    assert trim_start("007", '0') == "7";
+    assert trim_end("2.500", '0') == "2.5";
     assert trim("  hi  ") == "hi";
     assert trim_start("  hi ") == "hi ";
     let s: str[16] = "hello world";

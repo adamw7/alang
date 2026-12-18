@@ -2,21 +2,10 @@
 // examples/tally.al does with `import "helpers.al";` (its main and tests stay out of your program), or copy
 // the helpers you need. Their parameters take any capacity (`str[_]`, `list[Entry; _]`), so they work on
 // your strs and lists as they are; change Entry if your keys or values have other types. For ordering
-// strs (`<`), padding (pad_left), split, trim, index_of, parse_i64, sort, sort_by, pow and the rest, use the
+// strs (`<`), padding (pad_left), split, trim, index_of, parse_i64, sort, sort_by, pow, random_int and the rest, use the
 // language and the standard library (docs/SPEC.md, section 9).
 
 const TEXT: i64 = 64;
-
-// ------------------------------------------------------------------ numbers
-
-/// The next number of a pseudo-random sequence from 0 to 2147483647 (a linear congruential generator
-/// with the C standard's example constants). ALang has no randomness: take the first seed as a tool
-/// argument, and use next % n for a number below n.
-fn next_random(seed: i64) -> i64
-    requires 0 <= seed and seed < 2147483648
-{
-    return (seed * 1103515245 + 12345) % 2147483648;
-}
 
 // ------------------------------------------------------------------ a map in insertion order
 
@@ -50,23 +39,12 @@ fn store(entries: mut list[Entry; _], key: str[_], value: i64) {
 }
 
 fn main() {
-    print(next_random(2024));
     var stock: list[Entry; 16] = [];
     store(mut stock, "apples", 3);
     store(mut stock, "pears", 5);
     store(mut stock, "apples", 7);
     print(stock);
     print(lookup(stock, "apples"), " ", lookup(stock, "kiwis"));
-}
-
-test "next_random repeats for the same seed and stays in range" {
-    var x: i64 = 2024;
-    for i in 0..100 {
-        x = next_random(x);
-        assert 0 <= x and x < 2147483648;
-    }
-    assert next_random(0) == 12345;
-    assert next_random(2024) == next_random(2024);
 }
 
 test "a list of entries works as a map, at any capacity" {

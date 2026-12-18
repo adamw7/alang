@@ -22,7 +22,7 @@ with JSON. CI type-checks every example, runs its tests, compares its output wit
 | [stats.al](stats.al) | `f64` statistics and least squares, `sqrt`, float comparisons with a tolerance |
 | [vending_machine.al](vending_machine.al) | A state machine: enum events as JSON input, `mut` state, an `ensures` on a `mut` parameter |
 | [sorting.al](sorting.al) | Merge sort and quicksort without recursion, sortedness as a contract, a seeded pseudo-random generator |
-| [helpers.al](helpers.al) | Helpers the standard library leaves out, to import or copy: pseudo-random numbers, a list of entries as an insertion-ordered map; parameters take any capacity (`list[Entry; _]`, `str[_]`) |
+| [helpers.al](helpers.al) | Helpers the standard library leaves out, to import or copy: a list of entries as an insertion-ordered map; parameters take any capacity (`list[Entry; _]`, `str[_]`) |
 | [tally.al](tally.al) | `import "helpers.al";` instead of copying, `parse_i64`, and a `fn main(input: str[N])` reading stdin ([tally.in](tally.in)) |
 | [expenses.al](expenses.al) | A data job: a CSV on stdin ([expenses.in](expenses.in)) summed per category in exact cents, bad rows counted, not fatal; the same `tool fn` over `alang call` and `alang serve` |
 | [orders.al](orders.al) | A `host fn` for data the caller does not send: prices from the host ([orders_host.py](orders_host.py), named in [orders.hosts.json](orders.hosts.json)), a test binding it with `with`, an `Option` field that is `null` in JSON |

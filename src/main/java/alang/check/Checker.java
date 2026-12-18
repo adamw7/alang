@@ -3865,6 +3865,8 @@ public final class Checker {
             case "toUpperCase", "upper" -> "to_upper";
             case "toLowerCase", "lower" -> "to_lower";
             case "strip" -> "trim";
+            case "lstrip", "trimStart", "trimLeft" -> "trim_start";
+            case "rstrip", "trimEnd", "trimRight" -> "trim_end";
             default -> name;
         };
     }

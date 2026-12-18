@@ -1,0 +1,31 @@
+error[E0201]: round() needs f32 or f64, found i64
+ --> tests/errors/E0201_round_trim_args.al:6:17
+  |
+6 |     print(round(n, 2), round(2.5, 1.5), trim(s, 1.5), trim_end(n, '/'), rsplit_once(n, ','));
+  |                 ^
+  = hint: an integer is already whole: round a float, round(f64(n), 2), or an integer to hundreds with div_round(n, 100) * 100
+
+error[E0201]: round() needs an integer for the number of decimals, found f64
+ --> tests/errors/E0201_round_trim_args.al:6:35
+  |
+6 |     print(round(n, 2), round(2.5, 1.5), trim(s, 1.5), trim_end(n, '/'), rsplit_once(n, ','));
+  |                                   ^^^
+
+error[E0201]: trim() needs a str or a u8 byte for the characters it removes, found f64
+ --> tests/errors/E0201_round_trim_args.al:6:49
+  |
+6 |     print(round(n, 2), round(2.5, 1.5), trim(s, 1.5), trim_end(n, '/'), rsplit_once(n, ','));
+  |                                                 ^^^
+
+error[E0203]: trim_end() needs a str, found i64
+ --> tests/errors/E0201_round_trim_args.al:6:64
+  |
+6 |     print(round(n, 2), round(2.5, 1.5), trim(s, 1.5), trim_end(n, '/'), rsplit_once(n, ','));
+  |                                                                ^
+
+error[E0203]: rsplit_once() needs a str, found i64
+ --> tests/errors/E0201_round_trim_args.al:6:85
+  |
+6 |     print(round(n, 2), round(2.5, 1.5), trim(s, 1.5), trim_end(n, '/'), rsplit_once(n, ','));
+  |                                                                                     ^
+

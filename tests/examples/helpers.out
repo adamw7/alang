@@ -1,3 +1,2 @@
-131874305
 [Entry(key: "apples", value: 7), Entry(key: "pears", value: 5)]
 Option.Some(7) Option.None

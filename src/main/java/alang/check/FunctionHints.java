@@ -18,8 +18,8 @@ final class FunctionHints {
             case "capacity" -> "use cap(x)";
             case "to_string", "str", "string", "toString", "itoa", "String" ->
                 "convert a number or bool to text with the str type: let s: str[24] = str[24](n);";
-            case "format", "sprintf", "concat", "str_cat", "strcat" ->
-                "build strings with append(mut s, values...) into a str[N] variable; join lists with extend(mut xs, ys)";
+            case "format", "sprintf", "str_cat", "strcat" ->
+                "use an f-string: let s: str[64] = f\"{name}: {n}\"; or append(mut s, values...) to a str[N] variable";
             case "hex", "to_hex", "toHex", "bin", "to_bin", "oct", "radix", "to_radix", "format_int", "toString_radix" ->
                 "use to_base(n, base): to_base(255, 16) is \"ff\"; pad_left(to_base(n, 16), 2, '0') pads it";
             case "add", "append_item", "push_back" -> "use push(mut xs, value)";
@@ -38,7 +38,9 @@ final class FunctionHints {
             case "startswith", "startsWith", "has_prefix" -> "use starts_with(s, prefix)";
             case "endswith", "endsWith", "has_suffix" -> "use ends_with(s, suffix)";
             case "substr", "substring", "sub", "mid", "subslice" -> "slice it: s[from..to], s[from..] or s[..to]";
-            case "strip" -> "use trim(s), which removes ASCII whitespace at both ends";
+            case "strip", "trim_matches", "trimMatches", "trim_chars", "strip_chars" ->
+                "use trim(s), which removes ASCII whitespace at both ends, or trim(s, chars) to remove the characters of "
+                    + "chars instead: trim(path, '/')";
             case "re_sub", "regex_replace", "gsub", "replace_regex", "re_gsub" ->
                 "use re_replace(s, pattern, to), stored in a typed str: let t: str[64] = re_replace(s, r\"\\d+\", \"#\");";
             case "regex_split", "split_regex", "re_splitn" -> "use re_split(s, pattern), stored in a typed list of strs";
@@ -58,11 +60,12 @@ final class FunctionHints {
             case "days_between", "date_diff", "datediff", "days_since" ->
                 "subtract two days_from_date(y, m, d) values: the days between the dates";
             case "isoweekday", "day_of_week", "dayofweek", "weekday_of" -> "use weekday(days): 1 for Monday to 7 for Sunday";
-            case "lstrip", "trim_left", "trimStart", "trimLeft", "ltrim" -> "use trim_start(s), which removes ASCII whitespace at the start";
-            case "rstrip", "trim_right", "trimEnd", "trimRight", "rtrim" -> "use trim_end(s), which removes ASCII whitespace at the end";
+            case "lstrip", "trim_left", "trimStart", "trimLeft", "ltrim", "trim_start_matches" ->
+                "use trim_start(s), which removes ASCII whitespace at the start, or trim_start(s, chars): trim_start(n, '0')";
+            case "rstrip", "trim_right", "trimEnd", "trimRight", "rtrim", "trim_end_matches" ->
+                "use trim_end(s), which removes ASCII whitespace at the end, or trim_end(s, chars): trim_end(s, \"\\r\\n\")";
             case "upper", "uppercase", "toUpperCase", "toupper" -> "use to_upper(x), for a u8 byte or a str";
             case "lower", "lowercase", "toLowerCase", "tolower" -> "use to_lower(x), for a u8 byte or a str";
-            case "capitalize" -> "change the first byte of a var: s[0] = to_upper(s[0]);";
             case "split_whitespace", "split_words", "splitlines", "lines", "tokenize", "strtok" ->
                 "use words(s) to split on whitespace, or split(s, sep): let parts: list[str[32]; 16] = split(s, '\\n');";
             case "int", "float", "double", "long", "short", "usize", "isize" ->
@@ -84,6 +87,8 @@ final class FunctionHints {
                 "use json_get(s, \"/items/0/name\"), an Option of the value's text";
             case "parse_money", "parse_cents", "to_cents", "parse_amount", "parse_fixed" -> "use parse_decimal(s, 2): cents, exactly, as an Option";
             case "format_money", "format_cents", "format_amount", "cents_to_str" -> "use format_decimal(cents, 2): 1999 is \"19.99\"";
+            case "round_to", "roundTo", "round_n", "round_decimals", "round_places" ->
+                "use round(x, decimals): round(3.14159, 2) is 3.14; for text, fixed(x, decimals)";
             case "round_div", "div_round_half", "rounded_div", "divide_round" -> "use div_round(a, b), halves away from zero";
             case "split_evenly", "distribute", "apportion", "split_amount" -> "use allocate(total, weights): parts that add up to total";
             case "quantile", "percentile_cont", "nanpercentile" -> "use percentile(xs, p), p from 0.0 to 100.0";
@@ -131,7 +136,8 @@ final class FunctionHints {
             case "isfinite" -> "use is_finite(x)";
             case "rfind", "rindex", "lastIndexOf", "last_index", "find_last", "rposition" ->
                 "use last_index_of(xs, x), which is -1 when x is absent";
-            case "unique", "uniq", "distinct", "dedupe", "dedup_by" -> "sort(mut xs); then dedup(mut xs); leaves every value once";
+            case "uniq", "distinct", "dedupe", "dedup_by" ->
+                "use unique(mut xs), which keeps the first of each value in order, or sort(mut xs); dedup(mut xs);";
             case "binarySearch", "binsearch", "bsearch" ->
                 "use binary_search(xs, x) on a sorted list: the position of an element equal to x, or -1";
             case "bisect", "bisect_left", "partition_point", "insertion_point", "searchsorted" ->
@@ -159,7 +165,7 @@ final class FunctionHints {
             case "count_where", "countIf", "count_by", "count_matching" -> "use count_if(xs, f) with fn f(x: T) -> bool";
             case "find_if", "findIndex", "index_where", "find_first", "indexWhere" ->
                 "use find_index(xs, f) with fn f(x: T) -> bool: the first position where f is true, or -1";
-            case "sortBy", "sort_by_key", "sorted_by", "sort_with", "sortWith", "sort_by_cmp", "stable_sort" ->
+            case "sortBy", "sorted_by", "sort_with", "sortWith", "sort_by_cmp", "stable_sort" ->
                 "use sort_by(mut xs, before) with fn before(a: T, b: T) -> bool, true when a must come first";
             case "mod", "modulo", "floor_mod", "floorMod", "rem", "euclid_mod", "pymod", "positive_mod" ->
                 "use rem_euclid(a, m), which is never negative: rem_euclid(-1, 5) is 4, where -1 % 5 is -1";
@@ -177,9 +183,8 @@ final class FunctionHints {
             case "fill_with", "memset", "assign_all" -> "use fill(mut xs, value)";
             case "rotate_list", "rotated" -> "use rotate(mut xs, k): k places toward the front, wrapping around";
             case "foreach", "for_each", "forEach", "each" -> "write the loop: for x in xs { f(x); }";
-            case "sign", "signum", "sgn" -> "use compare(x, 0): -1, 0 or 1";
-            case "isqrt", "int_sqrt", "integer_sqrt" ->
-                "use i64(floor(sqrt(f64(n)))), exact for n below 2^52; above that, correct it by one with a check of r * r";
+            case "signum", "sgn" -> "use sign(x): -1, 0 or 1 in the type of x";
+            case "int_sqrt", "integer_sqrt" -> "use isqrt(n): the largest r with r * r <= n, exact for every integer";
             case "char", "to_char", "from_char_code", "fromCharCode", "char_from" ->
                 "a character is a u8 byte: to make a str of it, var s: str[4] = \"\"; push(mut s, c); and push_char(mut s, c) "
                     + "for a Unicode code point";
@@ -193,8 +198,8 @@ final class FunctionHints {
             case "removesuffix", "trim_suffix", "remove_suffix", "strip_end" -> "use strip_suffix(s, suffix)";
             case "partition", "split_at_first", "split1", "cut", "splitn" ->
                 "use split_once(s, sep): Option.Some((before, after)), or Option.None without sep";
-            case "rsplit_once", "rpartition" ->
-                "find the last sep with last_index_of(s, sep), then slice: s[..i] and s[i + len(sep)..]";
+            case "rpartition", "rsplit1", "split_at_last", "split_last" ->
+                "use rsplit_once(s, sep): Option.Some((before, after)) at the last sep, or Option.None without it";
             case "times", "replicate", "repeat_str", "str_repeat", "multiply" -> "use repeat(s, n): repeat(\"ab\", 3) is \"ababab\"";
             case "intersect", "set_union", "union_with", "intersect_with", "set_difference", "minus", "except", "subtract" ->
                 "use union(a, b), intersection(a, b) or difference(a, b) on two sets";
@@ -205,7 +210,8 @@ final class FunctionHints {
             case "popleft", "pop_left", "shift", "dequeue", "poll", "pop_first", "remove_first" ->
                 "use pop_front(mut xs), which removes and returns the first element";
             case "pop_back", "remove_last" -> "use pop(mut xs), which removes and returns the last element";
-            case "push_front", "unshift", "appendleft", "prepend" -> "use insert(mut xs, 0, value)";
+            case "unshift", "appendleft", "prepend" ->
+                "use insert(mut xs, 0, value) on a list, or push_front(mut q, value) on a deque[T; N], which moves nothing";
             case "assert_equal", "assertEquals", "assertEqual", "expect_eq", "check_eq", "assert_equals", "assert_ne" ->
                 "use assert_eq(a, b), or assert a == b; (assert a != b; for the opposite): a failure shows both values";
             case "mem_swap", "swap_elements", "swap_items", "iter_swap" ->
@@ -221,15 +227,16 @@ final class FunctionHints {
             case "ctz", "countTrailingZeros", "numberOfTrailingZeros" -> "use trailing_zeros(x)";
             case "rotate_left", "rol", "rotateLeft", "rotate_bits_left" -> "rotate the bits of an integer with rotl(x, n)";
             case "rotate_right", "ror", "rotateRight", "rotate_bits_right" -> "rotate the bits of an integer with rotr(x, n)";
-            case "hashCode", "hash_code", "fnv", "fnv1a", "crc32", "digest" -> "use hash(s): the 64-bit FNV-1a hash of a str's bytes";
+            case "hashCode", "hash_code", "fnv", "fnv1a", "digest" ->
+                "use hash(s), the 64-bit FNV-1a hash of a str's bytes; crc32(s), or sha256(s) for a digest";
             case "enum_values", "all_variants", "variant_list", "iter_variants" -> "use variants(E): every variant of the enum E, in order";
             case "input", "read", "read_line", "readline", "readLine", "scanf", "gets", "getline", "open", "fopen",
                  "read_file", "readFile", "write_file", "writeFile", "fetch", "get_env", "getenv", "env" ->
                 "there is no input, file, network or environment access; a program's only inputs are its tool "
                 + "arguments: declare `tool fn f(text: str[1024])` and call it with `alang call`";
-            case "random", "rand", "randint", "rand_int", "random_int" ->
-                "there is no randomness; take a seed as an argument and compute the next value from it: "
-                + "seed = (seed * 1103515245 + 12345) % 2147483648; with seed: i64 below 2147483648";
+            case "random", "rand", "randint", "rand_int", "randrange", "uniform", "choice" ->
+                "randomness is seeded, the same on every run: var rng: u64 = seed; then random_int(mut rng, lo, hi), "
+                + "random_f64(mut rng) or shuffle(mut xs, mut rng), with the seed taken as an argument";
             case "time", "now", "clock", "sleep", "timestamp", "time_now", "current_time" ->
                 "there is no clock; take the time as an argument";
             default -> null;

@@ -24,7 +24,7 @@ error[E0102]: unknown function `strip`
   |
 8 |     strip(s);
   |     ^^^^^
-  = hint: use trim(s), which removes ASCII whitespace at both ends
+  = hint: use trim(s), which removes ASCII whitespace at both ends, or trim(s, chars) to remove the characters of chars instead: trim(path, '/')
 
 error[E0102]: unknown function `upper`
  --> tests/errors/E0102_missing_library.al:9:5
@@ -115,7 +115,7 @@ error[E0102]: unknown function `random`
    |
 21 |     random();
    |     ^^^^^^
-  = hint: there is no randomness; take a seed as an argument and compute the next value from it: seed = (seed * 1103515245 + 12345) % 2147483648; with seed: i64 below 2147483648
+  = hint: randomness is seeded, the same on every run: var rng: u64 = seed; then random_int(mut rng, lo, hi), random_f64(mut rng) or shuffle(mut xs, mut rng), with the seed taken as an argument
 
 error[E0102]: unknown function `now`
   --> tests/errors/E0102_missing_library.al:22:5

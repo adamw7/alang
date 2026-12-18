@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Highlighting, hovers and completion know `rsplit_once`; the hovers of `trim`, `trim_start`, `trim_end` and
+  `round` describe their second argument (`trim(s, chars)`, `round(x, decimals)`).
 - f-strings are highlighted, `f"n = {n}"`, with the code between braces highlighted as code and `{{` `}}` as
   escapes; highlighting, hovers and completion know `concat`, the builtin an f-string calls.
 - Hovers of the character builtins (`is_alpha`, `is_digit`, `is_upper`, `to_upper`, `capitalize`,
