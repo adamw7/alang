@@ -254,19 +254,7 @@ public final class Main {
     }
 
     int run(String[] args) {
-        if (args.length == 0 || isHelp(args[0])) {
-            if (args.length > 1) {
-                // `alang help run`: that command alone, and the options it takes.
-                boolean helpItself = isHelp(args[1]);
-                if (!helpItself && !OPTIONS.containsKey(args[1])) return usageError("help", false, unknownCommand(args[1], "alang help "));
-                if (args.length > 2) return usageError("help", false, "unexpected argument `" + args[2] + "` for `alang help`");
-                // `alang help help`: the help of help is the whole usage.
-                out.print(helpItself ? usage() : commandHelp(args[1]));
-                return 0;
-            }
-            out.print(usage());
-            return args.length == 0 ? 2 : 0;
-        }
+        if (args.length == 0 || isHelp(args[0])) return help(args);
         String cmd = args[0];
         command = cmd;
         Set<String> accepted = OPTIONS.get(cmd);
@@ -279,100 +267,135 @@ public final class Main {
         boolean jsonErrors = cmd.equals("call") || (accepted != null && accepted.contains("--json") && jsonRequested(args));
         try {
             if (accepted == null) throw new UsageException(unknownCommand(cmd));
-            for (int i = 1; i < args.length; i++) {
-                String a = args[i];
-                if (cmd.equals("explain") && (a.equals("--all") || a.equals("--markdown"))) {
-                    // The forms the usage shows; explain() also takes them without the dashes.
-                    positional.add(a);
-                } else if (a.length() > 1 && a.startsWith("-")) {
-                    if (!accepted.contains(a)) {
-                        throw new UsageException(KNOWN_OPTIONS.contains(a)
-                            ? a + " does not apply to `alang " + cmd + "`; see `alang help " + helpName(cmd) + "`"
-                            : unknownOption(a, cmd));
-                    }
-                    switch (a) {
-                        case "--json" -> json = true;
-                        case "--memory" -> memoryTable = true;
-                        case "--write" -> write = true;
-                        case "--check" -> checkOnly = true;
-                        case "--lock" -> lock = true;
-                        case "--watch" -> watch = true;
-                        case "--max-steps" -> maxSteps = nonNegative(next(args, ++i, a), a);
-                        case "--max-stack" -> maxStack = nonNegative(next(args, ++i, a), a);
-                        case "--timeout" -> timeoutMillis = millis(next(args, ++i, a), a);
-                        case "--filter" -> filter = next(args, ++i, a);
-                        case "--min" -> minPercent = percentage(next(args, ++i, a), a);
-                        case "-o" -> output = next(args, ++i, a);
-                        case "--break" -> breaks.add(next(args, ++i, a));
-                        case "--input" -> inputFile = next(args, ++i, a);
-                        case "--test" -> debugTest = next(args, ++i, a);
-                        case "--call" -> debugTool = next(args, ++i, a);
-                        case "--max-stops" -> maxStops = (int) Math.min(Integer.MAX_VALUE, nonNegative(next(args, ++i, a), a));
-                        case "--workers" -> workers = positiveInt(next(args, ++i, a), a);
-                        case "--max-queued" -> maxQueued = positiveInt(next(args, ++i, a), a);
-                        case "--http" -> http = next(args, ++i, a);
-                        case "--token-file" -> tokenFile = next(args, ++i, a);
-                        case "--allow-origin" -> allowOrigins.add(next(args, ++i, a));
-                        case "--tls-cert" -> tlsCert = next(args, ++i, a);
-                        case "--tls-key" -> tlsKey = next(args, ++i, a);
-                        case "--tls-pq-only" -> tlsPqOnly = true;
-                        case "--no-alang-skill" -> noAlangSkill = true;
-                        case "--hosts" -> hostsFile = next(args, ++i, a);
-                        case "--replay" -> replayFile = next(args, ++i, a);
-                        case "--approve" -> approve.addAll(List.of(next(args, ++i, a).split(",")));
-                        case "--skills" -> skillDirs.add(next(args, ++i, a));
-                        default -> throw new IllegalStateException(a);
-                    }
-                } else {
-                    positional.add(a);
-                }
-            }
-            // Arguments past these were dropped without a word.
-            int most = maxPositional(cmd);
-            if (positional.size() > most) {
-                throw new UsageException("unexpected argument `" + positional.get(most) + "` for `alang " + cmd + "`; see `alang help "
-                    + helpName(cmd) + "`");
-            }
-            // A changed file name or filter would quietly open another file or match no test. The JSON
-            // argument of `call` is checked by call() itself, which reports it as a JSON error.
-            for (int i = 0; i < positional.size(); i++) {
-                if (!(cmd.equals("call") && i == 2) && !((cmd.equals("debug") || cmd.equals("profile")) && i == 1)) {
-                    requireDecodable(positional.get(i));
-                }
-            }
-            if (filter != null) requireDecodable(filter);
-            if (output != null) requireDecodable(output);
-            return switch (cmd) {
-                case "check" -> check(file());
-                case "run" -> runMain(file());
-                case "test" -> tests.test(file());
-                case "cover" -> tests.cover(file());
-                case "tools" -> toolCommands.tools(file());
-                case "call" -> toolCommands.call(file());
-                case "fuzz" -> tests.fuzz(file());
-                case "serve" -> toolCommands.serve(file());
-                case "build" -> sources.build(file());
-                case "fmt" -> sources.fmt(file());
-                case "fix" -> sources.fix(file());
-                case "debug" -> tests.debug(file());
-                case "deps" -> sources.deps();
-                case "profile" -> tests.profile(file());
-                case "doc" -> sources.doc(file());
-                case "explain" -> explainer.explain();
-                case "lsp" -> lsp();
-                case "grammar" -> {
-                    line(out, "grammar/ALang.g4 (ANTLR 4) in the ALang repository");
-                    yield 0;
-                }
-                case "version", "--version" -> {
-                    line(out, "alang " + VERSION);
-                    yield 0;
-                }
-                default -> throw new IllegalStateException(cmd);
-            };
+            readArguments(cmd, accepted, args);
+            checkPositionals(cmd);
+            return dispatch(cmd);
         } catch (UsageException e) {
             return usageError(cmd, jsonErrors, e.getMessage());
         }
+    }
+
+    /** `alang` and `alang help`: the whole usage; `alang help run`: that command alone, and the options it takes. */
+    private int help(String[] args) {
+        if (args.length <= 1) {
+            out.print(usage());
+            return args.length == 0 ? 2 : 0;
+        }
+        boolean helpItself = isHelp(args[1]);
+        if (!helpItself && !OPTIONS.containsKey(args[1])) return usageError("help", false, unknownCommand(args[1], "alang help "));
+        if (args.length > 2) return usageError("help", false, "unexpected argument `" + args[2] + "` for `alang help`");
+        // `alang help help`: the help of help is the whole usage.
+        out.print(helpItself ? usage() : commandHelp(args[1]));
+        return 0;
+    }
+
+    /** Reads the arguments after the command: each option into its field, the rest into {@link #positional}. */
+    private void readArguments(String cmd, Set<String> accepted, String[] args) {
+        for (int i = 1; i < args.length; i++) {
+            String a = args[i];
+            if (cmd.equals("explain") && (a.equals("--all") || a.equals("--markdown"))) {
+                // The forms the usage shows; explain() also takes them without the dashes.
+                positional.add(a);
+            } else if (a.length() > 1 && a.startsWith("-")) {
+                if (!accepted.contains(a)) {
+                    throw new UsageException(KNOWN_OPTIONS.contains(a)
+                        ? a + " does not apply to `alang " + cmd + "`; see `alang help " + helpName(cmd) + "`"
+                        : unknownOption(a, cmd));
+                }
+                i = readOption(a, args, i);
+            } else {
+                positional.add(a);
+            }
+        }
+    }
+
+    /** Sets the field of option {@code a}, which is {@code args[i]}; returns the index of the last argument it took. */
+    private int readOption(String a, String[] args, int i) {
+        switch (a) {
+            case "--json" -> json = true;
+            case "--memory" -> memoryTable = true;
+            case "--write" -> write = true;
+            case "--check" -> checkOnly = true;
+            case "--lock" -> lock = true;
+            case "--watch" -> watch = true;
+            case "--max-steps" -> maxSteps = nonNegative(next(args, ++i, a), a);
+            case "--max-stack" -> maxStack = nonNegative(next(args, ++i, a), a);
+            case "--timeout" -> timeoutMillis = millis(next(args, ++i, a), a);
+            case "--filter" -> filter = next(args, ++i, a);
+            case "--min" -> minPercent = percentage(next(args, ++i, a), a);
+            case "-o" -> output = next(args, ++i, a);
+            case "--break" -> breaks.add(next(args, ++i, a));
+            case "--input" -> inputFile = next(args, ++i, a);
+            case "--test" -> debugTest = next(args, ++i, a);
+            case "--call" -> debugTool = next(args, ++i, a);
+            case "--max-stops" -> maxStops = (int) Math.min(Integer.MAX_VALUE, nonNegative(next(args, ++i, a), a));
+            case "--workers" -> workers = positiveInt(next(args, ++i, a), a);
+            case "--max-queued" -> maxQueued = positiveInt(next(args, ++i, a), a);
+            case "--http" -> http = next(args, ++i, a);
+            case "--token-file" -> tokenFile = next(args, ++i, a);
+            case "--allow-origin" -> allowOrigins.add(next(args, ++i, a));
+            case "--tls-cert" -> tlsCert = next(args, ++i, a);
+            case "--tls-key" -> tlsKey = next(args, ++i, a);
+            case "--tls-pq-only" -> tlsPqOnly = true;
+            case "--no-alang-skill" -> noAlangSkill = true;
+            case "--hosts" -> hostsFile = next(args, ++i, a);
+            case "--replay" -> replayFile = next(args, ++i, a);
+            case "--approve" -> approve.addAll(List.of(next(args, ++i, a).split(",")));
+            case "--skills" -> skillDirs.add(next(args, ++i, a));
+            default -> throw new IllegalStateException(a);
+        }
+        return i;
+    }
+
+    /** Rejects positional arguments past those {@code cmd} takes, and any that the host locale garbled. */
+    private void checkPositionals(String cmd) {
+        // Arguments past these were dropped without a word.
+        int most = maxPositional(cmd);
+        if (positional.size() > most) {
+            throw new UsageException("unexpected argument `" + positional.get(most) + "` for `alang " + cmd + "`; see `alang help "
+                + helpName(cmd) + "`");
+        }
+        // A changed file name or filter would quietly open another file or match no test. The JSON
+        // argument of `call` is checked by call() itself, which reports it as a JSON error.
+        for (int i = 0; i < positional.size(); i++) {
+            if (!(cmd.equals("call") && i == 2) && !((cmd.equals("debug") || cmd.equals("profile")) && i == 1)) {
+                requireDecodable(positional.get(i));
+            }
+        }
+        if (filter != null) requireDecodable(filter);
+        if (output != null) requireDecodable(output);
+    }
+
+    /** Runs command {@code cmd}, its arguments read; returns the exit code. */
+    private int dispatch(String cmd) {
+        return switch (cmd) {
+            case "check" -> check(file());
+            case "run" -> runMain(file());
+            case "test" -> tests.test(file());
+            case "cover" -> tests.cover(file());
+            case "tools" -> toolCommands.tools(file());
+            case "call" -> toolCommands.call(file());
+            case "fuzz" -> tests.fuzz(file());
+            case "serve" -> toolCommands.serve(file());
+            case "build" -> sources.build(file());
+            case "fmt" -> sources.fmt(file());
+            case "fix" -> sources.fix(file());
+            case "debug" -> tests.debug(file());
+            case "deps" -> sources.deps();
+            case "profile" -> tests.profile(file());
+            case "doc" -> sources.doc(file());
+            case "explain" -> explainer.explain();
+            case "lsp" -> lsp();
+            case "grammar" -> {
+                line(out, "grammar/ALang.g4 (ANTLR 4) in the ALang repository");
+                yield 0;
+            }
+            case "version", "--version" -> {
+                line(out, "alang " + VERSION);
+                yield 0;
+            }
+            default -> throw new IllegalStateException(cmd);
+        };
     }
 
     private static boolean isHelp(String arg) {

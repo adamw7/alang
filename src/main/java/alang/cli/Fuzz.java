@@ -58,84 +58,108 @@ final class Fuzz {
     }
 
     private static Entry tool(FnDecl f, Program program, Source src, long maxSteps, List<String> words) {
-        Map<String, Object> schema = ToolDefinitions.inputSchema(f);
-        Map<String, Object> props = map(schema.get("properties"));
-        // The plainest arguments: those of the first example the tests give, else each parameter's first value.
-        Map<String, Object> base = new LinkedHashMap<>();
-        List<Object> examples = ToolExamples.of(f, program, src, maxSteps);
-        Map<String, Object> example = examples.isEmpty() ? Map.of() : map(examples.get(0));
-        List<List<Object>> values = new ArrayList<>();
-        for (int i = 0; i < f.paramVars.size(); i++) {
-            String name = f.paramVars.get(i).name;
-            List<Object> vs = values(f.paramVars.get(i).type, map(props.get(name)));
-            values.add(vs);
-            // A parameter with a default is plainest left out, as a caller would; one call per value still sets it.
-            if (example.containsKey(name)) base.put(name, example.get(name));
-            else if (f.defaults.get(i) == null) base.put(name, vs.get(0));
-        }
-        // The host fns the tool may ask answer with values of their result types: the first of each in the calls over
-        // the arguments, then, in up to MAX_CALLS more, each value in turn with each of those arguments, as a host may
-        // reply anything of its type.
-        Map<String, List<Object>> replies = new HashMap<>();
+        ToolFuzz run = new ToolFuzz(f, program, src, maxSteps, words);
+        int calls = run.sweep() + run.guided();
+        run.shrinkFindings();
+        return new Entry(f.name, true, calls, run.findings, run.badResults);
+    }
+
+    /** The fuzzing of one tool: the values it tries, the calls made so far, and what they found. */
+    private static final class ToolFuzz {
+        final FnDecl f;
+        final Source src;
+        final long maxSteps;
+        final List<String> words;
+        /** The JSON schema of each parameter, by name. */
+        final Map<String, Object> props;
+        /** The values tried for each parameter, the plainest first. */
+        final List<List<Object>> values = new ArrayList<>();
+        /** The plainest arguments: those of the first example the tests give, else each parameter's first value. */
+        final Map<String, Object> base = new LinkedHashMap<>();
+        /** The values each host fn the tool may ask can answer with. */
+        final Map<String, List<Object>> replies = new HashMap<>();
+        /** The most replies of any host fn: how many times each set of arguments can be called. */
         int variants = 1;
-        for (FnDecl h : ToolDefinitions.hostFns(f)) {
-            List<Object> vs = h.ret instanceof Type.Void ? List.of() : values(h.ret, JsonValues.schema(h.ret));
-            replies.put(h.name, vs);
-            variants = Math.max(variants, vs.size());
-        }
-        List<Map<String, Object>> argSets = new ArrayList<>();
-        argSets.add(base);
-        // One parameter at a time over its values, the others as in the plainest call.
-        for (int i = 0; i < f.paramVars.size(); i++) {
-            for (Object v : values.get(i)) {
-                Map<String, Object> args = new LinkedHashMap<>(base);
-                args.put(f.paramVars.get(i).name, v);
-                argSets.add(args);
+        /** The trap places and bad-result places reported. */
+        final Set<String> seen = new LinkedHashSet<>();
+        final List<Finding> findings = new ArrayList<>();
+        /** The call that found each of {@link #findings}. */
+        final List<Call> found = new ArrayList<>();
+        final List<BadResult> badResults = new ArrayList<>();
+        /** Each call made, as its arguments' JSON and its reply. */
+        final Set<String> done = new LinkedHashSet<>();
+        /** The statements the calls have run. */
+        final Set<Span> reached = new HashSet<>();
+        /** The calls that ran new code, which the guided phase changes. */
+        final List<Call> corpus = new ArrayList<>();
+        /** Every call that ran. */
+        final List<Call> tried = new ArrayList<>();
+
+        ToolFuzz(FnDecl f, Program program, Source src, long maxSteps, List<String> words) {
+            this.f = f;
+            this.src = src;
+            this.maxSteps = maxSteps;
+            this.words = words;
+            props = map(ToolDefinitions.inputSchema(f).get("properties"));
+            List<Object> examples = ToolExamples.of(f, program, src, maxSteps);
+            Map<String, Object> example = examples.isEmpty() ? Map.of() : map(examples.get(0));
+            for (int i = 0; i < f.paramVars.size(); i++) {
+                String name = f.paramVars.get(i).name;
+                List<Object> vs = values(f.paramVars.get(i).type, map(props.get(name)));
+                values.add(vs);
+                // A parameter with a default is plainest left out, as a caller would; one call per value still sets it.
+                if (example.containsKey(name)) base.put(name, example.get(name));
+                else if (f.defaults.get(i) == null) base.put(name, vs.get(0));
+            }
+            // The host fns the tool may ask answer with values of their result types: the first of each in the calls
+            // over the arguments, then, in up to MAX_CALLS more, each value in turn with each of those arguments, as a
+            // host may reply anything of its type.
+            for (FnDecl h : ToolDefinitions.hostFns(f)) {
+                List<Object> vs = h.ret instanceof Type.Void ? List.of() : values(h.ret, JsonValues.schema(h.ret));
+                replies.put(h.name, vs);
+                variants = Math.max(variants, vs.size());
             }
         }
-        List<Call> calls = new ArrayList<>();
-        for (Map<String, Object> args : argSets) calls.add(new Call(args, 0));
-        List<Call> replyCalls = new ArrayList<>();
-        for (int k = 1; k < variants; k++) {
-            for (Map<String, Object> args : argSets) replyCalls.add(new Call(args, k));
-        }
-        Set<String> seen = new LinkedHashSet<>();
-        List<Finding> findings = new ArrayList<>();
-        List<Call> found = new ArrayList<>();
-        List<BadResult> badResults = new ArrayList<>();
-        Set<String> done = new LinkedHashSet<>();
-        Set<Span> reached = new HashSet<>();
-        List<Call> corpus = new ArrayList<>();
-        List<Call> tried = new ArrayList<>();
-        int n = 0;
-        // Each call: a trap or a bad result not seen before is a finding, and arguments that ran new code join the corpus.
-        java.util.function.Consumer<Call> make = c -> {
-            Made in = callTool(f, c.args(), src, maxSteps, fuzzHost(replies, c.reply()), reached);
-            Trap t = in == null ? null : in.trap();
-            if (t != null && !ownPrecondition(t, f) && !hostsFault(t, f) && seen.add(key(t))) {
-                findings.add(new Finding(t, c.args(), in.interp().hostCalls()));
-                found.add(c);
+
+        /**
+         * The plainest call, then one parameter at a time over its values, the others as in the plainest call; then
+         * those arguments with the other replies of the host fns. Each phase makes at most MAX_CALLS calls; returns
+         * how many were made.
+         */
+        int sweep() {
+            List<Map<String, Object>> argSets = new ArrayList<>();
+            argSets.add(base);
+            for (int i = 0; i < f.paramVars.size(); i++) {
+                for (Object v : values.get(i)) {
+                    Map<String, Object> args = new LinkedHashMap<>(base);
+                    args.put(f.paramVars.get(i).name, v);
+                    argSets.add(args);
+                }
             }
-            // One report per place in the result: an inf and a NaN in the same field are the same fix.
-            if (in != null && in.badResult() != null && seen.add("bad_result " + in.badResult().where())) {
-                badResults.add(new BadResult(in.badResult().message(), c.args(), in.interp().hostCalls()));
+            List<Call> calls = new ArrayList<>();
+            for (Map<String, Object> args : argSets) calls.add(new Call(args, 0));
+            List<Call> replyCalls = new ArrayList<>();
+            for (int k = 1; k < variants; k++) {
+                for (Map<String, Object> args : argSets) replyCalls.add(new Call(args, k));
             }
-            if (in != null && in.novel()) corpus.add(c);
-            if (in != null) tried.add(c);
-        };
-        // The argument sweep first, then the replies, each with a budget of MAX_CALLS calls.
-        for (List<Call> pass : List.of(calls, replyCalls)) {
             int made = 0;
-            for (Call c : pass) {
-                if (made == MAX_CALLS) break;
-                if (!done.add(Json.write(c.args()) + " " + c.reply())) continue;
-                made++;
-                make.accept(c);
+            for (List<Call> pass : List.of(calls, replyCalls)) {
+                int inPass = 0;
+                for (Call c : pass) {
+                    if (inPass == MAX_CALLS) break;
+                    if (makeNew(c)) inPass++;
+                }
+                made += inPass;
             }
-            n += made;
+            return made;
         }
-        // Guided by coverage: small changes of the arguments that ran new code, one parameter (or reply) at a time.
-        if (!f.paramVars.isEmpty()) {
+
+        /**
+         * Guided by coverage: small changes of the arguments that ran new code, one parameter (or reply) at a time,
+         * in up to MAX_CALLS calls; returns how many were made.
+         */
+        int guided() {
+            if (f.paramVars.isEmpty()) return 0;
             if (corpus.isEmpty()) corpus.add(new Call(base, 0));
             Seeded rnd = new Seeded(f.name.hashCode() * 31L + 7);
             int made = 0;
@@ -153,17 +177,50 @@ final class Fuzz {
                     args.put(name, FuzzInputs.mutate(f.paramVars.get(i).type, cur, map(props.get(name)), rnd, words));
                 }
                 int reply = variants > 1 && rnd.nextInt(4) == 0 ? rnd.nextInt(variants) : from.reply();
-                if (!done.add(Json.write(args) + " " + reply)) continue;
-                made++;
-                make.accept(new Call(args, reply));
+                if (makeNew(new Call(args, reply))) made++;
             }
-            n += made;
+            return made;
         }
-        // Each trap with the smallest arguments found that still trap at the same place.
-        for (int k = 0; k < findings.size(); k++) {
-            Call c = found.get(k);
-            String where = key(findings.get(k).trap());
-            Host host = fuzzHost(replies, c.reply());
+
+        /** Makes call {@code c} unless it was made already; returns whether it was made. */
+        private boolean makeNew(Call c) {
+            if (!done.add(Json.write(c.args()) + " " + c.reply())) return false;
+            make(c);
+            return true;
+        }
+
+        /** Makes call {@code c}: a trap or a bad result not seen before is a finding, and new code run joins the corpus. */
+        private void make(Call c) {
+            Made in = callTool(f, c.args(), src, maxSteps, fuzzHost(replies, c.reply()), reached);
+            if (in == null) return;
+            Trap t = in.trap();
+            if (t != null && !ownPrecondition(t, f) && !hostsFault(t, f) && seen.add(key(t))) {
+                findings.add(new Finding(t, c.args(), in.interp().hostCalls()));
+                found.add(c);
+            }
+            // One report per place in the result: an inf and a NaN in the same field are the same fix.
+            if (in.badResult() != null && seen.add("bad_result " + in.badResult().where())) {
+                badResults.add(new BadResult(in.badResult().message(), c.args(), in.interp().hostCalls()));
+            }
+            if (in.novel()) corpus.add(c);
+            tried.add(c);
+        }
+
+        /** Replaces each finding's arguments by the smallest found that still trap at the same place. */
+        void shrinkFindings() {
+            for (int k = 0; k < findings.size(); k++) {
+                Call c = found.get(k);
+                Host host = fuzzHost(replies, c.reply());
+                Map<String, Object> args = smallest(c, key(findings.get(k).trap()), host);
+                if (!args.equals(c.args())) {
+                    Made in = callTool(f, args, src, maxSteps, host, null);
+                    findings.set(k, new Finding(in.trap(), args, in.interp().hostCalls()));
+                }
+            }
+        }
+
+        /** The arguments of {@code c} with each made as small as it can be while the call still traps at {@code where}. */
+        private Map<String, Object> smallest(Call c, String where, Host host) {
             int[] budget = {MAX_SHRINK_CALLS};
             Map<String, Object> args = new LinkedHashMap<>(c.args());
             for (int i = 0; i < f.paramVars.size() && budget[0] > 0; i++) {
@@ -179,12 +236,8 @@ final class Fuzz {
                 args = new LinkedHashMap<>(args);
                 args.put(name, best);
             }
-            if (!args.equals(c.args())) {
-                Made in = callTool(f, args, src, maxSteps, host, null);
-                findings.set(k, new Finding(in.trap(), args, in.interp().hostCalls()));
-            }
+            return args;
         }
-        return new Entry(f.name, true, n, findings, badResults);
     }
 
     /** The arguments of a call of a tool, and which of each host fn's replies it gets. */

@@ -83,47 +83,84 @@ public final class Frontend {
     /** Parses {@code root} and the files it imports; returns the joined program, or null on errors. */
     private static Program load(Source root, Diagnostics diags, Map<String, String> imported) {
         Parser.Parsed first = Parser.parse(root, diags, false);
-        if (first == null) return null;
-        List<Parser.Parsed> parsed = new ArrayList<>(List.of(first));
-        Map<String, Source> read = new HashMap<>();
-        String rootKey = key(root.path);
-        read.put(rootKey, root);
-        Deque<Pending> path = new ArrayDeque<>();
-        path.push(new Pending(first, rootKey, null));
-        PackageSet packages = new PackageSet();
-        boolean failed = false;
+        return first == null ? null : new Loader(root, first, diags, imported).load();
+    }
+
+    /** The files of one program being loaded: each read once, depth first, with the scope its names join. */
+    private static final class Loader {
+        final Source root;
+        final Parser.Parsed first;
+        final Diagnostics diags;
+        final Map<String, String> imported;
+        final List<Parser.Parsed> parsed = new ArrayList<>();
+        /** Each file read, by its key. */
+        final Map<String, Source> read = new HashMap<>();
+        /** The files whose imports are being followed: the one at the top imports the one below it. */
+        final Deque<Pending> path = new ArrayDeque<>();
+        final PackageSet packages = new PackageSet();
         // The scope of each file: 0 for the main file and the files that join it without `as`; a file imported with
         // `as` has one of its own, which the files it imports without `as` join.
-        Map<String, Integer> scopeOf = new HashMap<>();
-        Map<String, Integer> ownScope = new HashMap<>();
-        Map<Source, Map<String, Integer>> aliases = new HashMap<>();
-        Map<Source, Integer> fileScopes = new HashMap<>();
-        scopeOf.put(rootKey, 0);
-        while (!path.isEmpty()) {
-            Pending at = path.peek();
-            List<Import> imports = at.parsed.program.imports;
-            if (at.next == imports.size()) {
-                path.pop();
-                continue;
+        final Map<String, Integer> scopeOf = new HashMap<>();
+        final Map<String, Integer> ownScope = new HashMap<>();
+        final Map<Source, Map<String, Integer>> aliases = new HashMap<>();
+        final Map<Source, Integer> fileScopes = new HashMap<>();
+        /** Whether an import was reported, so that the program is not checked. */
+        boolean failed;
+        /** Whether the program imports more files than it may, which stops the loading at once. */
+        boolean tooMany;
+
+        Loader(Source root, Parser.Parsed first, Diagnostics diags, Map<String, String> imported) {
+            this.root = root;
+            this.first = first;
+            this.diags = diags;
+            this.imported = imported;
+            parsed.add(first);
+            String rootKey = key(root.path);
+            read.put(rootKey, root);
+            path.push(new Pending(first, rootKey, null));
+            scopeOf.put(rootKey, 0);
+        }
+
+        Program load() {
+            while (!path.isEmpty()) {
+                Pending at = path.peek();
+                List<Import> imports = at.parsed.program.imports;
+                if (at.next == imports.size()) {
+                    path.pop();
+                } else if (!follow(at, imports.get(at.next++))) {
+                    if (tooMany) return null;
+                    failed = true;
+                }
             }
-            Import imp = imports.get(at.next++);
+            if (failed || !Parser.checkChains(parsed, diags)) return null;
+            if (parsed.size() == 1) return first.program;
+            // The imported declarations come first, so that a name declared twice is reported in the file that
+            // imports the other, where the clash was made, not in a shared file.
+            List<Item> items = new ArrayList<>();
+            List<Source> files = new ArrayList<>();
+            for (Parser.Parsed p : parsed) {
+                if (p != first) items.addAll(p.program.items);
+                files.add(p.program.source);
+            }
+            items.addAll(first.program.items);
+            return new Program(root, items, first.program.imports, files, aliases, fileScopes);
+        }
+
+        /** Follows import {@code imp} of file {@code at}: reads and parses the file it names, unless read already. */
+        private boolean follow(Pending at, Import imp) {
             Source from = at.parsed.program.source;
             Pkg pkg = at.pkg;
             String file;
             if (imp.path().startsWith("@")) {
                 pkg = findPackage(imp, at, root, packages, diags, imported);
-                if (pkg == null) {
-                    failed = true;
-                    continue;
-                }
+                if (pkg == null) return false;
                 file = resolve(pkg.dir() + "/" + Packages.MANIFEST, imp.path().substring(imp.path().indexOf('/') + 1));
             } else {
                 String problem = invalidPath(imp.path());
                 if (problem != null) {
                     diags.error(Code.E0702, imp.span(), "invalid import path \"" + imp.path() + "\": " + problem,
                         "import a file by its path relative to this one, with / between directories: import \"lib/text.al\";");
-                    failed = true;
-                    continue;
+                    return false;
                 }
                 file = resolve(from.path, imp.path());
             }
@@ -131,17 +168,47 @@ public final class Frontend {
             if (pkg != null && !pkg.holds(key)) {
                 diags.error(Code.E0702, imp.span(), "`" + file + "` is outside package `" + pkg.name() + "`, in " + pkg.dir(),
                     "a package imports its own files by their relative paths, and other packages with import \"@name/file.al\";");
-                failed = true;
-                continue;
+                return false;
             }
+            Integer scope = scopeOf(at, imp, file, key);
+            if (scope == null) return false;
+            Import before = at.imported.putIfAbsent(key, imp);
+            if (before != null) {
+                diags.error(Code.E0702, imp.span(), "`" + file + "` is already imported on line " + before.span().line(),
+                    "remove this import");
+                return false;
+            }
+            if (read.containsKey(key)) return true;  // already read through another import
+            if (read.size() - 1 == MAX_IMPORTED_FILES) {
+                diags.error(Code.E0702, imp.span(), "a program can import at most " + MAX_IMPORTED_FILES + " files",
+                    "join small files into larger ones");
+                tooMany = true;
+                return false;
+            }
+            Source src = readFile(file, from, imp, diags, imported);
+            if (src == null) return false;
+            read.put(key, src);
+            diags.addFile(src);
+            Parser.Parsed p = Parser.parse(src, diags, true);
+            if (p == null) return false;
+            parsed.add(p);
+            fileScopes.put(src, scope);
+            path.push(new Pending(p, key, pkg));
+            return true;
+        }
+
+        /**
+         * The scope that the names of {@code file} (with key {@code key}), imported by {@code at}, join; or null,
+         * reported, when the import names its alias twice, makes a cycle, or puts the file in a second scope.
+         */
+        private Integer scopeOf(Pending at, Import imp, String file, String key) {
             int want = imp.alias() == null ? scopeOf.get(at.key) : ownScope.computeIfAbsent(key, k -> ownScope.size() + 1);
             if (imp.alias() != null) {
-                Map<String, Integer> mine = aliases.computeIfAbsent(from, k -> new HashMap<>());
+                Map<String, Integer> mine = aliases.computeIfAbsent(at.parsed.program.source, k -> new HashMap<>());
                 if (mine.containsKey(imp.alias())) {
                     diags.error(Code.E0702, imp.aliasSpan(), "`" + imp.alias() + "` already names another import of this file",
                         "give each import its own name after `as`");
-                    failed = true;
-                    continue;
+                    return null;
                 }
                 mine.put(imp.alias(), want);
             }
@@ -150,59 +217,18 @@ public final class Frontend {
             if (cycle != null) {
                 diags.error(Code.E0703, imp.span(), "import cycle: " + cycle(path, cycle, file),
                     "files cannot import each other; move what they share into a file that both import");
-                failed = true;
-                continue;
+                return null;
             }
             Integer had = scopeOf.get(key);
             if (had != null && had != want) {
                 diags.error(Code.E0702, imp.span(), "`" + file + "` is imported " + (imp.alias() == null ? "without" : "with")
                         + " `as` here, but another import puts its names " + (imp.alias() == null ? "under a name" : "among the importer's"),
                     "import a file that several files share with `as` in each of them: import \"" + imp.path() + "\" as name;");
-                failed = true;
-                continue;
-            }
-            scopeOf.put(key, want);
-            Import before = at.imported.putIfAbsent(key, imp);
-            if (before != null) {
-                diags.error(Code.E0702, imp.span(), "`" + file + "` is already imported on line " + before.span().line(),
-                    "remove this import");
-                failed = true;
-                continue;
-            }
-            if (read.containsKey(key)) continue;  // already read through another import
-            if (read.size() - 1 == MAX_IMPORTED_FILES) {
-                diags.error(Code.E0702, imp.span(), "a program can import at most " + MAX_IMPORTED_FILES + " files",
-                    "join small files into larger ones");
                 return null;
             }
-            Source src = readFile(file, from, imp, diags, imported);
-            if (src == null) {
-                failed = true;
-                continue;
-            }
-            read.put(key, src);
-            diags.addFile(src);
-            Parser.Parsed p = Parser.parse(src, diags, true);
-            if (p == null) {
-                failed = true;
-                continue;
-            }
-            parsed.add(p);
-            fileScopes.put(src, want);
-            path.push(new Pending(p, key, pkg));
+            scopeOf.put(key, want);
+            return want;
         }
-        if (failed || !Parser.checkChains(parsed, diags)) return null;
-        if (parsed.size() == 1) return first.program;
-        // The imported declarations come first, so that a name declared twice is reported in the file that
-        // imports the other, where the clash was made, not in a shared file.
-        List<Item> items = new ArrayList<>();
-        List<Source> files = new ArrayList<>();
-        for (Parser.Parsed p : parsed) {
-            if (p != first) items.addAll(p.program.items);
-            files.add(p.program.source);
-        }
-        items.addAll(first.program.items);
-        return new Program(root, items, first.program.imports, files, aliases, fileScopes);
     }
 
     /**

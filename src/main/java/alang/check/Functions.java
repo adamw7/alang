@@ -32,86 +32,15 @@ final class Functions {
         Set<String> names = new HashSet<>();
         int[] savedCapacities = ck.paramCapacities;
         ck.paramCapacities = new int[1];
-        for (Param p : f.params) {
-            Type t = ck.resolveType(p.typeRef());
-            if (p.mut() && p.typeRef() instanceof FnRef) {
-                ck.diags.error(Code.E0217, p.span(), "a parameter of a function type cannot be `mut`", "remove `mut`");
-                t = Type.ERROR;
-            }
-            if ((f.tool || f.name.equals("main")) && (Checker.hasFunction(t) || Type.hasTypeVar(t))) {
-                ck.diags.error(f.tool ? Code.E0601 : Code.E0602, p.typeRef().span(), (f.tool ? "a tool's" : "`main`'s")
-                    + " parameters have fixed types: no type parameters or functions",
-                    "callers send JSON values; have the tool call a generic function of your own");
-                t = Type.ERROR;
-            }
-            // An instance's parameters have the capacities of the call that made it in place of their `_`s. One the
-            // function as written got wrong, such as a tool's `_` (E0217, reported for it), gives the call no capacity
-            // to put there: it stays wrong.
-            if (f.origin != null) {
-                Type written = f.origin.paramVars.get(f.paramVars.size()).type;
-                t = Type.isError(written) ? Type.ERROR : Type.substitute(t, f.capacities);
-            }
-            if (Type.hasAnyCapacity(t) && (f.tool || f.name.equals("main"))) {
-                ck.diags.error(Code.E0217, p.typeRef().span(), (f.tool ? "a tool's parameters need" : "the input of `main` needs")
-                        + " a constant capacity, not `_`",
-                    f.tool ? "the tool's JSON schema states it (maxLength, maxItems); write the most it accepts, e.g. "
-                        + p.name() + ": " + t.toString().replace("_", t instanceof Type.Str ? "256" : "16")
-                        : "write the most bytes of input the program accepts: " + p.name() + ": str[4096]");
-                t = Type.ERROR;
-            }
-            if (!names.add(p.name())) {
-                ck.diags.error(Code.E0105, p.span(), "duplicate parameter `" + p.name() + "`");
-            } else {
-                ck.checkNameFree(p.name(), p.span());
-            }
-            if (p.name().equals("result") && !f.ensures.isEmpty()) {
-                ck.diags.error(Code.E0105, p.span(), "parameter `result` conflicts with `result` in ensures",
-                    "rename the parameter");
-            }
-            LocalVar v = new LocalVar(p.name(), p.span(), t, p.mut(), p.mut(), f.locals.size());
-            f.locals.add(v);
-            f.paramVars.add(v);
-            if (f.tool && p.mut()) {
-                ck.diags.error(Code.E0601, p.span(), "tool functions cannot take `mut` parameters",
-                    "tools receive JSON arguments; return the new value instead");
-            }
-            if (f.host) hostParam(p, t);
-            if (p.untrusted() && !f.host) {
-                ck.diags.error(Code.E0603, p.untrustedSpan(), "only a host fn's parameter can be marked `untrusted`",
-                    "remove `untrusted`: what an ordinary function does with outside data the checker follows itself; mark the "
-                        + "parameter of the host fn it reaches that takes such data, as in host fn send(body: untrusted str[1024])");
-            }
-        }
+        for (Param p : f.params) param(f, p, names);
         ck.paramCapacities = savedCapacities;
         // After the parameters, which give each capacity parameter its `_`: the result may have them too.
-        f.ret = f.retRef == null ? Type.VOID : ck.resolveType(f.retRef);
-        if (f.tool && Checker.hasFunction(f.ret)) {
-            ck.diags.error(Code.E0601, f.retRef.span(), "a tool's result is sent as JSON, which holds no functions",
-                "return the data the caller needs, such as the function's name as a str");
-            f.ret = Type.ERROR;
-        }
-        if (f.tool && Type.holdsSecret(f.ret)) {
-            ck.diags.error(Code.E0801, f.retRef.span(), "a tool's result goes back to its caller, so it cannot hold a secret: "
-                + f.ret + " does", "return what the caller needs to know without the secret, such as whether it matched: "
-                    + "secret_eq(a, b), or a signature made with it: hmac_sha256(key, data)");
-            f.ret = Type.ERROR;
-        }
-        if (f.host && (Checker.hasFunction(f.ret) || Type.hasAnyCapacity(f.ret))) {
-            ck.diags.error(Code.E0603, f.retRef.span(), "a host fn's result comes back as JSON, of a type with fixed capacities and no "
-                + "functions", "return the data itself, with the most it may hold, e.g. str[256] or list[i64; 64]");
-            f.ret = Type.ERROR;
-        }
+        f.ret = resultType(f);
         if (f.host && f.name.equals("main")) {
             ck.diags.error(Code.E0603, f.nameSpan, "`main` cannot be a host fn", "write fn main() { ... } with a body");
         }
         if (f.origin != null) f.ret = Type.substitute(f.ret, f.capacities);
-        for (int i = 0; i < f.capacityParams.size(); i++) {
-            if (f.origin == null && !f.capacityIndex.containsKey(f.capacityParams.get(i))) {
-                ck.diags.error(Code.E0216, f.capacityParamSpans.get(i), "capacity parameter `" + f.capacityParams.get(i)
-                    + "` is in no parameter's type, so a call cannot tell what it stands for",
-                    "use it as the capacity of a parameter, as in fn f<N>(xs: list[i64; N]) -> list[i64; N]");
-            }
-        }
+        if (f.origin == null) capacityParamsUsed(f);
         defaults(f);
         if (f.origin == null) {
             usesClause(f);
@@ -121,22 +50,119 @@ final class Functions {
                     "put `confirm` on the host fn that acts, as in host fn pay(to: str[32], cents: i64) -> bool confirm;");
             }
         }
-        if (f.origin == null && f.paramVars.stream().noneMatch(v -> Type.isError(v.type))) {
-            // A call fixes each type parameter from the arguments, so each must appear in a parameter's type.
-            for (int i = 0; i < f.typeParams.size(); i++) {
-                Type v = ck.ctx.typeParams.get(f.typeParams.get(i));
-                boolean used = false;
-                for (LocalVar pv : f.paramVars) used |= mentionsType(pv.type, v);
-                if (!used) {
-                    ck.diags.error(Code.E0216, f.typeParamSpans.get(i), "type parameter `" + f.typeParams.get(i) + "` is in no parameter's "
-                        + "type, so a call cannot tell what it stands for", "use it in a parameter, as in fn first<T>(xs: list[T; _]) -> T");
-                }
+        if (f.origin == null && f.paramVars.stream().noneMatch(v -> Type.isError(v.type))) typeParamsUsed(f);
+        if (f.name.equals("main")) mainSignature(f);
+        if (!f.ensures.isEmpty() && !(f.ret instanceof Type.Void)) {
+            f.resultVar = new LocalVar("result", f.nameSpan, f.ret, false, false, f.locals.size());
+            f.locals.add(f.resultVar);
+        }
+        ck.ctx = saved;
+    }
+
+    /** Resolves parameter {@code p} of {@code f} and adds its variable; {@code names} has the parameters before it. */
+    private void param(FnDecl f, Param p, Set<String> names) {
+        Type t = ck.resolveType(p.typeRef());
+        if (p.mut() && p.typeRef() instanceof FnRef) {
+            ck.diags.error(Code.E0217, p.span(), "a parameter of a function type cannot be `mut`", "remove `mut`");
+            t = Type.ERROR;
+        }
+        if ((f.tool || f.name.equals("main")) && (Checker.hasFunction(t) || Type.hasTypeVar(t))) {
+            ck.diags.error(f.tool ? Code.E0601 : Code.E0602, p.typeRef().span(), (f.tool ? "a tool's" : "`main`'s")
+                + " parameters have fixed types: no type parameters or functions",
+                "callers send JSON values; have the tool call a generic function of your own");
+            t = Type.ERROR;
+        }
+        // An instance's parameters have the capacities of the call that made it in place of their `_`s. One the
+        // function as written got wrong, such as a tool's `_` (E0217, reported for it), gives the call no capacity
+        // to put there: it stays wrong.
+        if (f.origin != null) {
+            Type written = f.origin.paramVars.get(f.paramVars.size()).type;
+            t = Type.isError(written) ? Type.ERROR : Type.substitute(t, f.capacities);
+        }
+        if (Type.hasAnyCapacity(t) && (f.tool || f.name.equals("main"))) {
+            ck.diags.error(Code.E0217, p.typeRef().span(), (f.tool ? "a tool's parameters need" : "the input of `main` needs")
+                    + " a constant capacity, not `_`",
+                f.tool ? "the tool's JSON schema states it (maxLength, maxItems); write the most it accepts, e.g. "
+                    + p.name() + ": " + t.toString().replace("_", t instanceof Type.Str ? "256" : "16")
+                    : "write the most bytes of input the program accepts: " + p.name() + ": str[4096]");
+            t = Type.ERROR;
+        }
+        if (!names.add(p.name())) {
+            ck.diags.error(Code.E0105, p.span(), "duplicate parameter `" + p.name() + "`");
+        } else {
+            ck.checkNameFree(p.name(), p.span());
+        }
+        if (p.name().equals("result") && !f.ensures.isEmpty()) {
+            ck.diags.error(Code.E0105, p.span(), "parameter `result` conflicts with `result` in ensures",
+                "rename the parameter");
+        }
+        LocalVar v = new LocalVar(p.name(), p.span(), t, p.mut(), p.mut(), f.locals.size());
+        f.locals.add(v);
+        f.paramVars.add(v);
+        if (f.tool && p.mut()) {
+            ck.diags.error(Code.E0601, p.span(), "tool functions cannot take `mut` parameters",
+                "tools receive JSON arguments; return the new value instead");
+        }
+        if (f.host) hostParam(p, t);
+        if (p.untrusted() && !f.host) {
+            ck.diags.error(Code.E0603, p.untrustedSpan(), "only a host fn's parameter can be marked `untrusted`",
+                "remove `untrusted`: what an ordinary function does with outside data the checker follows itself; mark the "
+                    + "parameter of the host fn it reaches that takes such data, as in host fn send(body: untrusted str[1024])");
+        }
+    }
+
+    /** The type {@code f} returns, or an error, reported, when a tool or host fn cannot return it. */
+    private Type resultType(FnDecl f) {
+        Type ret = f.retRef == null ? Type.VOID : ck.resolveType(f.retRef);
+        if (f.tool && Checker.hasFunction(ret)) {
+            ck.diags.error(Code.E0601, f.retRef.span(), "a tool's result is sent as JSON, which holds no functions",
+                "return the data the caller needs, such as the function's name as a str");
+            return Type.ERROR;
+        }
+        if (f.tool && Type.holdsSecret(ret)) {
+            ck.diags.error(Code.E0801, f.retRef.span(), "a tool's result goes back to its caller, so it cannot hold a secret: "
+                + ret + " does", "return what the caller needs to know without the secret, such as whether it matched: "
+                    + "secret_eq(a, b), or a signature made with it: hmac_sha256(key, data)");
+            return Type.ERROR;
+        }
+        if (f.host && (Checker.hasFunction(ret) || Type.hasAnyCapacity(ret))) {
+            ck.diags.error(Code.E0603, f.retRef.span(), "a host fn's result comes back as JSON, of a type with fixed capacities and no "
+                + "functions", "return the data itself, with the most it may hold, e.g. str[256] or list[i64; 64]");
+            return Type.ERROR;
+        }
+        return ret;
+    }
+
+    /** Reports each capacity parameter of {@code f} that no parameter's type has, which no call could fix. */
+    private void capacityParamsUsed(FnDecl f) {
+        for (int i = 0; i < f.capacityParams.size(); i++) {
+            if (!f.capacityIndex.containsKey(f.capacityParams.get(i))) {
+                ck.diags.error(Code.E0216, f.capacityParamSpans.get(i), "capacity parameter `" + f.capacityParams.get(i)
+                    + "` is in no parameter's type, so a call cannot tell what it stands for",
+                    "use it as the capacity of a parameter, as in fn f<N>(xs: list[i64; N]) -> list[i64; N]");
             }
         }
-        if (f.name.equals("main") && (f.params.size() > 1 || f.retRef != null)) {
+    }
+
+    /** Reports each type parameter of {@code f} that no parameter's type has: a call fixes each from the arguments. */
+    private void typeParamsUsed(FnDecl f) {
+        for (int i = 0; i < f.typeParams.size(); i++) {
+            Type v = ck.ctx.typeParams.get(f.typeParams.get(i));
+            boolean used = false;
+            for (LocalVar pv : f.paramVars) used |= mentionsType(pv.type, v);
+            if (!used) {
+                ck.diags.error(Code.E0216, f.typeParamSpans.get(i), "type parameter `" + f.typeParams.get(i) + "` is in no parameter's "
+                    + "type, so a call cannot tell what it stands for", "use it in a parameter, as in fn first<T>(xs: list[T; _]) -> T");
+            }
+        }
+    }
+
+    /** Checks the parameters and result of `main`: no result, and at most one read-only parameter, its input. */
+    private void mainSignature(FnDecl f) {
+        if (f.params.size() > 1 || f.retRef != null) {
             ck.diags.error(Code.E0602, f.nameSpan, "`main` must return nothing and take at most one parameter",
                 "declare it as fn main() { ... }, or as fn main(input: str[4096]) { ... } to receive the standard input");
-        } else if (f.name.equals("main") && f.params.size() == 1) {
+        } else if (f.params.size() == 1) {
             Param p = f.params.get(0);
             if (!f.paramVars.isEmpty() && Checker.holdsWide(f.paramVars.get(0).type)) {
                 ck.diags.error(Code.E0602, p.typeRef().span(), "the JSON input of `main` cannot hold an i128 or u128",
@@ -148,11 +174,6 @@ final class Functions {
                         + "the input is JSON of: " + p.name() + ": Config");
             }
         }
-        if (!f.ensures.isEmpty() && !(f.ret instanceof Type.Void)) {
-            f.resultVar = new LocalVar("result", f.nameSpan, f.ret, false, false, f.locals.size());
-            f.locals.add(f.resultVar);
-        }
-        ck.ctx = saved;
     }
 
     /** Finds the interfaces each type parameter's bound names, `fn f<T: Priced + Named>` (E0102 for an unknown one). */

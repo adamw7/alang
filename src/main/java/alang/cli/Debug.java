@@ -503,26 +503,7 @@ final class Debug implements Debugger {
         switch (word) {
             case "where", "bt" -> where();
             case "frame" -> {
-                int n;
-                try {
-                    n = Integer.parseInt(arg);
-                } catch (NumberFormatException e) {
-                    return error("`frame` needs a number, found `" + arg + "`", "write `frame 1`; `where` lists the frames");
-                }
-                if (n < 0 || n >= stack.size()) {
-                    return error("no frame " + n + ": the stack has " + stack.size() + " frame(s), 0 to " + (stack.size() - 1),
-                        "`where` lists the frames");
-                }
-                selected = n;
-                Frame f = stack.get(n);
-                Map<String, Object> j = Json.obj("event", "frame", "frame", n, "function", f.name());
-                placeJson(j, f.at());
-                if (json) {
-                    line(Json.write(j));
-                } else {
-                    line("#" + n + " " + f.name() + ", " + where(f.at()));
-                    line(sourceLine(f.at(), "  "));
-                }
+                return selectFrame(arg);
             }
             case "locals", "v" -> {
                 Frame f = stack.get(selected);
@@ -530,38 +511,69 @@ final class Debug implements Debugger {
                 else printVariables(f);
             }
             case "print", "p" -> {
-                if (arg.isEmpty()) return error("`print` needs an expression", "write `print x`, `print xs[0]` or `print len(xs) - 1`");
-                Frame f = stack.get(selected);
-                ByteArrayOutputStream printed = new ByteArrayOutputStream();
-                Checked c;
-                Object v;
-                try {
-                    c = check(arg, f);
-                    try {
-                        v = f.evaluate(c.expr, c.frame, EXPRESSION_STEPS, printed);
-                    } catch (Trap t) {
-                        throw new EvalError("trap[" + t.code.name() + "]: " + t.getMessage(), t.hint());
-                    }
-                } catch (EvalError e) {
-                    return error(e.getMessage(), e.hint);
-                }
-                String value = Frame.text(v, c.expr.type);
-                String out2 = printed.toString(StandardCharsets.UTF_8);
-                if (json) {
-                    Map<String, Object> j = Json.obj("event", "value", "expression", arg.strip(), "type", c.expr.type.toString(),
-                        "value", clip(value));
-                    if (value.length() > MAX_VALUE_CHARS) j.put("length", value.length());
-                    if (!out2.isEmpty()) j.put("output", out2);
-                    line(Json.write(j));
-                } else {
-                    if (!out2.isEmpty()) out.print(out2.endsWith("\n") ? out2 : out2 + "\n");
-                    line(arg.strip() + ": " + c.expr.type + " = " + clip(value));
-                }
+                return printExpression(arg);
             }
             case "list", "l" -> list(arg, stack.get(selected).at());
             default -> {
                 return unknown(word);
             }
+        }
+        return false;
+    }
+
+    /** `frame N`: selects frame N of the stack, 0 the innermost, for `locals` and `print`, and shows where it is. */
+    private boolean selectFrame(String arg) {
+        int n;
+        try {
+            n = Integer.parseInt(arg);
+        } catch (NumberFormatException e) {
+            return error("`frame` needs a number, found `" + arg + "`", "write `frame 1`; `where` lists the frames");
+        }
+        if (n < 0 || n >= stack.size()) {
+            return error("no frame " + n + ": the stack has " + stack.size() + " frame(s), 0 to " + (stack.size() - 1),
+                "`where` lists the frames");
+        }
+        selected = n;
+        Frame f = stack.get(n);
+        Map<String, Object> j = Json.obj("event", "frame", "frame", n, "function", f.name());
+        placeJson(j, f.at());
+        if (json) {
+            line(Json.write(j));
+        } else {
+            line("#" + n + " " + f.name() + ", " + where(f.at()));
+            line(sourceLine(f.at(), "  "));
+        }
+        return false;
+    }
+
+    /** `print EXPR`: the value of {@code arg} in the selected frame, with what it printed, if anything. */
+    private boolean printExpression(String arg) {
+        if (arg.isEmpty()) return error("`print` needs an expression", "write `print x`, `print xs[0]` or `print len(xs) - 1`");
+        Frame f = stack.get(selected);
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        Checked c;
+        Object v;
+        try {
+            c = check(arg, f);
+            try {
+                v = f.evaluate(c.expr, c.frame, EXPRESSION_STEPS, printed);
+            } catch (Trap t) {
+                throw new EvalError("trap[" + t.code.name() + "]: " + t.getMessage(), t.hint());
+            }
+        } catch (EvalError e) {
+            return error(e.getMessage(), e.hint);
+        }
+        String value = Frame.text(v, c.expr.type);
+        String output = printed.toString(StandardCharsets.UTF_8);
+        if (json) {
+            Map<String, Object> j = Json.obj("event", "value", "expression", arg.strip(), "type", c.expr.type.toString(),
+                "value", clip(value));
+            if (value.length() > MAX_VALUE_CHARS) j.put("length", value.length());
+            if (!output.isEmpty()) j.put("output", output);
+            line(Json.write(j));
+        } else {
+            if (!output.isEmpty()) out.print(output.endsWith("\n") ? output : output + "\n");
+            line(arg.strip() + ": " + c.expr.type + " = " + clip(value));
         }
         return false;
     }

@@ -1712,22 +1712,55 @@ public final class Checker {
         // Checked again (an argument's type is worked out twice in some places): the defaults added last time go.
         if (c.given >= 0) c.args.subList(c.given, c.args.size()).clear();
         c.given = c.args.size();
-        int required = f.params.size();
-        while (required > 0 && f.defaults.get(required - 1) != null) required--;
-        if (c.args.size() < required || c.args.size() > f.params.size()) {
-            if (ctx.routine != null) ctx.routine.callees.add(f);
-            String takes = required == f.params.size() ? String.valueOf(required) : required + " to " + f.params.size();
-            diags.error(Code.E0204, c.span, "`" + f.name + "` takes " + takes + " argument(s) but "
-                + c.args.size() + " were given", "signature: " + signatureText(f));
-            for (Arg a : c.args) expr(a.expr(), null);
-            return f.ret;
-        }
+        if (!argumentCountFits(c, f)) return f.ret;
         int before = diags.errorCount();
-        int n = c.args.size();
         // What each `_` of the parameters' types stands for in this call, each type parameter, and each function.
         Map<Integer, Integer> caps = new HashMap<>();
         Map<Integer, Type> types = new HashMap<>();
         FnDecl[] fnArgs = new FnDecl[f.params.size()];
+        checkArguments(c, f, caps, types, fnArgs);
+        checkAliasing(c.args);
+        addDefaultArguments(c, f);
+        checkTypeArguments(c, f, types, before);
+        if (ctx.routine != null) {
+            for (FnDecl v : fnArgs) if (v != null && v != DYNAMIC) ctx.routine.fnValues.add(v);
+        }
+        if (f.generic() && diags.errorCount() == before && ctx.routine != null && !asWritten()
+                && f.paramVars.stream().noneMatch(pv -> Type.isError(pv.type))) {
+            FnDecl inst = instanceFor(f, caps, types, fnArgs);
+            if (inst != null) c.fn = inst;
+        }
+        if (ctx.routine != null) ctx.routine.callees.add(c.fn);
+        else if (computing != null && c.fn != null) computing.callees.add(c.fn);
+        // A parameter whose type failed to resolve (reported where it is declared) binds none of the capacities
+        // and types it names, so the result cannot be worked out: an error, which the caller reports nothing more of.
+        if (f.generic() && f.paramVars.stream().anyMatch(pv -> Type.isError(pv.type))) return Type.ERROR;
+        // A result with capacity parameters, -> list[T; N], has what the arguments gave them.
+        Type result = Type.substituteCaps(Type.substituteTypes(f.ret, f, types), caps);
+        // A type parameter the arguments did not fix was reported; its type variable must not reach the caller.
+        if (diags.errorCount() != before && !ownTypeVarsOnly(result)) return Type.ERROR;
+        return result;
+    }
+
+    /** Whether call {@code c} gives {@code f} as many arguments as it takes; if not, reports it and checks them alone. */
+    private boolean argumentCountFits(Call c, FnDecl f) {
+        int required = f.params.size();
+        while (required > 0 && f.defaults.get(required - 1) != null) required--;
+        if (c.args.size() >= required && c.args.size() <= f.params.size()) return true;
+        if (ctx.routine != null) ctx.routine.callees.add(f);
+        String takes = required == f.params.size() ? String.valueOf(required) : required + " to " + f.params.size();
+        diags.error(Code.E0204, c.span, "`" + f.name + "` takes " + takes + " argument(s) but "
+            + c.args.size() + " were given", "signature: " + signatureText(f));
+        for (Arg a : c.args) expr(a.expr(), null);
+        return false;
+    }
+
+    /**
+     * Checks each argument of {@code c} against its parameter of {@code f}, filling in what the call makes of the
+     * parameters' capacities ({@code caps}), type parameters ({@code types}) and function values ({@code fnArgs}).
+     */
+    private void checkArguments(Call c, FnDecl f, Map<Integer, Integer> caps, Map<Integer, Type> types, FnDecl[] fnArgs) {
+        int n = c.args.size();
         // The arguments with types of their own come first, so that a literal can take the type that a type
         // parameter gets from another argument: max_of(x, 1) with x: u8 makes the 1 a u8. Then the literals, which
         // give a type of their own when nothing else does, and last the values that give none, `[]` and `Option.None`,
@@ -1742,51 +1775,69 @@ public final class Checker {
                 done[i] = true;
                 if (p.type instanceof Type.FnT ft) {
                     fnArgs[i] = functionValue(a, ft, f, caps, types);
-                    continue;
-                }
-                Type want = Type.substituteTypes(p.type, f, types);
-                if (p.byRef) {
-                    if (!a.mut()) {
-                        expr(a.expr(), argExpected(want, a.expr()));
-                        missingMut(a, "parameter `" + p.name + "` of `" + f.name + "` is `mut`",
-                            "pass a variable by reference: mut " + exprText(a.expr()));
-                        continue;
-                    }
-                    Type at = mutPlace(a.expr());
-                    if (!Type.bind(want, at, true, caps, f, types)) {
-                        diags.error(Code.E0207, a.span(), "`mut` argument must have exactly type " + want + ", found " + at,
-                            Type.hasTypeVar(p.type)
-                                ? "`mut` parameters cannot convert or widen; only the `_` capacities and type parameters of "
-                                    + p.type + " take any value"
-                                : Type.hasAnyCapacity(want)
-                                ? "`mut` parameters cannot convert or widen; only the `_` capacities of " + want + " take any value"
-                                : "`mut` parameters cannot convert or widen; declare the variable as " + want);
-                    }
+                } else if (p.byRef) {
+                    mutArgument(a, p, f, caps, types);
                 } else {
-                    if (a.mut()) {
-                        extraMut(a, "parameter `" + p.name + "` of `" + f.name + "` is not `mut`",
-                            "remove `mut`; the value is passed read-only");
-                    }
-                    if (Type.hasTypeVar(want)) {
-                        inferFromLiteral(a.expr(), want, f, caps, types);
-                        want = Type.substituteTypes(want, f, types);
-                    }
-                    Type at = expr(a.expr(), argExpected(want, a.expr()));
-                    if (!Type.bind(want, at, false, caps, f, types)) {
-                        if (!functions.capacityConflict(f, a, want, at, caps)) mismatch(a.expr(), at, want);
-                    }
+                    valueArgument(a, p, f, caps, types);
                 }
             }
         }
-        checkAliasing(c.args);
-        // The parameters the call leaves out get their default values: constants, which need no checking here.
-        for (int i = n; i < f.params.size(); i++) {
+    }
+
+    /** Argument {@code a} for {@code mut} parameter {@code p} of {@code f}: a variable of exactly the parameter's type. */
+    private void mutArgument(Arg a, LocalVar p, FnDecl f, Map<Integer, Integer> caps, Map<Integer, Type> types) {
+        Type want = Type.substituteTypes(p.type, f, types);
+        if (!a.mut()) {
+            expr(a.expr(), argExpected(want, a.expr()));
+            missingMut(a, "parameter `" + p.name + "` of `" + f.name + "` is `mut`",
+                "pass a variable by reference: mut " + exprText(a.expr()));
+            return;
+        }
+        Type at = mutPlace(a.expr());
+        if (!Type.bind(want, at, true, caps, f, types)) {
+            diags.error(Code.E0207, a.span(), "`mut` argument must have exactly type " + want + ", found " + at,
+                Type.hasTypeVar(p.type)
+                    ? "`mut` parameters cannot convert or widen; only the `_` capacities and type parameters of "
+                        + p.type + " take any value"
+                    : Type.hasAnyCapacity(want)
+                    ? "`mut` parameters cannot convert or widen; only the `_` capacities of " + want + " take any value"
+                    : "`mut` parameters cannot convert or widen; declare the variable as " + want);
+        }
+    }
+
+    /** Argument {@code a} for parameter {@code p} of {@code f}, passed by value: any value assignable to its type. */
+    private void valueArgument(Arg a, LocalVar p, FnDecl f, Map<Integer, Integer> caps, Map<Integer, Type> types) {
+        if (a.mut()) {
+            extraMut(a, "parameter `" + p.name + "` of `" + f.name + "` is not `mut`",
+                "remove `mut`; the value is passed read-only");
+        }
+        Type want = Type.substituteTypes(p.type, f, types);
+        if (Type.hasTypeVar(want)) {
+            inferFromLiteral(a.expr(), want, f, caps, types);
+            want = Type.substituteTypes(want, f, types);
+        }
+        Type at = expr(a.expr(), argExpected(want, a.expr()));
+        if (!Type.bind(want, at, false, caps, f, types)) {
+            if (!functions.capacityConflict(f, a, want, at, caps)) mismatch(a.expr(), at, want);
+        }
+    }
+
+    /** The parameters call {@code c} leaves out get their default values: constants, which need no checking here. */
+    private static void addDefaultArguments(Call c, FnDecl f) {
+        for (int i = c.args.size(); i < f.params.size(); i++) {
             ConstDecl d = f.defaults.get(i);
             Name value = new Name(c.span, d.name);
             value.constant = d;
             value.type = d.type;
             c.args.add(new Arg(c.span, false, value));
         }
+    }
+
+    /**
+     * Reports each type parameter of {@code f} that call {@code c} leaves unknown, and, when the call has no errors
+     * since {@code before}, each that it fixes to a type without the interfaces the parameter is bound by.
+     */
+    private void checkTypeArguments(Call c, FnDecl f, Map<Integer, Type> types, int before) {
         for (int i = 0; i < f.typeParams.size(); i++) {
             // One in no parameter's type was reported where it is declared.
             Type v = new Type.TypeVar(f.typeParams.get(i), i, f);
@@ -1796,45 +1847,35 @@ public final class Checker {
                     + f.name + "` stands for", "signature: " + signatureText(f));
             }
         }
-        if (diags.errorCount() == before) {
-            for (int i = 0; i < f.typeParams.size() && i < f.boundIfaces.size(); i++) {
-                Type t = types.get(i);
-                if (t == null || Type.isError(t)) continue;
-                for (InterfaceDecl need : f.boundIfaces.get(i)) {
-                    if (!functions.hasImpl(t, need)) functions.missingImpl(c.span, t, need, "`" + f.name + "` takes a " + f.typeParams.get(i) + " that is " + need.name);
-                }
+        if (diags.errorCount() != before) return;
+        for (int i = 0; i < f.typeParams.size() && i < f.boundIfaces.size(); i++) {
+            Type t = types.get(i);
+            if (t == null || Type.isError(t)) continue;
+            for (InterfaceDecl need : f.boundIfaces.get(i)) {
+                if (!functions.hasImpl(t, need)) functions.missingImpl(c.span, t, need, "`" + f.name + "` takes a " + f.typeParams.get(i) + " that is " + need.name);
             }
         }
-        if (ctx.routine != null) {
-            for (FnDecl v : fnArgs) if (v != null && v != DYNAMIC) ctx.routine.fnValues.add(v);
-        }
-        if (f.generic() && diags.errorCount() == before && ctx.routine != null && !asWritten()
-                && f.paramVars.stream().noneMatch(pv -> Type.isError(pv.type))) {
-            // Every capacity, type and function of the call is known: run the copy of `f` made for them. In a function
-            // that is generic itself they are not known yet; its instances make theirs when they are checked. An
-            // argument whose type failed to resolve binds nothing, and the program does not run.
-            List<Integer> known = new ArrayList<>();
-            int nc = anyCapacities(f);
-            for (int i = 0; i < nc && caps.get(i) != null && caps.get(i) >= 0; i++) known.add(caps.get(i));
-            List<Type> typeArgs = new ArrayList<>();
-            for (int i = 0; i < f.typeParams.size(); i++) typeArgs.add(types.get(i));
-            // A function value given to a parameter of a function type stays a value in the instance: null there.
-            List<FnDecl> fns2 = new ArrayList<>();
-            for (FnDecl v : fnArgs) fns2.add(v == DYNAMIC ? null : v);
-            boolean allFns = true;
-            for (int i = 0; i < f.params.size(); i++) if (f.paramVars.get(i).type instanceof Type.FnT && fnArgs[i] == null) allFns = false;
-            if (known.size() == nc && !typeArgs.contains(null) && allFns) c.fn = instance(f, known, typeArgs, fns2);
-        }
-        if (ctx.routine != null) ctx.routine.callees.add(c.fn);
-        else if (computing != null && c.fn != null) computing.callees.add(c.fn);
-        // A parameter whose type failed to resolve (reported where it is declared) binds none of the capacities
-        // and types it names, so the result cannot be worked out: an error, which the caller reports nothing more of.
-        if (f.generic() && f.paramVars.stream().anyMatch(pv -> Type.isError(pv.type))) return Type.ERROR;
-        // A result with capacity parameters, -> list[T; N], has what the arguments gave them.
-        Type result = Type.substituteCaps(Type.substituteTypes(f.ret, f, types), caps);
-        // A type parameter the arguments did not fix was reported; its type variable must not reach the caller.
-        if (diags.errorCount() != before && !ownTypeVarsOnly(result)) return Type.ERROR;
-        return result;
+    }
+
+    /**
+     * The copy of generic {@code f} made for the capacities, types and functions a call gives it, which is what
+     * runs; or null while one of them is not known yet. In a function that is generic itself they are not known;
+     * its instances make theirs when they are checked. An argument whose type failed to resolve binds nothing,
+     * and the program does not run.
+     */
+    private FnDecl instanceFor(FnDecl f, Map<Integer, Integer> caps, Map<Integer, Type> types, FnDecl[] fnArgs) {
+        List<Integer> known = new ArrayList<>();
+        int nc = anyCapacities(f);
+        for (int i = 0; i < nc && caps.get(i) != null && caps.get(i) >= 0; i++) known.add(caps.get(i));
+        if (known.size() != nc) return null;
+        List<Type> typeArgs = new ArrayList<>();
+        for (int i = 0; i < f.typeParams.size(); i++) typeArgs.add(types.get(i));
+        if (typeArgs.contains(null)) return null;
+        for (int i = 0; i < f.params.size(); i++) if (f.paramVars.get(i).type instanceof Type.FnT && fnArgs[i] == null) return null;
+        // A function value given to a parameter of a function type stays a value in the instance: null there.
+        List<FnDecl> fnValues = new ArrayList<>();
+        for (FnDecl v : fnArgs) fnValues.add(v == DYNAMIC ? null : v);
+        return instance(f, known, typeArgs, fnValues);
     }
 
     /**
@@ -2804,21 +2845,58 @@ public final class Checker {
     }
 
     private Type structLit(StructLit s, Type expected) {
+        StructDecl d = structOf(s);
+        if (d == null) return Type.ERROR;
+        if (d.builtin && d.name.equals("Secret")) {
+            checkFieldValues(s);
+            if (s.base != null) expr(s.base, null);
+            sealedSecret(s.span, "a Secret<T> is made only by seal(x), not as a struct value");
+            return Type.ERROR;
+        }
+        Type baseType = s.base == null ? null : structBase(s, d, expected);
+        if (Type.isError(baseType)) return Type.ERROR;
+        // Whether the fields' values were checked already, to find the instance of a generic struct.
+        boolean checked = false;
+        if (d.generics.generic()) {
+            // Pair(first: 1, second: x): the instance the expected type names, else the one the fields' types make.
+            StructDecl inst = expected instanceof Type.StructT et && Ast.origin(et.decl()) == d && ownTypeVarsOnly(expected) ? et.decl() : null;
+            if (inst == null && baseType instanceof Type.StructT bt) inst = bt.decl();
+            if (inst == null) {
+                inst = instanceFromFields(s, d);
+                if (inst == null) return Type.ERROR;
+                checked = true;
+            }
+            d = inst;
+        }
+        s.decl = d;
+        int[] order = givenFields(s, d, checked);
+        omittedFields(s, d, order);
+        s.order = order;
+        return new Type.StructT(d);
+    }
+
+    /** Checks the values of the fields of {@code s} on their own, for a struct value that has an error. */
+    private void checkFieldValues(StructLit s) {
+        for (FieldInit f : s.fields) expr(f.value(), null);
+    }
+
+    /** The struct that {@code s} builds; or null, reported, when there is no struct of that name. */
+    private StructDecl structOf(StructLit s) {
         StructDecl d;
         if (s.qualifier != null) {
             Integer sc = qualifierScope(s.qualifier, s.span);
             d = sc == null ? null : structs.in(sc, s.name);
             if (d == null) {
-                for (FieldInit f : s.fields) expr(f.value(), null);
+                checkFieldValues(s);
                 if (sc != null) diags.error(Code.E0103, s.span, "`" + s.qualifier + "` has no struct `" + s.name + "`");
-                return Type.ERROR;
+                return null;
             }
         } else {
             d = structs.get(s.name);
         }
         visible(d, s.span);
         if (d == null) {
-            for (FieldInit f : s.fields) expr(f.value(), null);
+            checkFieldValues(s);
             if (fns.containsKey(s.name) || Builtin.byName(s.name) != null) {
                 diags.error(Code.E0213, s.span, "`" + s.name + "` is a function; named arguments are only used to build structs",
                     "pass arguments by position: " + s.name + "(a, b)");
@@ -2826,63 +2904,65 @@ public final class Checker {
                 diags.error(Code.E0103, s.span, "unknown struct `" + s.name + "`",
                     didYouMean(s.name, new ArrayList<>(structs.keySet())));
             }
+        }
+        return d;
+    }
+
+    /**
+     * The type of the value after `..` in {@code s}, a struct value of {@code d}: P(..base, x: 1) takes the fields
+     * it does not give from base. An error, reported, unless base is a {@code d}.
+     */
+    private Type structBase(StructLit s, StructDecl d, Type expected) {
+        // base is read once per field it gives, so it is a variable, a constant or a field of one.
+        if (!plainPlace(s.base)) {
+            expr(s.base, null);
+            diags.error(Code.E0213, s.base.span, "the value after `..` must be a variable, a constant or a field of one",
+                "store it first: let base: " + d.name + " = " + exprText(s.base) + "; then " + d.name + "(..base, ...)");
+            checkFieldValues(s);
             return Type.ERROR;
         }
-        if (d.builtin && d.name.equals("Secret")) {
-            for (FieldInit f : s.fields) expr(f.value(), null);
-            if (s.base != null) expr(s.base, null);
-            sealedSecret(s.span, "a Secret<T> is made only by seal(x), not as a struct value");
+        Type baseType = expr(s.base, expected instanceof Type.StructT et && Ast.origin(et.decl()) == d ? expected : null);
+        if (Type.isError(baseType)) {
+            checkFieldValues(s);
             return Type.ERROR;
         }
-        boolean checked = false;
-        Type baseType = null;
-        if (s.base != null) {
-            // P(..base, x: 1): base is read once per field it gives, so it is a variable, a constant or a field of one.
-            if (!plainPlace(s.base)) {
-                expr(s.base, null);
-                diags.error(Code.E0213, s.base.span, "the value after `..` must be a variable, a constant or a field of one",
-                    "store it first: let base: " + d.name + " = " + exprText(s.base) + "; then " + d.name + "(..base, ...)");
-                for (FieldInit f : s.fields) expr(f.value(), null);
-                return Type.ERROR;
-            }
-            baseType = expr(s.base, expected instanceof Type.StructT et && Ast.origin(et.decl()) == d ? expected : null);
-            if (Type.isError(baseType)) {
-                for (FieldInit f : s.fields) expr(f.value(), null);
-                return Type.ERROR;
-            }
-            if (!(baseType instanceof Type.StructT bt && Ast.origin(bt.decl()) == d)) {
-                diags.error(Code.E0201, s.base.span, "the value after `..` must be a " + d.name + ", found " + baseType);
-                for (FieldInit f : s.fields) expr(f.value(), null);
-                return Type.ERROR;
+        if (!(baseType instanceof Type.StructT bt && Ast.origin(bt.decl()) == d)) {
+            diags.error(Code.E0201, s.base.span, "the value after `..` must be a " + d.name + ", found " + baseType);
+            checkFieldValues(s);
+            return Type.ERROR;
+        }
+        return baseType;
+    }
+
+    /**
+     * The instance of generic struct {@code d} that the types of the fields {@code s} gives make, each of them
+     * checked; or null, reported, when they make none.
+     */
+    private StructDecl instanceFromFields(StructLit s, StructDecl d) {
+        List<Expr> values = new ArrayList<>();
+        List<Type> declared = new ArrayList<>();
+        Set<Integer> given = new HashSet<>();
+        for (FieldInit fi : s.fields) {
+            int idx = d.fieldIndex(fi.name());
+            if (idx >= 0 && given.add(idx)) {
+                values.add(fi.value());
+                declared.add(d.fields.get(idx).type);
             }
         }
-        if (d.generics.generic()) {
-            // Pair(first: 1, second: x): the instance the expected type names, else the one the fields' types make.
-            StructDecl inst = expected instanceof Type.StructT et && Ast.origin(et.decl()) == d && ownTypeVarsOnly(expected) ? et.decl() : null;
-            if (inst == null && baseType instanceof Type.StructT bt) inst = bt.decl();
-            if (inst == null) {
-                List<Expr> values = new ArrayList<>();
-                List<Type> declared = new ArrayList<>();
-                Set<Integer> given = new HashSet<>();
-                for (FieldInit fi : s.fields) {
-                    int idx = d.fieldIndex(fi.name());
-                    if (idx >= 0 && given.add(idx)) {
-                        values.add(fi.value());
-                        declared.add(d.fields.get(idx).type);
-                    }
-                }
-                List<Type> args = inferTypeArgs(d, values, declared, s.span);
-                Item made = args == null ? null : instantiate(d, args);
-                if (made == null) {
-                    for (FieldInit fi : s.fields) if (!values.contains(fi.value())) expr(fi.value(), null);
-                    return Type.ERROR;
-                }
-                inst = (StructDecl) made;
-                checked = true;
-            }
-            d = inst;
+        List<Type> args = inferTypeArgs(d, values, declared, s.span);
+        Item made = args == null ? null : instantiate(d, args);
+        if (made == null) {
+            for (FieldInit fi : s.fields) if (!values.contains(fi.value())) expr(fi.value(), null);
+            return null;
         }
-        s.decl = d;
+        return (StructDecl) made;
+    }
+
+    /**
+     * Checks each field {@code s} gives against its type in {@code d}; returns, for each field of {@code d}, the index
+     * in {@code s.fields} of the value given for it, or -1. {@code checked}: the values' types are known already.
+     */
+    private int[] givenFields(StructLit s, StructDecl d, boolean checked) {
         int[] order = new int[d.fields.size()];
         java.util.Arrays.fill(order, -1);
         for (int i = 0; i < s.fields.size(); i++) {
@@ -2909,6 +2989,14 @@ public final class Checker {
             Type vt = checked && first ? fi.value().type : expr(fi.value(), ft);
             requireAssignable(fi.value(), vt, ft);
         }
+        return order;
+    }
+
+    /**
+     * Adds to {@code s} a value for each field of {@code d} it leaves out ({@code order[i] < 0}): that field of the
+     * value after `..`, else the field's default; reports the fields that have neither.
+     */
+    private void omittedFields(StructLit s, StructDecl d, int[] order) {
         List<String> missing = new ArrayList<>();
         for (int i = 0; i < order.length; i++) {
             if (order[i] >= 0) continue;
@@ -2916,8 +3004,7 @@ public final class Checker {
             Expr value;
             if (s.base != null) {
                 // The field of the base: added once, so a struct value checked again finds it given.
-                FieldAccess fa = new FieldAccess(s.base.span, s.base, f.name, s.base.span);
-                value = fa;
+                value = new FieldAccess(s.base.span, s.base, f.name, s.base.span);
             } else if (f.defConst != null) {
                 Name n = new Name(s.span, f.defConst.name);
                 n.constant = f.defConst;
@@ -2937,8 +3024,6 @@ public final class Checker {
                 "every field without a default value must be given: " + String.join(": ..., ", missing) + ": ..."
                     + ", or take the rest from another " + d.name + ": " + d.name + "(..other, ...)");
         }
-        s.order = order;
-        return new Type.StructT(d);
     }
 
     /** A variable or constant, or a field of one: what `..` of a struct value may name. */
