@@ -175,7 +175,7 @@ public final class TimeZones {
             u[6] = r.offset();
             u[7] = r.offset();
         }
-        long y = year(Math.floorDiv(t + wall, 86400));
+        long y = Stdlib.dateFromDays(Math.floorDiv(t + wall, 86400))[0];
         for (long[] u : rules) {
             if (t < ruleAt(u, y)) return u[6];
         }
@@ -201,36 +201,15 @@ public final class TimeZones {
     private static long ruleAt(long[] u, long y) {
         long day;
         if (u[1] < 0) {
-            day = days(y + u[0] / 12, u[0] % 12 + 1, 1) + u[1];
+            day = Stdlib.daysFromDate(y + u[0] / 12, u[0] % 12 + 1, 1) + u[1];
             long wd = Math.floorMod(day + 3, 7) + 1;
             if (u[2] != 0) day -= Math.floorMod(wd - u[2], 7);
         } else {
-            day = days(y, u[0], u[1]);
+            day = Stdlib.daysFromDate(y, u[0], u[1]);
             long wd = Math.floorMod(day + 3, 7) + 1;
             if (u[2] != 0) day += Math.floorMod(u[2] - wd, 7);
         }
         long local = day * 86400 + u[3];
         return u[4] == 0 ? local : u[4] == 2 ? local - u[5] : local - u[6];
-    }
-
-    /** The days from 1970-01-01 to a date of the proleptic Gregorian calendar. */
-    static long days(long y, long m, long d) {
-        y -= m <= 2 ? 1 : 0;
-        long era = Math.floorDiv(y, 400);
-        long yoe = y - era * 400;
-        long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-        long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        return era * 146097 + doe - 719468;
-    }
-
-    /** The year of the day z, counted from 1970-01-01. */
-    static long year(long z) {
-        z += 719468;
-        long era = Math.floorDiv(z, 146097);
-        long doe = z - era * 146097;
-        long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-        long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        long mp = (5 * doy + 2) / 153;
-        return yoe + era * 400 + (mp >= 10 ? 1 : 0);
     }
 }

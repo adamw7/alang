@@ -4,8 +4,6 @@ import alang.interp.Values.*;
 import alang.util.Json;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 
 /**
@@ -153,32 +151,12 @@ final class Codecs {
     }
 
     static byte[] sha256(byte[] in) {
-        try {
-            return hexEncode(MessageDigest.getInstance("SHA-256").digest(in));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return hexEncode(Toolkit.sha("SHA-256", in));
     }
 
     /** HMAC-SHA256 (RFC 2104) of {@code in} under {@code key}, as 64 lowercase hexadecimal digits; any key, an empty one too. */
     static byte[] hmacSha256(byte[] key, byte[] in) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] k = key.length > 64 ? md.digest(key) : key;
-            byte[] ipad = new byte[64];
-            byte[] opad = new byte[64];
-            for (int i = 0; i < 64; i++) {
-                byte b = i < k.length ? k[i] : 0;
-                ipad[i] = (byte) (b ^ 0x36);
-                opad[i] = (byte) (b ^ 0x5c);
-            }
-            md.update(ipad);
-            byte[] inner = md.digest(in);
-            md.update(opad);
-            return hexEncode(md.digest(inner));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return hexEncode(Toolkit.hmac("SHA-256", key, in));
     }
 
     /**

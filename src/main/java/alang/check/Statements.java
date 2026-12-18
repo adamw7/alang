@@ -501,11 +501,9 @@ final class Statements {
                 }
             }
             if (varType == null) {
-                if (!Type.isError(ct)) {
-                    ck.diags.error(Code.E0212, f.from.span, "`for x in mut` changes the elements of an array, list or str, or the values "
-                            + "of a map, found " + ct,
-                        ct instanceof Type.SetT ? "the values of a set are kept in order; remove one and insert another" : null);
-                }
+                ck.unlessError(ct, Code.E0212, f.from.span, "`for x in mut` changes the elements of an array, list or str, or the values "
+                        + "of a map, found " + ct,
+                    ct instanceof Type.SetT ? "the values of a set are kept in order; remove one and insert another" : null);
                 varType = Type.ERROR;
             }
             if (f.name.startsWith("$")) {
@@ -524,10 +522,8 @@ final class Statements {
             if (ct instanceof Type.SetT st) varType = st.elem();
             if (ct instanceof Type.MapT mt) varType = f.indexName != null ? mt.value() : mt.key();
             if (varType == null) {
-                if (!Type.isError(ct)) {
-                    ck.diags.error(Code.E0212, f.from.span, "cannot iterate over " + ct,
-                        Type.isInt(ct) ? "to count, use a range: for i in 0..n { }" : "iterate over an array, list or str");
-                }
+                ck.unlessError(ct, Code.E0212, f.from.span, "cannot iterate over " + ct,
+                    Type.isInt(ct) ? "to count, use a range: for i in 0..n { }" : "iterate over an array, list or str");
                 varType = Type.ERROR;
             }
         }
@@ -572,9 +568,8 @@ final class Statements {
         }
         Type ret = ck.ctx.fn.ret;
         if (r.value == null) {
-            if (!(ret instanceof Type.Void) && !Type.isError(ret)) {
-                ck.diags.error(Code.E0303, r.span, "function `" + ck.ctx.fn.name + "` must return a value of type " + ret);
-            }
+            ck.require(ret instanceof Type.Void, ret, Code.E0303, r.span,
+                "function `" + ck.ctx.fn.name + "` must return a value of type " + ret);
             return;
         }
         if (ret instanceof Type.Void) {

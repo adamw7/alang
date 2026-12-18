@@ -1180,20 +1180,23 @@ final class Stdlib {
         return d <= days;
     }
 
-    /** Days since 1970-01-01 of a date that exists (Howard Hinnant's days_from_civil; the C prelude's is the same). */
+    /**
+     * Days since 1970-01-01 of a date of the proleptic Gregorian calendar (Howard Hinnant's days_from_civil; the C
+     * prelude's is the same for a date that exists).
+     */
     static long daysFromDate(long y, long m, long d) {
         y -= m <= 2 ? 1 : 0;
-        long era = y / 400;
+        long era = Math.floorDiv(y, 400);
         long yoe = y - era * 400;
         long doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
         long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
         return era * 146097 + doe - 719468;
     }
 
-    /** The {year, month, day} of a day within MIN_DAYS..MAX_DAYS (civil_from_days). */
+    /** The {year, month, day} of a day counted from 1970-01-01 (civil_from_days). */
     static long[] dateFromDays(long z) {
         z += 719468;
-        long era = z / 146097;
+        long era = Math.floorDiv(z, 146097);
         long doe = z - era * 146097;
         long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
         long doy = doe - (365 * yoe + yoe / 4 - yoe / 100);

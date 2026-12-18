@@ -45,6 +45,20 @@ final class BuiltinCalls {
     }
 
     /** A text of secret_eq or hmac_sha256: a str, or the str in a Secret<str[N]>. */
+    /** Traps (R0004) with "{@code what} (capacity cap)" when the collection c adds to, len long, is full. */
+    private void room(Call c, String what, int len, int cap) {
+        if (len == cap) {
+            throw new Trap(Code.R0004, c.span, what + " (capacity " + cap + ")", TrapHints.pushFull(interp.text(c.args.get(0).expr().span)));
+        }
+    }
+
+    /** Traps (R0012) when the collection (a {@code kind}) that the builtin {@code fn} takes from is empty: len is 0. */
+    private void taken(Call c, String fn, String kind, int len) {
+        if (len == 0) {
+            throw new Trap(Code.R0012, c.span, fn + " from an empty " + kind, TrapHints.emptyPop(fn, interp.text(c.args.get(0).expr().span)));
+        }
+    }
+
     static StrV secretText(Object v) {
         return (StrV) (v instanceof StructV s ? s.fields[0] : v);
     }
@@ -191,23 +205,14 @@ final class BuiltinCalls {
                 Type elem = Type.elementOf(args.get(0).expr().type);
                 Object v = Values.coerce(interp.owned(args.get(1).expr(), slots), elem, interp.meter);
                 if (container instanceof DequeV d) {
-                    if (d.len == d.items.length) {
-                        throw new Trap(Code.R0004, c.span, "push to a full deque (capacity " + d.items.length + ")",
-                            TrapHints.pushFull(interp.text(args.get(0).expr().span)));
-                    }
+                    room(c, "push to a full deque", d.len, d.items.length);
                     d.items[d.slot(d.len++)] = v;
                 } else if (container instanceof ListV l) {
-                    if (l.len == l.items.length) {
-                        throw new Trap(Code.R0004, c.span, "push to a full list (capacity " + l.items.length + ")",
-                            TrapHints.pushFull(interp.text(args.get(0).expr().span)));
-                    }
+                    room(c, "push to a full list", l.len, l.items.length);
                     l.items[l.len++] = v;
                 } else {
                     StrV s = (StrV) container;
-                    if (s.len == s.cap) {
-                        throw new Trap(Code.R0004, c.span, "push to a full str (capacity " + s.cap + ")",
-                            TrapHints.pushFull(interp.text(args.get(0).expr().span)));
-                    }
+                    room(c, "push to a full str", s.len, s.cap);
                     s.room(s.len + 1)[s.len++] = (byte) (long) (Long) v;
                 }
                 yield null;
@@ -215,10 +220,7 @@ final class BuiltinCalls {
             case PUSH_FRONT -> {
                 DequeV d = (DequeV) interp.ref(args.get(0).expr(), slots).get();
                 Object v = Values.coerce(interp.owned(args.get(1).expr(), slots), Type.elementOf(args.get(0).expr().type), interp.meter);
-                if (d.len == d.items.length) {
-                    throw new Trap(Code.R0004, c.span, "push_front to a full deque (capacity " + d.items.length + ")",
-                        TrapHints.pushFull(interp.text(args.get(0).expr().span)));
-                }
+                room(c, "push_front to a full deque", d.len, d.items.length);
                 d.head = d.head == 0 ? d.items.length - 1 : d.head - 1;
                 d.items[d.head] = v;
                 d.len++;
@@ -227,29 +229,20 @@ final class BuiltinCalls {
             case POP -> {
                 Object container = interp.ref(args.get(0).expr(), slots).get();
                 if (container instanceof DequeV d) {
-                    if (d.len == 0) {
-                        throw new Trap(Code.R0012, c.span, "pop from an empty deque",
-                            TrapHints.emptyPop("pop", interp.text(args.get(0).expr().span)));
-                    }
+                    taken(c, "pop", "deque", d.len);
                     int at = d.slot(--d.len);
                     Object v = d.items[at];
                     d.items[at] = null;
                     yield v;
                 }
                 if (container instanceof ListV l) {
-                    if (l.len == 0) {
-                        throw new Trap(Code.R0012, c.span, "pop from an empty list",
-                            TrapHints.emptyPop("pop", interp.text(args.get(0).expr().span)));
-                    }
+                    taken(c, "pop", "list", l.len);
                     Object v = l.items[--l.len];
                     l.items[l.len] = null;
                     yield v;
                 }
                 StrV s = (StrV) container;
-                if (s.len == 0) {
-                    throw new Trap(Code.R0012, c.span, "pop from an empty str",
-                        TrapHints.emptyPop("pop", interp.text(args.get(0).expr().span)));
-                }
+                taken(c, "pop", "str", s.len);
                 yield (long) (s.b[--s.len] & 0xFF);
             }
             case CLEAR -> {
@@ -482,10 +475,7 @@ final class BuiltinCalls {
                 ListV l = (ListV) interp.ref(args.get(0).expr(), slots).get();
                 Type elem = ((Type.ListT) args.get(0).expr().type).elem();
                 Object v = Values.coerce(interp.owned(args.get(1).expr(), slots), elem, interp.meter);
-                if (l.len == l.items.length) {
-                    throw new Trap(Code.R0004, c.span, "push to a full list (capacity " + l.items.length + ")",
-                        TrapHints.pushFull(interp.text(args.get(0).expr().span)));
-                }
+                room(c, "push to a full list", l.len, l.items.length);
                 int i = l.len++;
                 l.items[i] = v;
                 while (i > 0) {
@@ -1038,12 +1028,7 @@ final class BuiltinCalls {
             }
             case POP_FRONT -> {
                 Object xs = interp.ref(args.get(0).expr(), slots).get();
-                int n = length(xs);
-                if (n == 0) {
-                    throw new Trap(Code.R0012, c.span, "pop_front from an empty "
-                            + (xs instanceof StrV ? "str" : xs instanceof DequeV ? "deque" : "list"),
-                        TrapHints.emptyPop("pop_front", interp.text(args.get(0).expr().span)));
-                }
+                taken(c, "pop_front", xs instanceof StrV ? "str" : xs instanceof DequeV ? "deque" : "list", length(xs));
                 if (xs instanceof DequeV d) {
                     Object v = d.items[d.head];
                     d.items[d.head] = null;
@@ -1685,14 +1670,14 @@ final class BuiltinCalls {
             case SHA1, SHA512 -> {
                 byte[] in = Codecs.bytesOf(arg(c, 0, slots));
                 interp.meter.bytes(in.length + 128);
-                byte[] hex = Toolkit.hex(Toolkit.sha(c.builtin == Builtin.SHA1 ? "SHA-1" : "SHA-512", in));
+                byte[] hex = Codecs.hexEncode(Toolkit.sha(c.builtin == Builtin.SHA1 ? "SHA-1" : "SHA-512", in));
                 return new StrV(hex, hex.length);
             }
             case HMAC_SHA1, HMAC_SHA512 -> {
                 StrV key = secretText(arg(c, 0, slots));
                 byte[] in = Codecs.bytesOf(arg(c, 1, slots));
                 interp.meter.bytes(key.cap + in.length + 384);
-                byte[] hex = Toolkit.hex(Toolkit.hmac(c.builtin == Builtin.HMAC_SHA1 ? "SHA-1" : "SHA-512",
+                byte[] hex = Codecs.hexEncode(Toolkit.hmac(c.builtin == Builtin.HMAC_SHA1 ? "SHA-1" : "SHA-512",
                     Arrays.copyOf(key.b, key.len), in));
                 return new StrV(hex, hex.length);
             }
