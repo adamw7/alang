@@ -41,17 +41,22 @@ final class SourceCommands {
         } else {
             text = ApiDocs.markdown(Path.of(src.path).getFileName().toString(), entries);
         }
+        return output(text);
+    }
+
+    /** Writes text to the file -o names, or else prints it: the exit code, 1 when the file cannot be written. */
+    private int output(String text) {
         if (cli.output == null) {
             cli.out.print(text);
             return 0;
         }
         try {
             Files.writeString(Path.of(cli.output), text, StandardCharsets.UTF_8);
+            return 0;
         } catch (IOException e) {
             Main.line(cli.err, "alang: cannot write " + cli.output + ": " + e.getMessage());
             return 1;
         }
-        return 0;
     }
 
     /** alang fmt: the file laid out by {@link alang.parse.Formatter}, printed, checked or written back. */
@@ -226,18 +231,8 @@ final class SourceCommands {
             Main.line(cli.err, "alang: " + src.path + " has no `fn main()`; the C backend builds executables");
             return 1;
         }
-        String c = CGen.generate(r.program());
-        if (cli.output == null) {
-            cli.out.print(c);
-            return 0;
-        }
-        try {
-            Files.writeString(Path.of(cli.output), c, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            Main.line(cli.err, "alang: cannot write " + cli.output + ": " + e.getMessage());
-            return 1;
-        }
-        Main.line(cli.out, "wrote " + cli.output + " (compile with: cc -std=c99 -O2 " + cli.output + " -lm)");
-        return 0;
+        int code = output(CGen.generate(r.program()));
+        if (code == 0 && cli.output != null) Main.line(cli.out, "wrote " + cli.output + " (compile with: cc -std=c99 -O2 " + cli.output + " -lm)");
+        return code;
     }
 }

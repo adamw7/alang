@@ -13,6 +13,7 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -101,6 +102,13 @@ final class BuiltinCalls {
         gen.emit(t + ".u.v_" + v.name + ".p0 = " + value + ";");
         gen.close("}");
         return t;
+    }
+
+    /** A value of type t, all zero, where target names (a new temporary if null), then filled by the statement fill gives for it. */
+    private String built(Type t, CGen.Into target, UnaryOperator<String> fill) {
+        String r = gen.dest(t, target);
+        gen.emit(fill.apply(r));
+        return r;
     }
 
     String builtin(Call c) {
@@ -551,52 +559,41 @@ final class BuiltinCalls {
                 Expr a = args.get(0).expr();
                 if (a.type instanceof Type.Str) {
                     String v = gen.lowerLvalue(a);
-                    String r = gen.tmp(c.type, "{0}");
-                    gen.emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, " + (up ? 1 : 0) + ");");
-                    return r;
+                    return built(c.type, null, r -> r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, "
+                        + (up ? 1 : 0) + ");");
                 }
                 if (a.type.equals(Type.U32)) return gen.tmp(Type.U32, "al_uc_case(" + gen.lower(a) + ", " + (up ? 1 : 0) + ")");
                 String ch = gen.tmp(Type.U8, gen.lower(a));
                 return gen.tmp(Type.U8, up ? "(uint8_t)(" + ch + " >= 97 && " + ch + " <= 122 ? " + ch + " - 32 : " + ch + ")"
                     : "(uint8_t)(" + ch + " >= 65 && " + ch + " <= 90 ? " + ch + " + 32 : " + ch + ")");
             }
-            case COUNT -> {
+            case COUNT, LAST_INDEX_OF -> {
+                boolean count = c.builtin == Builtin.COUNT;
                 Expr xs = args.get(0).expr();
                 String h = gen.lowerLvalue(xs);
                 if (xs.type instanceof Type.Str) {
                     String[] p = gen.pattern(args.get(1).expr());
-                    return gen.tmp(Type.I64, "al_count_bytes((" + h + ").b, (" + h + ").len, " + p[0] + ", " + p[1] + ", " + at + ")");
+                    return gen.tmp(Type.I64, (count ? "al_count_bytes((" : "al_find_last_bytes((") + h + ").b, (" + h + ").len, " + p[0]
+                        + ", " + p[1] + (count ? ", " + at : "") + ")");
                 }
                 Expr needle = args.get(1).expr();
                 String x = gen.lowerLvalue(needle);
                 Type elem = Type.elementOf(xs.type);
                 String n = CGen.lenOf(xs.type, h);
-                String k = gen.tmp(Type.I64, "0");
+                String r = gen.tmp(Type.I64, count ? "0" : "-1");
                 String i = gen.fresh();
-                gen.openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-                gen.emit("if (" + gen.eqExpr(elem, needle.type, "(" + h + ").v[" + i + "]", x) + " != 0) " + k + "++;");
-                gen.close(2);
-                return k;
-            }
-            case LAST_INDEX_OF -> {
-                Expr xs = args.get(0).expr();
-                String h = gen.lowerLvalue(xs);
-                if (xs.type instanceof Type.Str) {
-                    String[] p = gen.pattern(args.get(1).expr());
-                    return gen.tmp(Type.I64, "al_find_last_bytes((" + h + ").b, (" + h + ").len, " + p[0] + ", " + p[1] + ")");
+                if (count) {
+                    gen.openLoop(i, "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
+                    gen.emit("if (" + gen.eqExpr(elem, needle.type, "(" + h + ").v[" + i + "]", x) + " != 0) " + r + "++;");
+                    gen.close(2);
+                    return r;
                 }
-                Expr needle = args.get(1).expr();
-                String x = gen.lowerLvalue(needle);
-                Type elem = Type.elementOf(xs.type);
-                String n = CGen.lenOf(xs.type, h);
-                String found = gen.tmp(Type.I64, "-1");
-                String i = gen.fresh();
                 gen.openLoop(i, "for (" + i + " = " + n + "; " + i + " > 0; " + i + "--) {");
                 gen.open("if (" + gen.eqExpr(elem, needle.type, "(" + h + ").v[" + i + " - 1]", x) + " != 0) {");
-                gen.emit(found + " = (int64_t)" + i + " - 1;");
+                gen.emit(r + " = (int64_t)" + i + " - 1;");
                 gen.emit("break;");
                 gen.close(3);
-                return found;
+                return r;
             }
             case CONTAINS, INDEX_OF -> {
                 Expr xs = args.get(0).expr();
@@ -676,10 +673,8 @@ final class BuiltinCalls {
             }
             case TRIM, TRIM_START, TRIM_END -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
-                String r = gen.tmp(c.type, "{0}");
-                gen.emit(r + ".len = al_trim_into(" + r + ".b, (" + v + ").b, (" + v + ").len, " + (c.builtin != Builtin.TRIM_END ? 1 : 0)
-                    + ", " + (c.builtin != Builtin.TRIM_START ? 1 : 0) + ");");
-                return r;
+                return built(c.type, null, r -> r + ".len = al_trim_into(" + r + ".b, (" + v + ").b, (" + v + ").len, "
+                    + (c.builtin != Builtin.TRIM_END ? 1 : 0) + ", " + (c.builtin != Builtin.TRIM_START ? 1 : 0) + ");");
             }
             case FIXED, PAD_LEFT, PAD_RIGHT, PAD_CENTER, TO_BASE, REPEAT, VARIANT_NAME, TO_JSON, GROUP_DIGITS, BASE64_ENCODE, HEX_ENCODE,
                  URL_ENCODE, BASE64URL_ENCODE, FORMAT_DECIMAL, HTML_ESCAPE, CSV_FIELD, BASE32_ENCODE, FORMAT_DURATION, QUERY_SET, CONCAT -> {
@@ -705,10 +700,8 @@ final class BuiltinCalls {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 boolean words = c.builtin == Builtin.WORDS;
                 String[] p = words ? new String[] {"0", "0u"} : gen.pattern(args.get(1).expr());
-                String r = gen.dest(c.type, target);
-                gen.emit("(void)" + splitFn((Type.ListT) c.type) + "(&" + r + ", (" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1]
-                    + ", " + (words ? 1 : 0) + ", 0, " + at + ");");
-                return r;
+                return built(c.type, target, r -> "(void)" + splitFn((Type.ListT) c.type) + "(&" + r + ", (" + v + ").b, (" + v + ").len, "
+                    + p[0] + ", " + p[1] + ", " + (words ? 1 : 0) + ", 0, " + at + ");");
             }
             case IS_UTF8, CHAR_COUNT -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
@@ -718,9 +711,7 @@ final class BuiltinCalls {
             case CHARS -> {
                 CGen.Into target = gen.takeInto();
                 String v = gen.lowerLvalue(args.get(0).expr());
-                String r = gen.dest(c.type, target);
-                gen.emit(charsFn((Type.ListT) c.type) + "(&" + r + ", (" + v + ").b, (" + v + ").len, " + at + ");");
-                return r;
+                return built(c.type, target, r -> charsFn((Type.ListT) c.type) + "(&" + r + ", (" + v + ").b, (" + v + ").len, " + at + ");");
             }
             case PUSH_CHAR -> {
                 Type st = args.get(0).expr().type;
@@ -733,9 +724,8 @@ final class BuiltinCalls {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String from = gen.position(args.get(1).expr());
                 String to = gen.position(args.get(2).expr());
-                String r = gen.tmp(c.type, "{0}");
-                gen.emit(r + ".len = al_slice_chars(" + r + ".b, (" + v + ").b, (" + v + ").len, " + from + ", " + to + ", " + at + ");");
-                return r;
+                return built(c.type, null, r -> r + ".len = al_slice_chars(" + r + ".b, (" + v + ").b, (" + v + ").len, " + from + ", " + to
+                    + ", " + at + ");");
             }
             case SPLIT_CSV -> {
                 CGen.Into target = gen.takeInto();
@@ -766,19 +756,16 @@ final class BuiltinCalls {
                 Type pt = args.get(0).expr().type;
                 String parts = gen.lowerLvalue(args.get(0).expr());
                 String[] p = gen.pattern(args.get(1).expr());
-                String r = gen.dest(c.type, target);
-                gen.emit(joinFn((Type.Str) c.type, pt) + "(&" + r + ", &(" + parts + "), " + p[0] + ", " + p[1] + ", " + at + ");");
-                return r;
+                return built(c.type, target, r -> joinFn((Type.Str) c.type, pt) + "(&" + r + ", &(" + parts + "), " + p[0] + ", " + p[1] + ", "
+                    + at + ");");
             }
             case REPLACE -> {
                 CGen.Into target = gen.takeInto();
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String[] f = gen.pattern(args.get(1).expr());
                 String[] t = gen.pattern(args.get(2).expr());
-                String r = gen.dest(c.type, target);
-                gen.emit(r + ".len = al_replace_into(" + r + ".b, " + ((Type.Str) c.type).cap() + "u, (" + v + ").b, (" + v + ").len, "
-                    + f[0] + ", " + f[1] + ", " + t[0] + ", " + t[1] + ", " + at + ");");
-                return r;
+                return built(c.type, target, r -> r + ".len = al_replace_into(" + r + ".b, " + ((Type.Str) c.type).cap() + "u, (" + v + ").b, ("
+                    + v + ").len, " + f[0] + ", " + f[1] + ", " + t[0] + ", " + t[1] + ", " + at + ");");
             }
             case SORT, REVERSE -> {
                 Type t = args.get(0).expr().type;
@@ -900,9 +887,7 @@ final class BuiltinCalls {
             }
             case DATE_FROM_DAYS -> {
                 String z = gen.tmp(Type.I64, gen.lower(args.get(0).expr()));
-                String r = gen.tmp(c.type, "{0}");
-                gen.emit("al_date_from_days(" + z + ", &" + r + ".e0, &" + r + ".e1, &" + r + ".e2, " + at + ");");
-                return r;
+                return built(c.type, null, r -> "al_date_from_days(" + z + ", &" + r + ".e0, &" + r + ".e1, &" + r + ".e2, " + at + ");");
             }
             case WEEKDAY -> {
                 return gen.tmp(Type.I64, "al_weekday(" + gen.lower(args.get(0).expr()) + ")");
@@ -955,10 +940,8 @@ final class BuiltinCalls {
             case STRIP_PREFIX, STRIP_SUFFIX -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String[] p = gen.pattern(args.get(1).expr());
-                String r = gen.tmp(c.type, "{0}");
-                gen.emit(r + ".len = al_strip_into(" + r + ".b, (" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1] + ", "
-                    + (c.builtin == Builtin.STRIP_PREFIX ? 1 : 0) + ");");
-                return r;
+                return built(c.type, null, r -> r + ".len = al_strip_into(" + r + ".b, (" + v + ").b, (" + v + ").len, " + p[0] + ", " + p[1]
+                    + ", " + (c.builtin == Builtin.STRIP_PREFIX ? 1 : 0) + ");");
             }
             case PARSE_VARIANT -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
@@ -1554,9 +1537,7 @@ final class BuiltinCalls {
             case SEAL -> {
                 Expr x = args.get(0).expr();
                 Type inner = ((Type.StructT) c.type).decl().fields.get(0).type;
-                String r = gen.tmp(c.type, "{0}");
-                gen.emit(r + ".f_value = " + gen.coerce(gen.lower(x), x.type, inner) + ";");
-                return r;
+                return built(c.type, null, r -> r + ".f_value = " + gen.coerce(gen.lower(x), x.type, inner) + ";");
             }
             case DECLASSIFY -> {
                 return gen.tmp(c.type, "(" + gen.lowerLvalue(args.get(0).expr()) + ").f_value");
@@ -1601,9 +1582,8 @@ final class BuiltinCalls {
                 if (args.size() == 1) return formatDate(c, at);
                 String t = gen.tmp(Type.I64, gen.lower(args.get(0).expr()));
                 String zone = gen.lowerLvalue(args.get(1).expr());
-                String r = gen.tmp(c.type, "{0}");
-                gen.emit(r + ".len = al_tz_format(" + r + ".b, " + t + ", (" + zone + ").b, (" + zone + ").len, " + at + ");");
-                return r;
+                return built(c.type, null, r -> r + ".len = al_tz_format(" + r + ".b, " + t + ", (" + zone + ").b, (" + zone + ").len, " + at
+                    + ");");
             }
             case UTC_OFFSET, FROM_LOCAL -> {
                 String t = gen.tmp(Type.I64, gen.lower(args.get(0).expr()));
@@ -1707,9 +1687,7 @@ final class BuiltinCalls {
             }
             case CAPITALIZE -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
-                String r = gen.tmp(c.type, "{0}");
-                gen.emit(r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, 2);");
-                return r;
+                return built(c.type, null, r -> r + ".len = al_case_into(" + r + ".b, (" + v + ").b, (" + v + ").len, 2);");
             }
             case ASSERT_EQ -> throw new IllegalStateException("assert_eq is an assert statement");
             case PANIC -> {

@@ -2,6 +2,7 @@ package alang.types;
 
 import alang.ast.Ast;
 import java.util.*;
+import java.util.stream.Stream;
 
 /**
  * Semantic types. Every type has a size known at compile time: there are no pointers,
@@ -133,13 +134,16 @@ public sealed interface Type {
 
     /** Whether a type parameter occurs anywhere in {@code t}. */
     static boolean hasTypeVar(Type t) {
-        return switch (t) {
-            case TypeVar v -> true;
-            case FnT f -> f.params().stream().anyMatch(Type::hasTypeVar) || hasTypeVar(f.ret());
-            case StructT st -> typeArgs(st).stream().anyMatch(Type::hasTypeVar);
-            case EnumT e -> typeArgs(e).stream().anyMatch(Type::hasTypeVar);
-            default -> elems(t).stream().anyMatch(Type::hasTypeVar);
-        };
+        return t instanceof TypeVar || parts(t).stream().anyMatch(Type::hasTypeVar);
+    }
+
+    /**
+     * The types written inside {@code t}: the parameters and result of a function type, the type arguments of a struct
+     * or enum, or the {@link #elems} of a collection or tuple.
+     */
+    static List<Type> parts(Type t) {
+        if (t instanceof FnT f) return Stream.concat(f.params().stream(), Stream.of(f.ret())).toList();
+        return t instanceof StructT || t instanceof EnumT ? typeArgs(t) : elems(t);
     }
 
     /** The types directly inside {@code t}, a list, array, tuple, map, set or deque type; none for another type. */
@@ -178,10 +182,8 @@ public sealed interface Type {
             case TypeVar v when v.owner() == owner && types.containsKey(v.index()) -> types.get(v.index());
             case FnT f -> new FnT(f.params().stream().map(e -> substituteTypes(e, owner, types)).toList(),
                 substituteTypes(f.ret(), owner, types));
-            case StructT st when !typeArgs(st).isEmpty() ->
-                withTypeArgs(st, typeArgs(st).stream().map(e -> substituteTypes(e, owner, types)).toList());
-            case EnumT et when !typeArgs(et).isEmpty() ->
-                withTypeArgs(et, typeArgs(et).stream().map(e -> substituteTypes(e, owner, types)).toList());
+            case StructT _, EnumT _ when !typeArgs(t).isEmpty() ->
+                withTypeArgs(t, typeArgs(t).stream().map(e -> substituteTypes(e, owner, types)).toList());
             case Str s -> s;
             default -> map(t, e -> substituteTypes(e, owner, types), c -> c);
         };

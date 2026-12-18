@@ -355,6 +355,23 @@ public final class Checker {
         return Type.ERROR;
     }
 
+    /** Reports an error about a value of type t, unless t is {@link Type#ERROR}, whose cause was reported already. */
+    void unlessError(Type t, Code code, Span at, String message, String hint) {
+        if (!Type.isError(t)) diags.error(code, at, message, hint);
+    }
+
+    /**
+     * Reports an error about a value of type t unless {@code ok}, or t is {@link Type#ERROR}. For the checks of a call's
+     * arguments, which can build the message beforehand.
+     */
+    void require(boolean ok, Type t, Code code, Span at, String message) {
+        require(ok, t, code, at, message, null);
+    }
+
+    void require(boolean ok, Type t, Code code, Span at, String message, String hint) {
+        if (!ok) unlessError(t, code, at, message, hint);
+    }
+
     private void sameName(FnDecl f, String what) {
         diags.error(Code.E0104, f.nameSpan, "function `" + f.name + "` has the same name as " + what,
             what.equals("a struct") ? "struct literals and calls share syntax; rename one of them"
@@ -2708,13 +2725,7 @@ public final class Checker {
     }
 
     private static boolean typeVarsOwnedBy(Type t, Object owner) {
-        return switch (t) {
-            case Type.TypeVar v -> v.owner() == owner;
-            case Type.FnT fn -> fn.params().stream().allMatch(e -> typeVarsOwnedBy(e, owner)) && typeVarsOwnedBy(fn.ret(), owner);
-            case Type.StructT st -> Type.typeArgs(st).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
-            case Type.EnumT et -> Type.typeArgs(et).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
-            default -> Type.elems(t).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
-        };
+        return t instanceof Type.TypeVar v ? v.owner() == owner : Type.parts(t).stream().allMatch(e -> typeVarsOwnedBy(e, owner));
     }
 
     /**

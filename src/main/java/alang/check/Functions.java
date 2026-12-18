@@ -440,13 +440,7 @@ final class Functions {
 
     /** Whether the type variable {@code v} occurs in {@code t}. */
     static boolean mentionsType(Type t, Type v) {
-        if (t.equals(v)) return true;
-        return switch (t) {
-            case Type.FnT fn -> fn.params().stream().anyMatch(e -> mentionsType(e, v)) || mentionsType(fn.ret(), v);
-            case Type.StructT st -> Type.typeArgs(st).stream().anyMatch(e -> mentionsType(e, v));
-            case Type.EnumT et -> Type.typeArgs(et).stream().anyMatch(e -> mentionsType(e, v));
-            default -> Type.elems(t).stream().anyMatch(e -> mentionsType(e, v));
-        };
+        return t.equals(v) || Type.parts(t).stream().anyMatch(e -> mentionsType(e, v));
     }
 
     /** The names of a function's type parameters: distinct, and none of them a type's or a constant's. */
@@ -572,10 +566,8 @@ final class Functions {
                 }
                 Type pt = f.paramVars.get(param).type;
                 if (!Type.isInt(pt) || Type.holdsSecret(pt) || Checker.wide(pt)) {
-                    if (!Type.isError(pt)) {
-                        ck.diags.error(Code.E0805, n.span, "sum(" + n.name + ") adds up an integer parameter, and `" + n.name + "` is "
-                            + pt, "limit the number of calls instead: limit calls <= N");
-                    }
+                    ck.unlessError(pt, Code.E0805, n.span, "sum(" + n.name + ") adds up an integer parameter, and `" + n.name + "` is "
+                        + pt, "limit the number of calls instead: limit calls <= N");
                     continue;
                 }
                 if (!summed.add(param)) {
@@ -781,10 +773,8 @@ final class Functions {
         Type t = ck.expr(c.callee, null);
         if (!(t instanceof Type.FnT ft)) {
             for (Arg a : c.args) ck.expr(a.expr(), null);
-            if (!Type.isError(t)) {
-                ck.diags.error(Code.E0102, c.callee.span, "`" + ck.exprText(c.callee) + "` is a " + t + ", not a function",
-                    "only a function value can be called: a variable, field or element of a type such as fn(i64) -> i64");
-            }
+            ck.unlessError(t, Code.E0102, c.callee.span, "`" + ck.exprText(c.callee) + "` is a " + t + ", not a function",
+                "only a function value can be called: a variable, field or element of a type such as fn(i64) -> i64");
             return Type.ERROR;
         }
         if (fnTypeArgs(c.args, c.span, ck.exprText(c.callee), ft) && ck.ctx.routine != null) ck.ctx.routine.dynamicCalls.add(ft);

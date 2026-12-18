@@ -179,15 +179,6 @@ public final class Toolkit {
 
     private static final byte[] HEX = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
 
-    static byte[] hex(byte[] d) {
-        byte[] out = new byte[2 * d.length];
-        for (int i = 0; i < d.length; i++) {
-            out[2 * i] = HEX[(d[i] >> 4) & 15];
-            out[2 * i + 1] = HEX[d[i] & 15];
-        }
-        return out;
-    }
-
     private static MessageDigest digest(String algorithm) {
         try {
             return MessageDigest.getInstance(algorithm);
@@ -196,12 +187,12 @@ public final class Toolkit {
         }
     }
 
-    /** The digest of in with "SHA-1" or "SHA-512", as raw bytes. */
+    /** The digest of in with "SHA-1", "SHA-256" or "SHA-512", as raw bytes. */
     static byte[] sha(String algorithm, byte[] in) {
         return digest(algorithm).digest(in);
     }
 
-    /** The HMAC (RFC 2104) of in under key with "SHA-1" or "SHA-512", as raw bytes. */
+    /** The HMAC (RFC 2104) of in under key with "SHA-1", "SHA-256" or "SHA-512", as raw bytes. */
     static byte[] hmac(String algorithm, byte[] key, byte[] in) {
         MessageDigest md = digest(algorithm);
         int block = algorithm.equals("SHA-512") ? 128 : 64;
