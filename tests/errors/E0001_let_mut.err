@@ -1,0 +1,8 @@
+error[E0001]: unexpected 'mut', expected '(' or a name
+ --> tests/errors/E0001_let_mut.al:3:9
+  |
+3 |     let mut total: i64 = 0;
+  |         ^^^
+  = hint: a variable that changes is declared with `var`: var x: i64 = 0; a `let` never changes
+  = fix: replace `let mut` with `var`
+

@@ -1,0 +1,8 @@
+error[E0001]: unexpected 'u8', expected ';'
+ --> tests/errors/E0001_literal_suffix.al:3:24
+  |
+3 |     let mask: u8 = 0x0fu8;
+  |                        ^^
+  = hint: a number literal has no suffix: it takes the type it is used as (let x: u8 = 1;), or is converted to one, u8(1), f32(1.5)
+  = fix: replace `0x0fu8` with `u8(0x0f)`
+

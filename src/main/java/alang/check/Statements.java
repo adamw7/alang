@@ -270,8 +270,16 @@ final class Statements {
             String problem = null;
             String hint = null;
             if (!(t instanceof Type.TupleT tt)) {
-                problem = "let (...) takes a tuple apart, but " + t + " is not a tuple";
-                hint = "declare one variable: let x: " + t + " = ...;";
+                if (d.loopItem) {
+                    // `for (i, x) in xs`: the index and element of another language's enumerate.
+                    problem = "for (...) takes each element apart as a tuple, but the elements are " + t;
+                    hint = tp.elems.size() == 2
+                        ? "for i, x in xs { } gives each element with its index, without parentheses"
+                        : "name the element: for x in xs { }";
+                } else {
+                    problem = "let (...) takes a tuple apart, but " + t + " is not a tuple";
+                    hint = "declare one variable: let x: " + t + " = ...;";
+                }
             } else if (tt.elems().size() != tp.elems.size()) {
                 problem = tp.elems.size() + " names for a tuple of " + tt.elems().size() + " elements";
                 hint = "give one name per element, and _ for one you do not need";

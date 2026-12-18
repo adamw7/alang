@@ -97,6 +97,14 @@ final class SyntaxErrorListener extends BaseErrorListener {
         Token next = next(ts, tok);
         // `} elif x {`: the error can come after `elif`, which parses as a name, at the token that follows it.
         if (elseIf(ts, prev)) return List.of(new Edit(span(prev), "else if"));
+        // `1u8` is u8(1), `2i64` i64(2); `10L`, `1u` and `1.0f` lose the letters, and the literal takes its type from
+        // where it is used.
+        if (literalSuffix(tok, prev)) {
+            Span both = new Span(prev.getLine(), prev.getCharPositionInLine() + 1, tok.getStopIndex() - prev.getStartIndex() + 1, file);
+            String suffix = tok.getText();
+            boolean typed = suffix.matches("[iu](8|16|32|64|128)|f32|f64");
+            return List.of(new Edit(both, typed ? suffix + "(" + prev.getText() + ")" : prev.getText()));
+        }
         switch (t) {
             case ALangLexer.AMPAMP -> {
                 return List.of(new Edit(span(tok), spaced(prev, tok, next, "and")));
@@ -141,6 +149,16 @@ final class SyntaxErrorListener extends BaseErrorListener {
             return List.of();
         }
         if (expected == null) return List.of();
+        // `let mut x` is `var x`.
+        if (t == ALangLexer.MUT && p == ALangLexer.LET && prev.getLine() == tok.getLine()) {
+            return List.of(new Edit(new Span(prev.getLine(), prev.getCharPositionInLine() + 1,
+                tok.getStopIndex() - prev.getStartIndex() + 1, file), "var"));
+        }
+        // `a === b`, `a !== b`, `a <> b`: the two tokens become `==` or `!=`.
+        if (equalityOperator(tok, prev, expected)) {
+            Span both = new Span(prev.getLine(), prev.getCharPositionInLine() + 1, tok.getStopIndex() - prev.getStartIndex() + 1, file);
+            return List.of(new Edit(both, p == ALangLexer.EQ ? "==" : "!="));
+        }
         // `a and b or c` and `a or b and c`: parentheses that keep the meaning `and` has in C, Python or Rust, where it
         // binds tighter than `or`: (a and b) or c, a or (b and c).
         if ((t == ALangLexer.AND || t == ALangLexer.OR) && prev != null && expectsOperator(expected)) {
@@ -571,6 +589,59 @@ final class SyntaxErrorListener extends BaseErrorListener {
         return null;
     }
 
+    /**
+     * The hint for an operator of another language that lexes as two of ALang's, `**` as `*` `*`: the second where an
+     * operand must start, right after the first. Null for anything else.
+     */
+    private static String foreignOperator(Token tok, Token prev, IntervalSet expected) {
+        if (prev == null || expected == null) return null;
+        int t = tok.getType();
+        int p = prev.getType();
+        // `x as i32`: right after an operand, where `;` or an operator could come.
+        if (t == ALangLexer.AS && endsOperand(p) && (expectsOperator(expected) || expected.contains(ALangLexer.SEMI))) {
+            return "there is no `as`; convert with the type's name, called as a function: i32(x), f64(n), u8(c); "
+                + "it traps if the value does not fit";
+        }
+        if (!touches(prev, tok) || !expected.contains(ALangLexer.INT_LIT)) return null;
+        if (p == ALangLexer.STAR && t == ALangLexer.STAR) return "there is no `**` operator; raise to a power with pow(x, n)";
+        if (p == ALangLexer.EQ && t == ALangLexer.ASSIGN) return "there is no `===`; `==` compares two values of the same type";
+        if (p == ALangLexer.NEQ && t == ALangLexer.ASSIGN) return "there is no `!==`; write `!=`";
+        if (p == ALangLexer.LT && t == ALangLexer.GT) return "`<>` is written `!=`";
+        if (p == ALangLexer.LE && t == ALangLexer.GT) return "there is no `<=>`; compare(a, b) is -1, 0 or 1";
+        if (p == ALangLexer.SHR && t == ALangLexer.GT) {
+            return "there is no `>>>`; `>>` shifts zeros in on an unsigned type (u8 to u128) and copies the sign bit on a signed one";
+        }
+        return null;
+    }
+
+    /** Whether the operator at {@code tok}, after {@code prev}, is one {@link #foreignOperator} replaces with `==` or `!=`. */
+    private static boolean equalityOperator(Token tok, Token prev, IntervalSet expected) {
+        if (prev == null || expected == null || !touches(prev, tok) || !expected.contains(ALangLexer.INT_LIT)) return false;
+        int t = tok.getType();
+        int p = prev.getType();
+        return (p == ALangLexer.EQ || p == ALangLexer.NEQ) && t == ALangLexer.ASSIGN || p == ALangLexer.LT && t == ALangLexer.GT;
+    }
+
+    /**
+     * Whether a word between {@code prev} and {@code next} stands where a name is declared or read: after `let`, `fn`,
+     * `struct`, ... or a `.`, or before the `:` of a type or the `=` of a value.
+     */
+    private static boolean nameSlot(int prev, Token next) {
+        return switch (prev) {
+            case ALangLexer.LET, ALangLexer.VAR, ALangLexer.CONST, ALangLexer.FN, ALangLexer.STRUCT, ALangLexer.ENUM,
+                 ALangLexer.TYPE, ALangLexer.INTERFACE, ALangLexer.FOR, ALangLexer.DOT -> true;
+            default -> next != null && (next.getType() == ALangLexer.COLON || next.getType() == ALangLexer.ASSIGN);
+        };
+    }
+
+    /** Whether {@code tok} is the suffix of the number literal {@code prev} in another language: 1u8, 10L, 1.0f. */
+    private static boolean literalSuffix(Token tok, Token prev) {
+        return prev != null && (prev.getType() == ALangLexer.INT_LIT || prev.getType() == ALangLexer.FLOAT_LIT)
+            && touches(prev, tok) && tok.getText().matches("[iu](8|16|32|64|128|size)|f32|f64|[uUlLfFdD]{1,3}");
+    }
+
+    private static final String LET_MUT = "a variable that changes is declared with `var`: var x: i64 = 0; a `let` never changes";
+
     private static final String TERNARY = "there is no `c ? a : b`; write `if c then a else b`. A `?` after an Option or "
         + "Result, as in `parse_i64(s)?`, takes its value out, or returns its Option.None or Result.Err";
 
@@ -610,6 +681,13 @@ final class SyntaxErrorListener extends BaseErrorListener {
             default -> null;
         };
         if (foreign != null) return foreign;
+        String operator = foreignOperator(tok, prev, expected);
+        if (operator != null) return operator;
+        if (t == ALangLexer.MUT && p == ALangLexer.LET) return LET_MUT;
+        if (literalSuffix(tok, prev)) {
+            return "a number literal has no suffix: it takes the type it is used as (let x: u8 = 1;), or is converted "
+                + "to one, u8(1), f32(1.5)";
+        }
         // `c ? a : b` reads `c?` as the `?` of an Option or Result, and stops at `a`.
         if (p == ALangLexer.QUESTION) return TERNARY;
         if (elseIf(ts, prev)) return "use `else if`";
@@ -697,8 +775,9 @@ final class SyntaxErrorListener extends BaseErrorListener {
         }
         // Only where an operator could follow, or right after an expression that has one: elsewhere (`fn id<T>`,
         // `1 | 2 =>`) it is not about precedence. A shift does not chain (`x << 2 + 1`) and an assert's expression is
-        // followed only by `,` or `;` (`assert x & 1 == 1;`), so there the operator before is what tells.
-        if (isBinaryOperator(t) && prev != null && (expectsOperator(expected) || operatorBefore(ts, tok))) {
+        // followed only by `,` or `;` (`assert x & 1 == 1;`), so there the operator before is what tells. Right after
+        // another operator (`a * *b`, `Option<>`) it is an operand that is missing, which no parentheses give.
+        if (isBinaryOperator(t) && prev != null && !isBinaryOperator(p) && (expectsOperator(expected) || operatorBefore(ts, tok))) {
             if (t == ALangLexer.AND || t == ALangLexer.OR) return "`and` and `or` cannot be mixed without parentheses: (a and b) or c";
             if (t == ALangLexer.EQ || t == ALangLexer.NEQ || t == ALangLexer.LT || t == ALangLexer.LE
                 || t == ALangLexer.GT || t == ALangLexer.GE) {
@@ -708,7 +787,11 @@ final class SyntaxErrorListener extends BaseErrorListener {
             return "bitwise operators (& | ^ << >>) cannot be combined with other operators without parentheses: "
                 + "(a & b) | c, (x << 2) + 1";
         }
-        if (isKeyword(t) && expected != null && expected.contains(ALangLexer.IDENT)) {
+        // `x in xs`: an operator of Python's and JavaScript's.
+        if (t == ALangLexer.IN && endsOperand(p) && !inForHeader(ts, tok)) {
+            return "there is no `in` operator; contains(xs, x) tells whether a list, set, str or map (its keys) has x";
+        }
+        if (isKeyword(t) && expected != null && expected.contains(ALangLexer.IDENT) && nameSlot(p, next(ts, tok))) {
             return "`" + tok.getText() + "` is a reserved word; choose another name";
         }
         if (expected != null && expected.contains(ALangLexer.SEMI) && expected.size() <= 3) {

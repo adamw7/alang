@@ -38,5 +38,5 @@ error[E0201]: operands of `*` have different types: f64 and i64
    |
 13 |     let f: i64 = 2.5 * len(xs);
    |                  ^^^^^^^^^^^^^
-  = hint: convert one side explicitly, e.g. f64(len(xs))
+  = hint: convert the integer to f64: 2.5 * f64(len(xs))
 

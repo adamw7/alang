@@ -772,9 +772,8 @@ final class Functions {
                 for (Arg a : c.args) ck.expr(a.expr(), null);
                 if (!Type.isError(target)) {
                     String receiver = ck.exprText(fa.target);
-                    String mut = ck.modifiesFirstArgument(fa.name) ? "mut " : "";
                     ck.diags.error(Code.E0102, c.span, "there are no methods: `" + receiver + "." + fa.name + "(...)` is not valid",
-                        "pass the value as the first argument: " + fa.name + "(" + mut + receiver + (c.args.isEmpty() ? "" : ", ...") + ")");
+                        ck.methodHint(receiver, fa.name, c.args.size(), target));
                 }
                 return Type.ERROR;
             }

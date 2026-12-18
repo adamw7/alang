@@ -1,0 +1,14 @@
+error[E0203]: `+` needs numbers, found list[i64; 8] and list[i64; 8]
+ --> tests/errors/E0203_join_operators.al:4:10
+  |
+4 |     xs = xs + [2];
+  |          ^^^^^^^^
+  = hint: lists are joined with extend(mut xs, ys), and an element added with push(mut xs, x)
+
+error[E0203]: `*` needs numbers, found str[8] and i64
+ --> tests/errors/E0203_join_operators.al:6:11
+  |
+6 |     print(s * 3);
+  |           ^^^^^
+  = hint: repeat(s, n) is n copies of s: print(repeat("-", 10)), or let line: str[64] = repeat("-", 10);
+

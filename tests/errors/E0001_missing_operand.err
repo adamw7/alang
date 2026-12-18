@@ -1,0 +1,6 @@
+error[E0001]: unexpected '*', expected a statement or expression
+ --> tests/errors/E0001_missing_operand.al:3:16
+  |
+3 |     return a * *b;
+  |                ^
+
