@@ -65,7 +65,7 @@ class ArchitectureTest {
 
     /**
      * Who may depend on whom. Read bottom-up: util, diag, the model (AST and types), then the
-     * parser, interpreter, checker and C backend, with the CLI on top. {@code ast} and
+     * parser, interpreter, checker, verifier and C backend, with the CLI on top. {@code ast} and
      * {@code types} share a layer because they refer to each other (an AST node stores its resolved
      * type; a struct or enum type points at its declaration). Every class must be in a layer, so a
      * new package has to be placed here first.
@@ -76,6 +76,7 @@ class ArchitectureTest {
             .ensureAllClassesAreContainedInArchitecture()
             .layer("Api").definedBy(API)
             .layer("Cli").definedBy(CLI)
+            .layer("Verify").definedBy("alang.verify..")
             .layer("Check").definedBy("alang.check..")
             .layer("Cgen").definedBy("alang.cgen..")
             .layer("Interp").definedBy("alang.interp..")
@@ -86,6 +87,8 @@ class ArchitectureTest {
             .layer("Util").definedBy("alang.util..")
             .whereLayer("Api").mayNotBeAccessedByAnyLayer()
             .whereLayer("Cli").mayOnlyBeAccessedByLayers("Api")
+            .whereLayer("Verify").mayOnlyBeAccessedByLayers("Cli")
+            .whereLayer("Verify").mayOnlyAccessLayers("Interp", "Model", "Diag", "Util")
             .whereLayer("Check").mayOnlyAccessLayers("Interp", "Model", "Diag", "Util")
             .whereLayer("Cgen").mayOnlyAccessLayers("Interp", "Model", "Diag", "Util")
             .whereLayer("Interp").mayOnlyAccessLayers("Model", "Diag", "Util")

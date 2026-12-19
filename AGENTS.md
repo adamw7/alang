@@ -9,6 +9,7 @@ rules: [docs/SPEC.md](docs/SPEC.md); every code: [docs/ERRORS.md](docs/ERRORS.md
 bin/alang check prog.al --json    # 1. diagnostics: code, line, column, message, hint
 bin/alang test  prog.al --json    # 2. run every `test "..." { }` (`traps R0006` must trap, `prints "hi\n"` must print that); --filter X
 bin/alang cover prog.al           #    lines the tests never run: test each that matters
+bin/alang verify prog.al          #    prove no overflow, bad index, failed requires/ensures for ANY input
 bin/alang fuzz  prog.al           # 3. call each tool fn, and a main that reads input, at its limits
 bin/alang run   prog.al < in.txt  # 4. run fn main(); a fn main(input: str[N]) gets all of stdin
 bin/alang fix   prog.al --write   #    apply every `= fix:`: &&, x++, x--, xs.len(), a missing ;, mut or type
@@ -25,6 +26,9 @@ bin/alang debug prog.al --break 12 --json < /dev/null  # every stop at line 12, 
 Fix the **first** diagnostic first, using its `hint`; re-run `check` after every edit. Results are
 deterministic. `fuzz` reports each trap with the smallest arguments still hitting it, and each result JSON cannot
 hold (`bad_result`: NaN, infinity, a str that is not UTF-8): handle that input, or rule it out with `requires`.
+`verify` goes further than tests and fuzzing: it proves each check for every input, or prints the case it
+could not rule out (`fails` when running that case traps). Fix it the same way: handle the case, or state
+it as a `requires`, which each caller must then prove.
 
 To see why a value is wrong, debug instead of adding `print`s: `--break LINE`, `--break fn_name`,
 `--break "12 if i == 3"`, `--test NAME`, `--call TOOL '{...}'`; a trap always stops. Commands come on stdin,

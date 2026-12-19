@@ -1,0 +1,11 @@
+fn search: 9 of 9 check(s) proved
+fn sum_below: 2 of 2 check(s) proved
+fn squares: 3 of 3 check(s) proved
+fn too_many: 0 of 1 check(s) proved
+  49:9: R0004 fails: `out` has room for push
+    counterexample: n = 9 (a call with these arguments traps here)
+fn count_digits: 2 of 2 check(s) proved
+fn digit_sum: 3 of 3 check(s) proved
+fn last_index: 1 of 1 check(s) proved
+fn main: 3 of 3 check(s) proved
+verify: 23 of 24 check(s) proved; 1 not proved, of which 1 fail

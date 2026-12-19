@@ -1,0 +1,9 @@
+fn safe_div: 1 of 2 check(s) proved
+  9:12: R0002 fails: divisor of `100 / x` is not 0
+    counterexample: x = 0 (a call with these arguments traps here)
+fn total: 2 of 2 check(s) proved
+fn first_ok: 3 of 3 check(s) proved
+fn main: 4 of 6 check(s) proved
+  32:11: R0006 fails: `total(...)` meets `requires all(xs, small)`
+  34:11: R0006 not proved: `first_ok(...)` meets `requires all(xs, safe_div)`
+verify: 10 of 13 check(s) proved; 3 not proved, of which 2 fail

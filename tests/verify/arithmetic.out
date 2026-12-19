@@ -1,0 +1,23 @@
+fn midpoint: 2 of 3 check(s) proved
+  7:13: R0001 fails: `lo + hi` fits in i32
+    counterexample: lo = -2147483648, hi = -1 (a call with these arguments traps here)
+fn index_midpoint: 5 of 5 check(s) proved
+fn average: 0 of 2 check(s) proved
+  18:12: R0002 fails: divisor of `total / count` is not 0
+    counterexample: total = 0, count = 0 (a call with these arguments traps here)
+  18:12: R0001 fails: `total / count` fits in i64
+    counterexample: total = -9223372036854775808, count = -1 (a call with these arguments traps here)
+fn safe_average: 2 of 2 check(s) proved
+fn small_percent: 4 of 4 check(s) proved
+fn percent: 3 of 4 check(s) proved
+  38:12: R0001 fails: `part * 100` fits in i64
+    counterexample: part = 92233720368547759, whole = 92233720368547759 (a call with these arguments traps here)
+fn to_byte: 1 of 1 check(s) proved
+fn truncate_byte: 0 of 1 check(s) proved
+  48:12: R0009 fails: `u8(n)`: the value fits in u8
+    counterexample: n = -1 (a call with these arguments traps here)
+fn mask: 3 of 3 check(s) proved
+fn bucket: 2 of 2 check(s) proved
+fn magnitude: 2 of 2 check(s) proved
+fn main: 8 of 8 check(s) proved
+verify: 32 of 37 check(s) proved; 5 not proved, of which 5 fail

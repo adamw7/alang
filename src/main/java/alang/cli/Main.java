@@ -45,6 +45,10 @@ public final class Main {
           test <file.al>               check, then run every `test "..." { }` block
           cover <file.al>              run the tests and report which statements of the program's functions
                                        they run, and which blocks (branches, arms, loop bodies) they enter
+          verify <file.al>             prove that the program's run-time checks never fail, for any input:
+                                       overflow, division by zero, indexes, push, assert, every call's
+                                       `requires` and every `ensures`; name each one not proved, with a
+                                       counterexample
           tools <file.al>              print JSON tool definitions of all `tool fn` functions, with
                                        example arguments from the tests' calls
           call <file.al> <tool> [json] call a tool with a JSON object of arguments (`-`: read it from
@@ -85,15 +89,15 @@ public final class Main {
           version                      print the version
 
         options (an option a command does not take is a usage error):
-          --json             machine-readable output (check, run, test, cover, tools, fuzz, fix, deps,
-                             debug, doc, profile; call always prints JSON)
+          --json             machine-readable output (check, run, test, cover, verify, tools, fuzz, fix,
+                             deps, debug, doc, profile; call always prints JSON)
           --max-steps N      interpreter step budget: statements, and the data they go through (run, test,
                              cover, call, tools, fuzz, serve, debug, profile; default %d, 0 = unlimited)
           --timeout SECONDS  stop a tool call that runs longer, a backstop to the step budget (call, serve;
                              default %d, 0 = unlimited)
           --max-stack BYTES  memory budget: the worst-case stack of each entry point, and the
-                             constants (check, run, test, cover, tools, call, fuzz, serve, build, fix,
-                             debug, doc, profile; default %d = 8 MiB, 0 = unlimited)
+                             constants (check, run, test, cover, verify, tools, call, fuzz, serve, build,
+                             fix, debug, doc, profile; default %d = 8 MiB, 0 = unlimited)
           --filter TEXT      only run tests whose name contains TEXT (test, cover)
           --min PERCENT      fail when the tests run less than PERCENT of the statements (cover)
           --memory           print the per-function memory table (check)
@@ -160,6 +164,7 @@ public final class Main {
         Map.entry("run", Set.of("--json", "--max-steps", "--max-stack", "--hosts", "--replay", "--approve")),
         Map.entry("test", Set.of("--json", "--filter", "--max-steps", "--max-stack")),
         Map.entry("cover", Set.of("--json", "--filter", "--max-steps", "--max-stack", "--min")),
+        Map.entry("verify", Set.of("--json", "--max-stack")),
         Map.entry("tools", Set.of("--json", "--max-steps", "--max-stack")),
         Map.entry("call", Set.of("--json", "--max-steps", "--max-stack", "--timeout", "--hosts", "--replay", "--approve")),
         Map.entry("fuzz", Set.of("--json", "--max-steps", "--max-stack")),
@@ -234,6 +239,7 @@ public final class Main {
     private final TestCommands tests = new TestCommands(this);
     private final ToolCommands toolCommands = new ToolCommands(this);
     private final Explain explainer = new Explain(this);
+    private final VerifyCommand verifier = new VerifyCommand(this);
 
     Main(PrintStream out, PrintStream err) {
         this(out, err, System.in);
@@ -373,6 +379,7 @@ public final class Main {
             case "run" -> runMain(file());
             case "test" -> tests.test(file());
             case "cover" -> tests.cover(file());
+            case "verify" -> verifier.verify(file());
             case "tools" -> toolCommands.tools(file());
             case "call" -> toolCommands.call(file());
             case "fuzz" -> tests.fuzz(file());

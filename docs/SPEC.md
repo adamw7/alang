@@ -1903,3 +1903,68 @@ The debugger only reads: a run under it prints the same output, takes the same s
 place as `alang run`, and the same program, commands and input give the same transcript. The exit code is
 0 when the program ran to its end, 1 when it trapped or a `quit` stopped it, and 2 for a usage error, which a
 `--break` that sets no breakpoint is: the session reports why and ends before the program runs.
+
+## 14. Static verification
+
+`alang verify file.al` proves, for every input, that a run-time check cannot fail, or names the check it
+could not prove with a counterexample. It covers:
+
+- **R0001** overflow of `+ - * / << abs` and the overflow checks of the standard library's integer helpers;
+- **R0002** division and remainder by zero;
+- **R0003** indexes into arrays, lists, strs and deques;
+- **R0004** `push` onto a full list or str, and a str or list conversion that must fit its capacity;
+- **R0005** `assert` and `assert_eq` in a function;
+- **R0006** the `requires` of every function a function calls;
+- **R0007** the `ensures` of the function, at each `return` and at the end of its body;
+- **R0009** an integer conversion that must fit, such as `u8(n)`;
+- **R0012** a shift amount out of range, and `pop` from an empty list.
+
+Each function is verified alone: its `requires` are assumed on entry, a call assumes the callee's `ensures`
+once its `requires` are proved, and a loop is summed up by invariants the verifier infers (each variable the
+loop changes: its bounds against its value before the loop and the iteration count, its order against the
+others). This is sound because the interpreter and the C backend check every contract at run time: a callee
+that breaks its `ensures` traps there, before the caller can rely on it. A call of a function whose body is
+one `return` is read as that expression. Where `all(xs, pred)` holds, every element read from `xs` (until
+`xs` changes) satisfies `pred`; over a list of known length, such as a literal, `all` holds when each
+element does. Integers are exact (no wraparound, no floats), and the prover decides linear integer
+arithmetic; a product or quotient of two variables is bounded rather than known.
+
+```alang
+fn percent(part: i64, whole: i64) -> i64
+    requires whole > 0 and 0 <= part and part <= whole and whole <= 1000000
+    ensures 0 <= result and result <= 100
+{
+    return part * 100 / whole;
+}
+
+test "a quarter" {
+    assert percent(1, 4) == 25;
+}
+```
+
+```text
+fn percent: 4 of 4 check(s) proved
+verify: 4 of 4 check(s) proved
+```
+
+Without `whole <= 1000000`, `part * 100` can overflow, and the verifier finds the case and runs it:
+
+```text
+fn percent: 3 of 4 check(s) proved
+  5:12: R0001 fails: `part * 100` fits in i64
+    counterexample: part = 92233720368547759, whole = 92233720368547759 (a call with these arguments traps here)
+verify: 3 of 4 check(s) proved; 1 not proved, of which 1 fail
+```
+
+A check is **proved**, **not proved** (no proof was found; the counterexample, where there is one, may not
+be a real run: it satisfies what the verifier knows, which is less than the program says), or it **fails**:
+every parameter is an integer or a bool, and calling the function with the counterexample's values traps
+with that code at that check. The prover gives up rather than guess, so a hard check is reported not
+proved, never proved by mistake. The exit code is 0 when every check is proved, else 1; `--json` reports
+`{ok, file, checks, proved, functions: [{name, line, checks: [{line, column, code, check, proved, fails,
+counterexample}]}]}`.
+
+To prove a check, state what it needs as `requires` (callers then prove it at each call), check it in the
+code (`if i < len(xs) { ... }`), or bound the value it depends on. Not covered: the step budget and loop
+limits (R0008), checks inside the standard library's other functions, map keys, floats, and the contents of
+lists and strs beyond their length: a value read from one is any value of its type.
