@@ -79,4 +79,22 @@ class BuiltinsTest {
         }
         assertEquals(List.of(), undocumented);
     }
+
+    /**
+     * FunctionHints answers a call of a name that is no function, with what to call instead. A builtin's name never gets
+     * there, so a hint under one is dead, and was most likely written before the builtin was added: its advice is stale.
+     */
+    @Test
+    void no_function_hint_is_for_a_builtin() {
+        String source = Harness.read(Harness.ROOT.resolve("src/main/java/alang/check/FunctionHints.java"));
+        Matcher labels = Pattern.compile("case ((?:\"[^\"]+\"\\s*,?\\s*)+)->").matcher(source);
+        List<String> dead = new ArrayList<>();
+        while (labels.find()) {
+            Matcher name = Pattern.compile("\"([^\"]+)\"").matcher(labels.group(1));
+            while (name.find()) {
+                if (Builtin.byName(name.group(1)) != null) dead.add(name.group(1) + ": a builtin, so its hint is never given");
+            }
+        }
+        assertEquals(List.of(), dead);
+    }
 }

@@ -333,6 +333,16 @@ final class BuiltinCalls {
             }
             case SQRT, FLOOR, CEIL, ROUND, TRUNC, EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN -> {
                 double d = (Double) arg(c, 0, slots);
+                if (args.size() == 2) {
+                    long n = num(c, 1, slots);
+                    PrimKind k = Type.kind(args.get(1).expr().type);
+                    if (!inRange(k, n, Format.MAX_DECIMALS)) {
+                        throw new Trap(Code.R0013, c.span, "round() needs 0 to " + Format.MAX_DECIMALS + " decimals, found "
+                            + IntOps.toString(k, n));
+                    }
+                    interp.meter.units(Meter.floatText(d));
+                    yield Stdlib.roundTo(d, (int) n, Type.kind(c.type) == PrimKind.F32);
+                }
                 interp.meter.units(Meter.FLOAT_MATH);
                 double r = switch (c.builtin) {
                     case SQRT -> Math.sqrt(d);
@@ -599,7 +609,12 @@ final class BuiltinCalls {
                     Type.kind(args.get(2).expr().type), c.span, interp.meter);
             }
             case TRIM, TRIM_START, TRIM_END -> {
-                yield Stdlib.trim(str(c, 0, slots), c.builtin != Builtin.TRIM_END, c.builtin != Builtin.TRIM_START, interp.meter);
+                StrV s = str(c, 0, slots);
+                if (args.size() == 2) {
+                    byte[] chars = Stdlib.pattern(arg(c, 1, slots), interp.meter);
+                    yield Stdlib.trimChars(s, chars, c.builtin != Builtin.TRIM_END, c.builtin != Builtin.TRIM_START, interp.meter);
+                }
+                yield Stdlib.trim(s, c.builtin != Builtin.TRIM_END, c.builtin != Builtin.TRIM_START, interp.meter);
             }
             case IS_UTF8 -> Stdlib.isUtf8(str(c, 0, slots), interp.meter);
             case CHAR_COUNT -> Stdlib.charCount(str(c, 0, slots), interp.meter);
@@ -973,11 +988,12 @@ final class BuiltinCalls {
                 if (Interpreter.stored(o)) v = Values.copy(v, interp.meter);
                 yield option(Values.coerce(v, optionPayload(c), interp.meter));
             }
-            case SPLIT_ONCE -> {
+            case SPLIT_ONCE, RSPLIT_ONCE -> {
                 StrV s = str(c, 0, slots);
                 byte[] sep = Stdlib.pattern(arg(c, 1, slots), interp.meter);
-                if (sep.length == 0) throw new Trap(Code.R0013, c.span, "split_once separator is empty");
-                int at = Stdlib.find(s.b, s.len, sep, 0, interp.meter);
+                if (sep.length == 0) throw new Trap(Code.R0013, c.span, c.builtin.name + " separator is empty");
+                int at = c.builtin == Builtin.SPLIT_ONCE ? Stdlib.find(s.b, s.len, sep, 0, interp.meter)
+                    : Stdlib.findLast(s.b, s.len, sep, interp.meter);
                 if (at < 0) yield option(null);
                 // Each piece has the capacity of its element of the result, at least that of s.
                 List<Type> caps = ((Type.TupleT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)).elems();

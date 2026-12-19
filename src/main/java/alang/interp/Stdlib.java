@@ -6,7 +6,9 @@ import alang.diag.*;
 import alang.interp.Values.*;
 import alang.types.*;
 import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -288,6 +290,18 @@ final class Stdlib {
     }
 
     /** Halves away from zero, as C's round(); exact, since d - trunc(d) and trunc(d) +- 1 are. */
+    /**
+     * round(d, decimals): the float (an f32 with f32) nearest to the exact value of d rounded to that many digits
+     * after the point, halves away from zero, with the sign of d. NaN, the infinities and floats too large to have a
+     * fraction are d.
+     */
+    static double roundTo(double d, int decimals, boolean f32) {
+        if (Double.isNaN(d) || Double.isInfinite(d) || Math.abs(d) >= (f32 ? 0x1p23 : 0x1p52)) return d;
+        String text = new BigDecimal(d).setScale(decimals, RoundingMode.HALF_UP).toString();
+        double r = f32 ? Float.parseFloat(text) : Double.parseDouble(text);
+        return Math.copySign(r, d);
+    }
+
     static double round(double d) {
         if (Double.isNaN(d) || Double.isInfinite(d)) return d;
         double t = trunc(d);
@@ -659,6 +673,49 @@ final class Stdlib {
         while (front && start < end && isSpace(s.b[start] & 0xFF)) start++;
         while (back && end > start && isSpace(s.b[end - 1] & 0xFF)) end--;
         return new StrV(Arrays.copyOfRange(s.b, start, end), end - start, s.cap);
+    }
+
+    /**
+     * trim(s, chars), trim_start and trim_end: s without the characters of chars at its start (front) and end (back).
+     * A character is a well-formed UTF-8 sequence, or a byte that starts none (see {@link #utf8Next}); one at the end
+     * is the shortest well-formed sequence that ends there, or else the last byte. It is removed when chars has the
+     * same bytes as one of its own characters. It costs the bytes of s and of chars for each character it looks at.
+     */
+    static StrV trimChars(StrV s, byte[] chars, boolean front, boolean back, Meter cost) {
+        cost.bytes((long) s.cap + s.len);
+        int start = 0;
+        int end = s.len;
+        while (front && start < end) {
+            int l = (int) (utf8Next(s.b, end, start) & 7);
+            if (!hasChar(chars, s.b, start, l, cost)) break;
+            start += l;
+        }
+        while (back && end > start) {
+            int l = lastCharLength(s.b, start, end);
+            if (!hasChar(chars, s.b, end - l, l, cost)) break;
+            end -= l;
+        }
+        return new StrV(Arrays.copyOfRange(s.b, start, end), end - start, s.cap);
+    }
+
+    /** The length of the character that ends at b[end - 1], b[start..end) being looked at: see {@link #trimChars}. */
+    private static int lastCharLength(byte[] b, int start, int end) {
+        for (int k = 1; k <= 4 && end - k >= start; k++) {
+            long d = utf8Next(b, end, end - k);
+            if ((d & 0x80) != 0 && (d & 7) == k) return k;
+        }
+        return 1;
+    }
+
+    /** Whether the l bytes b[at..at + l) are one of the characters of chars. */
+    private static boolean hasChar(byte[] chars, byte[] b, int at, int l, Meter cost) {
+        cost.bytes(chars.length);
+        for (int i = 0; i < chars.length; ) {
+            int k = (int) (utf8Next(chars, chars.length, i) & 7);
+            if (k == l && Arrays.equals(chars, i, i + k, b, at, at + l)) return true;
+            i += k;
+        }
+        return false;
     }
 
     /** Whether a position is within 0..len; a u64 above 2^63 is a negative long, and so is not. */

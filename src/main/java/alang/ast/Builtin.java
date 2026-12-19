@@ -163,7 +163,11 @@ public enum Builtin {
     SQRT(Group.MATH, true, "sqrt", "sqrt(x) -> f", "Square root of an f32/f64."),
     FLOOR(Group.MATH, true, "floor", "floor(x) -> f", "Largest integral value not greater than x (f32/f64)."),
     CEIL(Group.MATH, true, "ceil", "ceil(x) -> f", "Smallest integral value not less than x (f32/f64)."),
-    ROUND(Group.MATH, true, "round", "round(x) -> f", "Nearest integral value, halves away from zero: round(2.5) is 3.0 (f32/f64)."),
+    ROUND(Group.MATH, true, "round", "round(x) -> f",
+        "Nearest integral value, halves away from zero: round(2.5) is 3.0 (f32/f64). round(x, decimals), decimals an "
+            + "integer from 0 to 20 (traps (R0013) otherwise), rounds to that many digits after the point instead: the "
+            + "float nearest to the exact value of x rounded there, halves away from zero, so round(2.345678, 2) is "
+            + "2.35 and round(x, 0) is round(x). NaN and infinities are left as they are. For text, fixed(x, decimals)."),
     TRUNC(Group.MATH, true, "trunc", "trunc(x) -> f", "x without its fraction, rounded toward zero: trunc(-2.7) is -2.0 (f32/f64)."),
     EXP(Group.MATH, true, "exp", "exp(x) -> f", "e to the power x (f32/f64)."),
     LOG(Group.MATH, true, "log", "log(x) -> f", "Natural logarithm of x (f32/f64): -inf for 0, NaN below 0."),
@@ -239,11 +243,16 @@ public enum Builtin {
     SLICE(Group.TEXT, true, "slice", "slice(xs, from, to) -> T",
         "A copy of the elements from..to (half-open) of a str, list or array, of the same type (a list for an array). "
             + "Traps (R0003) unless 0 <= from <= to <= len(xs)."),
-    TRIM(Group.TEXT, true, "trim", "trim(s) -> str[N]", "s without the ASCII whitespace at its start and end."),
+    TRIM(Group.TEXT, true, "trim", "trim(s) -> str[N]",
+        "s without the ASCII whitespace at its start and end. trim(s, chars) removes instead every character of chars, a "
+            + "str (any of its characters, whole UTF-8 ones) or a u8 byte, from both ends: trim(\"//a/b//\", '/') is "
+            + "\"a/b\", trim(\"-- x --\", \"- \") is \"x\"; with chars \"\" nothing is removed."),
     TRIM_START(Group.TEXT, true, "trim_start", "trim_start(s) -> str[N]",
-        "s without the ASCII whitespace at its start: trim_start(\"  a \") is \"a \"."),
+        "s without the ASCII whitespace at its start: trim_start(\"  a \") is \"a \". trim_start(s, chars) removes the "
+            + "characters of chars instead, as trim(s, chars) does: trim_start(\"007\", '0') is \"7\"."),
     TRIM_END(Group.TEXT, true, "trim_end", "trim_end(s) -> str[N]",
-        "s without the ASCII whitespace at its end: trim_end(\"  a \") is \"  a\"."),
+        "s without the ASCII whitespace at its end: trim_end(\"  a \") is \"  a\". trim_end(s, chars) removes the "
+            + "characters of chars instead, as trim(s, chars) does: trim_end(\"2.500\", '0') is \"2.5\"."),
     STRIP_PREFIX(Group.TEXT, true, "strip_prefix", "strip_prefix(s, prefix) -> str[N]",
         "s without prefix (a str or u8 byte) at its start, or s unchanged if it does not start with it, as a str of the "
             + "capacity of s: strip_prefix(\"v1.2\", 'v') is \"1.2\". starts_with(s, prefix) tells which."),
@@ -402,6 +411,11 @@ public enum Builtin {
         "The text before and after the first occurrence of sep (a non-empty str or a u8 byte) in s, each a str of the "
             + "capacity of s (or of the wider strs of the Option it is stored as), or Option.None if s has no sep: split_once(\"k=v=w\", '=') is Option.Some((\"k\", \"v=w\")). "
             + "Traps (R0013) if sep is empty."),
+    RSPLIT_ONCE(Group.TEXT, true, "rsplit_once", "rsplit_once(s, sep) -> Option<(str[N], str[N])>",
+        "split_once from the other end: the text before and after the last occurrence of sep (a non-empty str or a u8 "
+            + "byte) in s, each a str of the capacity of s (or of the wider strs of the Option it is stored as), or "
+            + "Option.None if s has no sep: rsplit_once(\"a.tar.gz\", '.') is Option.Some((\"a.tar\", \"gz\")). Traps "
+            + "(R0013) if sep is empty."),
     REPEAT(Group.TEXT, true, "repeat", "repeat(s, n) -> str[N]",
         "The str or u8 byte s, n times over: repeat(\"ab\", 3) is \"ababab\", repeat('-', 10) a rule of dashes. Its type is "
             + "that of the variable it is stored in. Traps (R0013) if n < 0, and (R0004) if the result does not fit."),

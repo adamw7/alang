@@ -131,6 +131,17 @@ final class BuiltinCalls {
                 return numbersArg(b, args.get(0));
             }
             case SQRT, FLOOR, CEIL, ROUND, TRUNC, EXP, LOG, LOG2, LOG10, SIN, COS, TAN, ASIN, ACOS, ATAN, CBRT, TANH -> {
+                if (b == Builtin.ROUND && args.size() == 2) {
+                    Type x = ck.value(args.get(0), Type.isFloat(expected) ? expected : Type.F64);
+                    intArg(b, args.get(1), "the number of decimals");
+                    if (Type.isError(x)) return x;
+                    if (!Type.isFloat(x)) {
+                        return ck.error(Code.E0201, args.get(0).span(), "round() needs f32 or f64, found " + x,
+                            Type.isInt(x) ? "an integer is already whole: round a float, round(f64(" + ck.exprText(args.get(0).expr())
+                                + "), 2), or an integer to hundreds with div_round(n, 100) * 100" : null);
+                    }
+                    return x;
+                }
                 if (!arity(c, 1)) return Type.ERROR;
                 Type t = ck.value(args.get(0), Type.F64);
                 if (Type.isError(t)) return t;
@@ -319,6 +330,11 @@ final class BuiltinCalls {
                 return ck.error(Code.E0203, args.get(0).span(), "slice() needs a str, list or array, found " + t);
             }
             case TRIM, TRIM_START, TRIM_END, CAPITALIZE, COLLAPSE_SPACE -> {
+                if (args.size() == 2 && (b == Builtin.TRIM || b == Builtin.TRIM_START || b == Builtin.TRIM_END)) {
+                    Type t = textArg(b, args.get(0));
+                    textPattern(b, args.get(1), "the characters it removes");
+                    return t;
+                }
                 if (!arity(c, 1)) return Type.ERROR;
                 return textArg(b, args.get(0));
             }
@@ -786,7 +802,7 @@ final class BuiltinCalls {
                 if (b == Builtin.RE_REPLACE) textPattern(b, args.get(2), "the replacement");
                 return storedType(c, b, expected);
             }
-            case SPLIT_ONCE -> {
+            case SPLIT_ONCE, RSPLIT_ONCE -> {
                 if (!arity(c, 2)) return Type.ERROR;
                 Type t = textArg(b, args.get(0));
                 textPattern(b, args.get(1), "the separator");

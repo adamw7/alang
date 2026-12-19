@@ -363,7 +363,7 @@
     "name": "round",
     "group": "math",
     "signature": "round(x) -> f",
-    "description": "Nearest integral value, halves away from zero: round(2.5) is 3.0 (f32/f64)."
+    "description": "Nearest integral value, halves away from zero: round(2.5) is 3.0 (f32/f64). round(x, decimals), decimals an integer from 0 to 20 (traps (R0013) otherwise), rounds to that many digits after the point instead: the float nearest to the exact value of x rounded there, halves away from zero, so round(2.345678, 2) is 2.35 and round(x, 0) is round(x). NaN and infinities are left as they are. For text, fixed(x, decimals)."
   },
   {
     "name": "trunc",
@@ -585,19 +585,19 @@
     "name": "trim",
     "group": "text",
     "signature": "trim(s) -> str[N]",
-    "description": "s without the ASCII whitespace at its start and end."
+    "description": "s without the ASCII whitespace at its start and end. trim(s, chars) removes instead every character of chars, a str (any of its characters, whole UTF-8 ones) or a u8 byte, from both ends: trim(\"//a/b//\", '/') is \"a/b\", trim(\"-- x --\", \"- \") is \"x\"; with chars \"\" nothing is removed."
   },
   {
     "name": "trim_start",
     "group": "text",
     "signature": "trim_start(s) -> str[N]",
-    "description": "s without the ASCII whitespace at its start: trim_start(\"  a \") is \"a \"."
+    "description": "s without the ASCII whitespace at its start: trim_start(\"  a \") is \"a \". trim_start(s, chars) removes the characters of chars instead, as trim(s, chars) does: trim_start(\"007\", '0') is \"7\"."
   },
   {
     "name": "trim_end",
     "group": "text",
     "signature": "trim_end(s) -> str[N]",
-    "description": "s without the ASCII whitespace at its end: trim_end(\"  a \") is \"  a\"."
+    "description": "s without the ASCII whitespace at its end: trim_end(\"  a \") is \"  a\". trim_end(s, chars) removes the characters of chars instead, as trim(s, chars) does: trim_end(\"2.500\", '0') is \"2.5\"."
   },
   {
     "name": "strip_prefix",
@@ -790,6 +790,12 @@
     "group": "text",
     "signature": "split_once(s, sep) -> Option<(str[N], str[N])>",
     "description": "The text before and after the first occurrence of sep (a non-empty str or a u8 byte) in s, each a str of the capacity of s (or of the wider strs of the Option it is stored as), or Option.None if s has no sep: split_once(\"k=v=w\", '=') is Option.Some((\"k\", \"v=w\")). Traps (R0013) if sep is empty."
+  },
+  {
+    "name": "rsplit_once",
+    "group": "text",
+    "signature": "rsplit_once(s, sep) -> Option<(str[N], str[N])>",
+    "description": "split_once from the other end: the text before and after the last occurrence of sep (a non-empty str or a u8 byte) in s, each a str of the capacity of s (or of the wider strs of the Option it is stored as), or Option.None if s has no sep: rsplit_once(\"a.tar.gz\", '.') is Option.Some((\"a.tar\", \"gz\")). Traps (R0013) if sep is empty."
   },
   {
     "name": "repeat",
