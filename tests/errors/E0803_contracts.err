@@ -1,0 +1,28 @@
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through sent(), and may come from the untrusted reply of fetch (line 30)
+  --> tests/errors/E0803_contracts.al:28:18
+   |
+28 |     ensures sent(result)
+   |                  ^^^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through before() and sent(), and may come from the untrusted reply of fetch (line 34)
+  --> tests/errors/E0803_contracts.al:35:26
+   |
+35 |     let a: bool = before(page);
+   |                          ^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through after() and sent(), and may come from the untrusted reply of fetch (line 34)
+  --> tests/errors/E0803_contracts.al:36:25
+   |
+36 |     let b: bool = after(page);
+   |                         ^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+
+error[E0803]: `to` of host fn send takes no untrusted data, but this goes there through note() and sent(), and may come from the untrusted reply of fetch (line 34)
+  --> tests/errors/E0803_contracts.al:37:24
+   |
+37 |     let c: bool = note(page);
+   |                        ^^^^
+  = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
+

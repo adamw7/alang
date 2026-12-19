@@ -138,7 +138,8 @@ final class Taint {
     private Summary summary(FnDecl f) {
         Summary s = summaries.get(f);
         if (s != null) return s;
-        if (f.host || !inProgress.add(f)) return new Summary();  // a cycle cannot be: the program has no recursion
+        // A host fn has no body, but its `requires` clauses run before each call of it, on its arguments.
+        if ((f.host && f.requires.isEmpty()) || !inProgress.add(f)) return new Summary();  // a cycle cannot be: the program has no recursion
         s = new Analysis(f).run();
         inProgress.remove(f);
         summaries.put(f, s);
@@ -155,19 +156,18 @@ final class Taint {
     /** For each parameter of {@code g} that takes no untrusted data, directly or further on, the place it reaches. */
     private Map<Integer, List<Sink>> sinksOf(FnDecl g) {
         Map<Integer, List<Sink>> out = new TreeMap<>();
-        if (!g.host) {
-            summary(g).sinks.forEach((i, ss) -> {
-                List<Sink> l = new ArrayList<>();
-                for (Sink s : ss) l.add(s.through(g.name));
-                out.put(i, l);
-            });
-            return out;
-        }
+        // What its body, and its `requires` and `ensures` clauses (all a host fn has), pass on to other host fns.
+        summary(g).sinks.forEach((i, ss) -> {
+            List<Sink> l = new ArrayList<>();
+            for (Sink s : ss) l.add(s.through(g.name));
+            out.put(i, l);
+        });
+        if (!g.host) return out;
         for (int i = 0; i < g.params.size(); i++) {
             Param p = g.params.get(i);
             // `untrusted` takes outside data of every source; `untrusted<web>` only that of those it names.
             if (p.untrusted() && p.sources().isEmpty()) continue;
-            out.put(i, List.of(new Sink(g.name, p.name(), List.of(), Set.copyOf(p.sources()))));
+            out.computeIfAbsent(i, k -> new ArrayList<>()).add(new Sink(g.name, p.name(), List.of(), Set.copyOf(p.sources())));
         }
         return out;
     }
@@ -189,7 +189,12 @@ final class Taint {
             // Each pass can only add to what a variable holds, and there are finitely many labels: it ends.
             do {
                 changed = false;
+                // `requires` runs on the arguments before the body, `ensures` on its result after it: both can call
+                // functions, and so pass data on to host fns, as the body can.
+                for (Expr r : fn.requires) expr(r);
                 block(fn.body);
+                if (fn.resultVar != null) assign(fn.resultVar, summary.result);
+                for (Expr e : fn.ensures) expr(e);
             } while (changed);
             for (int i = 0; i < fn.paramVars.size(); i++) {
                 if (fn.paramVars.get(i).byRef) summary.mutOut.put(i, env.get(fn.paramVars.get(i)));
