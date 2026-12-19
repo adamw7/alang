@@ -155,27 +155,43 @@ async function startingFrom(f, what) {
 }
 
 /**
- * The code actions for a range, as `vscode.executeCodeActionProvider` gives them, asked for again when the answer
- * is empty. VS Code drops a code action request, and answers it with no actions at all, when the set of code
- * action providers for the file changes while the request runs: when a built-in extension that started with VS
- * Code (git, Copilot, ...) registers one. Four times on CI, the first request of "Apply every ALang fix" got nothing
- * that way, a moment after the extension had published the diagnostics it fixes. Only an empty answer is asked
- * again, and the provider still has to offer every action the test asserts.
+ * The code actions for a range, as `vscode.executeCodeActionProvider` gives them, asked for again until the answer
+ * holds the ones the test needs (`want`). An answer can come too early for the extension's actions in two ways:
+ *
+ * - VS Code drops a code action request, and answers it with no actions at all, when the set of code action
+ *   providers for the file changes while the request runs: when a built-in extension that started with VS Code
+ *   (git, Copilot, ...) registers one. Four times on CI, the first request of "Apply every ALang fix" got nothing
+ *   that way, a moment after the extension had published the diagnostics it fixes.
+ * - The request runs in VS Code's main process, which gives the providers the diagnostics it has for the range,
+ *   and diagnostics the extension has just set reach it a moment later. Until then the extension's provider has
+ *   nothing to fix, while VS Code's own AI actions ("Fix", "Explain", "Modify", in recent stable releases) are offered
+ *   for any range: once on CI, the quick fix test got only those, just after the test before had seen E0001.
+ *
+ * Only the timing is forgiven: within the time allowed, the provider still has to offer every action `want` asks
+ * for, and the test then asserts on that answer.
  */
-async function codeActions(doc, range, kind) {
+async function codeActions(doc, range, kind, want) {
   const args = kind === undefined ? [doc.uri, range] : [doc.uri, range, kind];
+  const name = path.basename(doc.uri.fsPath);
   const start = Date.now();
   let tries = 0;
+  let last = [];
+  const titles = (actions) => JSON.stringify(actions.map((a) => a.title));
   const actions = await until(async () => {
     tries++;
-    const got = await vscode.commands.executeCommand('vscode.executeCodeActionProvider', ...args);
-    return got && got.length > 0 && got;
-  }, () => `code actions for ${path.basename(doc.uri.fsPath)} ${JSON.stringify(range)}${kind ? ` of kind ${kind}` : ''}`
-    + ` (asked ${tries} times); the diagnostics there: ${JSON.stringify(alangDiagnostics(path.basename(doc.uri.fsPath)).map(codeOf))}`,
-  10000);
-  if (tries > 1) console.log(`        note: VS Code gave no code actions ${tries - 1} time(s), and these after ${Date.now() - start} ms`);
+    last = (await vscode.commands.executeCommand('vscode.executeCodeActionProvider', ...args)) || [];
+    return last.length > 0 && want(last) && last;
+  }, () => `code actions for ${name} ${JSON.stringify(range)}${kind ? ` of kind ${kind}` : ''} (asked ${tries} times);`
+    + ` the last answer: ${titles(last)}; the diagnostics there: ${JSON.stringify(alangDiagnostics(name).map(codeOf))}`,
+  20000);
+  if (tries > 1) {
+    console.log(`        note: VS Code gave other code actions ${tries - 1} time(s), and these after ${Date.now() - start} ms: ${titles(actions)}`);
+  }
   return actions;
 }
+
+/** A quick fix that changes the file, as the lightbulb offers it. */
+const quickFix = (a) => a.kind && a.kind.value === 'quickfix' && a.edit;
 
 /**
  * Waits for the built-in extensions that start with VS Code (activation event `*` or `onStartupFinished`) to be
@@ -238,9 +254,10 @@ test('opening a file reports the first error, at the right place, linked to its 
 test('the quick fix replaces && with and, and saving re-checks', async () => {
   const doc = await open('main.al');
   const andAnd = await startingFrom(() => alangDiagnostics('main.al').find((d) => codeOf(d) === 'E0001'), 'E0001 on main.al');
-  const actions = await codeActions(doc, andAnd.range);
-  assert.ok(actions.some((a) => a.title === 'Explain E0001'), actions.map((a) => a.title).join(', '));
-  const fix = actions.find((a) => a.kind && a.kind.value === 'quickfix' && a.edit);
+  const explains = (a) => a.title === 'Explain E0001';
+  const actions = await codeActions(doc, andAnd.range, undefined, (as) => as.some(explains) && as.some(quickFix));
+  assert.ok(actions.some(explains), actions.map((a) => a.title).join(', '));
+  const fix = actions.find(quickFix);
   assert.ok(fix, 'a quick fix');
   assert.ok(await vscode.workspace.applyEdit(fix.edit));
   assert.match(doc.getText(), /if x > 0 and true/);
@@ -254,8 +271,10 @@ test('Apply every ALang fix, then errors in an imported file show on that file',
   const doc = await open('main.al');
   await startingFrom(() => alangDiagnostics('main.al').find((d) => codeOf(d) === 'E0219'), 'E0219 on main.al');
   // Asked for exactly as "editor.codeActionsOnSave": {"source.fixAll.alang": "explicit"} asks.
-  const actions = await codeActions(doc, new vscode.Range(0, 0, 0, 0), vscode.CodeActionKind.SourceFixAll.append('alang').value);
-  const all = actions.find((a) => a.title === 'Apply every ALang fix');
+  const fixesAll = (a) => a.title === 'Apply every ALang fix';
+  const actions = await codeActions(doc, new vscode.Range(0, 0, 0, 0), vscode.CodeActionKind.SourceFixAll.append('alang').value,
+    (as) => as.some(fixesAll));
+  const all = actions.find(fixesAll);
   assert.ok(all, actions.map((a) => a.title).join(', '));
   assert.ok(await vscode.workspace.applyEdit(all.edit));
   assert.match(doc.getText(), /let x: i64 = 1;/);
