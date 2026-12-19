@@ -1677,7 +1677,8 @@ which of its data comes from outside, and the checker follows it:
   the program and its caller alone. A tool's own parameters, `main`'s input and constants are trusted: they come
   from the caller, whom the tool works for.
 - **Rejected (E0803)**: a value that may come from an untrusted reply as the argument of a parameter not
-  `untrusted`, also where a program function passes it on to one (the message names the path).
+  `untrusted`, also where a program function passes it on to one, in its body or its `requires` and `ensures`
+  clauses, or the `requires` of a host fn does (the message names the path).
 - **Named sources**: `-> untrusted<web> T` names the one source a reply is from, and
   `text: untrusted<web, docs> str[1024]` takes outside data from those sources only, so a channel open to web text
   takes no email: data from another source, or from a reply naming none, is E0803 there. A plain `untrusted`

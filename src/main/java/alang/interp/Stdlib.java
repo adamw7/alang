@@ -289,7 +289,6 @@ final class Stdlib {
         return new Trap(Code.R0013, at, "clamp needs lo <= hi, found lo " + text(lo, t) + " and hi " + text(hi, t));
     }
 
-    /** Halves away from zero, as C's round(); exact, since d - trunc(d) and trunc(d) +- 1 are. */
     /**
      * round(d, decimals): the float (an f32 with f32) nearest to the exact value of d rounded to that many digits
      * after the point, halves away from zero, with the sign of d. NaN, the infinities and floats too large to have a
@@ -302,6 +301,7 @@ final class Stdlib {
         return Math.copySign(r, d);
     }
 
+    /** Halves away from zero, as C's round(); exact, since d - trunc(d) and trunc(d) +- 1 are. */
     static double round(double d) {
         if (Double.isNaN(d) || Double.isInfinite(d)) return d;
         double t = trunc(d);
