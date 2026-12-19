@@ -1,0 +1,16 @@
+fn clamp_percent: 3 of 3 check(s) proved
+fn scale: 1 of 1 check(s) proved
+fn scaled: 1 of 1 check(s) proved
+fn scaled_badly: 0 of 1 check(s) proved
+  27:12: R0006 fails: `scale(...)` meets `requires p >= 0 and p <= 100`
+    counterexample: x = -1 (a call with these arguments traps here)
+fn sign_of: 4 of 5 check(s) proved
+  32:13: R0001 fails: `result * x` fits in i64
+    counterexample: x = -9223372036854775808 (a call with these arguments traps here)
+fn wrong_max: 1 of 2 check(s) proved
+  41:13: R0007 fails: ensures result >= a and result >= b at the return on line 46
+    counterexample: a = -1, b = 0 (a call with these arguments traps here)
+fn checked: 2 of 3 check(s) proved
+  51:5: R0005 fails: assert n != 7
+    counterexample: n = 7 (a call with these arguments traps here)
+verify: 12 of 16 check(s) proved; 4 not proved, of which 4 fail

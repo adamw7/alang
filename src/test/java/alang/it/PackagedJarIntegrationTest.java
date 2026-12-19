@@ -48,7 +48,7 @@ class PackagedJarIntegrationTest {
         Alang.Result r = Alang.run(dir, "help");
         assertEquals(0, r.code(), r::toString);
         for (String command : List.of("check", "run", "test", "tools", "call", "fuzz", "serve", "build", "fmt", "fix",
-                "debug", "deps", "explain")) {
+                "debug", "deps", "explain", "verify")) {
             assertTrue(r.out().contains("\n  " + command + " "), () -> command + " is missing from help:\n" + r);
         }
     }

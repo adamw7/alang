@@ -71,6 +71,7 @@ flowchart TB
         parse["<b>Parser</b><br/><i>[Component: alang.parse]</i><br/><br/>Nesting limit, a quick pass that a file with a syntax error leaves to the full LL parse, syntax-error hints, parse tree to AST"]
         check["<b>Checker</b><br/><i>[Component: alang.check]</i><br/><br/>Types, names, constants, calls of builtins, recursion ban, memory bound"]
         interp["<b>Interpreter</b><br/><i>[Component: alang.interp]</i><br/><br/>Reference semantics, the standard library, step budget, traps and their hints, formatting, JSON mapping"]
+        verify["<b>Verifier</b><br/><i>[Component: alang.verify]</i><br/><br/>Symbolic execution of each function, loop invariants, a deterministic prover for linear integer arithmetic; confirms each counterexample by a run"]
         cgen["<b>C backend</b><br/><i>[Component: alang.cgen]</i><br/><br/>Checked AST to one heap-free C99 file with the prelude"]
         gen["<b>Generated parser</b><br/><i>[Component: alang.parser, ANTLR 4]</i><br/><br/>ALangLexer and ALangParser"]
         model["<b>Model</b><br/><i>[Component: alang.ast, alang.types]</i><br/><br/>AST nodes, builtins and types; annotated once by the checker"]
@@ -85,6 +86,9 @@ flowchart TB
     cli -- "Checker.check" --> check
     cli -- "Runs main, tests, tools" --> interp
     cli -- "CGen.generate" --> cgen
+    cli -- "Verifier.verify" --> verify
+    verify -- "Reads" --> model
+    verify -- "Runs counterexamples" --> interp
     parse -- "Lexes and parses" --> gen
     parse -- "Builds the AST" --> model
     check -- "Annotates the AST" --> model
@@ -98,16 +102,19 @@ flowchart TB
     classDef container fill:#438dd5,stroke:#2e6295,color:#fff
     classDef component fill:#85bbf0,stroke:#5d82a8,color:#000
     class launcher,programs container
-    class api,cli,parse,check,interp,cgen,gen,model,diag,util component
+    class api,cli,parse,check,interp,verify,cgen,gen,model,diag,util component
     style jar fill:none,stroke:#888,stroke-dasharray:6 4
 ```
 
 Every component reports through Diagnostics and may use JSON. The rules, from
 [`ArchitectureTest`](../src/test/java/alang/ArchitectureTest.java):
 
-- **Layers**, bottom-up: JSON, Diagnostics, Model; Parser, Interpreter, Checker, C backend; CLI; API. Only
+- **Layers**, bottom-up: JSON, Diagnostics, Model; Parser, Interpreter, Checker, C backend, Verifier; CLI; API. Only
   the API uses the CLI, so a host's call runs exactly as `alang call`; its public methods use only JDK and
   `alang.api` types.
+- **A proof is deterministic and sound**: the verifier uses no solver outside the jar, its own prover gives
+  up (not proved) rather than guess, and `VerifierTest` holds every trap of the test programs, run as written
+  and with edge arguments, against the checks it proved.
 - **One value per constant**: the checker evaluates constants with `Interpreter.evalConst`; the C backend
   turns those values into C initializers.
 - **A builtin is a `Builtin` constant and three `BuiltinCalls`**: the constant (model) holds name, signature,

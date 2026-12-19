@@ -1,0 +1,10 @@
+fn apply: 7 of 7 check(s) proved
+fn day_kind: 1 of 1 check(s) proved
+fn first_byte: 1 of 1 check(s) proved
+fn last_byte: 1 of 2 check(s) proved
+  57:12: R0003 not proved: index `len(s) - 1` of `s` in bounds
+    counterexample: len(s) = 0
+fn halve: 6 of 6 check(s) proved
+fn quarter: 3 of 3 check(s) proved
+fn main: 4 of 4 check(s) proved
+verify: 23 of 24 check(s) proved; 1 not proved

@@ -326,6 +326,9 @@ Desktop ([Tools in an agent host](#tools-in-an-agent-host)).
 Also:
 
 - `alang cover average.al` lists lines no test runs (here `main`'s); `--min 90` fails below 90%.
+- `alang verify average.al` proves, for every input, the checks a run makes: overflow, division by zero,
+  indexes, each call's `requires` and each `ensures`; it shows a counterexample for each it cannot prove.
+  Here it proves all 5: with every score in 0..100 and at most 8 of them, `sum += s` cannot overflow.
 - `alang debug` stops at a line, function or condition and shows variables:
 
   ```
@@ -476,6 +479,7 @@ line-by-line input, contracts, packages.
 | `run FILE` | Run `fn main()`; `fn main(input: str[N])` gets all of stdin |
 | `test FILE [--filter TEXT]` | Run the `test` blocks (`traps R0006` must trap; `prints "hi\n"` must print exactly that) |
 | `cover FILE [--filter TEXT] [--min PERCENT]` | Run the tests; report statements and blocks (branches, arms, loop bodies) entered, and lines never run; `--min` fails below that share |
+| `verify FILE [--json]` | Prove that no run-time check (overflow, division by zero, index, push, `assert`, each call's `requires`, each `ensures`) can fail, for any input; name each one not proved, with a counterexample, and run it to show those that fail ([SPEC.md §14](docs/SPEC.md#14-static-verification)) |
 | `tools FILE` | JSON tool definitions for every `tool fn` |
 | `call FILE TOOL [JSON \| -] [--timeout S]` | Call a tool; `-` reads arguments from stdin, none means `{}` |
 | `fuzz FILE` | Call every tool, and a `main` that reads input, at its limits, then with mutations that reach new code; report each trap with the smallest arguments found, and each result JSON cannot hold (`bad_result`) |
