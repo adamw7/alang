@@ -716,9 +716,11 @@ jobs:
             maven-${{ runner.os }}-${{ runner.arch }}-test-
             maven-${{ runner.os }}-${{ runner.arch }}-
 
+      # This campaign alone takes 4 to 6 minutes, past the 360 s pom.xml gives the whole default test run, so
+      # it gets its own limit: 9 minutes, still under the step's 10 so that Surefire stops a hang and dumps threads.
       - name: Fuzz the checker and interpreter
         timeout-minutes: 10
-        run: mvn -B -ntp test -Dtest=FuzzTest -Dalang.fuzz=3000
+        run: mvn -B -ntp test -Dtest=FuzzTest -Dalang.fuzz=3000 -Dsurefire.timeout=540
 
 
   vscode:
