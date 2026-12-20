@@ -384,7 +384,7 @@ final class HttpTransport implements McpServer.Observer {
         if (refused) {
             try {
                 ex.getResponseHeaders().set("Connection", "close");
-                respond(ex, 503, Json.obj("error", "the server is shutting down"));
+                respond(ex, null, 503, Json.obj("error", "the server is shutting down"));
             } finally {
                 ex.close();
             }
@@ -403,12 +403,14 @@ final class HttpTransport implements McpServer.Observer {
         long start = System.nanoTime();
         Map<String, Object> entry = Json.obj("event", "request", "method", ex.getRequestMethod(),
             "path", ex.getRequestURI().getPath());
+        String client = client(ex);
+        if (client != null) entry.put("client", client);
         int status;
         try {
             status = route(ex, entry);
         } catch (RuntimeException e) {
             entry.put("error", e.toString());
-            status = respond(ex, 500, Json.obj("error", "internal error"));
+            status = respond(ex, entry, 500, Json.obj("error", "internal error"));
         } finally {
             ex.close();
         }
@@ -422,32 +424,32 @@ final class HttpTransport implements McpServer.Observer {
         String path = ex.getRequestURI().getPath();
         String method = ex.getRequestMethod();
         if (path.equals("/health")) {
-            if (!method.equals("GET")) return notAllowed(ex, "GET");
+            if (!method.equals("GET")) return notAllowed(ex, entry, "GET");
             // Anyone may ask whether the server is up; only a request that every other path would admit learns what it
             // serves, so that a stranger, or a page rebound to 127.0.0.1, cannot read the version to look up its flaws.
             // A wrong token is refused as everywhere else, so that guessing it here is counted and logged as a 401.
-            if (ex.getRequestHeaders().containsKey("Authorization") && !authorized(ex.getRequestHeaders())) return unauthorized(ex);
+            if (ex.getRequestHeaders().containsKey("Authorization") && !authorized(ex.getRequestHeaders())) return unauthorized(ex, entry);
             Map<String, Object> health = Json.obj("status", "ok");
             if (admitted(ex.getRequestHeaders())) {
                 health.putAll(Json.obj("version", Main.VERSION, "tools", mcp.toolCount(), "skills", mcp.skillCount()));
             }
-            return respond(ex, 200, health);
+            return respond(ex, entry, 200, health);
         }
         String host = ex.getRequestHeaders().getFirst("Host");
         if (!hostAllowed(host)) {
             entry.put("host", host);
-            return respond(ex, 403, Json.obj("error", "the request is addressed to " + host + ", not to this machine: "
+            return respond(ex, entry, 403, Json.obj("error", "the request is addressed to " + host + ", not to this machine: "
                 + "without a token the server answers only requests to localhost or a loopback address, against DNS "
                 + "rebinding; give --token-file to reach it by another name"));
         }
         String origin = ex.getRequestHeaders().getFirst("Origin");
         if (origin != null && !originAllowed(origin)) {
             entry.put("origin", origin);
-            return respond(ex, 403, Json.obj("error", "origin not allowed: " + origin));
+            return respond(ex, entry, 403, Json.obj("error", "origin not allowed: " + origin));
         }
-        if (!authorized(ex.getRequestHeaders())) return unauthorized(ex);
+        if (!authorized(ex.getRequestHeaders())) return unauthorized(ex, entry);
         if (path.equals("/metrics")) {
-            if (!method.equals("GET")) return notAllowed(ex, "GET");
+            if (!method.equals("GET")) return notAllowed(ex, entry, "GET");
             byte[] body = metrics().getBytes(StandardCharsets.UTF_8);
             ex.getResponseHeaders().set("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
             ex.sendResponseHeaders(200, body.length);
@@ -456,21 +458,21 @@ final class HttpTransport implements McpServer.Observer {
             }
             return 200;
         }
-        if (!path.equals(ENDPOINT)) return respond(ex, 404, Json.obj("error", "not found; the MCP endpoint is " + ENDPOINT));
+        if (!path.equals(ENDPOINT)) return respond(ex, entry, 404, Json.obj("error", "not found; the MCP endpoint is " + ENDPOINT));
         String version = ex.getRequestHeaders().getFirst("MCP-Protocol-Version");
         if (version != null && !McpServer.PROTOCOL_VERSIONS.contains(version) && !method.equals("POST")) {
-            return respond(ex, 400, McpServer.unsupportedVersion(null, version));
+            return respond(ex, entry, 400, McpServer.unsupportedVersion(null, version));
         }
         return switch (method) {
             case "POST" -> post(ex, entry);
             case "DELETE" -> delete(ex, entry);
-            default -> notAllowed(ex, "POST, DELETE");
+            default -> notAllowed(ex, entry, "POST, DELETE");
         };
     }
 
     private int post(HttpExchange ex, Map<String, Object> entry) throws IOException {
         byte[] body = readBody(ex.getRequestBody());
-        if (body == null) return respond(ex, 413, Json.obj("error", "the message is larger than " + MAX_BODY + " bytes"));
+        if (body == null) return respond(ex, entry, 413, Json.obj("error", "the message is larger than " + MAX_BODY + " bytes"));
         Object message = parseQuietly(body);
         String rpc = message instanceof Map<?, ?> m && m.get("method") instanceof String s ? s : null;
         if (rpc != null) entry.put("rpc", rpc);
@@ -485,13 +487,13 @@ final class HttpTransport implements McpServer.Observer {
         Object params = message instanceof Map<?, ?> m ? m.get("params") : null;
         String version = ex.getRequestHeaders().getFirst("MCP-Protocol-Version");
         if (version != null && !McpServer.PROTOCOL_VERSIONS.contains(version)) {
-            return respond(ex, 400, McpServer.unsupportedVersion(rid, version));
+            return respond(ex, entry, 400, McpServer.unsupportedVersion(rid, version));
         }
         if (version != null && McpServer.MODERN_VERSIONS.contains(version) || McpServer.isModern(params)) {
             // A modern request stands alone, so a body that is not one JSON object is answered here, as JSON-RPC asks.
-            if (message == null) return respond(ex, 400, McpServer.error(null, McpServer.PARSE_ERROR, "the message is not valid JSON"));
+            if (message == null) return respond(ex, entry, 400, McpServer.error(null, McpServer.PARSE_ERROR, "the message is not valid JSON"));
             if (!(message instanceof Map<?, ?> m)) {
-                return respond(ex, 400, McpServer.error(null, McpServer.INVALID_REQUEST, "a message must be a JSON object"));
+                return respond(ex, entry, 400, McpServer.error(null, McpServer.INVALID_REQUEST, "a message must be a JSON object"));
             }
             return modern(ex, entry, body, m, version);
         }
@@ -500,21 +502,21 @@ final class HttpTransport implements McpServer.Observer {
         boolean created = false;
         if ("initialize".equals(rpc)) {
             id = newSession();
-            if (id == null) return respond(ex, 503, Json.obj("error", "too many sessions (" + MAX_SESSIONS + "); end one with DELETE"));
+            if (id == null) return respond(ex, entry, 503, Json.obj("error", "too many sessions (" + MAX_SESSIONS + "); end one with DELETE"));
             session = sessions.get(id);
             created = true;
         } else if (id == null) {
-            return respond(ex, 400, Json.obj("error", "the Mcp-Session-Id header is missing: send initialize first"));
+            return respond(ex, entry, 400, Json.obj("error", "the Mcp-Session-Id header is missing: send initialize first"));
         } else {
             session = sessions.get(id);
-            if (session == null) return respond(ex, 404, Json.obj("error", "no session " + id + ": it ended; initialize again"));
+            if (session == null) return respond(ex, entry, 404, Json.obj("error", "no session " + id + ": it ended; initialize again"));
             session.lastUsed = System.nanoTime();
         }
         String sessionId = id;
         entry.put("session", sessionId);
         if (message == null && new String(body, StandardCharsets.UTF_8).isBlank()) {
             // Over stdio a blank line only separates messages; over HTTP the body is the message, so it is missing.
-            return respond(ex, 200, McpServer.error(null, McpServer.PARSE_ERROR, "the message is empty: a POST carries one JSON-RPC message"));
+            return respond(ex, entry, 200, McpServer.error(null, McpServer.PARSE_ERROR, "the message is empty: a POST carries one JSON-RPC message"));
         }
         CompletableFuture<Map<String, Object>> later = new CompletableFuture<>();
         Map<String, Object> answer = mcp.handle(session.session, body, later::complete);
@@ -541,7 +543,7 @@ final class HttpTransport implements McpServer.Observer {
             ex.sendResponseHeaders(202, -1);
             return 202;
         }
-        return respond(ex, 200, answer);
+        return respond(ex, entry, 200, answer);
     }
 
     /**
@@ -560,11 +562,11 @@ final class HttpTransport implements McpServer.Observer {
         Object params = message.get("params");
         String asked = McpServer.version(params);
         if (asked == null) {
-            return respond(ex, 400, McpServer.error(id, McpServer.INVALID_PARAMS, "a request of revision " + version
+            return respond(ex, entry, 400, McpServer.error(id, McpServer.INVALID_PARAMS, "a request of revision " + version
                 + " needs \"" + McpServer.PROTOCOL_VERSION + "\" in its params' _meta"));
         }
         String mismatch = headerMismatch(ex.getRequestHeaders(), message, version, asked);
-        if (mismatch != null) return respond(ex, 400, McpServer.error(id, McpServer.HEADER_MISMATCH, "Header mismatch: " + mismatch));
+        if (mismatch != null) return respond(ex, entry, 400, McpServer.error(id, McpServer.HEADER_MISMATCH, "Header mismatch: " + mismatch));
         String rpc = (String) message.get("method");
         EventStream stream = new EventStream(ex);
         McpServer.Session session = mcp.requestSession(stream::sendQuietly);
@@ -588,7 +590,7 @@ final class HttpTransport implements McpServer.Observer {
                 ex.sendResponseHeaders(202, -1);
                 return 202;
             }
-            return respond(ex, status(answer), answer);
+            return respond(ex, entry, status(answer), answer);
         } finally {
             mcp.endSession(session, "the client went away");
         }
@@ -743,10 +745,10 @@ final class HttpTransport implements McpServer.Observer {
 
     private int delete(HttpExchange ex, Map<String, Object> entry) throws IOException {
         String id = ex.getRequestHeaders().getFirst("Mcp-Session-Id");
-        if (id == null) return respond(ex, 400, Json.obj("error", "the Mcp-Session-Id header is missing"));
+        if (id == null) return respond(ex, entry, 400, Json.obj("error", "the Mcp-Session-Id header is missing"));
         entry.put("session", id);
         Entry e = sessions.remove(id);
-        if (e == null) return respond(ex, 404, Json.obj("error", "no session " + id));
+        if (e == null) return respond(ex, entry, 404, Json.obj("error", "no session " + id));
         mcp.endSession(e.session, "the client ended the session");
         ex.sendResponseHeaders(204, -1);
         return 204;
@@ -759,7 +761,10 @@ final class HttpTransport implements McpServer.Observer {
         long now = System.nanoTime();
         sessions.entrySet().removeIf(e -> {
             boolean idle = now - e.getValue().lastUsed > SESSION_IDLE_NANOS && !e.getValue().session.busy();
-            if (idle) mcp.endSession(e.getValue().session, "the session expired");
+            if (idle) {
+                mcp.endSession(e.getValue().session, "the session expired");
+                logEvent(Json.obj("event", "session_ended", "session", e.getKey(), "reason", "expired"));
+            }
             return idle;
         });
         if (sessions.size() >= MAX_SESSIONS) {
@@ -773,6 +778,8 @@ final class HttpTransport implements McpServer.Observer {
             }
             if (oldest == null) return null;
             mcp.endSession(sessions.remove(oldest).session, "too many sessions");
+            // A client still holding it finds it gone: say which, and why, for whoever wonders.
+            logEvent(Json.obj("event", "session_ended", "session", oldest, "reason", "evicted"));
         }
         byte[] bytes = new byte[16];
         random.nextBytes(bytes);
@@ -885,10 +892,14 @@ final class HttpTransport implements McpServer.Observer {
 
     // =================================================================== checks
 
-    /** Answers 401, asking for the bearer token. */
-    private int unauthorized(HttpExchange ex) throws IOException {
+    /**
+     * Answers 401, asking for the bearer token. The log says whether a token came ("wrong") or none did
+     * ("missing"), so that guessing it stands apart from a client that was not given it; the client is told neither.
+     */
+    private int unauthorized(HttpExchange ex, Map<String, Object> entry) throws IOException {
+        entry.put("token", ex.getRequestHeaders().containsKey("Authorization") ? "wrong" : "missing");
         ex.getResponseHeaders().set("WWW-Authenticate", "Bearer");
-        return respond(ex, 401, Json.obj("error", "a valid Authorization: Bearer token is required"));
+        return respond(ex, entry, 401, Json.obj("error", "a valid Authorization: Bearer token is required"));
     }
 
     /** Whether a request with these headers passes every check {@link #route} makes before serving it. */
@@ -1038,7 +1049,13 @@ final class HttpTransport implements McpServer.Observer {
         log.log(event, null);
     }
 
-    private static int respond(HttpExchange ex, int status, Map<String, Object> json) throws IOException {
+    /**
+     * Sends {@code json} with {@code status}. A refusal or JSON-RPC error it carries goes into the request's log
+     * {@code entry} (null: a request not logged) too, as {@link #noteError} says.
+     */
+    private static int respond(HttpExchange ex, Map<String, Object> entry, int status, Map<String, Object> json)
+            throws IOException {
+        if (entry != null) noteError(entry, json);
         byte[] body = (Json.write(json) + "\n").getBytes(StandardCharsets.UTF_8);
         ex.getResponseHeaders().set("Content-Type", "application/json");
         ex.sendResponseHeaders(status, body.length);
@@ -1048,9 +1065,37 @@ final class HttpTransport implements McpServer.Observer {
         return status;
     }
 
-    private static int notAllowed(HttpExchange ex, String allow) throws IOException {
+    private static int notAllowed(HttpExchange ex, Map<String, Object> entry, String allow) throws IOException {
         ex.getResponseHeaders().set("Allow", allow);
-        return respond(ex, 405, Json.obj("error", "method not allowed; allowed: " + allow));
+        return respond(ex, entry, 405, Json.obj("error", "method not allowed; allowed: " + allow));
+    }
+
+    /** The longest "reason" logged whole; a longer one, which can quote what a caller sent, is cut short. */
+    static final int MAX_LOGGED_REASON = 200;
+
+    /**
+     * Adds to a request's log {@code entry} why it was refused, so that the operator sees what the client was told:
+     * the "reason" of an answer {@code {"error": "..."}}, or the "rpc_error" code and the message as "reason" of a
+     * JSON-RPC error, which can come with any status.
+     */
+    static void noteError(Map<String, Object> entry, Map<String, Object> json) {
+        Object error = json.get("error");
+        String reason = null;
+        if (error instanceof String s) {
+            reason = s;
+        } else if (error instanceof Map<?, ?> e) {
+            if (e.get("code") instanceof Number code) entry.put("rpc_error", code);
+            if (e.get("message") instanceof String m) reason = m;
+        }
+        if (reason != null) entry.put("reason", ServeLog.shortened(reason, MAX_LOGGED_REASON));
+    }
+
+    /** The address that {@code ex} came from, without its port; null if unknown. */
+    private static String client(HttpExchange ex) {
+        InetSocketAddress remote = ex.getRemoteAddress();
+        if (remote == null) return null;
+        InetAddress address = remote.getAddress();
+        return address == null ? remote.getHostString() : address.getHostAddress();
     }
 
     /** The body, or null if it is longer than {@link #MAX_BODY}. */
