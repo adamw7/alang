@@ -174,6 +174,27 @@ public final class Interpreter {
         }
     }
 
+    /**
+     * For the checker: {@code e}, whose variables are all among {@code slots}, evaluated before the run as a run would
+     * evaluate it, charging {@code meter}. What it prints is dropped; a call of a host fn traps R0015, as no host answers
+     * here. A trap is what every run that reaches e meets.
+     */
+    public static Object evalKnown(Source source, Expr e, Object[] slots, Meter meter) {
+        Interpreter in = new Interpreter(source, OutputStream.nullOutputStream(), meter);
+        in.callStack.push(new Frame("check", e.span, null, slots));
+        return in.owned(e, slots);
+    }
+
+    /**
+     * For the checker: runs the statement {@code s} (a let, an assignment or a call), whose variables are all among
+     * {@code slots}, as a run would, changing {@code slots}; as {@link #evalKnown}, what it prints is dropped.
+     */
+    public static void runKnown(Source source, Stmt s, Object[] slots, Meter meter) {
+        Interpreter in = new Interpreter(source, OutputStream.nullOutputStream(), meter);
+        in.callStack.push(new Frame("check", s.span, null, slots));
+        in.run(s, slots);
+    }
+
     /** Evaluates a constant expression (the checker guarantees it needs no frame). */
     public static Object evalConst(Expr e) {
         Interpreter in = new Interpreter(null, OutputStream.nullOutputStream(), 0);

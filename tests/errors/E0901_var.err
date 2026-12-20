@@ -1,0 +1,35 @@
+error[E0901]: `append(mut s, "de")` always traps (R0004): append exceeds str capacity 4 (length 3, appending 2 bytes)
+ --> tests/errors/E0901_var.al:6:5
+  |
+6 |     append(mut s, "de");
+  |     ^^^^^^^^^^^^^^^^^^^
+  = hint: give s a larger str capacity, or check that the text fits first: `len(s) + len(text) <= cap(s)`
+
+error[E0901]: `pop(mut stack)` always traps (R0012): pop from an empty list
+ --> tests/errors/E0901_var.al:8:20
+  |
+8 |     let top: i64 = pop(mut stack);
+  |                    ^^^^^^^^^^^^^^
+  = hint: check `len(stack) > 0` before pop, or loop with `while len(stack) > 0 limit N { }`
+
+error[E0901]: `push(mut full, 2)` always traps (R0004): push to a full list (capacity 1)
+  --> tests/errors/E0901_var.al:10:5
+   |
+10 |     push(mut full, 2);
+   |     ^^^^^^^^^^^^^^^^^
+  = hint: check `len(full) < cap(full)` before the push, give full a capacity as large as its input can make it, or bound the input with `requires`
+
+error[E0901]: `n += 10` always traps (R0001): integer overflow: result of `+` does not fit in u8
+  --> tests/errors/E0901_var.al:12:5
+   |
+12 |     n += 10;
+   |     ^^^^^^^^
+  = hint: check before adding: checked_add(a, b) is Option.None on overflow; or bound the inputs with `requires`, or use a type wider than u8 (wrapping_add or saturating_add when that is meant)
+
+error[E0901]: `m[2]` always traps (R0004): insert into a full map (capacity 1)
+  --> tests/errors/E0901_var.al:15:5
+   |
+15 |     m[2] = 2;
+   |     ^^^^
+  = hint: `m[k] = v` adds a key when k is new: check `contains(m, k) or len(m) < cap(m)` first, or give the map one entry for every key its input can hold
+

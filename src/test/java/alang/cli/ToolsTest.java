@@ -236,9 +236,7 @@ class ToolsTest {
             }
 
             /// Counts the steps of a range.
-            tool fn steps(r: Range, unit: Unit, label: str[8]) -> list[u8; 4]
-                requires r.from <= r.to
-            {
+            tool fn steps(r: Range, unit: Unit, label: str[8]) -> list[u8; 4] {
                 var out: list[u8; 4] = [];
                 push(mut out, r.to - r.from);
                 return out;
@@ -471,15 +469,12 @@ class ToolsTest {
     @Test
     void otherClausesAreOnlyDescribed() throws IOException {
         String program = """
-            const BIG: i64 = 9223372036854775807;
-
             tool fn f(lo: i64, hi: i64, xs: [i64; 3], s: str[4]) -> i64
                 requires lo <= hi
                 requires lo > 0 or hi > 0
                 requires lo != 3
                 requires not (hi > 5)
                 requires xs[0] > 0
-                requires hi < BIG + 1
                 requires len(s) < 0
                 requires len(xs) == 3
                 requires
@@ -491,7 +486,7 @@ class ToolsTest {
             """;
         Map<?, ?> tool = (Map<?, ?>) ((List<?>) Json.parse(tools(program))).get(0);
         assertEquals("Calls the ALang function f.\nRequires: lo <= hi\nRequires: lo > 0 or hi > 0\nRequires: lo != 3\n"
-            + "Requires: not (hi > 5)\nRequires: xs[0] > 0\nRequires: hi < BIG + 1\nRequires: len(s) < 0\n"
+            + "Requires: not (hi > 5)\nRequires: xs[0] > 0\nRequires: len(s) < 0\n"
             + "Requires: len(xs) == 3\nRequires: hi >= 1\nReturns i64.", tool.get("description"));
         assertEquals("{\"type\": \"integer\", \"minimum\": -9223372036854775808, \"maximum\": 9223372036854775807}",
             param(program, "lo"));

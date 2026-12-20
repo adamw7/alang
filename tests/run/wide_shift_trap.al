@@ -3,5 +3,12 @@ fn main() {
     let one: i128 = 1;
     print(one << 127);
     let n: i128 = i128(200) * i128(u64.MAX);
-    print(one << n);
+    print(one << opaque_i128(n));
+}
+
+// The checker does not look into the functions below, so the values they return are known only when the
+// program runs: the trap above happens then, as this test means, instead of being an error (E0901).
+
+fn opaque_i128(x: i128) -> i128 {
+    return x;
 }

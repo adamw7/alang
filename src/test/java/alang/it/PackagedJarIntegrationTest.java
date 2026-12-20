@@ -76,10 +76,15 @@ class PackagedJarIntegrationTest {
         assertEquals(false, report.get("ok"));
         assertEquals("E0001", ((Map<?, ?>) ((List<?>) report.get("diagnostics")).get(0)).get("code"), diagnostics::toString);
 
+        // The list comes from a function, which the checker does not run: known, the trap would be an error (E0901).
         Path trapping = Alang.write(dir, "trap.al", """
             fn main() {
-                let xs: list[i64; 2] = [1, 2];
+                let xs: list[i64; 2] = pair();
                 print(xs[len(xs)]);
+            }
+
+            fn pair() -> list[i64; 2] {
+                return [1, 2];
             }
             """);
         Alang.Result trap = Alang.run(dir, "run", trapping.toString());

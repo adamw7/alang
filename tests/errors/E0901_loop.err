@@ -1,0 +1,14 @@
+error[E0901]: this while loop always traps (R0008): its condition is always true and nothing in it leaves it (no break, return or ?), so it runs until it passes its limit
+ --> tests/errors/E0901_loop.al:5:5
+  |
+5 |     while true limit 100 {
+  |     ^^^^^
+  = hint: give the loop a way out: a condition that becomes false, or a break when its work is done
+
+error[E0901]: this while loop always traps (R0008): its condition is always true and nothing in it leaves it (no break, return or ?), so it runs until it passes its limit
+  --> tests/errors/E0901_loop.al:13:5
+   |
+13 |     while let Option.Some(x) = Option.Some(n) limit 10 {
+   |     ^^^^^
+  = hint: give the loop a way out: a condition that becomes false, or a break when its work is done
+

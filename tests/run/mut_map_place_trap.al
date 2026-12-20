@@ -12,5 +12,12 @@ fn main() {
     push(mut lists["a"], m["a"]);
     print(m, " ", lists, " ", cap(lists["a"]));
     var zero: i64 = 0;
-    set_to(mut m["b"], 1 / zero);
+    set_to(mut m["b"], 1 / opaque_i64(zero));
+}
+
+// The checker does not look into the functions below, so the values they return are known only when the
+// program runs: the trap above happens then, as this test means, instead of being an error (E0901).
+
+fn opaque_i64(x: i64) -> i64 {
+    return x;
 }

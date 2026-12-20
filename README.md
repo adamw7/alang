@@ -98,7 +98,8 @@ result to any MCP client, along with AGENTS.md as the [built-in skill](#the-buil
 Every guarantee lives in the language and runtime, not in a review step:
 
 - **Checked before it runs.** Leaking a `Secret` (E0801), `untrusted` text reaching a host fn argument (E0803),
-  recursion (E0401), a stack over budget (E0402) and a tampered package (E0706) are `alang check` errors.
+  recursion (E0401), a stack over budget (E0402), a tampered package (E0706) and an operation that would trap on
+  every run, such as `a[3]` of a `[i64; 3]` or `n / 0` (E0901), are `alang check` errors.
 - **Bounded when it runs.** Bad indexes, full collections and overflow trap; every loop has a limit and every
   call a step budget; regular expressions run in linear time. Traps, host call records and the debugger never
   show a secret.

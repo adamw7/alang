@@ -26,5 +26,12 @@ fn main() {
 
     let rows: map[i64, list[i64; 2]; 4] = [(1, [7, 8])];
     print(pair(m[1], 2), " ", index_of(rows[1], 8), " ", rows[1][1]);
-    print(pair(m[2], m[3]));
+    print(pair(m[opaque_i64(2)], m[opaque_i64(3)]));
+}
+
+// The checker does not look into the functions below, so the values they return are known only when the
+// program runs: the trap above happens then, as this test means, instead of being an error (E0901).
+
+fn opaque_i64(x: i64) -> i64 {
+    return x;
 }

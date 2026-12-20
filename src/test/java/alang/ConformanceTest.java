@@ -11,7 +11,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.*;
 
 /**
- * tests/run/NAME.al     must compile cleanly; stdout must equal NAME.out;
+ * tests/run/NAME.al     must compile cleanly (but for the warnings a line `// expect: CODE...` lists, for a
+ *                       program whose trap the checker can only warn of); stdout must equal NAME.out;
  *                       NAME.trap (if present) holds the expected trap code and line:col, and optionally
  *                       the trap's message on a second line; NAME.in (if present) is the standard input
  *                       of a fn main(input: str[N]). Files the programs import live in tests/run/lib/.
@@ -27,7 +28,14 @@ class ConformanceTest {
     Stream<DynamicTest> runTests() {
         return Harness.files("tests/run", ".al").stream().map(p -> Harness.dynamicTest(p.getFileName().toString(), () -> {
             Frontend.Result r = Harness.compile(p);
-            assertTrue(r.diags().all().isEmpty(), () -> r.diags().renderText());
+            // A program that traps at run time only because the checker cannot know its values may be warned about
+            // (W0307): it says so on a line `// expect: CODES`; any other program checks without a diagnostic.
+            Matcher m = EXPECT.matcher(Harness.read(p));
+            TreeSet<String> expected = m.find() ? new TreeSet<>(List.of(m.group(1).trim().split("\\s+"))) : new TreeSet<>();
+            TreeSet<String> codes = new TreeSet<>();
+            for (Diagnostic d : r.diags().all()) codes.add(d.code().name());
+            assertEquals(expected, codes, () -> r.diags().renderText());
+            assertTrue(r.ok(), () -> r.diags().renderText());
             Harness.Run run = Harness.runMain(r, Harness.input(p));
             String base = p.toString().substring(0, p.toString().length() - 3);
             assertEquals(Harness.read(Path.of(base + ".out")), run.stdout(), "stdout of " + p);

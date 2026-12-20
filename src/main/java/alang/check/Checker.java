@@ -209,6 +209,8 @@ public final class Checker {
             // Only on a program without recursion, whose every call and name the checker has resolved (SPEC §10.3).
             Taint.check(program, diags);
             Capabilities.check(program, diags);
+            // Only on a program whose types and constants are all known: an operation that traps on every run is an error.
+            SureTraps.check(program, diags, this::exprText);
             // Only now: in a program with errors, a name can look unused because the code using it failed to check.
             Uses.warnUnused(program, diags, this::exprText);
             memory = MemoryReport.compute(program);
@@ -3914,17 +3916,26 @@ public final class Checker {
      * functions may have, whose calls of them (with constant arguments) and uses of other such constants count too.
      */
     static boolean isConst(Expr e, boolean calls) {
+        return isConst(e, calls, v -> false);
+    }
+
+    /**
+     * Whether {@code e} has a value known before the run: {@link #isConst(Expr, boolean)}, where a variable also counts
+     * when {@code known} says its value is (SureTraps evaluates such expressions in a frame that holds those values).
+     */
+    static boolean isConst(Expr e, boolean calls, java.util.function.Predicate<LocalVar> known) {
         return switch (e) {
+            case Name n when n.local != null -> n.function == null && n.capacity == null && !n.local.byRef && known.test(n.local);
             case Name n -> n.capacity != null || n.function != null || n.constant != null && (n.constant.value != null
                 || calls && n.constant.computed);
             case FieldAccess f -> f.function != null || (f.constant != null ? f.constant.value != null || calls && f.constant.computed
-                : f.variant != null || isConst(f.target, calls));
-            case Index i -> isConst(i.target, calls) && isConst(i.index, calls);
-            case Call c when c.asExpr != null -> isConst(c.asExpr, calls);
+                : f.variant != null || isConst(f.target, calls, known));
+            case Index i -> isConst(i.target, calls, known) && isConst(i.index, calls, known);
+            case Call c when c.asExpr != null -> isConst(c.asExpr, calls, known);
             case Call c -> (c.builtin != null && c.builtin.pure || calls && c.fn != null && !c.fn.host)
-                && c.args.stream().allMatch(a -> !a.mut() && isConst(a.expr(), calls));
-            case VariantCall v -> v.asCall != null ? isConst(v.asCall, calls) : v.args.stream().allMatch(a -> isConst(a.expr(), calls));
-            case Repeat r -> isConst(r.value, calls);
+                && c.args.stream().allMatch(a -> !a.mut() && isConst(a.expr(), calls, known));
+            case VariantCall v -> v.asCall != null ? isConst(v.asCall, calls, known) : v.args.stream().allMatch(a -> isConst(a.expr(), calls, known));
+            case Repeat r -> isConst(r.value, calls, known);
             // Its arms bind names, which need a frame.
             case MatchExpr m -> false;
             // It returns from a function.
@@ -3934,7 +3945,7 @@ public final class Checker {
             case CallValue c -> false;
             // A closure that reads no variable is a function.
             case Lambda l -> l.fn.captures.isEmpty() && l.fn.boundCaptures.isEmpty();
-            default -> e.parts().stream().allMatch(x -> isConst(x, calls));
+            default -> e.parts().stream().allMatch(x -> isConst(x, calls, known));
         };
     }
 

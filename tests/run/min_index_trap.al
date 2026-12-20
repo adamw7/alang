@@ -3,5 +3,12 @@ fn main() {
     let xs: list[f64; 4] = [2.5, 0.5];
     print(min_index(xs), " ", max_index(xs));
     let none: list[f64; 4] = [];
-    print(max_index(none));
+    print(max_index(opaque_list_f64_4(none)));
+}
+
+// The checker does not look into the functions below, so the values they return are known only when the
+// program runs: the trap above happens then, as this test means, instead of being an error (E0901).
+
+fn opaque_list_f64_4(x: list[f64; 4]) -> list[f64; 4] {
+    return x;
 }

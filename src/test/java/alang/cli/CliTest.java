@@ -1378,8 +1378,12 @@ class CliTest {
             }
 
             test "full" traps R0006 {
-                var xs: list[i64; 1] = [1];
+                var xs: list[i64; 1] = one();
                 push(mut xs, 2);
+            }
+
+            fn one() -> list[i64; 1] {
+                return [1];
             }
             """);
         CliRun r = run("test", p.toString());
@@ -1407,7 +1411,8 @@ class CliTest {
     @Test
     void failingTestOutputKeepsBlankLines() throws IOException {
         // Blank lines used to be dropped from the output shown for a failing test.
-        Path p = write("t.al", "test \"prints\" {\n    print(\"a\\n\\nb\");\n    print(\"\\n\");\n    assert false;\n}\n");
+        Path p = write("t.al", "test \"prints\" {\n    print(\"a\\n\\nb\");\n    print(\"\\n\");\n    assert no();\n}\n\n"
+            + "fn no() -> bool {\n    return false;\n}\n");
         CliRun r = run("test", p.toString());
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().startsWith("  output:\n    a\n\n    b\n\n\n  trap[R0005]: "), r.err());
@@ -1444,12 +1449,13 @@ class CliTest {
     void trapsQuoteTheSourceByColumn() throws IOException {
         // Columns count code points, but the source text was cut by UTF-16 chars: after the emoji (two
         // chars, one column) the assert was quoted as " n ==  ", and the caret ignored the tab.
-        Path p = write("emoji.al", "fn main() {\n\tlet s: str[8] = \"\uD83D\uDE00\"; assert len(s) == 3;\n}\n");
+        Path p = write("emoji.al", "fn main() {\n\tlet s: str[8] = id(\"\uD83D\uDE00\"); assert len(s) == 3;\n}\n\n"
+            + "fn id(s: str[8]) -> str[8] {\n    return s;\n}\n");
         CliRun r = run("run", p.toString());
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().startsWith("trap[R0005]: assertion failed: len(s) == 3 (left: 4, right: 3)\n"
-            + " --> " + p + ":2:23\n  |\n2 | \tlet s: str[8] = \"\uD83D\uDE00\"; assert len(s) == 3;\n"
-            + "  | \t" + " ".repeat(21) + "^".repeat(19) + "\n"), r.err());
+            + " --> " + p + ":2:27\n  |\n2 | \tlet s: str[8] = id(\"\uD83D\uDE00\"); assert len(s) == 3;\n"
+            + "  | \t" + " ".repeat(25) + "^".repeat(19) + "\n"), r.err());
     }
 
     @Test
@@ -1459,7 +1465,7 @@ class CliTest {
             /// Counts up until the step budget stops it.
             tool fn spin() -> i64 {
                 var i: i64 = 0;
-                while true limit 1000 {
+                while i >= 0 limit 1000 {
                     print(i);
                     i += 1;
                 }
@@ -1514,7 +1520,7 @@ class CliTest {
         Path forever = write("forever.al", """
             fn main() {
                 var xs: list[i64; 100000] = [0; 99999];
-                while true limit 1000000000 {
+                while len(xs) > 0 limit 1000000000 {
                     insert(mut xs, 0, 1);
                     let last: i64 = pop(mut xs);
                     xs[0] = last;
@@ -1529,7 +1535,8 @@ class CliTest {
     @Test
     void absOfTheMinimumNamesAbs() throws IOException {
         // The trap used to blame `-`, which the program does not contain.
-        Path p = write("abs.al", "fn main() {\n    let x: i64 = -9223372036854775807 - 1;\n    print(abs(x));\n}\n");
+        Path p = write("abs.al", "fn main() {\n    let x: i64 = lowest();\n    print(abs(x));\n}\n\n"
+            + "fn lowest() -> i64 {\n    return i64.MIN;\n}\n");
         CliRun r = run("run", p.toString());
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().startsWith("trap[R0001]: integer overflow: result of `abs` does not fit in i64\n"), r.err());

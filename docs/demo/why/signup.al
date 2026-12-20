@@ -3,8 +3,8 @@ struct User {
     is_admin: bool,
 }
 
-fn main() {
+fn main(name: str[64]) {
     var u: User = User(name: "", is_admin: false);
-    append(mut u.name, "mallory99");
+    append(mut u.name, name);
     print("admin: ", u.is_admin);
 }

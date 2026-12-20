@@ -73,8 +73,9 @@ const CHAPTERS = [
     id: 'memory', step: 'Memory', title: 'No heap, memory known up front', tag: 'a name longer than its buffer',
     classic: { lang: 'C', file: 'signup.c', cmd: 'gcc signup.c -o signup && ./signup mallory99', status: 0,
       expect: /^admin: yes$/, culprit: /strcpy/, symptom: /^admin: yes$/, verdict: 'Overwrites the next field: mallory is an admin' },
-    alang: { file: 'signup.al', cmd: 'bin/alang check signup.al && bin/alang run signup.al', status: 1, code: 'R0004',
-      json: ['run', 'signup.al', '--json'], verdict: 'Memory bounded before it runs; the overflow traps' },
+    alang: { file: 'signup.al', cmd: 'bin/alang check signup.al && printf mallory99 | bin/alang run signup.al', status: 1,
+      code: 'R0004', json: ['run', 'signup.al', '--json'], stdin: 'mallory99',
+      verdict: 'Memory bounded before it runs; the overflow traps' },
   },
   {
     id: 'tools', step: 'Tools', title: 'Tools that fail safely', tag: 'a tool called with bad input',
@@ -118,7 +119,7 @@ function collect() {
       if (!c.expect.test(classicOut)) throw new Error(`${c.cmd}: the output no longer matches ${c.expect}\n${classicOut}`);
       const alangOut = expect(a.cmd, shell(dir, a.cmd), a.status);
       if (!alangOut.includes(a.code)) throw new Error(`${a.cmd}: no ${a.code} in\n${alangOut}`);
-      const where = JSON.parse(a.json ? alang(dir, a.json).stdout : alangOut);
+      const where = JSON.parse(a.json ? alang(dir, a.json, a.stdin).stdout : alangOut);
       const outLines = classicOut.split('\n');
       return {
         id: ch.id, step: ch.step, title: ch.title, tag: ch.tag,
