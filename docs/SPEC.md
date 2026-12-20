@@ -1565,16 +1565,16 @@ test "adds the prices it gets" with price = price_list {
 What answers:
 
 - **In a test**, the function `with` binds each host fn to, called directly; an unbound host fn gets no answer.
-- **`run`, `call`, `serve` and `debug`**, the commands of `--hosts FILE`, a JSON object from each host fn's name
-  (or `"*"` for any other) to `{"command": [program, arguments...], "timeout": seconds}` (timeout 10 by default).
-  Each call runs the command once, in the file's directory (as is a relative program path such as `./host`), with
-  `{"fn": "price", "args": {"sku": "tea"}}` and a newline on stdin. It prints the JSON of the result on stdout, at
-  most 1 MiB, and exits 0. Any other status, no answer within the timeout, or non-JSON output fails the call, with
-  what the command wrote on stderr; under `serve`, that and the command line go to the server's log instead, and
-  the call fails with a brief reason (§10).
-- **`run`, `call` and `debug`**, `--replay FILE`: the calls a run recorded, answered again in order; a call with
-  another name or other arguments than the next one recorded gets no answer, as does one whose record has neither
-  a `"result"` nor an `"error"`.
+- **`run`, `call`, `serve`, `debug` and `profile`**, the commands of `--hosts FILE`, a JSON object from each host
+  fn's name (or `"*"` for any other) to `{"command": [program, arguments...], "timeout": seconds}` (timeout 10 by
+  default). Each call runs the command once, in the file's directory (as is a relative program path such as
+  `./host`), with `{"fn": "price", "args": {"sku": "tea"}}` and a newline on stdin. It prints the JSON of the result
+  on stdout, at most 1 MiB, and exits 0. Any other status, no answer within the timeout, or non-JSON output fails
+  the call, with what the command wrote on stderr; under `serve`, that and the command line go to the server's log
+  instead, and the call fails with a brief reason (§10).
+- **`run`, `call`, `debug` and `profile`**, `--replay FILE` (not `serve`): the calls a run recorded, answered again
+  in order; a call with another name or other arguments than the next one recorded gets no answer, as does one
+  whose record has neither a `"result"` nor an `"error"`.
 - **`fuzz`**: each host fn replies with values of its result type at their limits, chosen as a tool's arguments
   are, first the plainest value and then, in up to 200 more calls, each value in turn with each set of arguments. A
   reply breaking the host fn's own `ensures`, which the program says the host never sends, is left out, as a

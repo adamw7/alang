@@ -18,8 +18,9 @@ does.
 - **Code lenses**: *Run* (and *Run with input file…* for a `fn main(input: str[N])`) above `fn main`;
   *Run test* and *Debug* above each `test`; *Call…* and *Fuzz* above each `tool fn`. They run in the
   *ALang* terminal.
-- **Commands** (*ALang:* in the Command Palette): Check File, Run, Run Tests, Fuzz, Call a Tool, Show Tool
-  Definitions, Show Worst-Case Stack per Function, Compile to C, Explain a Diagnostic Code.
+- **Commands** (*ALang:* in the Command Palette): Check File, Run fn main, Run fn main with an Input File,
+  Run Tests in File, Fuzz Tools and fn main, Call a Tool, Show Tool Definitions, Show Worst-Case Stack per
+  Function, Compile to C, Explain a Diagnostic Code.
 - **Outline** of functions, structs, enums, constants and tests; **snippets** for `fn main`, `tool fn`,
   `test`, `while … limit`, `match` on `Option`/`Result` and more.
 

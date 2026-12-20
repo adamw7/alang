@@ -271,7 +271,7 @@ them; `requires` clauses are listed, and bounds like `requires people > 0 and pe
 constant default is optional.
 
 Before handing tools over, run `bin/alang fuzz prog.al` and handle each trap, e.g.
-`trap[R0004]: push to a full list (capacity 16)` with `= arguments: {"text": "a b c d e ... (256 bytes)"}`,
+`trap[R0004]: push to a full list (capacity 16)` with `= arguments: {"text": "w x y z a b cc d e f g h i j k l c"}`,
 and each `bad_result`, e.g. `result: the f64 value nan has no JSON representation` for `a / b` with `b` 0.
 
 JSON: `str[N]` is a string of at most N UTF-8 *bytes*; arrays, lists, tuples and sets are arrays; maps with str
