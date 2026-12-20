@@ -1,0 +1,11 @@
+fn bump: 2 of 4 check(s) proved
+  7:13: R0003 fails: index `i` of `xs` in bounds
+    counterexample: i = -1 (a call with these arguments traps here)
+  7:13: R0001 not proved: `xs[i] + 1` fits in i64
+    counterexample: i = 0
+fn bump_in_place: 1 of 3 check(s) proved
+  13:5: R0003 fails: index `i` of `xs` in bounds
+    counterexample: i = -1 (a call with these arguments traps here)
+  13:5: R0001 not proved: `xs[i] += 1` fits in i64
+    counterexample: i = 0
+verify: 3 of 7 check(s) proved; 4 not proved, of which 2 fail
