@@ -81,10 +81,18 @@ final class ServeLog implements McpServer.Log {
     static Object loggedId(Object id) {
         if (id == null) return null;
         String written = id instanceof String s ? s : Json.write(id);
-        if (written.length() <= MAX_LOGGED_ID) return id;
-        int end = MAX_LOGGED_ID - 1;
-        if (Character.isHighSurrogate(written.charAt(end - 1))) end--;
-        return written.substring(0, end) + "…";
+        return written.length() <= MAX_LOGGED_ID ? id : shortened(written, MAX_LOGGED_ID);
+    }
+
+    /**
+     * {@code text} if it has at most {@code max} characters, else its first {@code max - 1} (one fewer, rather than
+     * half a surrogate pair) and "…": what a caller chose, such as a request id, cannot make an entry huge.
+     */
+    static String shortened(String text, int max) {
+        if (text.length() <= max) return text;
+        int end = max - 1;
+        if (Character.isHighSurrogate(text.charAt(end - 1))) end--;
+        return text.substring(0, end) + "…";
     }
 
     /**

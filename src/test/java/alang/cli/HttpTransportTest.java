@@ -236,6 +236,77 @@ class HttpTransportTest {
         assertEquals(413, big.statusCode());
     }
 
+    /**
+     * The log entries of the requests to {@code path}, in order, once there are {@code n}: a request is logged
+     * after it is answered, so the last one's entry can come a moment after its response (waits about 30 s at most).
+     */
+    private List<Map<?, ?>> requestsTo(String path, int n) {
+        List<Map<?, ?>> found = new ArrayList<>();
+        for (int i = 0; i < 30_000; i++) {
+            found.clear();
+            for (String line : log.toString(StandardCharsets.UTF_8).split("\n")) {
+                Map<?, ?> e = (Map<?, ?>) Json.parse(line);
+                if ("request".equals(e.get("event")) && path.equals(e.get("path"))) found.add(e);
+            }
+            if (found.size() >= n) return found;
+            java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+        }
+        throw new AssertionError("never " + n + " requests to " + path + " logged:\n" + log.toString(StandardCharsets.UTF_8));
+    }
+
+    /** A refused request's log entry says why, as the client was told, and who sent it; a 401 whether a token came. */
+    @Test
+    void logsWhyARequestWasRefused() throws Exception {
+        send("POST", "/mcp", "{}");
+        send("POST", "/mcp", "{}", "Authorization", "Bearer wrong");
+        post(null, "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}");
+        send("GET", "/mcp", null, "Authorization", "Bearer " + TOKEN);
+        String session = initialize();
+        post(session, "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"no/such\"}");
+        post(session, "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"" + "x".repeat(500)
+            + "\", \"arguments\": {}}}");
+
+        // 4 refused, 2 to start the session, 2 more.
+        List<Map<?, ?>> mcp = requestsTo("/mcp", 8);
+        Map<?, ?> none = mcp.get(0);
+        assertEquals(401, ((Number) none.get("status")).intValue());
+        assertEquals("missing", none.get("token"));
+        assertEquals("a valid Authorization: Bearer token is required", none.get("reason"));
+        assertEquals("127.0.0.1", none.get("client"));
+        assertEquals("wrong", mcp.get(1).get("token"));
+        assertEquals("the Mcp-Session-Id header is missing: send initialize first", mcp.get(2).get("reason"));
+        assertNull(mcp.get(2).get("token"));
+        assertEquals("method not allowed; allowed: POST, DELETE", mcp.get(3).get("reason"));
+        // A request served is not refused: no reason.
+        Map<?, ?> initialized = mcp.stream().filter(e -> "initialize".equals(e.get("rpc"))).findFirst().orElseThrow();
+        assertNull(initialized.get("reason"));
+        assertNull(initialized.get("rpc_error"));
+        // A JSON-RPC error is logged with its code, though its status is 200.
+        Map<?, ?> unknown = mcp.stream().filter(e -> "no/such".equals(e.get("rpc"))).findFirst().orElseThrow();
+        assertEquals(200, ((Number) unknown.get("status")).intValue());
+        assertEquals(McpServer.METHOD_NOT_FOUND, ((Number) unknown.get("rpc_error")).intValue());
+        assertTrue(unknown.get("reason") instanceof String r && !r.isEmpty(), unknown.toString());
+        // A reason that quotes what a caller sent is cut short.
+        Map<?, ?> longName = mcp.get(mcp.size() - 1);
+        assertEquals(McpServer.INVALID_PARAMS, ((Number) longName.get("rpc_error")).intValue(), longName.toString());
+        assertEquals(HttpTransport.MAX_LOGGED_REASON, ((String) longName.get("reason")).length(), longName.toString());
+    }
+
+    /** A session ended to make room for a new one is logged, so that its client's 404 can be explained. */
+    @Test
+    void logsASessionEndedToMakeRoom() throws Exception {
+        String first = initialize();
+        for (int i = 1; i < HttpTransport.MAX_SESSIONS; i++) initialize();
+        assertTrue(log.toString(StandardCharsets.UTF_8).lines().noneMatch(l -> l.contains("\"session_ended\"")));
+        initialize();
+        List<Map<?, ?>> ended = log.toString(StandardCharsets.UTF_8).lines().<Map<?, ?>>map(l -> (Map<?, ?>) Json.parse(l))
+            .filter(e -> "session_ended".equals(e.get("event"))).toList();
+        assertEquals(1, ended.size(), ended.toString());
+        assertEquals(first, ended.get(0).get("session"));
+        assertEquals("evicted", ended.get(0).get("reason"));
+        assertEquals(404, post(first, "{\"jsonrpc\": \"2.0\", \"id\": 9, \"method\": \"ping\"}").statusCode());
+    }
+
     @Test
     void logsAndCounts() throws Exception {
         String session = initialize();

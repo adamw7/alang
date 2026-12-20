@@ -1356,12 +1356,15 @@ stdio it is text: the program's diagnostics, `alang: serving 2 tool(s) of bill.a
 that asked the host), each reload, and `alang: stdin ended; stopped`. Over `--http` it is one JSON object per line
 and nothing else, each with `"time"` and `"event"`: `"check_failed"` (a program with errors: `"errors"` and
 `"diagnostics"` as `check --json` gives them), `"warnings"`, `"start_failed"` (`"detail"`), `"listening"`,
-`"request"` (`"method"`, `"path"`, `"status"`, `"ms"`, and for JSON-RPC `"rpc"`, `"id"`, `"session"`), `"call"`
+`"request"` (`"method"`, `"path"`, `"client"` (the sender's address), `"status"`, `"ms"`, and for JSON-RPC `"rpc"`,
+`"id"`, `"session"`; for a refusal or a JSON-RPC error, what the client was told as `"reason"`, cut at 200
+characters, with the error's code as `"rpc_error"`; for a 401, `"token": "missing"` or `"wrong"`), `"call"`
 (`"tool"`, `"id"`, `"outcome"`, `"steps"`, `"host_calls"` when it asked the host, `"ms"`, and for an error
 `"message"` and `"line"`), `"reloaded"` (`"file"`, `"tools"`, `"tools_changed"`, `"warnings"`), `"reload_failed"`
 (`"errors"` and `"diagnostics"`, or `"detail"`), `"skills_reloaded"`, `"skills_reload_failed"`, `"host_failure"`,
-`"internal_error"` and `"stopped"`. A call's `"id"` is its request's, so the two can be matched (a caller's id over
-64 characters is cut short, ending in `…`).
+`"internal_error"`, `"session_ended"` (`"session"`, and `"reason"`: `"expired"` after an hour unused, or `"evicted"`,
+the least recently used idle one, to make room for a new session) and `"stopped"`. A call's `"id"` is its
+request's, so the two can be matched (a caller's id over 64 characters is cut short, ending in `…`).
 
 The caller of a served tool is not its operator, so it is told what went wrong but not what the server holds: a
 trap's error has its `code`, `message`, `line`, `column`, `trace` and `hint`, but no `source_line`, and a trap in an

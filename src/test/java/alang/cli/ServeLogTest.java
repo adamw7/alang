@@ -71,6 +71,13 @@ class ServeLogTest {
     }
 
     @Test
+    void shortenedKeepsWhatFitsAndCutsTheRest() {
+        assertEquals("abcd", ServeLog.shortened("abcd", 4));
+        assertEquals("abc…", ServeLog.shortened("abcde", 4));
+        assertEquals("a…", ServeLog.shortened("a😀😀", 3));
+    }
+
+    @Test
     void aLogOfTextKeepsLinesAndTabsButNoOtherControls() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ServeLog log = ServeLog.text(new PrintStream(out, true, StandardCharsets.UTF_8));
