@@ -3,14 +3,14 @@
 [![CI](https://github.com/adamw7/alang/actions/workflows/ci.yml/badge.svg)](https://github.com/adamw7/alang/actions/workflows/ci.yml)
 
 **An agent-first programming language, secure by construction: no heap, fully deterministic, always
-terminates.** A small, statically typed language that AI agents write and hosts run safely. The tools an agent
-writes cannot corrupt memory, hang, or reach files, the network or other processes; a key they hold cannot
-reach the calling model; a web page they read cannot choose what they do next. The checker enforces all of
-this before the program runs ([security model](docs/SECURITY.md)). The parser is generated from one ANTLR 4
-grammar, [`grammar/ALang.g4`](grammar/ALang.g4).
+terminates.** A small, statically typed language that AI agents write and hosts run safely. Its tools cannot
+corrupt memory, hang, or reach files, the network or other processes; a key they hold cannot reach the calling
+model; a web page they read cannot choose what they do next. The checker enforces this before the program runs
+([security model](docs/SECURITY.md)). The parser is generated from one ANTLR 4 grammar,
+[`grammar/ALang.g4`](grammar/ALang.g4).
 
-Demos (narrated, under 2 minutes, all output real): [docs/demo/demo.mp4](docs/demo/demo.mp4), Claude Code
-writing, checking, fixing, testing and calling an ALang tool; [docs/demo/why.mp4](docs/demo/why.mp4), six bugs
+Demos (narrated, under 2 minutes, real output): [docs/demo/demo.mp4](docs/demo/demo.mp4), Claude Code writing,
+checking, fixing, testing and calling an ALang tool; [docs/demo/why.mp4](docs/demo/why.mp4), six bugs
 JavaScript, C and Python let through, beside the same programs in ALang. `docs/demo/make_*.js` re-render them.
 
 ```alang
@@ -73,13 +73,9 @@ echo '{"jsonrpc": "2.0", "id": 1, "method": "skills/list"}' | alang serve expens
 ```
 
 To learn it yourself: [Your first program](#your-first-program), [The language at a
-glance](#the-language-at-a-glance), the [examples](examples/README.md).
-
-To have an agent write it: hand it [AGENTS.md](AGENTS.md) (installed as `~/.alang/AGENTS.md`) and ask for a tool.
-`alang serve prog.al` serves the result to any MCP client, with `--skills` for
-[skills](#skills-of-your-own) on using it. The server also hands over AGENTS.md as the
-[built-in skill](#the-built-in-skill-how-to-write-alang) `skill://alang/SKILL.md`, so a connected agent can write
-and fix ALang too.
+glance](#the-language-at-a-glance), the [examples](examples/README.md). To have an agent write it: hand it
+[AGENTS.md](AGENTS.md) (installed as `~/.alang/AGENTS.md`) and ask for a tool; `alang serve prog.al` serves the
+result to any MCP client, along with AGENTS.md as the [built-in skill](#the-built-in-skill-how-to-write-alang).
 
 ## Why
 
@@ -99,31 +95,23 @@ and fix ALang too.
 
 ## Security
 
-ALang runs code an agent wrote, on input another agent sends, beside data a third party wrote, so every
-guarantee lives in the language and runtime, not in a review step:
+Every guarantee lives in the language and runtime, not in a review step:
 
 - **Checked before it runs.** Leaking a `Secret` (E0801), `untrusted` text reaching a host fn argument (E0803),
-  recursion (E0401), a stack over budget (E0402) and a tampered package (E0706) are `alang check` errors, each
-  with a hint.
+  recursion (E0401), a stack over budget (E0402) and a tampered package (E0706) are `alang check` errors.
 - **Bounded when it runs.** Bad indexes, full collections and overflow trap; every loop has a limit and every
-  call a step budget; regular expressions run in linear time (with backreferences, under a step limit). Traps,
-  host call records, failing host commands' messages and the debugger never show a secret.
+  call a step budget; regular expressions run in linear time. Traps, host call records and the debugger never
+  show a secret.
 - **Two escape hatches, easy to find.** `declassify(s)` and `trust(x)` are the only ways around those checks:
   `grep -rn 'declassify(\|trust(' *.al` starts a review.
-- **Served carefully.** `alang serve --http` listens on loopback alone without a token, refuses DNS rebinding,
-  compares tokens in constant time and speaks TLS 1.3+, post-quantum key exchange first where Java has it; host
-  commands run as argument lists, never through a shell.
-- **Shipped signed.** Releases carry a Sigstore signature of their checksums, made by the release workflow, which
-  [install.sh](install.sh) checks with cosign.
-
-**Post-quantum.** Programs need no change: the language has no public-key cryptography (`sha256`, `hmac_sha256`,
-`secret_eq` are symmetric), and package pins and release checksums are SHA-256. `alang serve --tls-cert` offers
-the hybrid `X25519MLKEM768` first on Java 27+ (the `"listening"` log line reports `"key_exchange"` and
-`"post_quantum"`); `--tls-pq-only` requires it. Java 25 and the native binaries have none yet: until they move to
-Java 27, serve HTTPS with the jar on Java 27+ or behind a proxy offering `X25519MLKEM768`.
+- **Served carefully.** `alang serve --http` is loopback-only without a token, refuses DNS rebinding and speaks
+  TLS 1.3+, post-quantum key exchange first on Java 27+; host commands never run through a shell.
+- **Shipped signed.** Releases carry a Sigstore signature of their checksums, which [install.sh](install.sh)
+  checks with cosign.
 
 [docs/SECURITY.md](docs/SECURITY.md) has the threat model, its limits, [every use of
-cryptography](docs/SECURITY.md#post-quantum-cryptography) and how to report a vulnerability privately.
+cryptography](docs/SECURITY.md#post-quantum-cryptography) (programs need no change for post-quantum safety) and
+how to report a vulnerability privately.
 
 ## Install
 
@@ -133,24 +121,19 @@ curl -fsSL https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh  
 ```
 
 `pip` installs the `alang` command and a [Python module](#embedding-in-a-python-host). Until `alang-toolchain`
-is on PyPI, `pip` answers `No matching distribution found`: install your platform's wheel from the
-[latest release](https://github.com/adamw7/alang/releases/latest), e.g.
-`pip install alang_toolchain-0.9.0-py3-none-manylinux_2_35_x86_64.whl`. Linux x64/arm64 (glibc 2.35+),
+is on PyPI, install your platform's wheel from the [latest release](https://github.com/adamw7/alang/releases/latest)
+(`pip install alang_toolchain-0.9.0-py3-none-manylinux_2_35_x86_64.whl`). Linux x64/arm64 (glibc 2.35+),
 Apple-silicon macOS and Windows x64 get the native binary; elsewhere the `py3-none-any` wheel runs the jar on
-Java 25+ (`pip install "alang-toolchain[java]"` brings one). On Java, `bin/alang` starts about a third faster
-from the second run on, using an AOT cache of the JVM's start-up (`target/` in a checkout, `~/.cache/alang`
-otherwise; `ALANG_NO_AOT=1` turns it off). The launchers also start the JVM with the serial collector and a young
-generation of 8 MB at first (`-XX:+UseSerialGC -XX:NewSize=8m`), which keeps a run under about 80 MB where the
-default can take several hundred; a collector you choose in `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS` or
-`JDK_JAVA_OPTIONS` is used instead.
+Java 25+ (`pip install "alang-toolchain[java]"` brings one). On Java the launchers use an AOT start-up cache
+(`ALANG_NO_AOT=1` turns it off) and the serial collector, keeping a run under about 80 MB
+([details](docs/ARCHITECTURE.md)).
 
 `install.sh` installs into `~/.alang`, links `~/.local/bin/alang` and offers to add that to PATH
-(`ALANG_MODIFY_PATH=1` adds it without asking, `0` never). It downloads only over HTTPS with TLS 1.3+ and verifies
-downloads against `SHA256SUMS`, and, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
-on PATH, `SHA256SUMS` against the release workflow's Sigstore signature (`ALANG_VERIFY=1` requires that check;
-`ALANG_HOME`, `ALANG_BIN_DIR`, `ALANG_VERSION` override). Without cosign it says `cosign is not on PATH`: the
-checksums still catch a broken or altered file, but not altered checksums. To verify by hand, with the release
-files in one directory (releases after 0.7.0):
+(`ALANG_MODIFY_PATH=1` adds it without asking, `0` never; `ALANG_HOME`, `ALANG_BIN_DIR`, `ALANG_VERSION`
+override). It downloads over HTTPS with TLS 1.3+ only, checks every file against `SHA256SUMS`, and, with
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) on PATH, `SHA256SUMS` against the release
+workflow's Sigstore signature (`ALANG_VERIFY=1` requires it). Without cosign the checksums still catch a broken
+or altered file, but not altered checksums. To verify by hand (releases after 0.7.0):
 
 ```sh
 cosign verify-blob --bundle SHA256SUMS.sigstore.json \
@@ -186,9 +169,9 @@ bin/alang build examples/shapes.al -o shapes.c && cc -std=c99 -O2 shapes.c -lm -
 
 ### Editors
 
-[editors/vscode](editors/vscode) gives VS Code highlighting, diagnostics with quick fixes, formatting, builtin
-hovers, and Run / Run test / Debug lenses. Any LSP editor (Neovim, Helix, Emacs, Zed, ...) runs `alang lsp`:
-diagnostics as you type, definition, references, rename across imports, outline, hovers. Neovim:
+[editors/vscode](editors/vscode) gives VS Code highlighting, diagnostics with quick fixes, formatting, hovers,
+and Run / Run test / Debug lenses. Any LSP editor runs `alang lsp`: diagnostics as you type, definition,
+references, rename across imports, outline, hovers. Neovim:
 
 ```lua
 vim.filetype.add({extension = {al = 'alang'}})
@@ -198,8 +181,8 @@ vim.lsp.enable('alang')
 
 ## Your first program
 
-One tool, written the way the toolchain expects: check, fix, test, fuzz, call. All output is real (long lines
-cut with `...`). Save as `average.al`; `scores.len()` is a habit from other languages:
+One tool, the way the toolchain expects: check, fix, test, fuzz, call. All output is real (long lines cut with
+`...`). Save as `average.al`; `scores.len()` is a habit from other languages:
 
 ```text
 /// The mean of some scores, rounded down.
@@ -269,8 +252,8 @@ trap[R0001]: integer overflow: result of `+` does not fit in i64
   = arguments: {"scores": [1, 9223372036854775807]}
 ```
 
-A trap stops the call with a fixed code: never a wrong answer or undefined behavior. State what the tool accepts
-with `requires`; breaking it is the caller's fault (R0006), which the model sees and `fuzz` no longer counts:
+A trap stops the call with a fixed code, never a wrong answer. State what the tool accepts with `requires`;
+breaking it is the caller's fault (R0006), which the model sees and `fuzz` no longer counts:
 
 ```alang
 fn is_score(s: i64) -> bool {
@@ -323,35 +306,11 @@ $ alang tools average.al
 **5. Serve it.** `alang serve average.al` offers the tool to any MCP client, such as Claude Code or Claude
 Desktop ([Tools in an agent host](#tools-in-an-agent-host)).
 
-Also:
-
-- `alang cover average.al` lists lines no test runs (here `main`'s); `--min 90` fails below 90%.
-- `alang verify average.al` proves, for every input, the checks a run makes: overflow, division by zero,
-  indexes, each call's `requires` and each `ensures`; it shows a counterexample for each it cannot prove.
-  Here it proves all 5: with every score in 0..100 and at most 8 of them, `sum += s` cannot overflow.
-- `alang debug` stops at a line, function or condition and shows variables:
-
-  ```
-  $ printf 'run\nlocals\nprint sum + s\n' | alang debug average.al --break "12 if s == 75"
-  breakpoint 1 at average.al:12 if s == 75
-  (alang) run
-  stopped at breakpoint 1 in fn average, average.al:12:9
-    12 |         sum += s;
-  (alang) locals
-    scores: list[i64; 8] = [90, 75, 60]
-    sum: i64 = 90
-    s: i64 = 75
-  (alang) print sum + s
-  sum + s: i64 = 165
-  75
-  program exited normally after 14 step(s)
-  ```
-
-  `--test NAME` or `--call TOOL '{...}'` debugs a test or tool call; `help` lists commands
-  ([SPEC.md §13](docs/SPEC.md#13-the-debugger)).
-- `alang fmt average.al --write` lays the file out the one way.
-- `alang build average.al -o average.c` emits heap-free C99 printing the same bytes:
-  `cc -std=c99 -O2 average.c -lm -o average && ./average`.
+Also: `alang cover average.al` lists lines no test runs (`--min 90` fails below 90%); `alang verify
+average.al` proves every run-time check for every input, or shows a counterexample (here all 5: with every score
+in 0..100 and at most 8 of them, `sum += s` cannot overflow); `alang debug average.al --break "12 if s == 75"`
+stops there and shows the variables ([SPEC.md §13](docs/SPEC.md#13-the-debugger)); `alang fmt average.al --write`
+lays the file out the one way; `alang build average.al -o average.c` emits heap-free C99 printing the same bytes.
 
 ## The language at a glance
 
@@ -466,10 +425,8 @@ $ alang run shop.al
 Result.Ok(675)
 ```
 
-The 20 [rules in AGENTS.md](AGENTS.md#rules-to-remember) cover the rest in two pages. [docs/SPEC.md](docs/SPEC.md)
-is the full definition; [docs/STDLIB.md](docs/STDLIB.md) lists every builtin (identical in the interpreter and C
-backend; [rules](docs/SPEC.md#9-builtins-and-the-standard-library)); [docs/PATTERNS.md](docs/PATTERNS.md) shows idioms: generics, a work stack in place of recursion,
-line-by-line input, contracts, packages.
+The 20 [rules in AGENTS.md](AGENTS.md#rules-to-remember) cover the rest; [docs/SPEC.md](docs/SPEC.md) is the full
+definition, [docs/STDLIB.md](docs/STDLIB.md) lists every builtin, [docs/PATTERNS.md](docs/PATTERNS.md) shows idioms.
 
 ## Commands
 
@@ -478,29 +435,29 @@ line-by-line input, contracts, packages.
 | `check FILE [--json] [--memory]` | Type-check; diagnostics and the static memory bound |
 | `run FILE` | Run `fn main()`; `fn main(input: str[N])` gets all of stdin |
 | `test FILE [--filter TEXT]` | Run the `test` blocks (`traps R0006` must trap; `prints "hi\n"` must print exactly that) |
-| `cover FILE [--filter TEXT] [--min PERCENT]` | Run the tests; report statements and blocks (branches, arms, loop bodies) entered, and lines never run; `--min` fails below that share |
-| `verify FILE [--json]` | Prove that no run-time check (overflow, division by zero, index, push, `assert`, each call's `requires`, each `ensures`) can fail, for any input; name each one not proved, with a counterexample, and run it to show those that fail ([SPEC.md §14](docs/SPEC.md#14-static-verification)) |
+| `cover FILE [--filter TEXT] [--min PERCENT]` | Run the tests; report statements and blocks entered and lines never run; `--min` fails below that share |
+| `verify FILE [--json]` | Prove no run-time check (overflow, division by zero, index, push, `assert`, `requires`, `ensures`) can fail for any input; give a counterexample for each not proved ([SPEC.md §14](docs/SPEC.md#14-static-verification)) |
 | `tools FILE` | JSON tool definitions for every `tool fn` |
 | `call FILE TOOL [JSON \| -] [--timeout S]` | Call a tool; `-` reads arguments from stdin, none means `{}` |
-| `fuzz FILE` | Call every tool, and a `main` that reads input, at its limits, then with mutations that reach new code; report each trap with the smallest arguments found, and each result JSON cannot hold (`bad_result`) |
+| `fuzz FILE` | Call every tool, and a `main` that reads input, at its limits and with mutations; report each trap with the smallest arguments, and each `bad_result` |
 | `serve FILE [--watch] [--http ADDR] [--skills DIR] [--no-alang-skill]` | Serve every tool, the built-in skill and the skills in DIR over MCP ([more](#tools-in-an-agent-host)) |
 | `build FILE [-o out.c]` | Compile to heap-free C99 |
 | `fix FILE [--write]` | Apply every diagnostic's mechanical `= fix:` |
 | `fmt FILE [--write \| --check]` | Lay the file out the one way |
-| `debug FILE [--break LOC]... [--test NAME \| --call TOOL] [--json]` | Debugger driven by stdin: `run`, `step`, `next`, `finish`, `continue`, `where`, `frame N`, `locals`, `print EXPR`, `help`; `LOC` is a line, `file:line`, a function or `"12 if i == 3"`; `--input FILE` is `main`'s stdin ([SPEC.md §13](docs/SPEC.md#13-the-debugger)) |
-| `doc FILE [-o FILE]` | Markdown reference (`--json`: data) of the file's tools, functions, host fns, types and constants, from `///` comments and signatures |
-| `profile FILE [--test NAME \| --call TOOL JSON]` | Run `main`, a test or a tool call; per function, its calls, own steps and steps with callees |
-| `lsp` | Language Server on stdio: diagnostics, definition, references, rename, symbols, hover |
+| `debug FILE [--break LOC]... [--test NAME \| --call TOOL] [--json]` | Debugger driven by stdin; `LOC` is a line, `file:line`, a function or `"12 if i == 3"` ([SPEC.md §13](docs/SPEC.md#13-the-debugger)) |
+| `doc FILE [-o FILE]` | Markdown reference (`--json`: data) of the file's declarations, from `///` comments and signatures |
+| `profile FILE [--test NAME \| --call TOOL JSON]` | Per function: calls, own steps, steps with callees |
+| `lsp` | Language Server on stdio |
 | `deps FILE [--lock]` | List the packages `alang.json` declares; `--lock` pins each to the SHA-256 of its files |
-| `explain CODE \| --all \| markdown` | Explain a code, or all; `markdown` writes the catalog in docs/ERRORS.md |
+| `explain CODE \| --all \| markdown` | Explain a code, or all; `markdown` writes docs/ERRORS.md |
 | `version`, `grammar` | Print the version, or the grammar's path |
 
 `run`, `call` and `serve` take `--hosts FILE` or `--replay FILE` to answer host fns and `--approve NAMES` for
-`confirm` host fns. Most commands take `--json`, `--max-steps N` and `--max-stack B`; `alang --help` lists every
-option, `alang help CMD` (or `alang CMD --help`) one command's. Typos get a suggestion:
-``alang: unknown command `chek` (did you mean `alang check`?)``. Exit codes: `0` success, `1` errors, traps or
-failing tests, `2` usage errors. `call` always answers in JSON; its error codes are `usage_error`,
-`compile_error`, `bad_tool`, `bad_json`, `bad_arguments`, `bad_result`, `timeout` and the trap codes.
+`confirm` host fns. Most commands take `--json`, `--max-steps N` and `--max-stack B`; `alang help CMD` lists a
+command's options, and a typo gets a suggestion (``did you mean `alang check`?``). Exit codes: `0` success, `1`
+errors, traps or failing tests, `2` usage errors. `call` always answers in JSON; its error codes are
+`usage_error`, `compile_error`, `bad_tool`, `bad_json`, `bad_arguments`, `bad_result`, `timeout` and the trap
+codes.
 
 ## Diagnostics built for agents
 
@@ -514,42 +471,24 @@ error[E0215]: a call with `mut` arguments must be its own statement or the whole
 ```
 
 `--json` gives each diagnostic's `code`, `message`, `line`, `column`, `source_line`, `hint` and, for a mechanical
-change, a `"fix"` with the edits (`alang fix --write` applies them). Habits from other languages (`&&`, `x++`,
-`Color::Red`, `xs.len()`, `let x = 5`, ...) get the ALang spelling. A trap's hint names the fix in the program's
-own names:
-
-```
-trap[R0004]: push to a full list (capacity 8)
-  ...
-  = hint: check `len(seen) < cap(seen)` before the push, give seen a capacity as large as its input can make it, or bound the input with `requires`
-```
-
+change, a `"fix"` (`alang fix --write` applies them). Habits from other languages (`&&`, `x++`, `Color::Red`,
+`xs.len()`, `let x = 5`, ...) get the ALang spelling; a trap's hint names the fix in the program's own names.
 Every code: [docs/ERRORS.md](docs/ERRORS.md).
 
 ## Tools in an agent host
 
-`alang serve` speaks the [Model Context Protocol](https://modelcontextprotocol.io) over stdio: revision
-2026-07-28 (stateless: no handshake, `server/discover`, `subscriptions/listen`) and the earlier ones opening with
-`initialize`, back to 2024-11-05:
+`alang serve` speaks the [Model Context Protocol](https://modelcontextprotocol.io) over stdio, revision 2026-07-28
+and the earlier ones back to 2024-11-05:
 
 ```json
 {"mcpServers": {"bill": {"command": "/path/to/alang/bin/alang", "args": ["serve", "/path/to/bill.al"]}}}
 ```
 
-Each `tool fn` is listed with its description, input and output schemas, and read-only, idempotent annotations;
-a failing call returns an error result the model can act on. `--watch` serves each new version that compiles and
-notifies the host. Up to four calls run at once (`--workers N`, `--max-queued N`), each within its step budget
-and `--timeout`, cancellable with `notifications/cancelled`. A client that takes MCP tasks (Claude Code does)
-gets a task for a call running over a second.
-
-`--http` serves Streamable HTTP instead: sessionless for 2026-07-28 clients, whose long calls and
-`subscriptions/listen` come back as event streams (closing one cancels it), with sessions for older ones (which
-hear no change notifications). Bearer auth with `--token-file`; without it, loopback only (open to every local
-process and user) and only for requests addressed to localhost or a loopback address, against DNS rebinding.
-Browser origins are refused unless `--allow-origin` names them or both ends are local. HTTPS with TLS 1.3+
-(`--tls-cert`, `--tls-key`: PEM; `--tls-pq-only`), `/health`, Prometheus `/metrics`, a JSON log line per
-request, call and reload, graceful SIGTERM. A client has 30 seconds to send its request
-(`JAVA_TOOL_OPTIONS=-Dsun.net.httpserver.maxReqTime=S` changes it, for the jar); a call, once sent, is not cut off:
+Each `tool fn` is listed with its description, schemas and annotations; a failing call returns an error result
+the model can act on. `--watch` serves each new version that compiles. Calls run in parallel (`--workers`), each
+within its step budget and `--timeout`, cancellable, and as MCP tasks for clients that take them. `--http`
+serves Streamable HTTP, with bearer auth (`--token-file`; without it, loopback only), HTTPS (`--tls-cert`,
+`--tls-key`), `/health` and Prometheus `/metrics`:
 
 ```sh
 alang serve bill.al --http 0.0.0.0:8443 --token-file token.txt --tls-cert fullchain.pem --tls-key key.pem --workers 8
@@ -559,70 +498,28 @@ Details: [SPEC.md §10](docs/SPEC.md#10-tools-calling-alang-from-an-agent).
 
 ### The built-in skill: how to write ALang
 
-Every `alang serve` serves `skill://alang/SKILL.md`, so a connected agent can also write, check, test, debug
-and serve ALang. Its `SKILL.md` is [AGENTS.md](AGENTS.md) under frontmatter naming it `alang` and saying when to
-use it (writing, fixing or reviewing a `.al` program, explaining a code such as E0215); the files AGENTS.md and
-the specification link to come along at the same paths, so links resolve:
-
-```text
-skill://alang/SKILL.md                 AGENTS.md, under its frontmatter
-skill://alang/docs/STDLIB.md           the standard library, and familiar habits in ALang
-skill://alang/docs/PATTERNS.md         patterns: generics, a work stack, input, contracts, packages
-skill://alang/docs/SPEC.md             the language specification
-skill://alang/docs/ERRORS.md           every diagnostic and trap code
-skill://alang/examples/helpers.al      tested helpers AGENTS.md points to
-skill://alang/examples/tally.al        an example the specification points to
-skill://alang/grammar/ALang.g4         the grammar
-```
-
-```sh
-$ echo '{"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": "skill://alang/SKILL.md"}}' \
-    | alang serve bill.al
-{"jsonrpc": "2.0", "id": 1, "result": {"resultType": "complete", "contents": [{"uri": "skill://alang/SKILL.md",
-"mimeType": "text/markdown", "text": "---\nname: alang\ndescription: \"Write, check, test, debug and serve ...
-```
-
-The files come from the serving toolchain's jar or binary, so the guide always matches the language it runs.
-The server's `instructions` name the skill, so a client without the Skills extension still finds it as a
-resource. `--no-alang-skill` leaves it out (with no `--skills` either, no skills are served).
+Every `alang serve` serves `skill://alang/SKILL.md`: [AGENTS.md](AGENTS.md) under frontmatter naming it `alang`,
+with the files it and the specification link to (`docs/STDLIB.md`, `docs/PATTERNS.md`, `docs/SPEC.md`,
+`docs/ERRORS.md`, `examples/helpers.al`, the grammar) at the same paths under `skill://alang/`. A connected agent
+can then write, check, test, debug and serve ALang with a guide matching the serving toolchain. The server's
+`instructions` name it for clients without the Skills extension; `--no-alang-skill` leaves it out.
 
 ### Skills of your own
 
-A tool's description says what one call does; a skill says how tools combine for a task: which to call, in what
-order, what to do with the result. `alang serve --skills DIR` serves the [Agent Skills](https://agentskills.io)
-in DIR by MCP's [Skills extension](https://skills.extensions.modelcontextprotocol.io/)
-(`io.modelcontextprotocol/skills`). A skill is a directory with a `SKILL.md`, whose YAML frontmatter gives its
-`name` (the directory's) and a `description` saying when to use it, plus any files it refers to.
-[examples/skills](examples/skills) holds one per example program, served with that program alone
-(`--skills examples/skills/quoting-orders` beside `orders.al`), so no server offers a skill for a tool it lacks:
-
-```text
-examples/skills/summarizing-expenses/
-  SKILL.md               ---
-                         name: summarizing-expenses
-                         description: "Sum a CSV export of expenses per category with the summarize tool..."
-                         ---
-                         # Summarizing expenses
-                         1. Get the rows into the CSV `summarize` takes: ...
-  examples/request.md    a request and its result, which SKILL.md links to
-```
+A tool's description says what one call does; a skill says how tools combine for a task. `alang serve --skills
+DIR` serves the [Agent Skills](https://agentskills.io) in DIR by MCP's
+[Skills extension](https://skills.extensions.modelcontextprotocol.io/): each directory with a `SKILL.md`, whose
+YAML frontmatter gives its `name` (the directory's) and a `description` saying when to use it, plus the files it
+refers to. [examples/skills](examples/skills) holds one per example program, served with that program alone:
 
 ```json
 {"mcpServers": {"expenses": {"command": "/path/to/alang/bin/alang",
   "args": ["serve", "/path/to/expenses.al", "--skills", "/path/to/skills"]}}}
 ```
 
-- `skills/list` gives each skill's frontmatter and every file with its SHA-256 and size; `skills/get` gives one.
-  Files are resources (`skill://summarizing-expenses/SKILL.md`, `.../examples/request.md`) for `resources/read`
-  and `resources/directory/read`; the server's instructions name the skills for clients without the extension.
-- DIR may be one skill or a tree: `DIR/billing/refunds/SKILL.md` is `skill://billing/refunds/SKILL.md`.
-  `--skills` may repeat. `skill://alang/` is reserved for the built-in skill unless `--no-alang-skill`.
-- Every file is checked at start; a skill a client would refuse stops the server with the reason and line: a
-  `name` not its directory's, no `description`, over 512 files or 16 MiB, a symbolic link. Frontmatter is sent
-  as JSON verbatim, so quote values YAML parsers disagree on: `yes`, `010`, `2024-01-01`, text holding `: `
-  (`description: "Use when: ..."`).
-- `--watch` serves skill changes too and notifies stdio clients; over `--http` each skills result says not to
-  cache it (`"ttlMs": 0`).
+Every file is checked at start: a skill a client would refuse stops the server with the reason. Quote
+frontmatter values YAML parsers disagree on: `yes`, `010`, `2024-01-01`, text holding `: `. Rules:
+[SPEC.md §10](docs/SPEC.md#10-tools-calling-alang-from-an-agent).
 
 ## Reaching outside data
 
@@ -662,45 +559,15 @@ $ alang call shop.al total '{"skus": ["tea", "gold"]}' --replay report.json   # 
 ```
 
 Each call runs the command with `{"fn": "price", "args": {"sku": "tea"}}` on stdin and reads the JSON result
-from stdout; `alang serve --hosts` does the same, and tells the MCP client such a tool reaches outside data.
-Embedders pass a `Host` (`CallOptions.host`) or link `al_host` into the C build. See
+from stdout. Embedders pass a `Host` (`CallOptions.host`) or link `al_host` into the C build. See
 [examples/orders.al](examples/orders.al) and [SPEC.md §10.1](docs/SPEC.md#101-host-functions).
 
 ### Secrets
 
-What the caller must not see, such as an API key, is a `Secret<T>`. The program can hold and pass it, not reveal
-it: `print(key)`, `key == other`, `sha256(key)` or returning it from a tool is E0801, `key.value` E0802. The host
-gets the real value; the report shows `{"secret": "redacted"}`.
-
-```alang
-/// The key of the forecast service, which the host keeps.
-host fn api_key() -> Secret<str[64]>;
-/// The forecast for a city, fetched with the key.
-host fn forecast(city: str[32], key: Secret<str[64]>) -> Option<str[256]>;
-
-/// Tomorrow's weather in a city.
-tool fn weather(city: str[32]) -> str[256] {
-    return unwrap_or(forecast(city, api_key()), "no forecast");
-}
-
-/// Whether a webhook's body carries the signature only the holder of the key can make: compared in constant time.
-fn signed(key: Secret<str[64]>, body: str[1024], signature: str[64]) -> bool {
-    return secret_eq(hmac_sha256(key, body), signature);
-}
-
-test "checks the signature" {
-    let body: str[1024] = "The quick brown fox jumps over the lazy dog";
-    assert signed(seal("key"), body, "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
-}
-```
-
-```
-$ alang call weather.al weather '{"city": "Oslo"}' --hosts hosts.json
-{"ok": true, "result": "sunny", "host_calls": [{"fn": "api_key", "args": {}, "result": {"secret": "redacted"}}, {"fn": "forecast", "args": {"city": "Oslo", "key": {"secret": "redacted"}}, "result": "sunny"}], "stdout": "", "steps": 5}
-```
-
-`declassify(key)` reads a secret where meant, so a search finds every such place.
-[SPEC.md §10.2](docs/SPEC.md#102-secrets) has the rules.
+What the caller must not see, such as an API key, is a `Secret<T>`. The program can hold it, pass it to the
+host, and check or sign with it (`secret_eq`, `hmac_sha256`), but not reveal it: `print(key)`, `key == other`,
+`sha256(key)` or returning it from a tool is E0801. Records show `{"secret": "redacted"}`; `declassify(key)` reads
+it where meant. [SPEC.md §10.2](docs/SPEC.md#102-secrets) has the rules.
 
 ### Untrusted data
 
@@ -721,8 +588,7 @@ tool fn forward(url: str[256], to: str[64]) -> bool {
 ```
 
 Letting the page pick the address, `return send(str[64](trim(page)), "hi");` after
-`let page: str[1024] = unwrap_or(fetch(url), "");`, does not compile; through other functions, the message names
-them:
+`let page: str[1024] = unwrap_or(fetch(url), "");`, does not compile:
 
 ```
 $ alang check mail.al
@@ -730,12 +596,9 @@ error[E0803]: `to` of host fn send takes no untrusted data, but this may come fr
   --> mail.al:14:17
 ```
 
-To act on outside text, check it and map it to a value of your own (`match trim(page) { "yes" => Answer.Yes,
-_ => Answer.No }`); `trust(x)` vouches for it where intended. A tool that may return untrusted text tells the
-model to treat it as data. [SPEC.md §10.3](docs/SPEC.md#103-untrusted-data) has the rules;
-[examples/inbox.al](examples/inbox.al) triages an inbox where one email gives orders, and
-[examples/link_preview.al](examples/link_preview.al) follows redirects without letting a page send it inside the
-network.
+To act on outside text, map it to a value of your own (`match trim(page) { "yes" => Answer.Yes, _ => Answer.No
+}`); `trust(x)` vouches for it where intended. [SPEC.md §10.3](docs/SPEC.md#103-untrusted-data) has the rules;
+[examples/inbox.al](examples/inbox.al) triages an inbox where one email gives orders.
 
 ## Embedding in a JVM host
 
@@ -762,23 +625,8 @@ A call never throws for what the model sends: every failure is a `CallResult` wi
 ## Embedding in a Python host
 
 `pip install alang-toolchain` adds the `alang` module, which runs the toolchain in a subprocess:
-
-```python
-import alang
-
-report = alang.check("bill.al")                   # `alang check --json` as a dict
-if not report["ok"]:
-    for d in report["diagnostics"]:
-        print(d["code"], d["line"], d["message"], d["hint"])
-tools = alang.tools("bill.al")                    # tool definitions for the model
-r = alang.call("bill.al", "split_bill", {"total_cents": 1000, "people": 3})
-r["result"]       # [334, 333, 333]; r is what `alang call` prints, parsed
-alang.agents_md()                                 # the whole guide (AGENTS.md and its references) for a system prompt
-alang.invoke("test", "bill.al")                   # any command, as a subprocess.CompletedProcess
-```
-
-Like `alang call`, `alang.call` returns failures with `"ok": False` and an `error` code; it raises
-`alang.AlangError` only when the toolchain cannot start. [python/](python) builds the wheels.
+`alang.check`, `alang.tools`, `alang.call` (failures come back with `"ok": False`, as from `alang call`),
+`alang.agents_md()` for a system prompt, and `alang.invoke` for any command. See [python/](python).
 
 ## Tool results as TOON
 
@@ -828,11 +676,6 @@ steps: 113
 - [editors/vscode](editors/vscode): the VS Code extension; [python/](python): the `alang-toolchain` package
 - [bench/](bench): do models write more correct tools in ALang or in Python?
 
-Tests: `tests/run/` (golden `.out`, `.trap`, `.in`), `tests/errors/` (expected `.err`), `tests/stack/` (memory
-bounds in C), `tests/examples/`. [src/test/java/alang/it](src/test/java/alang/it) runs the packaged
-`target/alang.jar` in its own processes: every example, the AGENTS.md loop from draft to C, tools over `call` and
-MCP (stdio and HTTP), host commands and replays, the debugger and packages.
-
 ## Development
 
 ```sh
@@ -845,23 +688,23 @@ python3 harness/test_toon.py
 bin/alang explain markdown > docs/ERRORS.md   # regenerate the error catalog
 ```
 
-CI runs on Linux, macOS and Windows with gcc and clang. To release: set the version in `pom.xml`, merge to `main`,
-publish a GitHub release with a new tag; [release.yml](.github/workflows/release.yml) re-runs CI, attaches the jar,
-archives, native binaries, AGENTS.md, `SHA256SUMS` and its Sigstore signature, and publishes to GitHub Packages.
+Tests: `tests/run/` (golden `.out`, `.trap`, `.in`), `tests/errors/` (expected `.err`), `tests/stack/` (memory
+bounds in C), `tests/examples/`, and [src/test/java/alang/it](src/test/java/alang/it), which runs the packaged
+jar end to end. CI runs on Linux, macOS and Windows with gcc and clang. To release: set the version in `pom.xml`,
+merge to `main`, publish a GitHub release with a new tag; [release.yml](.github/workflows/release.yml) attaches
+the jar, archives, native binaries, AGENTS.md, `SHA256SUMS` and its Sigstore signature, and publishes to GitHub
+Packages.
 
 **Dependencies:** no Spring or other application framework in the compiler or tooling; keep the Java plain and
 the dependency list short.
 
 ## Status
 
-Version 0.9 ([releases](https://github.com/adamw7/alang/releases), with changes). Language: host fns with recorded,
-replayable calls; `Secret<T>` and `untrusted` data, checked by the compiler; capabilities (`uses`), call and sum
-limits, `confirm`; imports, hash-pinned vendored packages, generics with interfaces, distinct types,
-`Option`/`Result`, function values, tuples, maps, sets, slices, labelled loops, nested patterns with guards,
-`if let`, `while let`, `let ... else`, patterns in `for`, `?`, `match` and `if` expressions, default parameters
-and fields, struct update (`P(..p, x: 1)`), UTF-8 text, base-N text (`to_base`, `parse_i64(s, 16)`), 128-bit
-integers, bit functions, wrapping/saturating arithmetic, bit-identical float functions. Toolchain: MCP tools and
-skills (stdio and HTTP), debugger, fuzzer, coverage, profiler, formatter, language server, C99 backend.
+Version 0.9 ([releases](https://github.com/adamw7/alang/releases), with changes). The language is complete enough
+for real tools: host fns, secrets and untrusted data, capabilities and limits, imports and pinned packages,
+generics with interfaces, `Option`/`Result`, closures, collections, pattern matching, UTF-8 text, 128-bit
+integers and bit-identical floats ([SPEC.md](docs/SPEC.md)). The toolchain has MCP tools and skills (stdio and
+HTTP), a verifier, debugger, fuzzer, coverage, profiler, formatter, language server and C99 backend.
 
 ## License
 

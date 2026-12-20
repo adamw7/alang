@@ -1436,7 +1436,8 @@ with fixed permissions (FAT, SMB), that chmod cannot. Only the permission bits a
 `alang_tool_calls_total{tool, outcome}`, `alang_tool_call_steps_total`, `alang_tool_call_seconds_sum`/`_count`,
 `alang_tool_calls_in_flight`, `alang_sessions`, `alang_http_requests_total{status}`. Each request and call is
 logged on stderr as a JSON line (`"event": "request"` or `"call"`), as is all else the server logs (§10). SIGINT or
-SIGTERM answers new requests 503 and gives calls under way up to 5 seconds to finish.
+SIGTERM answers new requests 503 and gives calls under way up to 5 seconds to finish. A client has 30 seconds to send its request
+(`JAVA_TOOL_OPTIONS=-Dsun.net.httpserver.maxReqTime=S` changes it, for the jar); a call, once sent, is not cut off.
 
 `--tls-cert FILE --tls-key FILE` serve HTTPS at `https://HOST:PORT/mcp`, TLS 1.3 or newer: a client offering
 nothing newer than TLS 1.2 fails the handshake. The certificate file holds the PEM chain, the server's own
