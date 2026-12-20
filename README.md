@@ -452,12 +452,12 @@ definition, [docs/STDLIB.md](docs/STDLIB.md) lists every builtin, [docs/PATTERNS
 | `explain CODE \| --all \| markdown` | Explain a code, or all; `markdown` writes docs/ERRORS.md |
 | `version`, `grammar` | Print the version, or the grammar's path |
 
-`run`, `call` and `serve` take `--hosts FILE` or `--replay FILE` to answer host fns and `--approve NAMES` for
-`confirm` host fns. Most commands take `--json`, `--max-steps N` and `--max-stack B`; `alang help CMD` lists a
-command's options, and a typo gets a suggestion (``did you mean `alang check`?``). Exit codes: `0` success, `1`
-errors, traps or failing tests, `2` usage errors. `call` always answers in JSON; its error codes are
-`usage_error`, `compile_error`, `bad_tool`, `bad_json`, `bad_arguments`, `bad_result`, `timeout` and the trap
-codes.
+`run`, `call`, `serve`, `debug` and `profile` take `--hosts FILE` to answer host fns and `--approve NAMES` for
+`confirm` host fns; all but `serve` also take `--replay FILE`, which answers them from a recorded report. Most
+commands take `--json`, `--max-steps N` and `--max-stack B`; `alang help CMD` lists a command's options, and a
+typo gets a suggestion (``did you mean `alang check`?``). Exit codes: `0` success, `1` errors, traps or failing
+tests, `2` usage errors. `call` always answers in JSON; its error codes are `usage_error`, `compile_error`,
+`bad_tool`, `bad_json`, `bad_arguments`, `bad_result`, `timeout` and the trap codes.
 
 ## Diagnostics built for agents
 
@@ -592,8 +592,8 @@ Letting the page pick the address, `return send(str[64](trim(page)), "hi");` aft
 
 ```
 $ alang check mail.al
-error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 13)
-  --> mail.al:14:17
+error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 8)
+ --> mail.al:9:17
 ```
 
 To act on outside text, map it to a value of your own (`match trim(page) { "yes" => Answer.Yes, _ => Answer.No
@@ -658,7 +658,7 @@ steps: 113
 | `error[E0402]: fn main needs up to ... bytes of stack` | Its fixed capacities exceed the 8 MiB budget: `alang check --memory` shows where; shrink capacities, pass large values as `mut` parameters, or raise `--max-stack`. |
 | `trap[R0011]: step budget of ... steps exhausted` | More work than `--max-steps` (100 million by default): raise it, or bound the input with `requires`. |
 | `trap[R0008]: loop limit exceeded` | A `while` ran past its `limit`: raise it, or make sure the loop progresses. |
-| `trap[R0015]: host call failed` | Nothing answered a `host fn`: in a test, bind it (`test "..." with name = some_fn { }`); for `run`, `call`, `serve`, pass `--hosts hosts.json` or `--replay report.json`. |
+| `trap[R0015]: host call failed` | Nothing answered a `host fn`: in a test, bind it (`test "..." with name = some_fn { }`); for `run`, `call`, `serve`, pass `--hosts hosts.json` (or, except under `serve`, `--replay report.json`). |
 | `trap[R0018]: call not approved` | A `confirm` host fn call was declined, or nobody could be asked (no terminal, or an MCP client without elicitation): approve beforehand with `--approve NAME`. |
 | An MCP client shows no tools | `alang serve` will not start on a program that fails to compile: run `alang check prog.al` and `alang tools prog.al`; give absolute paths to `alang` and the program in the client's configuration. |
 
