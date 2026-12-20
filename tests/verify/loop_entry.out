@@ -1,0 +1,9 @@
+fn last_index: 1 of 1 check(s) proved
+fn set_in_loop: 0 of 1 check(s) proved
+  24:5: R0005 fails: assert found < 0
+    counterexample: n = 1 (a call with these arguments traps here)
+fn counted: 3 of 4 check(s) proved
+  39:5: R0005 fails: assert lo <= hi
+    counterexample: n = 0 (a call with these arguments traps here)
+fn main: 2 of 2 check(s) proved
+verify: 6 of 8 check(s) proved; 2 not proved, of which 2 fail

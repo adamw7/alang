@@ -802,14 +802,15 @@ public final class Verifier {
         }
 
         private void assign(Assign a, State s) {
+            // In the order a run takes: the value first, then the place it goes to. So in xs[i] = xs[i] + 1 the read
+            // on the right is checked first, as it is the one that traps, and nothing about i is assumed before it.
+            Sym rhs = eval(a.value, s);
             Place p = place(a.target, s);
             if (a.op == null) {
-                Sym v = eval(a.value, s);
-                if (p != null) write(p, fit(v, a.target.type), s);
+                if (p != null) write(p, fit(rhs, a.target.type), s);
                 return;
             }
             Sym old = p != null ? read(p, s) : eval(a.target, s);
-            Sym rhs = eval(a.value, s);
             Sym v = binary(a.op, old, rhs, a.target.type, a.span, text(a.span).replaceAll(";$", ""), s);
             if (p != null) write(p, v, s);
         }
@@ -958,6 +959,10 @@ public final class Verifier {
             for (LocalVar v : mod) if (s.env.containsKey(v)) changed.add(v);
             changed.sort(Comparator.comparingInt(v -> v.slot));
             List<Cand> cands = candidates(changed, s.env);
+            // A guess must hold before the first iteration (k = 0), not only be kept by each: one that does not, such as
+            // v >= 0 for a v that starts at -1, would contradict the others at the head, and anything follows from that.
+            List<Formula> entry = s.factList();
+            cands.removeIf(c -> prover.prove(entry, holds(c, s.env, Linear.ZERO)).status() != Prover.Status.PROVED);
             boolean leaves = false;
             boolean stepped = false;
             while (true) {

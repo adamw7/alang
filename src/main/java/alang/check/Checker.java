@@ -945,13 +945,21 @@ public final class Checker {
         }
     }
 
-    /** Whether a value of type t holds a function anywhere in it, which has no order. */
+    /**
+     * Whether a value of type t holds a function anywhere in it, which has no order. A struct or enum that contains
+     * itself (E0403) is looked into once.
+     */
     static boolean hasFunction(Type t) {
+        return hasFunction(t, new HashSet<>());
+    }
+
+    private static boolean hasFunction(Type t, Set<Item> seen) {
         return switch (t) {
             case Type.FnT f -> true;
-            case Type.StructT st -> st.decl().fields.stream().anyMatch(f -> hasFunction(f.type));
-            case Type.EnumT et -> et.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(Checker::hasFunction));
-            default -> Type.elems(t).stream().anyMatch(Checker::hasFunction);
+            case Type.StructT st -> seen.add(st.decl()) && st.decl().fields.stream().anyMatch(f -> hasFunction(f.type, seen));
+            case Type.EnumT et -> seen.add(et.decl())
+                && et.decl().variants.stream().anyMatch(v -> v.payload.stream().anyMatch(p -> hasFunction(p, seen)));
+            default -> Type.elems(t).stream().anyMatch(e -> hasFunction(e, seen));
         };
     }
 

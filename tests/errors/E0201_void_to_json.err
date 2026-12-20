@@ -1,0 +1,12 @@
+error[E0201]: to_json() needs a value, found a call that returns nothing
+ --> tests/errors/E0201_void_to_json.al:5:19
+  |
+5 |     print(to_json(nothing()));
+  |                   ^^^^^^^^^
+
+error[E0201]: compare() needs two values of the same type, found void and void
+ --> tests/errors/E0201_void_to_json.al:6:11
+  |
+6 |     print(compare(nothing(), nothing()));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+

@@ -701,6 +701,9 @@ final class BuiltinCalls {
                 if (!arity(c, 1)) return Type.ERROR;
                 Type t = ck.value(args.get(0), null);
                 Checker.readInPlace(args.get(0).expr());
+                if (t instanceof Type.Void) {
+                    return ck.error(Code.E0201, args.get(0).span(), "to_json() needs a value, found a call that returns nothing");
+                }
                 if (!Type.isError(t) && (Checker.hasFunction(t) || Type.hasTypeVar(t) || Type.hasAnyCapacity(t))) {
                     return ck.error(Code.E0201, args.get(0).span(), "to_json() writes values of types with JSON forms, and " + t + " has none",
                         "JSON holds no functions, and the type needs constant capacities and no type parameters");
@@ -1087,7 +1090,7 @@ final class BuiltinCalls {
                 return Type.isError(t) ? Type.ERROR : Type.elementOf(t);
             }
             case COMPARE -> {
-                if (arity(c, 2)) ck.sameTwo(c, b, null, t -> true, "values", null);
+                if (arity(c, 2)) ck.sameTwo(c, b, null, t -> !(t instanceof Type.Void), "values", null);
                 return Type.I64;
             }
             case KEYS, VALUES -> {
