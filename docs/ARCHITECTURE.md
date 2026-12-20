@@ -119,8 +119,9 @@ Every component reports through Diagnostics and may use JSON. The rules, from
   turns those values into C initializers.
 - **A builtin is a `Builtin` constant and three `BuiltinCalls`**: the constant (model) holds name, signature,
   documentation and purity; `alang.check.BuiltinCalls` checks a call, `alang.interp.BuiltinCalls` runs it,
-  `alang.cgen.BuiltinCalls` compiles it to C. `BuiltinsTest` (not ArchUnit) fails when one of the three lacks
-  a builtin, or no program in `tests/run` (run by `CBackendTest` on both backends) calls it.
+  `alang.cgen.BuiltinCalls` compiles it to C. In each, the method named after the builtin's `Builtin.Group`
+  (`coreBuiltin`, `mathBuiltin`, `textBuiltin`, ...) has its case. `BuiltinsTest` (not ArchUnit) fails when
+  one of the three lacks a builtin, or no program in `tests/run` (run by `CBackendTest` on both backends) calls it.
 - **ANTLR stays in the parser**; **the AST is written once**, by the parser and the checker.
 - **I/O at the edge**: only the CLI and API touch files, only the CLI stdin or `System.exit`. Nothing reads
   a clock, randomness or the environment, reflects, logs or depends on the locale, except in `serve`: call

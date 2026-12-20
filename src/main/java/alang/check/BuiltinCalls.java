@@ -48,8 +48,24 @@ final class BuiltinCalls {
         return null;
     }
 
-    /** Checks a call of the builtin b and gives the type of its result; {@code expected} is the type the context wants, or null. */
+    /**
+     * Checks a call of the builtin b and gives the type of its result; {@code expected} is the type the context wants, or
+     * null. Each group of builtins (Builtin.Group) is checked by a method of its own.
+     */
     Type builtin(Call c, Builtin b, Type expected) {
+        return switch (b.group) {
+            case CORE -> coreBuiltin(c, b, expected);
+            case MATH -> mathBuiltin(c, b, expected);
+            case CHARS -> charBuiltin(c, b, expected);
+            case TEXT -> textBuiltin(c, b, expected);
+            case DATES -> dateBuiltin(c, b, expected);
+            case COLLECTIONS -> collectionBuiltin(c, b, expected);
+            case SECRETS -> secretBuiltin(c, b, expected);
+        };
+    }
+
+    /** Checks a call of the core builtin b, as {@link #builtin} does. */
+    private Type coreBuiltin(Call c, Builtin b, Type expected) {
         List<Arg> args = c.args;
         switch (b) {
             case PRINT -> {
@@ -72,24 +88,7 @@ final class BuiltinCalls {
                 elementArg(args.get(1), collectionArg(c, args.get(0)));
                 return Type.VOID;
             }
-            case PUSH_FRONT -> {
-                if (!arity(c, 2)) return Type.VOID;
-                Type t = collectionArg(c, args.get(0));
-                if (!(t instanceof Type.DequeT) && !Type.isError(t)) {
-                    ck.diags.error(Code.E0203, args.get(0).span(), "push_front() needs a deque, found " + t,
-                        t instanceof Type.ListT ? "a list adds at the front with insert(mut xs, 0, value), which moves the "
-                            + "others up; a deque[T; N] adds at either end without moving any" : null);
-                    elementArg(args.get(1), Type.ERROR);
-                    return Type.VOID;
-                }
-                elementArg(args.get(1), t);
-                return Type.VOID;
-            }
-            case POP, POP_FRONT -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = collectionArg(c, args.get(0));
-                return Type.isError(t) ? Type.ERROR : Type.elementOf(t);
-            }
+            case POP -> { return popped(c); }
             case CLEAR -> {
                 if (!arity(c, 1)) return Type.VOID;
                 if (keyedArg(c, args.get(0)) == null) collectionArg(c, args.get(0));
@@ -106,6 +105,101 @@ final class BuiltinCalls {
                 for (int i = 1; i < args.size(); i++) printable(args.get(i));
                 return Type.VOID;
             }
+            case ASSERT_EQ -> {
+                // assert_eq(a, b); on its own is an assert statement (AstBuilder); anything else gets here.
+                if (!arity(c, 2)) return Type.VOID;
+                for (Arg a : args) {
+                    ck.noMut(a);
+                    ck.expr(a.expr(), null);
+                }
+                if (!args.get(0).mut() && !args.get(1).mut()) {
+                    ck.diags.error(Code.E0201, c.span, "assert_eq() is a statement of its own and has no value",
+                        "write it on its own line: assert_eq(" + ck.exprText(args.get(0).expr()) + ", "
+                            + ck.exprText(args.get(1).expr()) + ");");
+                }
+                return Type.ERROR;
+            }
+            case UNWRAP_OR -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                ck.noMut(args.get(0), args.get(1));
+                Type t = ck.expr(args.get(0).expr(), null);
+                Type inner = ck.successType(t);
+                if (inner == null) {
+                    ck.expr(args.get(1).expr(), null);
+                    ck.unlessError(t, Code.E0203, args.get(0).span(), "unwrap_or() needs an Option or a Result, found " + t,
+                        "for a map, use get_or(m, key, default)");
+                    return Type.ERROR;
+                }
+                Type d = ck.expr(args.get(1).expr(), inner);
+                if (!Type.isError(d)) ck.requireAssignable(args.get(1).expr(), d, inner);
+                return inner;
+            }
+            case IS_SOME, IS_NONE, IS_OK, IS_ERR -> {
+                if (!arity(c, 1)) return Type.BOOL;
+                Type t = ck.value(args.get(0), null);
+                int want = b == Builtin.IS_SOME || b == Builtin.IS_NONE ? 1 : 2;
+                if (!Type.isError(t) && ck.fallible(t) != want) {
+                    String other = switch (b) {
+                        case IS_SOME -> "is_ok";
+                        case IS_NONE -> "is_err";
+                        case IS_OK -> "is_some";
+                        default -> "is_none";
+                    };
+                    ck.diags.error(Code.E0203, args.get(0).span(), b.name + "() needs " + (want == 1 ? "an Option" : "a Result")
+                        + ", found " + t, ck.fallible(t) != 0 ? "for " + (want == 1 ? "a Result" : "an Option") + ", use " + other + "()"
+                            : null);
+                }
+                return Type.BOOL;
+            }
+            case OK_OR -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                ck.noMut(args.get(0), args.get(1));
+                Type t = ck.expr(args.get(0).expr(), null);
+                Type want = ck.fallible(expected) == 2 ? expected : null;
+                Type wantErr = want == null ? null : ((Type.EnumT) want).decl().variants.get(1).payload.get(0);
+                Type e = ck.expr(args.get(1).expr(), wantErr);
+                if (Type.isError(t) || Type.isError(e)) return Type.ERROR;
+                if (ck.fallible(t) != 1) {
+                    return ck.error(Code.E0203, args.get(0).span(), "ok_or() needs an Option, found " + t,
+                        ck.fallible(t) == 2 ? "it is a Result already" : null);
+                }
+                if (e instanceof Type.Void) return ck.error(Code.E0201, args.get(1).span(), "ok_or() needs an error value, found a call that returns nothing");
+                Type inner = ck.successType(t);
+                if (want != null && Type.assignable(inner, ck.successType(want)) && Type.assignable(e, wantErr)) return want;
+                return resultOf(inner, e);
+            }
+            case OK -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                ck.noMut(args.get(0));
+                Type t = ck.expr(args.get(0).expr(), null);
+                if (Type.isError(t)) return Type.ERROR;
+                if (ck.fallible(t) != 2) {
+                    return ck.error(Code.E0203, args.get(0).span(), "ok() needs a Result, found " + t,
+                        ck.fallible(t) == 1 ? "it is an Option already" : null);
+                }
+                Type inner = ck.successType(t);
+                if (ck.fallible(expected) == 1 && Type.assignable(inner, ck.successType(expected))) return expected;
+                return optionOf(inner);
+            }
+            case PANIC -> {
+                if (!arity(c, 1)) return Type.VOID;
+                // The message is written out, as print writes it: f"bad {x}" and fixed(x, 2) need no str of their own.
+                ck.noMut(args.get(0));
+                Expr outer = ck.ctx.text;
+                ck.ctx.text = args.get(0).expr();
+                Type t = ck.expr(args.get(0).expr(), null);
+                ck.ctx.text = outer;
+                ck.require(t instanceof Type.Str, t, Code.E0201, args.get(0).span(), "panic() needs a string message, found " + t);
+                return Type.VOID;
+            }
+            default -> throw new IllegalStateException(b.name);
+        }
+    }
+
+    /** Checks a call of the math builtin b, as {@link #builtin} does. */
+    private Type mathBuiltin(Call c, Builtin b, Type expected) {
+        List<Arg> args = c.args;
+        switch (b) {
             case ABS -> {
                 if (!arity(c, 1)) return Type.ERROR;
                 Type t = ck.value(args.get(0), null);
@@ -256,6 +350,111 @@ final class BuiltinCalls {
                 }
                 return t;
             }
+            case SIGN -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = ck.value(args.get(0), Type.isNumeric(expected) ? expected : null);
+                if (Type.isError(t)) return t;
+                if (!Type.isNumeric(t)) return ck.error(Code.E0203, args.get(0).span(), "sign() needs a number, found " + t);
+                return t;
+            }
+            case POW_MOD -> {
+                if (!arity(c, 3)) return Type.ERROR;
+                for (Arg a : args) ck.noMut(a);
+                Type x = sameType(c, args, Type.isInt(expected) ? expected : null);
+                if (Type.isError(x)) return x;
+                if (!Type.isInt(x)) {
+                    return ck.error(Code.E0201, c.span, "pow_mod() needs three integers of the same type, found " + joinArgTypes(args),
+                        Type.isFloat(x) ? "for floats, use pow(x, n) and %" : null);
+                }
+                return x;
+            }
+            case MEAN, MEDIAN, VARIANCE, STDDEV -> {
+                if (arity(c, 1)) statsArg(b, args.get(0));
+                return Type.F64;
+            }
+            case RANDOM_U64, RANDOM_F64, RANDOM_INT -> {
+                Type ret = b == Builtin.RANDOM_U64 ? Type.U64 : b == Builtin.RANDOM_F64 ? Type.F64 : Type.I64;
+                if (!arity(c, b == Builtin.RANDOM_INT ? 3 : 1)) return ret;
+                rngArg(c, args.get(0));
+                for (int i = 1; i < args.size(); i++) i64Arg(b, args.get(i));
+                return ret;
+            }
+            case DIV_ROUND -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                return ck.sameTwo(c, b, Type.isInt(expected) ? expected : null, Type::isInt, "integers",
+                    "for floats, use round(a / b)");
+            }
+            case ALLOCATE -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                i64Arg(b, args.get(0));
+                Type t = readArg(args.get(1));
+                if (Type.isError(t)) return Type.ERROR;
+                if (!((t instanceof Type.ListT || t instanceof Type.ArrayT) && Type.I64.equals(Type.elementOf(t)))) {
+                    return ck.error(Code.E0203, args.get(1).span(), "allocate() needs the weights as an array or list of i64, found " + t,
+                        "for equal parts, give equal weights: allocate(total, [1, 1, 1])");
+                }
+                return new Type.ListT(Type.I64, t instanceof Type.ArrayT a ? a.len() : ((Type.ListT) t).cap());
+            }
+            case PERCENTILE -> {
+                if (!arity(c, 2)) return Type.F64;
+                statsArg(b, args.get(0));
+                Type p = ck.value(args.get(1), Type.F64);
+                ck.require(p.equals(Type.F64), p, Code.E0201, args.get(1).span(),
+                    "percentile() needs the percentile as an f64 from 0.0 to 100.0, found " + p,
+                    Type.isNumeric(p) ? "convert it: f64(" + ck.exprText(args.get(1).expr()) + ")" : null);
+                return Type.F64;
+            }
+            case MODE -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Arg a = args.get(0);
+                Type t = readArg(a);
+                if (Type.isError(t)) return t;
+                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
+                if (elem == null || !Type.isInt(elem)) {
+                    return ck.error(Code.E0203, a.span(), "mode() needs an array or list of integers, found " + t,
+                        "for other values, count them with frequencies(xs) and take the largest count");
+                }
+                return elem;
+            }
+            case TRY_CONVERT -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Arg a = args.get(0);
+                Type x = readArg(a);
+                Type want = ck.successType(expected);
+                if (ck.fallible(expected) != 1 || want == null) {
+                    return ck.error(Code.E0201, c.span, "try_convert() takes its type from the Option<T> it is stored in",
+                        "store it in a variable of that type: let b: Option<u8> = " + ck.exprText(c) + ";");
+                }
+                if (Type.isError(x) || Type.isError(want)) return Type.ERROR;
+                boolean ok = Type.isInt(want) && !Type.kind(want).wide()
+                    ? (Type.isNumeric(x) && !Type.kind(x).wide()) || x instanceof Type.Str
+                    : want instanceof Type.Str ws ? x instanceof Type.Str && ws.cap() >= 0
+                    : want instanceof Type.ListT wl && wl.cap() >= 0 && x instanceof Type.ListT xl && xl.elem().equals(wl.elem());
+                if (!ok) {
+                    return ck.error(Code.E0201, c.span, "try_convert() has no conversion from " + x + " to " + want,
+                        Type.isFloat(want) ? "f64(x) converts a number without failing, and parse_f64(s) reads text"
+                            : "it converts to an integer type (i8 to i64, u8 to u64) from a number or a str, to a str[N] from a "
+                            + "str, and to a list[T; N] from a list of the same T");
+                }
+                return expected;
+            }
+            case SWAP_BYTES -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = ck.value(args.get(0), Type.isInt(expected) ? expected : null);
+                if (Type.isError(t)) return t;
+                if (!Type.isInt(t) || Type.kind(t).wide()) {
+                    return ck.error(Code.E0203, args.get(0).span(), "swap_bytes() needs an integer of 8 to 64 bits, found " + t);
+                }
+                return t;
+            }
+            default -> throw new IllegalStateException(b.name);
+        }
+    }
+
+    /** Checks a call of the character builtin b, as {@link #builtin} does. */
+    private Type charBuiltin(Call c, Builtin b, Type expected) {
+        List<Arg> args = c.args;
+        switch (b) {
             case IS_DIGIT, IS_ALPHA, IS_ALNUM, IS_SPACE, IS_UPPER, IS_LOWER, IS_HEX_DIGIT, IS_PUNCT -> {
                 // A u8 byte is ASCII; a u32 is a code point (of chars(s), or a literal such as 'é'), classed by Unicode.
                 if (!arity(c, 1)) return Type.BOOL;
@@ -279,6 +478,24 @@ final class BuiltinCalls {
                 }
                 return t;
             }
+            case IS_ASCII -> {
+                if (!arity(c, 1)) return Type.BOOL;
+                Expr e = args.get(0).expr();
+                Type t = ck.value(args.get(0), Checker.isUntyped(e) ? (codePointLiteral(e) ? Type.U32 : Type.U8) : null);
+                Checker.readInPlace(e);
+                ck.require(t.equals(Type.U8) || t.equals(Type.U32) || t instanceof Type.Str, t, Code.E0201, args.get(0).span(),
+                    "is_ascii() needs a u8 byte, a u32 code point or a str, found " + t,
+                    Type.isInt(t) ? "convert it: is_ascii(u8(" + ck.exprText(e) + "))" : null);
+                return Type.BOOL;
+            }
+            default -> throw new IllegalStateException(b.name);
+        }
+    }
+
+    /** Checks a call of the text builtin b, as {@link #builtin} does. */
+    private Type textBuiltin(Call c, Builtin b, Type expected) {
+        List<Arg> args = c.args;
+        switch (b) {
             case CONTAINS, INDEX_OF, LAST_INDEX_OF -> {
                 Type ret = b == Builtin.CONTAINS ? Type.BOOL : Type.I64;
                 boolean from = b == Builtin.INDEX_OF && args.size() == 3;
@@ -339,17 +556,7 @@ final class BuiltinCalls {
                 return textArg(b, args.get(0));
             }
             case IS_INT, IS_FLOAT, IS_UTF8, CHAR_COUNT -> { return fixed(c, b == Builtin.CHAR_COUNT ? Type.I64 : Type.BOOL, this::textArg); }
-            case PARSE_I64, PARSE_F64, PARSE_DATE, PARSE_DATETIME -> {
-                Type ret = optionOf(b == Builtin.PARSE_F64 ? Type.F64 : Type.I64);
-                if (b == Builtin.PARSE_I64 && args.size() == 2) {
-                    textArg(b, args.get(0));
-                    intArg(b, args.get(1), "the base");
-                    return ret;
-                }
-                if (!arity(c, 1)) return ret;
-                textArg(b, args.get(0));
-                return ret;
-            }
+            case PARSE_I64, PARSE_F64 -> { return parsedNumber(c, b); }
             case SPLIT, WORDS -> {
                 if (b == Builtin.SPLIT && args.size() == 1) {
                     ck.diags.error(Code.E0204, c.span, "split() takes 2 argument(s) but 1 were given",
@@ -430,6 +637,353 @@ final class BuiltinCalls {
                 textPattern(b, args.get(2), "the replacement");
                 return storedType(c, b, expected);
             }
+            case HASH -> {
+                if (arity(c, 1)) bytesArg(b, args.get(0));
+                return Type.U64;
+            }
+            case CONCAT -> {
+                boolean asText = ck.ctx.text == c;
+                for (Arg a : args) printable(a);
+                return formatted(c, b, expected, asText);
+            }
+            case FIXED -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 2)) return Type.ERROR;
+                Type x = ck.value(args.get(0), Type.F64);
+                ck.require(Type.isFloat(x), x, Code.E0201, args.get(0).span(), "fixed() needs an f32 or f64, found " + x,
+                    Type.isInt(x) ? "convert it: fixed(f64(" + ck.exprText(args.get(0).expr()) + "), "
+                        + ck.exprText(args.get(1).expr()) + "), or pad an integer with pad_left(n, width, '0')" : null);
+                intArg(b, args.get(1), "the number of decimals");
+                return formatted(c, b, expected, asText);
+            }
+            case TO_BASE, GROUP_DIGITS -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 2)) return Type.ERROR;
+                Type n = ck.value(args.get(0), Type.I64);
+                ck.require(Type.isInt(n), n, Code.E0201, args.get(0).span(), b.name + "() needs an integer, found " + n,
+                    Type.isFloat(n) ? "convert it: " + b.name + "(i64(" + ck.exprText(args.get(0).expr()) + "), "
+                        + ck.exprText(args.get(1).expr()) + ")" : null);
+                if (b == Builtin.TO_BASE) intArg(b, args.get(1), "the base");
+                else textPattern(b, args.get(1), "the separator");
+                return formatted(c, b, expected, asText);
+            }
+            case PAD_LEFT, PAD_RIGHT, PAD_CENTER -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 3)) return Type.ERROR;
+                Arg v = args.get(0);
+                ck.noMut(v);
+                warnCharLiteral(v);
+                Expr outer = ck.ctx.text;
+                ck.ctx.text = v.expr();
+                Type vt = ck.expr(v.expr(), null);
+                ck.ctx.text = outer;
+                ck.require(Type.isNumeric(vt) || Type.isBool(vt) || vt instanceof Type.Str, vt, Code.E0203, v.span(),
+                    b.name + "() pads a number, bool or str, found " + vt,
+                    vt instanceof Type.Void ? null : "pad one field or element, or append the value to a str first");
+                intArg(b, args.get(1), "the width");
+                Arg fill = args.get(2);
+                Type ft = ck.value(fill, Type.U8);
+                ck.require(ft.equals(Type.U8), ft, Code.E0201, fill.span(), b.name + "() fills with one u8 byte, found " + ft,
+                    ft instanceof Type.Str ? "write a character: ' ' or '0'" : "convert it: u8(" + ck.exprText(fill.expr()) + ")");
+                return formatted(c, b, expected, asText);
+            }
+            case VARIANT_NAME -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = ck.value(args.get(0), null);
+                ck.require(t instanceof Type.EnumT, t, Code.E0203, args.get(0).span(), "variant_name() needs an enum value, found " + t,
+                    "for the text of any other value, append it: var s: str[32] = \"\"; append(mut s, "
+                        + ck.exprText(args.get(0).expr()) + ");");
+                return formatted(c, b, expected, asText);
+            }
+            case TO_JSON -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = ck.value(args.get(0), null);
+                Checker.readInPlace(args.get(0).expr());
+                if (!Type.isError(t) && (Checker.hasFunction(t) || Type.hasTypeVar(t) || Type.hasAnyCapacity(t))) {
+                    return ck.error(Code.E0201, args.get(0).span(), "to_json() writes values of types with JSON forms, and " + t + " has none",
+                        "JSON holds no functions, and the type needs constant capacities and no type parameters");
+                }
+                return formatted(c, b, expected, asText);
+            }
+            case PARSE_VARIANT -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                textArg(b, args.get(0));
+                Type want = ck.successType(expected);
+                if (ck.fallible(expected) != 1 || !(want instanceof Type.EnumT et)) {
+                    return ck.error(Code.E0201, c.span, "parse_variant() takes its enum type from the Option<E> it is stored in",
+                        "store it in a variable of that type: let c: Option<Color> = parse_variant(text);");
+                }
+                for (Variant v : et.decl().variants) {
+                    if (!v.payload.isEmpty()) {
+                        return ck.error(Code.E0203, c.span, "parse_variant() needs an enum whose variants carry no values, but `"
+                            + et.decl().name + "." + v.name + "` carries " + v.payload.size(),
+                            "match the name yourself: if text == \"" + v.name + "\" { ... }");
+                    }
+                }
+                return expected;
+            }
+            case FROM_JSON -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                textArg(b, args.get(0));
+                Type want = ck.successType(expected);
+                if (ck.fallible(expected) != 1 || want == null) {
+                    return ck.error(Code.E0201, c.span, "from_json() takes its type from the Option<T> it is stored in",
+                        "store it in a variable of that type: let cfg: Option<Config> = from_json(text);");
+                }
+                if (Checker.hasFunction(want) || Type.hasTypeVar(want) || Type.hasAnyCapacity(want)) {
+                    return ck.error(Code.E0201, c.span, "from_json() makes values of types with JSON forms, and " + want + " has none",
+                        "JSON holds no functions, and the type needs constant capacities and no type parameters");
+                }
+                return expected;
+            }
+            case RE_MATCH, RE_FIND -> {
+                boolean from = b == Builtin.RE_FIND && args.size() == 3;
+                if (!from && !arity(c, 2)) return Type.ERROR;
+                textArg(b, args.get(0));
+                Type pt = regexArg(b, args.get(1));
+                if (from) indexArg(b, args.get(2));
+                if (Type.isError(pt)) return b == Builtin.RE_MATCH ? Type.BOOL : Type.ERROR;
+                return b == Builtin.RE_MATCH ? Type.BOOL : optionOf(new Type.TupleT(List.of(Type.I64, Type.I64)));
+            }
+            case RE_GROUP -> {
+                if (!arity(c, 2)) return Type.I64;
+                regexArg(b, args.get(0));
+                textArg(b, args.get(1));
+                if (args.get(0).expr() instanceof StrLit lit && args.get(1).expr() instanceof StrLit name) {
+                    try {
+                        alang.interp.Regex.Program prog = alang.interp.Regex.compile(lit.value, lit.value.length, false);
+                        if (prog.group(name.value, name.value.length) < 0) {
+                            ck.diags.error(Code.E0202, name.span, "this pattern has no group named " + ck.exprText(name),
+                                "name a group (?<" + new String(name.value, java.nio.charset.StandardCharsets.UTF_8) + ">...)");
+                        }
+                    } catch (alang.interp.Regex.BadPattern e) {
+                        // reported by regexArg
+                    }
+                }
+                return Type.I64;
+            }
+            case RE_CAPTURES -> {
+                boolean from = args.size() == 3;
+                if (!from && !arity(c, 2)) return Type.ERROR;
+                textArg(b, args.get(0));
+                regexArg(b, args.get(1));
+                if (from) indexArg(b, args.get(2));
+                Type.ListT lt = storedStrList(c, expected, "store it in a variable of that type, with room for the match and each "
+                    + "group: let m: Option<list[str[32]; 3]> = " + ck.exprText(c) + ";");
+                if (lt == null) return Type.ERROR;
+                if (args.get(1).expr() instanceof StrLit lit) {
+                    int groups = groupsOf(lit);
+                    if (groups >= 0 && groups + 1 > lt.cap()) {
+                        return ck.error(Code.E0202, lit.span, "this pattern has " + groups + " group(s) that capture, and with the whole "
+                                + "match they need a list of capacity " + (groups + 1) + ", but " + lt + " holds " + lt.cap(),
+                            "store it in an Option<list[" + lt.elem() + "; " + (groups + 1) + "]>, or make a group that only groups "
+                                + "capture nothing: (?:...)");
+                    }
+                }
+                return expected;
+            }
+            case RE_REPLACE, RE_SPLIT -> {
+                if (!arity(c, b == Builtin.RE_REPLACE ? 3 : 2)) return Type.ERROR;
+                textArg(b, args.get(0));
+                regexArg(b, args.get(1));
+                if (b == Builtin.RE_REPLACE) textPattern(b, args.get(2), "the replacement");
+                return storedType(c, b, expected);
+            }
+            case SPLIT_ONCE, RSPLIT_ONCE -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                Type t = textArg(b, args.get(0));
+                textPattern(b, args.get(1), "the separator");
+                if (Type.isError(t)) return Type.ERROR;
+                // Stored as an Option of two wider strs, the pieces are made with those capacities: an Option's payload
+                // does not widen on its own.
+                Type want = ck.successType(expected);
+                if (ck.fallible(expected) == 1 && want instanceof Type.TupleT tt && tt.elems().size() == 2
+                    && tt.elems().stream().allMatch(e -> e instanceof Type.Str st && st.cap() >= ((Type.Str) t).cap())) {
+                    return expected;
+                }
+                return optionOf(new Type.TupleT(List.of(t, t)));
+            }
+            case REPEAT -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 2)) return Type.ERROR;
+                textPattern(b, args.get(0), "what it repeats");
+                intArg(b, args.get(1), "the count");
+                return formatted(c, b, expected, asText);
+            }
+            case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 1)) return Type.ERROR;
+                if (b == Builtin.URL_ENCODE) textArg(b, args.get(0));
+                else bytesArg(b, args.get(0));
+                return formatted(c, b, expected, asText);
+            }
+            case BASE64_DECODE, HEX_DECODE, URL_DECODE, BASE64URL_DECODE, BASE32_DECODE, URL_SCHEME, URL_HOST, URL_PATH, QUERY_GET,
+                 JSON_GET -> {
+                if (!arity(c, b == Builtin.QUERY_GET || b == Builtin.JSON_GET ? 2 : 1)) return Type.ERROR;
+                Type t = textArg(b, args.get(0));
+                if (args.size() == 2) textArg(b, args.get(1));
+                // What is decoded or found never outnumbers the text, so a str of the text's capacity holds it.
+                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
+            }
+            case SHA256, CRC32 -> { return fixed(c, b == Builtin.SHA256 ? new Type.Str(64) : Type.U32, this::bytesArg); }
+            case EQ_IGNORE_CASE -> { return fixed(c, Type.BOOL, this::textArg, this::textArg); }
+            case PARSE_DECIMAL -> {
+                Type ret = optionOf(Type.I64);
+                if (!arity(c, 2)) return ret;
+                textArg(b, args.get(0));
+                intArg(b, args.get(1), "the number of decimals");
+                return ret;
+            }
+            case FORMAT_DECIMAL -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 2)) return Type.ERROR;
+                Type t = ck.value(args.get(0), Type.I64);
+                ck.require(Type.isInt(t), t, Code.E0201, args.get(0).span(),
+                    "format_decimal() needs an integer number of units, found " + t,
+                    Type.isFloat(t) ? "for a float, use fixed(x, decimals)" : null);
+                intArg(b, args.get(1), "the number of decimals");
+                return formatted(c, b, expected, asText);
+            }
+            case HTML_ESCAPE, CSV_FIELD -> {
+                boolean asText = ck.ctx.text == c;
+                if (b == Builtin.CSV_FIELD ? args.size() != 1 && !arity(c, 2) : !arity(c, 1)) return Type.ERROR;
+                textArg(b, args.get(0));
+                if (args.size() == 2) byteArg(b, args.get(1), "the separator");
+                return formatted(c, b, expected, asText);
+            }
+            case URL_PORT -> { return fixed(c, optionOf(Type.I64), this::textArg); }
+            case TRUNCATE -> {
+                if (args.size() != 2 && !arity(c, 3)) return Type.ERROR;
+                Type t = textArg(b, args.get(0));
+                intArg(b, args.get(1), "the most bytes");
+                if (args.size() == 3) textArg(b, args.get(2));
+                return t;
+            }
+            case BASE64URL_ENCODE, BASE32_ENCODE -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 1)) return Type.ERROR;
+                bytesArg(b, args.get(0));
+                return formatted(c, b, expected, asText);
+            }
+            case SHA1, SHA512 -> { return fixed(c, new Type.Str(b == Builtin.SHA1 ? 40 : 128), this::bytesArg); }
+            case IS_IP, IS_PUBLIC_IP, IS_UUID -> { return fixed(c, Type.BOOL, this::textArg); }
+            case CIDR_CONTAINS, GLOB_MATCH -> {
+                if (!arity(c, 2)) return Type.BOOL;
+                textArg(b, args.get(b == Builtin.CIDR_CONTAINS ? 1 : 0));
+                Arg p = args.get(b == Builtin.CIDR_CONTAINS ? 0 : 1);
+                textArg(b, p);
+                if (p.expr() instanceof StrLit lit) {
+                    String why = b == Builtin.CIDR_CONTAINS ? (alang.interp.Toolkit.parseCidr(lit.value, lit.value.length) == null
+                        ? "it is not an IPv4 address with /0 to /32 or an IPv6 address with /0 to /128" : null)
+                        : alang.interp.Toolkit.globProblem(lit.value, lit.value.length);
+                    if (why != null) {
+                        ck.diags.error(Code.E0202, lit.span, "this " + (b == Builtin.CIDR_CONTAINS ? "network" : "glob pattern")
+                            + " is not valid: " + why, b == Builtin.CIDR_CONTAINS ? "write it as 10.0.0.0/8 or fd00::/8"
+                            : "special characters are ? * [ ] and \\; put a \\ before one to match it");
+                    }
+                }
+                return Type.BOOL;
+            }
+            case EDIT_DISTANCE -> { return fixed(c, Type.I64, this::textArg, this::textArg); }
+            case UUID_V5 -> {
+                Type ret = new Type.Str(36);
+                if (!arity(c, 2)) return ret;
+                textArg(b, args.get(0));
+                if (args.get(0).expr() instanceof StrLit lit && !alang.interp.Toolkit.isUuid(lit.value, lit.value.length)) {
+                    ck.diags.error(Code.E0202, lit.span, "the namespace of uuid_v5() is not a UUID",
+                        "write it as 8-4-4-4-12 hexadecimal digits, such as 6ba7b810-9dad-11d1-80b4-00c04fd430c8 for DNS names");
+                }
+                bytesArg(b, args.get(1));
+                return ret;
+            }
+            case JSON_LEN -> { return fixed(c, optionOf(Type.I64), this::textArg, this::textArg); }
+            case JSON_KEYS -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                textArg(b, args.get(0));
+                textArg(b, args.get(1));
+                return storedStrList(c, expected, "store it in a variable of that type: let ks: Option<list[str[32]; 16]> = "
+                    + ck.exprText(c) + ";") == null ? Type.ERROR : expected;
+            }
+            case QUERY_SET -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 3)) return Type.ERROR;
+                for (Arg a : args) textArg(b, a);
+                return formatted(c, b, expected, asText);
+            }
+            case URL_JOIN -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                Type x = textArg(b, args.get(0));
+                Type y = textArg(b, args.get(1));
+                if (!(x instanceof Type.Str s1) || !(y instanceof Type.Str s2)) return Type.ERROR;
+                if (s1.cap() < 0 || s2.cap() < 0) {
+                    return ck.error(Code.E0203, c.span, "url_join() makes a str of the capacity of its two arguments together and one more, "
+                        + "and one is a " + (s1.cap() < 0 ? s1 : s2) + " of any capacity", "narrow it first: str[256](s)");
+                }
+                return optionOf(new Type.Str((int) Math.min(Integer.MAX_VALUE, (long) s1.cap() + s2.cap() + 1)));
+            }
+            default -> throw new IllegalStateException(b.name);
+        }
+    }
+
+    /** Checks a call of the date builtin b, as {@link #builtin} does. */
+    private Type dateBuiltin(Call c, Builtin b, Type expected) {
+        List<Arg> args = c.args;
+        switch (b) {
+            case PARSE_DATE, PARSE_DATETIME -> { return parsedNumber(c, b); }
+            case DAYS_FROM_DATE, WEEKDAY, DAYS_IN_MONTH, ADD_MONTHS, IS_LEAP_YEAR -> {
+                Type ret = b == Builtin.IS_LEAP_YEAR ? Type.BOOL : Type.I64;
+                if (!arity(c, b == Builtin.DAYS_FROM_DATE ? 3 : b == Builtin.WEEKDAY || b == Builtin.IS_LEAP_YEAR ? 1 : 2)) return ret;
+                for (Arg a : args) i64Arg(b, a);
+                return ret;
+            }
+            case DATE_FROM_DAYS -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                i64Arg(b, args.get(0));
+                return new Type.TupleT(List.of(Type.I64, Type.I64, Type.I64));
+            }
+            case FORMAT_DATE, FORMAT_DATETIME -> {
+                boolean zoned = b == Builtin.FORMAT_DATETIME && args.size() == 2;
+                Type ret = new Type.Str(b == Builtin.FORMAT_DATE ? 10 : zoned ? 28 : 20);
+                if (!zoned && !arity(c, 1)) return ret;
+                i64Arg(b, args.get(0));
+                if (zoned) zoneArg(b, args.get(1));
+                return ret;
+            }
+            case UTC_OFFSET, FROM_LOCAL -> { return fixed(c, optionOf(Type.I64), this::i64Arg, this::zoneArg); }
+            case PARSE_TIME, PARSE_DURATION -> { return fixed(c, optionOf(Type.I64), this::textArg); }
+            case DAY_OF_YEAR -> { return fixed(c, Type.I64, this::i64Arg); }
+            case ISO_WEEK -> { return fixed(c, new Type.TupleT(List.of(Type.I64, Type.I64)), this::i64Arg); }
+            case FORMAT_DURATION -> {
+                boolean asText = ck.ctx.text == c;
+                if (!arity(c, 1)) return Type.ERROR;
+                i64Arg(b, args.get(0));
+                return formatted(c, b, expected, asText);
+            }
+            case FORMAT_TIME -> { return fixed(c, new Type.Str(8), this::i64Arg); }
+            default -> throw new IllegalStateException(b.name);
+        }
+    }
+
+    /** Checks a call of the collection builtin b, as {@link #builtin} does. */
+    private Type collectionBuiltin(Call c, Builtin b, Type expected) {
+        List<Arg> args = c.args;
+        switch (b) {
+            case PUSH_FRONT -> {
+                if (!arity(c, 2)) return Type.VOID;
+                Type t = collectionArg(c, args.get(0));
+                if (!(t instanceof Type.DequeT) && !Type.isError(t)) {
+                    ck.diags.error(Code.E0203, args.get(0).span(), "push_front() needs a deque, found " + t,
+                        t instanceof Type.ListT ? "a list adds at the front with insert(mut xs, 0, value), which moves the "
+                            + "others up; a deque[T; N] adds at either end without moving any" : null);
+                    elementArg(args.get(1), Type.ERROR);
+                    return Type.VOID;
+                }
+                elementArg(args.get(1), t);
+                return Type.VOID;
+            }
+            case POP_FRONT -> { return popped(c); }
             case SORT, REVERSE, NEXT_PERMUTATION -> {
                 Type ret = b == Builtin.NEXT_PERMUTATION ? Type.BOOL : Type.VOID;
                 if (!arity(c, 1)) return ret;
@@ -545,21 +1099,6 @@ final class BuiltinCalls {
                         : null);
                 return Type.ERROR;
             }
-            case DAYS_FROM_DATE, WEEKDAY, DAYS_IN_MONTH, ADD_MONTHS, IS_LEAP_YEAR -> {
-                Type ret = b == Builtin.IS_LEAP_YEAR ? Type.BOOL : Type.I64;
-                if (!arity(c, b == Builtin.DAYS_FROM_DATE ? 3 : b == Builtin.WEEKDAY || b == Builtin.IS_LEAP_YEAR ? 1 : 2)) return ret;
-                for (Arg a : args) i64Arg(b, a);
-                return ret;
-            }
-            case DATE_FROM_DAYS -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                i64Arg(b, args.get(0));
-                return new Type.TupleT(List.of(Type.I64, Type.I64, Type.I64));
-            }
-            case HASH -> {
-                if (arity(c, 1)) bytesArg(b, args.get(0));
-                return Type.U64;
-            }
             case VARIANTS -> {
                 return variantsOf(c);
             }
@@ -575,253 +1114,6 @@ final class BuiltinCalls {
                 keyArg(b, args.get(1), mt.key());
                 keyArg(b, args.get(2), mt.value());
                 return mt.value();
-            }
-            case CONCAT -> {
-                boolean asText = ck.ctx.text == c;
-                for (Arg a : args) printable(a);
-                return formatted(c, b, expected, asText);
-            }
-            case FIXED -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 2)) return Type.ERROR;
-                Type x = ck.value(args.get(0), Type.F64);
-                ck.require(Type.isFloat(x), x, Code.E0201, args.get(0).span(), "fixed() needs an f32 or f64, found " + x,
-                    Type.isInt(x) ? "convert it: fixed(f64(" + ck.exprText(args.get(0).expr()) + "), "
-                        + ck.exprText(args.get(1).expr()) + "), or pad an integer with pad_left(n, width, '0')" : null);
-                intArg(b, args.get(1), "the number of decimals");
-                return formatted(c, b, expected, asText);
-            }
-            case TO_BASE, GROUP_DIGITS -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 2)) return Type.ERROR;
-                Type n = ck.value(args.get(0), Type.I64);
-                ck.require(Type.isInt(n), n, Code.E0201, args.get(0).span(), b.name + "() needs an integer, found " + n,
-                    Type.isFloat(n) ? "convert it: " + b.name + "(i64(" + ck.exprText(args.get(0).expr()) + "), "
-                        + ck.exprText(args.get(1).expr()) + ")" : null);
-                if (b == Builtin.TO_BASE) intArg(b, args.get(1), "the base");
-                else textPattern(b, args.get(1), "the separator");
-                return formatted(c, b, expected, asText);
-            }
-            case PAD_LEFT, PAD_RIGHT, PAD_CENTER -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 3)) return Type.ERROR;
-                Arg v = args.get(0);
-                ck.noMut(v);
-                warnCharLiteral(v);
-                Expr outer = ck.ctx.text;
-                ck.ctx.text = v.expr();
-                Type vt = ck.expr(v.expr(), null);
-                ck.ctx.text = outer;
-                ck.require(Type.isNumeric(vt) || Type.isBool(vt) || vt instanceof Type.Str, vt, Code.E0203, v.span(),
-                    b.name + "() pads a number, bool or str, found " + vt,
-                    vt instanceof Type.Void ? null : "pad one field or element, or append the value to a str first");
-                intArg(b, args.get(1), "the width");
-                Arg fill = args.get(2);
-                Type ft = ck.value(fill, Type.U8);
-                ck.require(ft.equals(Type.U8), ft, Code.E0201, fill.span(), b.name + "() fills with one u8 byte, found " + ft,
-                    ft instanceof Type.Str ? "write a character: ' ' or '0'" : "convert it: u8(" + ck.exprText(fill.expr()) + ")");
-                return formatted(c, b, expected, asText);
-            }
-            case ASSERT_EQ -> {
-                // assert_eq(a, b); on its own is an assert statement (AstBuilder); anything else gets here.
-                if (!arity(c, 2)) return Type.VOID;
-                for (Arg a : args) {
-                    ck.noMut(a);
-                    ck.expr(a.expr(), null);
-                }
-                if (!args.get(0).mut() && !args.get(1).mut()) {
-                    ck.diags.error(Code.E0201, c.span, "assert_eq() is a statement of its own and has no value",
-                        "write it on its own line: assert_eq(" + ck.exprText(args.get(0).expr()) + ", "
-                            + ck.exprText(args.get(1).expr()) + ");");
-                }
-                return Type.ERROR;
-            }
-            case UNWRAP_OR -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                ck.noMut(args.get(0), args.get(1));
-                Type t = ck.expr(args.get(0).expr(), null);
-                Type inner = ck.successType(t);
-                if (inner == null) {
-                    ck.expr(args.get(1).expr(), null);
-                    ck.unlessError(t, Code.E0203, args.get(0).span(), "unwrap_or() needs an Option or a Result, found " + t,
-                        "for a map, use get_or(m, key, default)");
-                    return Type.ERROR;
-                }
-                Type d = ck.expr(args.get(1).expr(), inner);
-                if (!Type.isError(d)) ck.requireAssignable(args.get(1).expr(), d, inner);
-                return inner;
-            }
-            case IS_SOME, IS_NONE, IS_OK, IS_ERR -> {
-                if (!arity(c, 1)) return Type.BOOL;
-                Type t = ck.value(args.get(0), null);
-                int want = b == Builtin.IS_SOME || b == Builtin.IS_NONE ? 1 : 2;
-                if (!Type.isError(t) && ck.fallible(t) != want) {
-                    String other = switch (b) {
-                        case IS_SOME -> "is_ok";
-                        case IS_NONE -> "is_err";
-                        case IS_OK -> "is_some";
-                        default -> "is_none";
-                    };
-                    ck.diags.error(Code.E0203, args.get(0).span(), b.name + "() needs " + (want == 1 ? "an Option" : "a Result")
-                        + ", found " + t, ck.fallible(t) != 0 ? "for " + (want == 1 ? "a Result" : "an Option") + ", use " + other + "()"
-                            : null);
-                }
-                return Type.BOOL;
-            }
-            case VARIANT_NAME -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = ck.value(args.get(0), null);
-                ck.require(t instanceof Type.EnumT, t, Code.E0203, args.get(0).span(), "variant_name() needs an enum value, found " + t,
-                    "for the text of any other value, append it: var s: str[32] = \"\"; append(mut s, "
-                        + ck.exprText(args.get(0).expr()) + ");");
-                return formatted(c, b, expected, asText);
-            }
-            case TO_JSON -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = ck.value(args.get(0), null);
-                Checker.readInPlace(args.get(0).expr());
-                if (!Type.isError(t) && (Checker.hasFunction(t) || Type.hasTypeVar(t) || Type.hasAnyCapacity(t))) {
-                    return ck.error(Code.E0201, args.get(0).span(), "to_json() writes values of types with JSON forms, and " + t + " has none",
-                        "JSON holds no functions, and the type needs constant capacities and no type parameters");
-                }
-                return formatted(c, b, expected, asText);
-            }
-            case PARSE_VARIANT -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                textArg(b, args.get(0));
-                Type want = ck.successType(expected);
-                if (ck.fallible(expected) != 1 || !(want instanceof Type.EnumT et)) {
-                    return ck.error(Code.E0201, c.span, "parse_variant() takes its enum type from the Option<E> it is stored in",
-                        "store it in a variable of that type: let c: Option<Color> = parse_variant(text);");
-                }
-                for (Variant v : et.decl().variants) {
-                    if (!v.payload.isEmpty()) {
-                        return ck.error(Code.E0203, c.span, "parse_variant() needs an enum whose variants carry no values, but `"
-                            + et.decl().name + "." + v.name + "` carries " + v.payload.size(),
-                            "match the name yourself: if text == \"" + v.name + "\" { ... }");
-                    }
-                }
-                return expected;
-            }
-            case FROM_JSON -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                textArg(b, args.get(0));
-                Type want = ck.successType(expected);
-                if (ck.fallible(expected) != 1 || want == null) {
-                    return ck.error(Code.E0201, c.span, "from_json() takes its type from the Option<T> it is stored in",
-                        "store it in a variable of that type: let cfg: Option<Config> = from_json(text);");
-                }
-                if (Checker.hasFunction(want) || Type.hasTypeVar(want) || Type.hasAnyCapacity(want)) {
-                    return ck.error(Code.E0201, c.span, "from_json() makes values of types with JSON forms, and " + want + " has none",
-                        "JSON holds no functions, and the type needs constant capacities and no type parameters");
-                }
-                return expected;
-            }
-            case RE_MATCH, RE_FIND -> {
-                boolean from = b == Builtin.RE_FIND && args.size() == 3;
-                if (!from && !arity(c, 2)) return Type.ERROR;
-                textArg(b, args.get(0));
-                Type pt = regexArg(b, args.get(1));
-                if (from) indexArg(b, args.get(2));
-                if (Type.isError(pt)) return b == Builtin.RE_MATCH ? Type.BOOL : Type.ERROR;
-                return b == Builtin.RE_MATCH ? Type.BOOL : optionOf(new Type.TupleT(List.of(Type.I64, Type.I64)));
-            }
-            case RE_GROUP -> {
-                if (!arity(c, 2)) return Type.I64;
-                regexArg(b, args.get(0));
-                textArg(b, args.get(1));
-                if (args.get(0).expr() instanceof StrLit lit && args.get(1).expr() instanceof StrLit name) {
-                    try {
-                        alang.interp.Regex.Program prog = alang.interp.Regex.compile(lit.value, lit.value.length, false);
-                        if (prog.group(name.value, name.value.length) < 0) {
-                            ck.diags.error(Code.E0202, name.span, "this pattern has no group named " + ck.exprText(name),
-                                "name a group (?<" + new String(name.value, java.nio.charset.StandardCharsets.UTF_8) + ">...)");
-                        }
-                    } catch (alang.interp.Regex.BadPattern e) {
-                        // reported by regexArg
-                    }
-                }
-                return Type.I64;
-            }
-            case RE_CAPTURES -> {
-                boolean from = args.size() == 3;
-                if (!from && !arity(c, 2)) return Type.ERROR;
-                textArg(b, args.get(0));
-                regexArg(b, args.get(1));
-                if (from) indexArg(b, args.get(2));
-                Type.ListT lt = storedStrList(c, expected, "store it in a variable of that type, with room for the match and each "
-                    + "group: let m: Option<list[str[32]; 3]> = " + ck.exprText(c) + ";");
-                if (lt == null) return Type.ERROR;
-                if (args.get(1).expr() instanceof StrLit lit) {
-                    int groups = groupsOf(lit);
-                    if (groups >= 0 && groups + 1 > lt.cap()) {
-                        return ck.error(Code.E0202, lit.span, "this pattern has " + groups + " group(s) that capture, and with the whole "
-                                + "match they need a list of capacity " + (groups + 1) + ", but " + lt + " holds " + lt.cap(),
-                            "store it in an Option<list[" + lt.elem() + "; " + (groups + 1) + "]>, or make a group that only groups "
-                                + "capture nothing: (?:...)");
-                    }
-                }
-                return expected;
-            }
-            case OK_OR -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                ck.noMut(args.get(0), args.get(1));
-                Type t = ck.expr(args.get(0).expr(), null);
-                Type want = ck.fallible(expected) == 2 ? expected : null;
-                Type wantErr = want == null ? null : ((Type.EnumT) want).decl().variants.get(1).payload.get(0);
-                Type e = ck.expr(args.get(1).expr(), wantErr);
-                if (Type.isError(t) || Type.isError(e)) return Type.ERROR;
-                if (ck.fallible(t) != 1) {
-                    return ck.error(Code.E0203, args.get(0).span(), "ok_or() needs an Option, found " + t,
-                        ck.fallible(t) == 2 ? "it is a Result already" : null);
-                }
-                if (e instanceof Type.Void) return ck.error(Code.E0201, args.get(1).span(), "ok_or() needs an error value, found a call that returns nothing");
-                Type inner = ck.successType(t);
-                if (want != null && Type.assignable(inner, ck.successType(want)) && Type.assignable(e, wantErr)) return want;
-                return resultOf(inner, e);
-            }
-            case OK -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                ck.noMut(args.get(0));
-                Type t = ck.expr(args.get(0).expr(), null);
-                if (Type.isError(t)) return Type.ERROR;
-                if (ck.fallible(t) != 2) {
-                    return ck.error(Code.E0203, args.get(0).span(), "ok() needs a Result, found " + t,
-                        ck.fallible(t) == 1 ? "it is an Option already" : null);
-                }
-                Type inner = ck.successType(t);
-                if (ck.fallible(expected) == 1 && Type.assignable(inner, ck.successType(expected))) return expected;
-                return optionOf(inner);
-            }
-            case RE_REPLACE, RE_SPLIT -> {
-                if (!arity(c, b == Builtin.RE_REPLACE ? 3 : 2)) return Type.ERROR;
-                textArg(b, args.get(0));
-                regexArg(b, args.get(1));
-                if (b == Builtin.RE_REPLACE) textPattern(b, args.get(2), "the replacement");
-                return storedType(c, b, expected);
-            }
-            case SPLIT_ONCE, RSPLIT_ONCE -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                textPattern(b, args.get(1), "the separator");
-                if (Type.isError(t)) return Type.ERROR;
-                // Stored as an Option of two wider strs, the pieces are made with those capacities: an Option's payload
-                // does not widen on its own.
-                Type want = ck.successType(expected);
-                if (ck.fallible(expected) == 1 && want instanceof Type.TupleT tt && tt.elems().size() == 2
-                    && tt.elems().stream().allMatch(e -> e instanceof Type.Str st && st.cap() >= ((Type.Str) t).cap())) {
-                    return expected;
-                }
-                return optionOf(new Type.TupleT(List.of(t, t)));
-            }
-            case REPEAT -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 2)) return Type.ERROR;
-                textPattern(b, args.get(0), "what it repeats");
-                intArg(b, args.get(1), "the count");
-                return formatted(c, b, expected, asText);
             }
             case MIN_BY, MAX_BY -> {
                 if (!arity(c, 2)) return Type.ERROR;
@@ -1053,103 +1345,7 @@ final class BuiltinCalls {
                 int cap = ca < 0 ? ca : cb < 0 ? cb : Math.min(ca, cb);
                 return new Type.ListT(new Type.TupleT(List.of(Type.elementOf(ts[0]), Type.elementOf(ts[1]))), cap);
             }
-            case SIGN -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = ck.value(args.get(0), Type.isNumeric(expected) ? expected : null);
-                if (Type.isError(t)) return t;
-                if (!Type.isNumeric(t)) return ck.error(Code.E0203, args.get(0).span(), "sign() needs a number, found " + t);
-                return t;
-            }
-            case POW_MOD -> {
-                if (!arity(c, 3)) return Type.ERROR;
-                for (Arg a : args) ck.noMut(a);
-                Type x = sameType(c, args, Type.isInt(expected) ? expected : null);
-                if (Type.isError(x)) return x;
-                if (!Type.isInt(x)) {
-                    return ck.error(Code.E0201, c.span, "pow_mod() needs three integers of the same type, found " + joinArgTypes(args),
-                        Type.isFloat(x) ? "for floats, use pow(x, n) and %" : null);
-                }
-                return x;
-            }
-            case MEAN, MEDIAN, VARIANCE, STDDEV -> {
-                if (arity(c, 1)) statsArg(b, args.get(0));
-                return Type.F64;
-            }
-            case RANDOM_U64, RANDOM_F64, RANDOM_INT -> {
-                Type ret = b == Builtin.RANDOM_U64 ? Type.U64 : b == Builtin.RANDOM_F64 ? Type.F64 : Type.I64;
-                if (!arity(c, b == Builtin.RANDOM_INT ? 3 : 1)) return ret;
-                rngArg(c, args.get(0));
-                for (int i = 1; i < args.size(); i++) i64Arg(b, args.get(i));
-                return ret;
-            }
             case SHUFFLE -> { return fixed(c, Type.VOID, (x, a) -> sequenceArg(c, a), (x, a) -> rngArg(c, a)); }
-            case BASE64_ENCODE, HEX_ENCODE, URL_ENCODE -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 1)) return Type.ERROR;
-                if (b == Builtin.URL_ENCODE) textArg(b, args.get(0));
-                else bytesArg(b, args.get(0));
-                return formatted(c, b, expected, asText);
-            }
-            case BASE64_DECODE, HEX_DECODE, URL_DECODE, BASE64URL_DECODE, BASE32_DECODE, URL_SCHEME, URL_HOST, URL_PATH, QUERY_GET,
-                 JSON_GET -> {
-                if (!arity(c, b == Builtin.QUERY_GET || b == Builtin.JSON_GET ? 2 : 1)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                if (args.size() == 2) textArg(b, args.get(1));
-                // What is decoded or found never outnumbers the text, so a str of the text's capacity holds it.
-                return t instanceof Type.Str ? optionOf(t) : Type.ERROR;
-            }
-            case SEAL -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type want = Type.isSecret(expected) ? ((Type.StructT) expected).decl().fields.get(0).type : null;
-                Type t = ck.value(args.get(0), want);
-                if (Type.isError(t)) return Type.ERROR;
-                if (t instanceof Type.Void || Checker.hasFunction(t)) {
-                    return ck.error(Code.E0203, args.get(0).span(), "seal() needs a value, found " + t,
-                        t instanceof Type.Void ? "this call returns nothing" : "a secret holds data, not functions");
-                }
-                if (want != null && !t.equals(want) && Type.assignable(t, want)) return expected;
-                return secretOf(t);
-            }
-            case TRUST -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = ck.value(args.get(0), expected);
-                if (t instanceof Type.Void) {
-                    return ck.error(Code.E0203, args.get(0).span(), "trust() needs a value, found " + t, "this call returns nothing");
-                }
-                return t;
-            }
-            case DECLASSIFY -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = ck.value(args.get(0), null);
-                if (!Type.isSecret(t)) {
-                    ck.unlessError(t, Code.E0203, args.get(0).span(), "declassify() needs a Secret<T>, found " + t,
-                        "a value that is not secret can be used as it is");
-                    return Type.ERROR;
-                }
-                return ((Type.StructT) t).decl().fields.get(0).type;
-            }
-            case SECRET_EQ -> {
-                if (!arity(c, 2)) return Type.BOOL;
-                for (Arg a : args) secretTextArg(b, a, "a str or a Secret<str[N]>");
-                return Type.BOOL;
-            }
-            case HMAC_SHA256 -> {
-                Type ret = new Type.Str(64);
-                if (!arity(c, 2)) return ret;
-                secretTextArg(b, args.get(0), "a key: a str or a Secret<str[N]>");
-                bytesArg(b, args.get(1));
-                return ret;
-            }
-            case SHA256, CRC32 -> { return fixed(c, b == Builtin.SHA256 ? new Type.Str(64) : Type.U32, this::bytesArg); }
-            case FORMAT_DATE, FORMAT_DATETIME -> {
-                boolean zoned = b == Builtin.FORMAT_DATETIME && args.size() == 2;
-                Type ret = new Type.Str(b == Builtin.FORMAT_DATE ? 10 : zoned ? 28 : 20);
-                if (!zoned && !arity(c, 1)) return ret;
-                i64Arg(b, args.get(0));
-                if (zoned) zoneArg(b, args.get(1));
-                return ret;
-            }
-            case UTC_OFFSET, FROM_LOCAL -> { return fixed(c, optionOf(Type.I64), this::i64Arg, this::zoneArg); }
             case NEXT_COMBINATION -> {
                 if (!arity(c, 2)) return Type.BOOL;
                 Arg idx = args.get(0);
@@ -1211,202 +1407,6 @@ final class BuiltinCalls {
                 }
                 return optionOf(elem);
             }
-            case IS_ASCII -> {
-                if (!arity(c, 1)) return Type.BOOL;
-                Expr e = args.get(0).expr();
-                Type t = ck.value(args.get(0), Checker.isUntyped(e) ? (codePointLiteral(e) ? Type.U32 : Type.U8) : null);
-                Checker.readInPlace(e);
-                ck.require(t.equals(Type.U8) || t.equals(Type.U32) || t instanceof Type.Str, t, Code.E0201, args.get(0).span(),
-                    "is_ascii() needs a u8 byte, a u32 code point or a str, found " + t,
-                    Type.isInt(t) ? "convert it: is_ascii(u8(" + ck.exprText(e) + "))" : null);
-                return Type.BOOL;
-            }
-            case EQ_IGNORE_CASE -> { return fixed(c, Type.BOOL, this::textArg, this::textArg); }
-            case DIV_ROUND -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                return ck.sameTwo(c, b, Type.isInt(expected) ? expected : null, Type::isInt, "integers",
-                    "for floats, use round(a / b)");
-            }
-            case ALLOCATE -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                i64Arg(b, args.get(0));
-                Type t = readArg(args.get(1));
-                if (Type.isError(t)) return Type.ERROR;
-                if (!((t instanceof Type.ListT || t instanceof Type.ArrayT) && Type.I64.equals(Type.elementOf(t)))) {
-                    return ck.error(Code.E0203, args.get(1).span(), "allocate() needs the weights as an array or list of i64, found " + t,
-                        "for equal parts, give equal weights: allocate(total, [1, 1, 1])");
-                }
-                return new Type.ListT(Type.I64, t instanceof Type.ArrayT a ? a.len() : ((Type.ListT) t).cap());
-            }
-            case PERCENTILE -> {
-                if (!arity(c, 2)) return Type.F64;
-                statsArg(b, args.get(0));
-                Type p = ck.value(args.get(1), Type.F64);
-                ck.require(p.equals(Type.F64), p, Code.E0201, args.get(1).span(),
-                    "percentile() needs the percentile as an f64 from 0.0 to 100.0, found " + p,
-                    Type.isNumeric(p) ? "convert it: f64(" + ck.exprText(args.get(1).expr()) + ")" : null);
-                return Type.F64;
-            }
-            case MODE -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Arg a = args.get(0);
-                Type t = readArg(a);
-                if (Type.isError(t)) return t;
-                Type elem = t instanceof Type.ArrayT || t instanceof Type.ListT ? Type.elementOf(t) : null;
-                if (elem == null || !Type.isInt(elem)) {
-                    return ck.error(Code.E0203, a.span(), "mode() needs an array or list of integers, found " + t,
-                        "for other values, count them with frequencies(xs) and take the largest count");
-                }
-                return elem;
-            }
-            case PARSE_DECIMAL -> {
-                Type ret = optionOf(Type.I64);
-                if (!arity(c, 2)) return ret;
-                textArg(b, args.get(0));
-                intArg(b, args.get(1), "the number of decimals");
-                return ret;
-            }
-            case FORMAT_DECIMAL -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 2)) return Type.ERROR;
-                Type t = ck.value(args.get(0), Type.I64);
-                ck.require(Type.isInt(t), t, Code.E0201, args.get(0).span(),
-                    "format_decimal() needs an integer number of units, found " + t,
-                    Type.isFloat(t) ? "for a float, use fixed(x, decimals)" : null);
-                intArg(b, args.get(1), "the number of decimals");
-                return formatted(c, b, expected, asText);
-            }
-            case HTML_ESCAPE, CSV_FIELD -> {
-                boolean asText = ck.ctx.text == c;
-                if (b == Builtin.CSV_FIELD ? args.size() != 1 && !arity(c, 2) : !arity(c, 1)) return Type.ERROR;
-                textArg(b, args.get(0));
-                if (args.size() == 2) byteArg(b, args.get(1), "the separator");
-                return formatted(c, b, expected, asText);
-            }
-            case URL_PORT, PARSE_TIME, PARSE_DURATION -> { return fixed(c, optionOf(Type.I64), this::textArg); }
-            case TRUNCATE -> {
-                if (args.size() != 2 && !arity(c, 3)) return Type.ERROR;
-                Type t = textArg(b, args.get(0));
-                intArg(b, args.get(1), "the most bytes");
-                if (args.size() == 3) textArg(b, args.get(2));
-                return t;
-            }
-            case BASE64URL_ENCODE, BASE32_ENCODE -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 1)) return Type.ERROR;
-                bytesArg(b, args.get(0));
-                return formatted(c, b, expected, asText);
-            }
-            case DAY_OF_YEAR -> { return fixed(c, Type.I64, this::i64Arg); }
-            case ISO_WEEK -> { return fixed(c, new Type.TupleT(List.of(Type.I64, Type.I64)), this::i64Arg); }
-            case SHA1, SHA512 -> { return fixed(c, new Type.Str(b == Builtin.SHA1 ? 40 : 128), this::bytesArg); }
-            case HMAC_SHA1, HMAC_SHA512 -> {
-                Type ret = new Type.Str(b == Builtin.HMAC_SHA1 ? 40 : 128);
-                if (!arity(c, 2)) return ret;
-                secretTextArg(b, args.get(0), "a key: a str or a Secret<str[N]>");
-                bytesArg(b, args.get(1));
-                return ret;
-            }
-            case TOTP -> {
-                Type ret = new Type.Str(6);
-                if (!arity(c, 2)) return ret;
-                secretTextArg(b, args.get(0), "the key as Base32 text: a str or a Secret<str[N]>");
-                i64Arg(b, args.get(1));
-                return ret;
-            }
-            case IS_IP, IS_PUBLIC_IP, IS_UUID -> { return fixed(c, Type.BOOL, this::textArg); }
-            case CIDR_CONTAINS, GLOB_MATCH -> {
-                if (!arity(c, 2)) return Type.BOOL;
-                textArg(b, args.get(b == Builtin.CIDR_CONTAINS ? 1 : 0));
-                Arg p = args.get(b == Builtin.CIDR_CONTAINS ? 0 : 1);
-                textArg(b, p);
-                if (p.expr() instanceof StrLit lit) {
-                    String why = b == Builtin.CIDR_CONTAINS ? (alang.interp.Toolkit.parseCidr(lit.value, lit.value.length) == null
-                        ? "it is not an IPv4 address with /0 to /32 or an IPv6 address with /0 to /128" : null)
-                        : alang.interp.Toolkit.globProblem(lit.value, lit.value.length);
-                    if (why != null) {
-                        ck.diags.error(Code.E0202, lit.span, "this " + (b == Builtin.CIDR_CONTAINS ? "network" : "glob pattern")
-                            + " is not valid: " + why, b == Builtin.CIDR_CONTAINS ? "write it as 10.0.0.0/8 or fd00::/8"
-                            : "special characters are ? * [ ] and \\; put a \\ before one to match it");
-                    }
-                }
-                return Type.BOOL;
-            }
-            case EDIT_DISTANCE -> { return fixed(c, Type.I64, this::textArg, this::textArg); }
-            case UUID_V5 -> {
-                Type ret = new Type.Str(36);
-                if (!arity(c, 2)) return ret;
-                textArg(b, args.get(0));
-                if (args.get(0).expr() instanceof StrLit lit && !alang.interp.Toolkit.isUuid(lit.value, lit.value.length)) {
-                    ck.diags.error(Code.E0202, lit.span, "the namespace of uuid_v5() is not a UUID",
-                        "write it as 8-4-4-4-12 hexadecimal digits, such as 6ba7b810-9dad-11d1-80b4-00c04fd430c8 for DNS names");
-                }
-                bytesArg(b, args.get(1));
-                return ret;
-            }
-            case JSON_LEN -> { return fixed(c, optionOf(Type.I64), this::textArg, this::textArg); }
-            case JSON_KEYS -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                textArg(b, args.get(0));
-                textArg(b, args.get(1));
-                return storedStrList(c, expected, "store it in a variable of that type: let ks: Option<list[str[32]; 16]> = "
-                    + ck.exprText(c) + ";") == null ? Type.ERROR : expected;
-            }
-            case QUERY_SET -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 3)) return Type.ERROR;
-                for (Arg a : args) textArg(b, a);
-                return formatted(c, b, expected, asText);
-            }
-            case URL_JOIN -> {
-                if (!arity(c, 2)) return Type.ERROR;
-                Type x = textArg(b, args.get(0));
-                Type y = textArg(b, args.get(1));
-                if (!(x instanceof Type.Str s1) || !(y instanceof Type.Str s2)) return Type.ERROR;
-                if (s1.cap() < 0 || s2.cap() < 0) {
-                    return ck.error(Code.E0203, c.span, "url_join() makes a str of the capacity of its two arguments together and one more, "
-                        + "and one is a " + (s1.cap() < 0 ? s1 : s2) + " of any capacity", "narrow it first: str[256](s)");
-                }
-                return optionOf(new Type.Str((int) Math.min(Integer.MAX_VALUE, (long) s1.cap() + s2.cap() + 1)));
-            }
-            case FORMAT_DURATION -> {
-                boolean asText = ck.ctx.text == c;
-                if (!arity(c, 1)) return Type.ERROR;
-                i64Arg(b, args.get(0));
-                return formatted(c, b, expected, asText);
-            }
-            case FORMAT_TIME -> { return fixed(c, new Type.Str(8), this::i64Arg); }
-            case TRY_CONVERT -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Arg a = args.get(0);
-                Type x = readArg(a);
-                Type want = ck.successType(expected);
-                if (ck.fallible(expected) != 1 || want == null) {
-                    return ck.error(Code.E0201, c.span, "try_convert() takes its type from the Option<T> it is stored in",
-                        "store it in a variable of that type: let b: Option<u8> = " + ck.exprText(c) + ";");
-                }
-                if (Type.isError(x) || Type.isError(want)) return Type.ERROR;
-                boolean ok = Type.isInt(want) && !Type.kind(want).wide()
-                    ? (Type.isNumeric(x) && !Type.kind(x).wide()) || x instanceof Type.Str
-                    : want instanceof Type.Str ws ? x instanceof Type.Str && ws.cap() >= 0
-                    : want instanceof Type.ListT wl && wl.cap() >= 0 && x instanceof Type.ListT xl && xl.elem().equals(wl.elem());
-                if (!ok) {
-                    return ck.error(Code.E0201, c.span, "try_convert() has no conversion from " + x + " to " + want,
-                        Type.isFloat(want) ? "f64(x) converts a number without failing, and parse_f64(s) reads text"
-                            : "it converts to an integer type (i8 to i64, u8 to u64) from a number or a str, to a str[N] from a "
-                            + "str, and to a list[T; N] from a list of the same T");
-                }
-                return expected;
-            }
-            case SWAP_BYTES -> {
-                if (!arity(c, 1)) return Type.ERROR;
-                Type t = ck.value(args.get(0), Type.isInt(expected) ? expected : null);
-                if (Type.isError(t)) return t;
-                if (!Type.isInt(t) || Type.kind(t).wide()) {
-                    return ck.error(Code.E0203, args.get(0).span(), "swap_bytes() needs an integer of 8 to 64 bits, found " + t);
-                }
-                return t;
-            }
             case READ_LE, READ_BE -> {
                 if (!arity(c, 2)) return Type.ERROR;
                 bytesArg(b, args.get(0));
@@ -1440,19 +1440,94 @@ final class BuiltinCalls {
                     b.name + "() needs an integer of 8 to 64 bits, found " + x);
                 return Type.VOID;
             }
-            case PANIC -> {
-                if (!arity(c, 1)) return Type.VOID;
-                // The message is written out, as print writes it: f"bad {x}" and fixed(x, 2) need no str of their own.
-                ck.noMut(args.get(0));
-                Expr outer = ck.ctx.text;
-                ck.ctx.text = args.get(0).expr();
-                Type t = ck.expr(args.get(0).expr(), null);
-                ck.ctx.text = outer;
-                ck.require(t instanceof Type.Str, t, Code.E0201, args.get(0).span(), "panic() needs a string message, found " + t);
-                return Type.VOID;
-            }
+            default -> throw new IllegalStateException(b.name);
         }
-        throw new IllegalStateException();
+    }
+
+    /** Checks a call of the secret builtin b, as {@link #builtin} does. */
+    private Type secretBuiltin(Call c, Builtin b, Type expected) {
+        List<Arg> args = c.args;
+        switch (b) {
+            case SEAL -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type want = Type.isSecret(expected) ? ((Type.StructT) expected).decl().fields.get(0).type : null;
+                Type t = ck.value(args.get(0), want);
+                if (Type.isError(t)) return Type.ERROR;
+                if (t instanceof Type.Void || Checker.hasFunction(t)) {
+                    return ck.error(Code.E0203, args.get(0).span(), "seal() needs a value, found " + t,
+                        t instanceof Type.Void ? "this call returns nothing" : "a secret holds data, not functions");
+                }
+                if (want != null && !t.equals(want) && Type.assignable(t, want)) return expected;
+                return secretOf(t);
+            }
+            case TRUST -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = ck.value(args.get(0), expected);
+                if (t instanceof Type.Void) {
+                    return ck.error(Code.E0203, args.get(0).span(), "trust() needs a value, found " + t, "this call returns nothing");
+                }
+                return t;
+            }
+            case DECLASSIFY -> {
+                if (!arity(c, 1)) return Type.ERROR;
+                Type t = ck.value(args.get(0), null);
+                if (!Type.isSecret(t)) {
+                    ck.unlessError(t, Code.E0203, args.get(0).span(), "declassify() needs a Secret<T>, found " + t,
+                        "a value that is not secret can be used as it is");
+                    return Type.ERROR;
+                }
+                return ((Type.StructT) t).decl().fields.get(0).type;
+            }
+            case SECRET_EQ -> {
+                if (!arity(c, 2)) return Type.BOOL;
+                for (Arg a : args) secretTextArg(b, a, "a str or a Secret<str[N]>");
+                return Type.BOOL;
+            }
+            case HMAC_SHA256 -> {
+                Type ret = new Type.Str(64);
+                if (!arity(c, 2)) return ret;
+                secretTextArg(b, args.get(0), "a key: a str or a Secret<str[N]>");
+                bytesArg(b, args.get(1));
+                return ret;
+            }
+            case HMAC_SHA1, HMAC_SHA512 -> {
+                Type ret = new Type.Str(b == Builtin.HMAC_SHA1 ? 40 : 128);
+                if (!arity(c, 2)) return ret;
+                secretTextArg(b, args.get(0), "a key: a str or a Secret<str[N]>");
+                bytesArg(b, args.get(1));
+                return ret;
+            }
+            case TOTP -> {
+                Type ret = new Type.Str(6);
+                if (!arity(c, 2)) return ret;
+                secretTextArg(b, args.get(0), "the key as Base32 text: a str or a Secret<str[N]>");
+                i64Arg(b, args.get(1));
+                return ret;
+            }
+            default -> throw new IllegalStateException(b.name);
+        }
+    }
+
+    /** pop and pop_front: the element they take from a list, str or deque. */
+    private Type popped(Call c) {
+        List<Arg> args = c.args;
+        if (!arity(c, 1)) return Type.ERROR;
+        Type t = collectionArg(c, args.get(0));
+        return Type.isError(t) ? Type.ERROR : Type.elementOf(t);
+    }
+
+    /** parse_i64, parse_f64, parse_date and parse_datetime: a number read from text, as an Option. */
+    private Type parsedNumber(Call c, Builtin b) {
+        List<Arg> args = c.args;
+        Type ret = optionOf(b == Builtin.PARSE_F64 ? Type.F64 : Type.I64);
+        if (b == Builtin.PARSE_I64 && args.size() == 2) {
+            textArg(b, args.get(0));
+            intArg(b, args.get(1), "the base");
+            return ret;
+        }
+        if (!arity(c, 1)) return ret;
+        textArg(b, args.get(0));
+        return ret;
     }
 
     /**
