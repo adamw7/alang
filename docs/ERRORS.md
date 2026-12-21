@@ -683,13 +683,14 @@ host fn log(line: str[80]) limit size <= 4;  // error: calls or sum(p)
 
 ## E0901
 
-**always traps**: An operation traps (R....) every time it runs, which the checker knows before the run: ALang is deterministic, so what is computed from literals, constants and `let` variables initialized from them has the same value on every run, and the checker evaluates it as a run would. So does an operation that traps whatever its other operands are: a division or remainder by a known 0, a shift by a known amount outside 0 to the bit width minus 1, a known index outside an array's length or a list's or str's capacity, a builtin given a known argument outside its domain (R0013), a call whose known arguments fail the callee's `requires`, an assert that is always false, a host fn call past its limit on its own, and a `while` whose condition is always true with no break, return or `?` in it. Each is reported where it is written, also in a branch only some inputs reach, but not in one a known condition rules out; not reported is what depends on the host or the step budget, and in a test written `traps CODE`, a trap of that code, which the test means. The message names the trap, and `alang explain` explains it.
+**always traps**: An operation traps (R....) every time it runs, which the checker knows before the run: ALang is deterministic, so what is computed from literals, constants, variables set from them and calls of the program's functions with such arguments has the same value on every run, and the checker evaluates it as a run would, loops included; a trap inside a function is reported at the call that leads to it. So does an operation that traps whatever its other operands are: a division or remainder by a known 0, a shift by a known amount outside 0 to the bit width minus 1, a known index outside an array's length or a list's or str's capacity, a builtin given a known argument outside its domain (R0013), a call whose known arguments fail the callee's `requires`, an assert that is always false, a host fn call past its limit on its own, and a `while` whose condition is always true with no break, return or `?` in it. Each is reported where it is written, also in a branch only some inputs reach, but not in one a known condition rules out; not reported is what depends on the input, the host or the step budget, and in a test written `traps CODE`, a trap of that code, which the test means. The message names the trap, and `alang explain` explains it.
 
 ```
 let a: [i64; 3] = [1, 2, 3];
 let x: i64 = a[3];        // error: R0003 on every run
 let y: u8 = 200 + 100;    // error: R0001
 let z: i64 = n / 0;       // error: R0002, whatever n is
+let m: i32 = midpoint(2_000_000_000, 2_100_000_000);  // error: R0001 inside midpoint
 ```
 
 ## W0301

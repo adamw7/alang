@@ -82,10 +82,10 @@ error[E0901]: this ensures is always false: every return from `never` traps (R00
    |             ^^^^^^^^^^
   = hint: state what the function gives, in terms of result and the parameters, or remove the clause
 
-error[E0901]: `never()` always traps (R0006): it fails the precondition of `never`, requires 1 > 2
+error[E0901]: `never()` always traps (R0006): precondition of `never` failed: requires 1 > 2
   --> tests/errors/E0901_known.al:31:20
    |
 31 |     print(known(), never());
    |                    ^^^^^^^
-  = hint: pass arguments that `never` requires, or check them first
+  = hint: the caller broke the contract of `never`: check the arguments first and handle the other case, or, if the contract is wrong, change the `requires` clause
 

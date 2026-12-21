@@ -177,22 +177,66 @@ public final class Interpreter {
     /**
      * For the checker: {@code e}, whose variables are all among {@code slots}, evaluated before the run as a run would
      * evaluate it, charging {@code meter}. What it prints is dropped; a call of a host fn traps R0015, as no host answers
-     * here. A trap is what every run that reaches e meets.
+     * here. A trap is what every run that reaches e meets: one met inside a function e calls comes as {@link InCall}.
      */
     public static Object evalKnown(Source source, Expr e, Object[] slots, Meter meter) {
         Interpreter in = new Interpreter(source, OutputStream.nullOutputStream(), meter);
         in.callStack.push(new Frame("check", e.span, null, slots));
-        return in.owned(e, slots);
+        try {
+            return in.owned(e, slots);
+        } catch (Trap t) {
+            throw in.located(t);
+        }
     }
 
     /**
-     * For the checker: runs the statement {@code s} (a let, an assignment or a call), whose variables are all among
-     * {@code slots}, as a run would, changing {@code slots}; as {@link #evalKnown}, what it prints is dropped.
+     * For the checker: runs the statement {@code s}, whose variables (but those it declares) are all among {@code slots},
+     * as a run would, changing {@code slots}; as {@link #evalKnown}, what it prints is dropped. Whether it ran to its
+     * end, rather than leaving with a return, break, continue or `?`.
      */
-    public static void runKnown(Source source, Stmt s, Object[] slots, Meter meter) {
+    public static boolean runKnown(Source source, Stmt s, Object[] slots, Meter meter) {
         Interpreter in = new Interpreter(source, OutputStream.nullOutputStream(), meter);
         in.callStack.push(new Frame("check", s.span, null, slots));
-        in.run(s, slots);
+        try {
+            return in.run(s, slots) == NORMAL;
+        } catch (Escape e) {
+            return false;
+        } catch (Trap t) {
+            throw in.located(t);
+        }
+    }
+
+    /**
+     * A trap met inside a function that the code the checker evaluates calls: the trap, the call in that code which led
+     * to it, and the function the trap is in, or null when it is at that call.
+     */
+    public static final class InCall extends RuntimeException {
+        public final transient Trap trap;
+        public final transient Span call;
+        public final String function;
+
+        InCall(Trap trap, Span call, String function) {
+            super(trap.getMessage(), null, false, false);
+            this.trap = trap;
+            this.call = call;
+            this.function = function;
+        }
+    }
+
+    /**
+     * The trap t as the checker reports it: as it is when met in the code evaluated, else an {@link InCall}, naming the
+     * function where t is (null when that is the call itself, as for a `requires` it fails).
+     */
+    private RuntimeException located(Trap t) {
+        if (callStack.size() < 2) return t;
+        List<Frame> frames = new ArrayList<>(callStack);
+        // Innermost first: the last is the checker's own, and the one before it the call made from there.
+        Span call = frames.get(frames.size() - 2).site();
+        if (t.span == null || t.span.equals(call)) return new InCall(t, call, null);
+        // A failed `requires` is at the call, in the caller: the frame after the callee's.
+        String where = t.code == Code.R0006 && frames.size() > 2 && t.span.equals(frames.get(0).site()) ? frames.get(1).name()
+            : frames.get(0).name();
+        return new InCall(t, call, where);
     }
 
     /** Evaluates a constant expression (the checker guarantees it needs no frame). */

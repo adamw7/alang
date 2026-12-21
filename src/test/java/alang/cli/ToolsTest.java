@@ -249,9 +249,12 @@ class ToolsTest {
             test "steps" {
                 let r: Range = Range(from: 1, to: 3);
                 assert len(steps(r, Unit.Day, "local")) == 1;                   // a local: not an example
-                assert steps(Range(from: 2, to: 1), Unit.Day, "x") == [255];    // traps: not an example
                 assert len(steps(Range(from: START, to: 9), Unit.Hours(2), "ok")) == 1;
                 assert len(steps(Range(from: START, to: 9), Unit.Hours(2), "ok")) == 1;
+            }
+
+            test "steps backwards" traps R0001 {
+                steps(Range(from: 2, to: 1), Unit.Day, "x");                     // traps: not an example
             }
 
             test "more steps" {
@@ -295,7 +298,7 @@ class ToolsTest {
             test "everywhere" {
                 let a: i64 = t(1);
                 var x: i64 = 0;
-                var xs: [i64; 2] = [0, 0];
+                var xs: [i64; 4] = [0; 4];
                 xs[t(3)] = t(2);
                 if t(4) > 0 {
                     x = t(5);
@@ -325,7 +328,7 @@ class ToolsTest {
                 match E.V(t(20)) {
                     E.V(n) => { }
                 }
-                x = S(a: t(21)).a + [t(22)][0] + [t(23); 2][0] - t(24) + i64(i32(t(25))) + [1, 2][t(26)];
+                x = S(a: t(21)).a + [t(22)][0] + [t(23); 2][0] - t(24) + i64(i32(t(25))) + [0; 27][t(26)];
                 x = abs(t(27));
                 let Option.Some(y): Option<i64> = Option.Some(t(28)) else {
                     x = t(29);
@@ -337,15 +340,15 @@ class ToolsTest {
                     n if n > t(35) => t(36),
                     _ => t(37),
                 };
-                let fs: [fn(i64) -> i64; 1] = [t];
+                let fs: [fn(i64) -> i64; 39] = [t; 39];
                 x = fs[t(38)](t(39));
                 x = for i in 0..t(40) {
                     if i > t(41) {
                         break t(42);
                     }
                 } else t(43);
-                let text: str[8] = "abcdef";
-                let part: str[8] = text[t(44)..t(45)];
+                let text: str[64] = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
+                let part: str[64] = text[t(44)..t(45)];
                 x = len(part);
                 if false {
                     return;

@@ -131,10 +131,10 @@ error[E0901]: `ping()` always traps (R0017): host fn `ping` allows no calls, `ca
    |                    ^^^^^^
   = hint: raise the limit, or do not call it
 
-error[E0901]: `half(3)` always traps (R0006): it fails the precondition of `half`, requires n % 2 == 0
+error[E0901]: `half(3)` always traps (R0006): precondition of `half` failed: requires n % 2 == 0
   --> tests/errors/E0901_whatever.al:47:21
    |
 47 |         + i64(up) + half(3);
    |                     ^^^^^^^
-  = hint: pass arguments that `half` requires, or check them first
+  = hint: the caller broke the contract of `half`: check the arguments first and handle the other case, or, if the contract is wrong, change the `requires` clause
 

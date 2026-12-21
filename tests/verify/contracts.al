@@ -52,6 +52,8 @@ fn checked(n: i64) -> i64 {
     return n;
 }
 
-fn main() {
-    print(scaled(150), scaled_badly(5), sign_of(-4), wrong_max(1, 2), checked(3));
+// The input decides an argument, so that `alang check`, which runs a call of known arguments, leaves the trap to
+// the run (and to `verify`).
+fn main(input: str[4]) {
+    print(scaled(150), scaled_badly(5), sign_of(-4), wrong_max(1, 2 + len(input)), checked(3));
 }

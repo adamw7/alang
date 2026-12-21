@@ -116,9 +116,9 @@ class DebugTest {
                 }
             }
 
-            fn main() {
+            fn main(input: str[1]) {
                 var xs: list[i64; 2] = [];
-                fill_up(mut xs, 3);
+                fill_up(mut xs, 3 + len(input));
             }
             """);
         CliRun r = debug("run\nprint i\nframe 1\nprint xs\ncontinue\n", p.toString());
@@ -189,10 +189,16 @@ class DebugTest {
                 return d;
             }
 
-            test "twice of three" {
-                let got: i64 = twice(3);
+            test "twice of three" with number = three {
+                let got: i64 = twice(number());
                 assert got == 7;
             }
+
+            fn three() -> i64 {
+                return 3;
+            }
+
+            host fn number() -> i64;
             """);
         CliRun t = debug("run\nprint got\nc\n", p.toString(), "--test", "three");
         assertEquals(1, t.code());

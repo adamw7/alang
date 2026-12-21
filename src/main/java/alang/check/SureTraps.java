@@ -15,16 +15,22 @@ import java.util.function.Function;
 
 /**
  * E0901: an operation that traps every time it runs, found before the run (SPEC §11.1). ALang is deterministic, so what
- * is computed only from literals, constants and immutable variables initialized from them has the same value on every
- * run: the checker evaluates it, as the interpreter would, and a trap there is one every run that reaches it meets.
- * Some operations trap whatever their other operands are: a division by a known 0, a shift by a known amount past the
- * width, a known index past the length of an array or the capacity of a list or str, a builtin given a known argument
- * outside its domain, a call whose known arguments fail the callee's `requires`, a `while` whose condition is always
- * true and that nothing leaves. Each is reported where it is written, also in a branch only some inputs reach, but not
- * in one that a known condition rules out (`if false`, `false and x`).
+ * is computed only from literals, constants, variables set from them and calls of the program's functions with such
+ * arguments has the same value on every run: the checker evaluates it, as the interpreter would, within a budget of
+ * steps, and a trap there is one every run that reaches it meets. A statement all of whose variables are known runs
+ * whole (loops, branches and matches too) and leaves what it changes known; others are looked at part by part, and
+ * forget what they may change. A trap inside a function is reported at the call that leads to it, unless it is
+ * reported where it is, as one every call meets.
  *
- * <p>Not reported: what depends on the host or the run's budget (R0011, R0014 to R0018), `panic`, and, in a test written
- * `traps CODE`, a trap of that code, which the test means.
+ * <p>Some operations trap whatever their other operands are: a division by a known 0, a shift by a known amount past
+ * the width, a known index past the length of an array or the capacity of a list or str, a builtin given a known
+ * argument outside its domain, a call whose known arguments fail the callee's `requires`, a `while` whose condition is
+ * always true and that nothing leaves. Each is reported where it is written, also in a branch only some inputs reach,
+ * but not in one that a known condition rules out (`if false`, `false and x`), nor after a return the known values
+ * reach.
+ *
+ * <p>Not reported: what depends on the input, the host or the run's budget (R0011, R0014 to R0018), `panic`, and, in a
+ * test written `traps CODE`, a trap of that code, which the test means.
  */
 final class SureTraps {
     /** The most steps one evaluation may take, and all of them together: beyond these a value is not known. */
@@ -67,6 +73,7 @@ final class SureTraps {
                 s.routine(t, t.expectedTrap);
             }
         }
+        s.reportCalls();
     }
 
     private void routine(Routine r, Code expectedTrap) {
@@ -96,30 +103,47 @@ final class SureTraps {
 
     // =================================================================== statements
 
-    private void block(Block b) {
-        if (b != null) for (Stmt s : b.stmts()) stmt(s);
+    /**
+     * Looks at the statements of b in order; whether b surely leaves before its end (a return, break, continue or `?`
+     * that the known values reach), after which nothing in b runs, so nothing more is looked at.
+     */
+    private boolean block(Block b) {
+        if (b == null) return false;
+        for (Stmt s : b.stmts()) if (stmt(s)) return true;
+        return false;
     }
 
-    private void stmt(Stmt s) {
+    /** Looks at s; whether it surely leaves the block it is in. */
+    private boolean stmt(Stmt s) {
+        if (s instanceof While w && neverEnds(w)) {
+            report(Code.R0008, w.span, "this while loop always traps (R0008): its condition is always true and nothing in "
+                    + "it leaves it (no break, return or ?), so it runs until it passes its limit",
+                "give the loop a way out: a condition that becomes false, or a break when its work is done");
+        }
+        // All it reads is known: it runs as a run would, and what it changes stays known.
+        if (!(s instanceof Let || s instanceof Assign || s instanceof ExprStmt || s instanceof Assert) && wholeRunnable(s)) {
+            Outcome o = run(s);
+            if (o == Outcome.LEFT) return true;
+            if (o != Outcome.UNKNOWN) return false;
+        }
         switch (s) {
             case Let l -> {
                 scan(l.init);
                 LocalVar v = l.var;
-                if (v == null) return;
+                if (v == null) return false;
                 Object x = value(l.init);
                 if (x != null && trackable(v)) {
                     try {
                         slots[v.slot] = Values.coerce(x, v.type, new Meter(0));
                         known.add(v);
-                        return;
+                        return false;
                     } catch (Trap t) {
                         // Left unknown: the checker's types make the value fit, so this is no sure trap.
                     }
                 }
                 known.remove(v);
-                // `let top: i64 = pop(mut xs);`: a builtin that changes its known argument.
-                if (trackable(v) && mutCall(l.init) && runnable(l.init)) run(s);
-                else forget(s);
+                // `let top: i64 = pop(mut xs);`: a call that changes its known argument.
+                if (!(trackable(v) && mutCall(l.init) && runnable(l.init) && run(s) != Outcome.UNKNOWN)) forget(s);
             }
             case Assign a -> {
                 scan(a.value);
@@ -132,13 +156,15 @@ final class SureTraps {
                 }
                 if (a.op != null && Type.isInt(a.target.type)) operator(a.op, a.target.type, a.value, a.span);
                 LocalVar root = root(a.target);
-                if (root != null && known.contains(root) && runnable(a.value) && placeKnown(a.target)) run(s);
-                else forget(s);
+                if (!(root != null && known.contains(root) && runnable(a.value) && placeKnown(a.target) && run(s) != Outcome.UNKNOWN)) {
+                    forget(s);
+                }
             }
             case ExprStmt x -> {
                 scan(x.expr);
-                if (mutCall(x.expr) && runnable(x.expr)) run(s);
-                else forget(s);
+                if (!(mutCall(x.expr) && runnable(x.expr) && run(s) != Outcome.UNKNOWN)) forget(s);
+                // `f()?;` that the known values make leave.
+                return x.expr instanceof Try t && value(t.inner) != null;
             }
             case If i -> {
                 Snapshot before = snapshot();
@@ -153,8 +179,7 @@ final class SureTraps {
                     if (Boolean.FALSE.equals(v)) continue;
                     if (Boolean.TRUE.equals(v) && !branched) {
                         // Always taken, and nothing before it is: straight-line code, and what follows it never runs.
-                        block(i.blocks.get(k));
-                        return;
+                        return block(i.blocks.get(k));
                     }
                     branched = true;
                     block(i.blocks.get(k));
@@ -164,10 +189,7 @@ final class SureTraps {
                 }
                 restore(before);
                 if (!whole) {
-                    if (!branched) {
-                        block(i.elseBlock);
-                        return;
-                    }
+                    if (!branched) return block(i.elseBlock);
                     if (i.elseBlock != null) {
                         block(i.elseBlock);
                         changed.addAll(writes(i.elseBlock));
@@ -206,13 +228,7 @@ final class SureTraps {
                 if (w.guard != null) forgetAll(writes(w.guard));
                 scan(w.cond);
                 if (w.guard != null) scan(w.guard);
-                Object v = w.pattern == null ? values.get(w.cond) : alwaysMatches(w.pattern, w.cond) && w.guard == null ? true : null;
-                if (Boolean.FALSE.equals(v)) return;
-                if (Boolean.TRUE.equals(v) && !leaves(w.body)) {
-                    report(Code.R0008, w.span, "this while loop always traps (R0008): its condition is always true and nothing in "
-                            + "it leaves it (no break, return or ?), so it runs until it passes its limit",
-                        "give the loop a way out: a condition that becomes false, or a break when its work is done");
-                }
+                if (w.pattern == null && Boolean.FALSE.equals(values.get(w.cond))) return false;
                 block(w.body);
             }
             case For f -> {
@@ -247,10 +263,19 @@ final class SureTraps {
                         "fix the condition, or remove the assert");
                 }
             }
-            case Return r -> scan(r.value);
-            case Break b -> scan(b.value);
-            case Continue c -> { }
+            case Return r -> {
+                scan(r.value);
+                return true;
+            }
+            case Break b -> {
+                scan(b.value);
+                return true;
+            }
+            case Continue c -> {
+                return true;
+            }
         }
+        return false;
     }
 
     // =================================================================== what is known where
@@ -294,11 +319,12 @@ final class SureTraps {
     }
 
     /**
-     * Whether e can run before the run: its value is known, or it is a call of a builtin (not panic) whose arguments,
-     * the `mut` ones included, are.
+     * Whether e can run before the run: its value is known, or it is a call of a builtin (not panic) or of a function of
+     * the program whose arguments, the `mut` ones included, are.
      */
     private boolean runnable(Expr e) {
-        if (e instanceof Call c && c.asExpr == null && c.builtin != null && !c.builtin.pure && c.builtin != Builtin.PANIC) {
+        if (e instanceof Call c && c.asExpr == null && (c.builtin != null ? !c.builtin.pure && c.builtin != Builtin.PANIC
+            : c.fn != null && !c.fn.host)) {
             return c.args.stream().allMatch(a -> (a.mut() ? placeKnown(a.expr()) : evaluable(a.expr())));
         }
         return evaluable(e);
@@ -311,37 +337,167 @@ final class SureTraps {
     }
 
     /**
-     * Runs the let, assignment or call s on the known values, as a run would; the variables it changes then hold what it
-     * leaves in them. A trap is reported; past the budget, they are no longer known.
+     * Whether all the statement s reads is known, so that it can run before the run: each variable it reads but does not
+     * declare, and each it changes is one of this frame's own.
      */
-    private void run(Stmt s) {
+    private boolean wholeRunnable(Stmt s) {
+        Vars v = new Vars();
+        v.stmt(s);
+        if (v.opaque) return false;
+        for (LocalVar r : v.reads) if (!v.declared.contains(r) && !known.contains(r)) return false;
+        for (LocalVar w : writes(s)) if (w.byRef) return false;
+        return true;
+    }
+
+    /** What running a statement made of: it ran to its end, left the block, trapped (reported), or is not known. */
+    private enum Outcome { NORMAL, LEFT, TRAPPED, UNKNOWN }
+
+    /** In a slot the statement may set: it did not, if this is still there after it ran. */
+    private static final Object UNSET = new Object();
+
+    /**
+     * Runs s on the known values, as a run would; each variable it sets then holds what it leaves in it. A sure trap is
+     * reported, and what s may change is no longer known; past the budget, or for a trap that is not sure, nothing is
+     * changed (UNKNOWN), and the caller looks at s part by part.
+     */
+    private Outcome run(Stmt s) {
         Set<LocalVar> changed = writes(s);
         if (s instanceof Let l) changed.add(l.var);
-        if (left <= 0) {
-            forgetAll(changed);
-            return;
-        }
+        if (left <= 0) return Outcome.UNKNOWN;
         Meter meter = new Meter(Math.min(STEPS, left));
         // What s changes is a copy: the values known before it may be those of a snapshot.
         Object[] frame = slots.clone();
         try {
-            for (LocalVar v : changed) if (known.contains(v)) frame[v.slot] = Values.copy(slots[v.slot], meter);
-            Interpreter.runKnown(diags.source(), s, frame, meter);
+            for (LocalVar v : changed) frame[v.slot] = known.contains(v) ? Values.copy(slots[v.slot], meter) : UNSET;
+            boolean normal = Interpreter.runKnown(diags.source(), s, frame, meter);
             for (LocalVar v : changed) {
-                if (!trackable(v)) {
+                if (frame[v.slot] == UNSET || frame[v.slot] == null || !trackable(v)) {
                     known.remove(v);
                     continue;
                 }
                 slots[v.slot] = frame[v.slot];
                 known.add(v);
             }
+            return normal ? Outcome.NORMAL : Outcome.LEFT;
         } catch (Trap t) {
-            if (sure(t.code)) {
-                always(t.code, t.span != null ? t.span : s.span, t.getMessage(), t.hint());
+            if (!sure(t.code)) return Outcome.UNKNOWN;
+            Span at = t.span != null ? t.span : s.span;
+            if (at.equals(s.span) && s instanceof Loop) {
+                report(t.code, at, "this " + (s instanceof While ? "while" : "for") + " loop always traps (" + t.code + "): "
+                    + t.getMessage(), t.hint());
+            } else {
+                always(t.code, at, t.getMessage(), t.hint());
             }
-            forgetAll(changed);
+        } catch (Interpreter.InCall c) {
+            if (!sure(c.trap.code)) return Outcome.UNKNOWN;
+            inCall(c);
         } finally {
             left -= Math.min(meter.steps(), left);
+        }
+        forgetAll(changed);
+        return Outcome.TRAPPED;
+    }
+
+    /**
+     * E0901 at the call that leads to a trap inside a function of the program, once every function is looked at: not
+     * when that trap is one reported on its own, where it is, which says all there is to fix.
+     */
+    private void inCall(Interpreter.InCall c) {
+        if (c.trap.code != expected) calls.add(c);
+    }
+
+    private final List<Interpreter.InCall> calls = new ArrayList<>();
+
+    /** ", at 5:12, in fn front": where the trap of a call is, or "" when it is at the call itself. */
+    private String where(Interpreter.InCall c) {
+        if (c.function == null) return "";
+        String in = c.function.startsWith("fn closure at ") ? "the closure written at " + c.function.substring(14) : c.function;
+        return ", at " + c.trap.span.where(diags.source()) + ", in " + in;
+    }
+
+    private void reportCalls() {
+        expected = null;
+        for (Interpreter.InCall c : calls) {
+            if (c.function != null && reported.contains(key(c.trap.span, c.trap.code))) continue;
+            always(c.trap.code, c.call, c.trap.getMessage() + where(c), c.trap.hint());
+        }
+    }
+
+    /** The variables a statement reads and those it declares; opaque when it has what the checker cannot run. */
+    private static final class Vars {
+        final Set<LocalVar> reads = new HashSet<>();
+        final Set<LocalVar> declared = new HashSet<>();
+        boolean opaque;
+
+        Set<LocalVar> readsOf(Expr e) {
+            expr(e);
+            return reads;
+        }
+
+        void block(Block b) {
+            if (b != null) for (Stmt s : b.stmts()) stmt(s);
+        }
+
+        void stmt(Stmt s) {
+            switch (s) {
+                case Let l -> declared.add(l.var);
+                case Destructure d -> pattern(d.pattern);
+                case For f -> {
+                    declared.add(f.var);
+                    if (f.indexVar != null) declared.add(f.indexVar);
+                }
+                case While w -> {
+                    if (w.pattern != null) pattern(w.pattern);
+                }
+                case Match m -> {
+                    for (Arm a : m.arms) pattern(a.pattern());
+                }
+                default -> { }
+            }
+            if (s instanceof Assign a) {
+                // `x = v` does not read x; `x += v`, `xs[i] = v` and `p.f = v` do.
+                if (a.op == null && a.target instanceof Name) expr(a.value);
+                else s.forEachPart(this::expr, this::block);
+                return;
+            }
+            s.forEachPart(this::expr, this::block);
+        }
+
+        void expr(Expr e) {
+            switch (e) {
+                case Name n when n.local != null -> reads.add(n.local);
+                case Lambda l -> {
+                    reads.addAll(l.fn.captures.values());
+                    if (!l.fn.boundCaptures.isEmpty()) opaque = true;
+                }
+                case LoopExpr l -> stmt(l.loop);
+                case MatchExpr m -> {
+                    for (ExprArm a : m.arms) pattern(a.pattern());
+                }
+                case Call c when c.asExpr != null -> expr(c.asExpr);
+                case Call c when c.fnParam != null -> opaque = true;
+                case VariantCall v when v.asCall != null -> expr(v.asCall);
+                case VariantCall v when v.asValueCall != null -> expr(v.asValueCall);
+                default -> { }
+            }
+            for (Expr p : e.parts()) expr(p);
+        }
+
+        void pattern(Pattern p) {
+            switch (p) {
+                case BindPat b -> declared.add(b.var);
+                case VariantPat v -> {
+                    if (v.args != null) v.args.forEach(this::pattern);
+                }
+                case TuplePat t -> t.elems.forEach(this::pattern);
+                case ListPat l -> {
+                    l.prefix.forEach(this::pattern);
+                    l.suffix.forEach(this::pattern);
+                }
+                case StructPat st -> st.fields.forEach(this::pattern);
+                case OrPat o -> o.alts.forEach(this::pattern);
+                default -> { }
+            }
         }
     }
 
@@ -405,6 +561,32 @@ final class SureTraps {
         private void add(Expr place) {
             LocalVar r = place == null ? null : root(place);
             if (r != null) out.add(r);
+        }
+    }
+
+    /**
+     * Whether the while loop w never ends but by its limit: its condition is always true (a known true, or a `while let`
+     * pattern that matches every value), and nothing in its body leaves it.
+     */
+    private boolean neverEnds(While w) {
+        if (leaves(w.body)) return false;
+        if (w.pattern != null) return w.guard == null && alwaysMatches(w.pattern, w.cond);
+        // Only what the loop does not change can be known for every iteration.
+        Set<LocalVar> changed = writes(w.body);
+        for (LocalVar v : new Vars().readsOf(w.cond)) if (changed.contains(v) || !known.contains(v)) return false;
+        return evaluable(w.cond) && Boolean.TRUE.equals(quietly(w.cond));
+    }
+
+    /** The value of the known e, or null when it traps or is past the budget, without reporting anything. */
+    private Object quietly(Expr e) {
+        if (left <= 0) return null;
+        Meter meter = new Meter(Math.min(STEPS, left));
+        try {
+            return Interpreter.evalKnown(diags.source(), e, slots.clone(), meter);
+        } catch (Trap | Interpreter.InCall x) {
+            return null;
+        } finally {
+            left -= Math.min(meter.steps(), left);
         }
     }
 
@@ -492,21 +674,20 @@ final class SureTraps {
     }
 
     /**
-     * Whether e's value is known and computing it runs no function of the program: none is called through a function
-     * value (`s.f(x)`, `any(xs, f)`), as the checker looks at each function on its own (and at the `requires` of a call).
+     * Whether e's value is known: made of known values by operators, builtins and calls of the program's functions (but
+     * host fns), which run, within the budget, as they would in a run.
      */
     private boolean evaluable(Expr e) {
-        return !(e instanceof Lambda) && Checker.isConst(e, false, known::contains) && !runsCode(e);
+        return !(e instanceof Lambda) && Checker.isConst(e, true, known::contains) && !valueCall(e);
     }
 
-    private static boolean runsCode(Expr e) {
+    /** Whether e calls through the field of a value, `s.f(x)`, which {@link Checker#isConst} does not look into. */
+    private static boolean valueCall(Expr e) {
         return switch (e) {
             case VariantCall v when v.asValueCall != null -> true;
-            case VariantCall v when v.asCall != null -> runsCode(v.asCall);
-            case Call c when c.asExpr != null -> runsCode(c.asExpr);
-            case Call c when c.builtin != null && c.args.stream().anyMatch(a -> a.expr().type instanceof Type.FnT) -> true;
-            case CallValue c -> true;
-            default -> e.parts().stream().anyMatch(SureTraps::runsCode);
+            case VariantCall v when v.asCall != null -> valueCall(v.asCall);
+            case Call c when c.asExpr != null -> valueCall(c.asExpr);
+            default -> e.parts().stream().anyMatch(SureTraps::valueCall);
         };
     }
 
@@ -521,6 +702,10 @@ final class SureTraps {
         } catch (Trap t) {
             if (!sure(t.code)) return SKIPPED;
             always(t.code, t.span != null ? t.span : e.span, t.getMessage(), t.hint());
+            return UNKNOWN;
+        } catch (Interpreter.InCall c) {
+            if (!sure(c.trap.code)) return SKIPPED;
+            inCall(c);
             return UNKNOWN;
         } finally {
             left -= Math.min(meter.steps(), left);
@@ -847,6 +1032,13 @@ final class SureTraps {
                     always(t.code, c.span, "checking the precondition of `" + f.name + "`: " + t.getMessage(), t.hint());
                     return;
                 }
+            } catch (Interpreter.InCall x) {
+                // A function the requires calls traps: so does every such call, before the callee runs.
+                if (sure(x.trap.code)) {
+                    always(x.trap.code, c.span, "checking the precondition of `" + f.name + "`: " + x.trap.getMessage() + where(x),
+                        x.trap.hint());
+                    return;
+                }
             } finally {
                 left -= Math.min(meter.steps(), left);
             }
@@ -858,8 +1050,12 @@ final class SureTraps {
     private void report(Code trap, Span at, String message, String hint) {
         // A test written `traps CODE` means that trap.
         if (trap == expected) return;
-        if (!reported.add(at + " " + at.file() + " " + trap)) return;
+        if (!reported.add(key(at, trap))) return;
         diags.error(Code.E0901, at, message, hint);
+    }
+
+    private static String key(Span at, Code trap) {
+        return at + "+" + at.length() + " " + (at.file() == null ? "" : at.file().path) + " " + trap;
     }
 
     /** The source text at s on one line, without the `;` that ends a statement. */

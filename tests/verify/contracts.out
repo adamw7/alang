@@ -13,4 +13,5 @@ fn wrong_max: 1 of 2 check(s) proved
 fn checked: 2 of 3 check(s) proved
   51:5: R0005 fails: assert n != 7
     counterexample: n = 7 (a call with these arguments traps here)
-verify: 12 of 16 check(s) proved; 4 not proved, of which 4 fail
+fn main: 1 of 1 check(s) proved
+verify: 13 of 17 check(s) proved; 4 not proved, of which 4 fail

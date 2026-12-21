@@ -56,9 +56,9 @@ fn shipped(sku: str[16], qty: i64) {
     print("ship ", qty, " ", sku);
 }
 
-fn main() {
+fn main(input: str[1]) {
     print("an order with no sku breaks the host fn's precondition, before any host is asked:");
-    print(place(Order(sku: "", qty: 1)));
+    print(place(opaque_order(Order(sku: "", qty: 1), input)));
 }
 
 test "ships what is in stock" with stock = plenty, ship = shipped {
@@ -86,4 +86,11 @@ test "and its precondition" traps R0006 with stock = plenty {
 
 test "unbound, nothing answers" traps R0015 with stock = plenty {
     print(place(Order(sku: "tea", qty: 1)));
+}
+
+// The functions below take main's input, which the checker cannot know, so the values they return are known
+// only when the program runs: the trap above happens then, as this test means, instead of being an error (E0901).
+
+fn opaque_order(x: Order, _input: str[1]) -> Order {
+    return x;
 }

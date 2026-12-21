@@ -51,8 +51,8 @@ const CHAPTERS = [
     id: 'overflow', step: 'Overflow', title: 'Arithmetic never wraps silently', tag: 'the midpoint of two large ints',
     classic: { lang: 'C', file: 'midpoint.c', cmd: 'gcc midpoint.c -o midpoint && ./midpoint', status: 0,
       expect: /^-\d+$/, culprit: /lo \+ hi/, symptom: /^-\d+$/, verdict: 'Wraps silently: the midpoint is negative' },
-    alang: { file: 'midpoint.al', cmd: 'bin/alang run midpoint.al', status: 1, code: 'R0001',
-      json: ['run', 'midpoint.al', '--json'], verdict: 'Traps with {code} at the exact operator' },
+    alang: { file: 'midpoint.al', cmd: 'bin/alang check midpoint.al', status: 1, code: 'E0901',
+      json: ['check', 'midpoint.al', '--json'], verdict: 'Rejected before it runs: {code}, the overflow it would meet' },
   },
   {
     id: 'null', step: 'Null', title: 'No null: every case is handled', tag: 'a lookup that finds nothing',
@@ -163,7 +163,8 @@ function narration(data) {
     convert_classic: `In JavaScript, a price read from a form is still a string, so price plus tax prints ${total}.`,
     convert_alang: 'ALang never converts implicitly. alang check rejects the line with E0203, and a hint.',
     overflow_classic: 'In C, the midpoint of two large integers overflows, and silently comes out negative.',
-    overflow_alang: 'ALang never wraps. The same code traps with R0001, at the exact operator, on every run.',
+    overflow_alang: 'ALang never wraps, and here it does not even run: alang check runs the call with its known '
+      + 'arguments, finds that the sum always overflows, and rejects it with E0901.',
     null_classic: 'In Python, a function that finds nothing quietly returns None, and the program crashes at run time.',
     null_alang: 'ALang has no null. Absence is an enum variant, and match must handle every one: forgetting '
       + 'Email.Missing is E0306.',

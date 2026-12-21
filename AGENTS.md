@@ -24,8 +24,8 @@ bin/alang debug prog.al --break 12 --json < /dev/null  # every stop at line 12, 
 ```
 
 Fix the **first** diagnostic first, by its `hint`; re-run `check` after every edit. Results are deterministic.
-`check` also rejects an operation that traps on every run (E0901: `a[3]` of a `[i64; 3]`, `n / 0`, a call whose
-constant arguments fail its `requires`); a test that means a trap says so, `test "..." traps R0003 { }`.
+`check` also runs what it knows and rejects an operation that traps on every run (E0901: `a[3]` of a `[i64; 3]`,
+`n / 0`, a call with constant arguments that traps inside); a test that means a trap says so, `traps R0003`.
 `fuzz` reports each trap with the smallest arguments still hitting it, and each result JSON cannot hold
 (`bad_result`: NaN, infinity, non-UTF-8 str). `verify` proves each check for every input, or prints the case
 it could not rule out (`fails` when that case traps). Either way: handle the case, or rule it out with

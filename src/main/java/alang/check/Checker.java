@@ -3916,23 +3916,33 @@ public final class Checker {
      * functions may have, whose calls of them (with constant arguments) and uses of other such constants count too.
      */
     static boolean isConst(Expr e, boolean calls) {
-        return isConst(e, calls, v -> false);
+        return isConst(e, calls, null);
     }
 
     /**
+     * The builtins that are not constants but compute their value from their arguments alone: those that call a function
+     * they are given, and assert_eq. SureTraps runs them as it runs calls of the program's functions.
+     */
+    static final Set<Builtin> COMPUTING = EnumSet.of(Builtin.ANY, Builtin.ALL, Builtin.COUNT_IF, Builtin.FIND_INDEX,
+        Builtin.MIN_BY, Builtin.MAX_BY, Builtin.FOLD, Builtin.TRANSFORM, Builtin.ASSERT_EQ);
+
+    /**
      * Whether {@code e} has a value known before the run: {@link #isConst(Expr, boolean)}, where a variable also counts
-     * when {@code known} says its value is (SureTraps evaluates such expressions in a frame that holds those values).
+     * when {@code known} says its value is, and a {@link #COMPUTING} builtin with known arguments too (SureTraps evaluates
+     * such expressions in a frame that holds those values). With {@code known} null, as for a constant: neither.
      */
     static boolean isConst(Expr e, boolean calls, java.util.function.Predicate<LocalVar> known) {
         return switch (e) {
-            case Name n when n.local != null -> n.function == null && n.capacity == null && !n.local.byRef && known.test(n.local);
+            case Name n when n.local != null -> n.function == null && n.capacity == null && !n.local.byRef && known != null
+                && known.test(n.local);
             case Name n -> n.capacity != null || n.function != null || n.constant != null && (n.constant.value != null
                 || calls && n.constant.computed);
             case FieldAccess f -> f.function != null || (f.constant != null ? f.constant.value != null || calls && f.constant.computed
                 : f.variant != null || isConst(f.target, calls, known));
             case Index i -> isConst(i.target, calls, known) && isConst(i.index, calls, known);
             case Call c when c.asExpr != null -> isConst(c.asExpr, calls, known);
-            case Call c -> (c.builtin != null && c.builtin.pure || calls && c.fn != null && !c.fn.host)
+            case Call c -> (c.builtin != null && (c.builtin.pure || known != null && COMPUTING.contains(c.builtin))
+                    || calls && c.fn != null && !c.fn.host)
                 && c.args.stream().allMatch(a -> !a.mut() && isConst(a.expr(), calls, known));
             case VariantCall v -> v.asCall != null ? isConst(v.asCall, calls, known) : v.args.stream().allMatch(a -> isConst(a.expr(), calls, known));
             case Repeat r -> isConst(r.value, calls, known);

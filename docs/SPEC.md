@@ -1823,10 +1823,13 @@ exit code is 1. There are no exceptions: model recoverable failures as enum retu
 A run is deterministic, so a trap that the values written in the program decide is one that every run reaching
 it meets: `alang check` reports it as an error, E0901, naming the trap, instead of letting the program run into
 it. The checker evaluates, exactly as a run would, every operation whose operands it knows before the run:
-literals, constants, and variables a `let` or `var` sets from them, which it follows through straight-line code
-(a variable that a branch, a loop or a call of one of the program's functions may change is no longer known
-after it; a builtin that changes its `mut` argument, such as `push` or `append`, is run on the value). It also
-reports an operation that traps whatever its other operands are:
+literals, constants, variables a `let` or `var` sets from them, and calls of the program's functions with known
+arguments, which run as they would in a run (their `requires` and `ensures` included). A statement all of whose
+variables are known runs whole, loops, branches and matches included, and what it changes stays known; one that
+reads what is not known is looked at part by part, and a variable it may change is no longer known after it. A
+trap inside a function is reported at the call that leads to it (`in fn f at 3:12` names where it is), unless it
+is reported where it is already, as one that every call meets. It also reports an operation that traps whatever its
+other operands are:
 
 - a division or remainder by a known 0 (`/`, `%`, `div_euclid`, `rem_euclid`, and `/=`, `%=`);
 - a shift by a known amount outside 0 to the bit width minus 1;
@@ -1843,11 +1846,12 @@ reports an operation that traps whatever its other operands are:
   `return` or `?` in its body: it runs until its limit traps (R0008).
 
 Each is reported where it is written, also in a branch that only some inputs reach, but not in one that a
-known condition rules out (`if false { }`, `false and x`, the arms after one whose condition is always true).
-The checker looks at each function on its own and at the contract of each call: it does not run the bodies of
-the program's functions, so a trap inside a callee that depends on the arguments is the business of `alang
-verify` (§14) and of tests. Not reported is what depends on the host or the step budget (R0011, R0014 to
-R0018), `panic`, which stops the program on purpose, and, in a test written `traps CODE`, a trap of that code.
+known condition rules out (`if false { }`, `false and x`, the arms after one whose condition is always true), nor
+after a `return`, `break` or `continue` that the known values reach. The checker runs within a budget of steps, so
+a computation too long to finish then is left to the run. Not reported is what depends on the input, the host or
+the step budget (R0011, R0014 to R0018), and so on what a host fn answers (a test binds it with `with`), `panic`,
+which stops the program on purpose, and, in a test written `traps CODE`, a trap of that code. What depends on the
+input is the business of `alang verify` (§14), `alang fuzz` and tests.
 
 ```
 let a: [i64; 3] = [1, 2, 3];
@@ -1855,6 +1859,7 @@ let x: i64 = a[3];          // E0901: index 3 is out of bounds for length 3 (R00
 var s: str[4] = "abc";
 append(mut s, "de");        // E0901: append exceeds str capacity 4 (R0004)
 let y: i64 = n / 0;         // E0901 whatever n is (R0002)
+let t: i32 = midpoint(2_000_000_000, 2_100_000_000);  // E0901: the + in midpoint overflows (R0001)
 ```
 
 ## 12. The C backend
