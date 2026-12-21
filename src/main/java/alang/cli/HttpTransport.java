@@ -99,9 +99,7 @@ final class HttpTransport implements McpServer.Observer {
     static String[] namedGroups(String[] supported, String[] defaults, boolean pqOnly) {
         List<String> has = Arrays.asList(supported);
         List<String> groups = new ArrayList<>(PQ_GROUPS.stream().filter(has::contains).toList());
-        if (!pqOnly) {
-            for (String g : defaults) if (!groups.contains(g)) groups.add(g);
-        }
+        if (!pqOnly) for (String g : defaults) if (!groups.contains(g)) groups.add(g);
         return groups.toArray(String[]::new);
     }
 

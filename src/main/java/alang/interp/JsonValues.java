@@ -283,11 +283,8 @@ public final class JsonValues {
         List<Object> alternatives = new ArrayList<>();
         for (Variant v : d.variants) {
             if (v.payload.isEmpty()) {
-                if (documentedUnit) {
-                    alternatives.add(describe(Json.obj("type", "string", "const", v.name), v.doc));
-                } else {
-                    units.add(v.name);
-                }
+                if (documentedUnit) alternatives.add(describe(Json.obj("type", "string", "const", v.name), v.doc));
+                else units.add(v.name);
             } else {
                 List<Object> items = new ArrayList<>();
                 for (Type t : v.payload) items.add(schema(t));

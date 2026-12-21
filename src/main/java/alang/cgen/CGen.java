@@ -1868,11 +1868,8 @@ public final class CGen {
             String n = ct instanceof Type.ArrayT a ? a.len() + "u" : p + "->len";
             emit("uint32_t " + i + ";");
             open(f.rev ? "for (" + i + " = " + n + "; " + i + "-- > 0;) {" : "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
-            if (ct instanceof Type.MapT) {
-                declare(ct(f.indexVar.type), f.indexVar, p + "->k[" + i + "]");
-            } else if (f.indexVar != null) {
-                declare("int64_t", f.indexVar, "(int64_t)" + i);
-            }
+            if (ct instanceof Type.MapT) declare(ct(f.indexVar.type), f.indexVar, p + "->k[" + i + "]");
+            else if (f.indexVar != null) declare("int64_t", f.indexVar, "(int64_t)" + i);
             declare(ct(f.var.type) + " *", f.var, ct instanceof Type.DequeT d ? "&" + dequeAt("(*" + p + ")", d, i)
                 : "&" + p + "->" + (ct instanceof Type.Str ? "b" : "v") + "[" + i + "]");
             loopBody(f, f.body);
@@ -1889,11 +1886,8 @@ public final class CGen {
         open(f.rev ? "for (" + i + " = " + n + "; " + i + "-- > 0;) {" : "for (" + i + " = 0; " + i + " < " + n + "; " + i + "++) {");
         if (ct instanceof Type.MapT) {
             // The keys in order, or with `for k, v in m` each key and its value.
-            if (f.indexVar != null) {
-                declare(ct(f.indexVar.type), f.indexVar, coll + ".k[" + i + "]");
-            } else {
-                elem = coll + ".k[" + i + "]";
-            }
+            if (f.indexVar != null) declare(ct(f.indexVar.type), f.indexVar, coll + ".k[" + i + "]");
+            else elem = coll + ".k[" + i + "]";
         } else if (f.indexVar != null) {
             declare("int64_t", f.indexVar, "(int64_t)" + i);
         }
@@ -2757,13 +2751,9 @@ public final class CGen {
                 if (a instanceof Lambda l) capture(l);
                 continue;
             }
-            if (p.byRef) {
-                args.add("&(" + lower(a) + ")");
-            } else if (Type.isAggregate(p.type)) {
-                args.add("&(" + coerce(lower(a), a.type, p.type) + ")");
-            } else {
-                args.add(lower(a));
-            }
+            if (p.byRef) args.add("&(" + lower(a) + ")");
+            else if (Type.isAggregate(p.type)) args.add("&(" + coerce(lower(a), a.type, p.type) + ")");
+            else args.add(lower(a));
         }
         if (takesSite(f)) args.add(loc(c.span));
         String call = fnName(f) + "(" + String.join(", ", args) + ")";

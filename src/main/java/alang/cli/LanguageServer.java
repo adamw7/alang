@@ -160,9 +160,7 @@ final class LanguageServer {
             publish(e.getKey(), e.getValue());
             a.published.add(e.getKey());
         }
-        if (old != null) {
-            for (String u : old.published) if (!a.published.contains(u)) publish(u, List.of());
-        }
+        if (old != null) for (String u : old.published) if (!a.published.contains(u)) publish(u, List.of());
     }
 
     private void publish(String uri, List<Object> diagnostics) {

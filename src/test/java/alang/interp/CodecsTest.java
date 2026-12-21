@@ -254,8 +254,6 @@ class CodecsTest {
             "2026-11-27T10:30:00+24:00", "2026-11-27T10:30:00+01:60", "2026-11-27T10:30:00ZZ", "2026-11-27T10:30:00 ",
             "2026-11-27T10-30-00Z", "2026-11-27T10:30:0Z", "2026-11-27T10:30:00+01:00 ", "2026-11-27T10:30.5Z",
         };
-        for (String s : bad) {
-            assertEquals(Long.MIN_VALUE, Codecs.parseDateTime(str(s)), s);
-        }
+        for (String s : bad) assertEquals(Long.MIN_VALUE, Codecs.parseDateTime(str(s)), s);
     }
 }

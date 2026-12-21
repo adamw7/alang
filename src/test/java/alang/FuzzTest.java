@@ -45,11 +45,8 @@ class FuzzTest {
                 for (alang.ast.Ast.Item item : r.program().items) {
                     Interpreter in = new Interpreter(r.diags().source(), OutputStream.nullOutputStream(), 200_000);
                     try {
-                        if (item instanceof alang.ast.Ast.FnDecl f && f.name.equals("main")) {
-                            in.runMain(f, new byte[0]);
-                        } else if (item instanceof alang.ast.Ast.TestDecl t) {
-                            in.runTest(t);
-                        }
+                        if (item instanceof alang.ast.Ast.FnDecl f && f.name.equals("main")) in.runMain(f, new byte[0]);
+                        else if (item instanceof alang.ast.Ast.TestDecl t) in.runTest(t);
                     } catch (Trap expected) {
                         // a defined runtime error
                     }

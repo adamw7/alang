@@ -86,11 +86,8 @@ final class Functions {
                     : "write the most bytes of input the program accepts: " + p.name() + ": str[4096]");
             t = Type.ERROR;
         }
-        if (!names.add(p.name())) {
-            ck.diags.error(Code.E0105, p.span(), "duplicate parameter `" + p.name() + "`");
-        } else {
-            ck.checkNameFree(p.name(), p.span());
-        }
+        if (!names.add(p.name())) ck.diags.error(Code.E0105, p.span(), "duplicate parameter `" + p.name() + "`");
+        else ck.checkNameFree(p.name(), p.span());
         if (p.name().equals("result") && !f.ensures.isEmpty()) {
             ck.diags.error(Code.E0105, p.span(), "parameter `result` conflicts with `result` in ensures",
                 "rename the parameter");

@@ -457,11 +457,8 @@ final class Skills {
         if (r == null) return null;
         String text = Utf8.decode(r.bytes());
         Map<String, Object> c = Json.obj("uri", r.uri(), "mimeType", r.mimeType());
-        if (text != null) {
-            c.put("text", text);
-        } else {
-            c.put("blob", Base64.getEncoder().encodeToString(r.bytes()));
-        }
+        if (text != null) c.put("text", text);
+        else c.put("blob", Base64.getEncoder().encodeToString(r.bytes()));
         return c;
     }
 

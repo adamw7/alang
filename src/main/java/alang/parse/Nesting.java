@@ -234,11 +234,8 @@ final class Nesting {
                 }
                 if (next[v] < edges[v].length) {
                     int w = edges[v][next[v]++];
-                    if (index[w] < 0) {
-                        path.push(w);
-                    } else if (onStack[w]) {
-                        low[v] = Math.min(low[v], index[w]);
-                    }
+                    if (index[w] < 0) path.push(w);
+                    else if (onStack[w]) low[v] = Math.min(low[v], index[w]);
                     continue;
                 }
                 path.pop();

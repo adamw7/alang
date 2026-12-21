@@ -50,9 +50,7 @@ final class Uses {
         }
         // A constant computed by functions calls them when the program is checked.
         for (Item item : program.items) {
-            if (item instanceof ConstDecl c) {
-                for (FnDecl f : c.callees) called.add(f.origin != null ? f.origin : f);
-            }
+            if (item instanceof ConstDecl c) for (FnDecl f : c.callees) called.add(f.origin != null ? f.origin : f);
         }
         for (Item item : program.items) {
             if (!(item instanceof Routine r)) continue;

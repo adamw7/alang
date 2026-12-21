@@ -1732,9 +1732,7 @@ public final class Checker {
         checkAliasing(c.args);
         addDefaultArguments(c, f);
         checkTypeArguments(c, f, types, before);
-        if (ctx.routine != null) {
-            for (FnDecl v : fnArgs) if (v != null && v != DYNAMIC) ctx.routine.fnValues.add(v);
-        }
+        if (ctx.routine != null) for (FnDecl v : fnArgs) if (v != null && v != DYNAMIC) ctx.routine.fnValues.add(v);
         if (f.generic() && diags.errorCount() == before && ctx.routine != null && !asWritten()
                 && f.paramVars.stream().noneMatch(pv -> Type.isError(pv.type))) {
             FnDecl inst = instanceFor(f, caps, types, fnArgs);
@@ -1783,13 +1781,9 @@ public final class Checker {
                 boolean typeVar = Type.hasTypeVar(p.type);
                 if (done[i] || pass == 0 && typeVar && contextTyped(a.expr()) || pass == 1 && typeVar && givesNoType(a.expr())) continue;
                 done[i] = true;
-                if (p.type instanceof Type.FnT ft) {
-                    fnArgs[i] = functionValue(a, ft, f, caps, types);
-                } else if (p.byRef) {
-                    mutArgument(a, p, f, caps, types);
-                } else {
-                    valueArgument(a, p, f, caps, types);
-                }
+                if (p.type instanceof Type.FnT ft) fnArgs[i] = functionValue(a, ft, f, caps, types);
+                else if (p.byRef) mutArgument(a, p, f, caps, types);
+                else valueArgument(a, p, f, caps, types);
             }
         }
     }
@@ -1901,11 +1895,8 @@ public final class Checker {
         if (Type.isError(natural)) return;
         Type wantElem = want instanceof Type.ListT || want instanceof Type.ArrayT ? Type.elementOf(want)
             : want instanceof Type.SetT st ? st.elem() : null;
-        if (wantElem != null && natural instanceof Type.ArrayT at) {
-            Type.bind(wantElem, at.elem(), true, caps, f, types);
-        } else {
-            Type.bind(want, natural, false, caps, f, types);
-        }
+        if (wantElem != null && natural instanceof Type.ArrayT at) Type.bind(wantElem, at.elem(), true, caps, f, types);
+        else Type.bind(want, natural, false, caps, f, types);
     }
 
     /**

@@ -206,9 +206,7 @@ class TestConventionsArchitectureTest {
 
     private static JavaClass topLevel(JavaClass c) {
         JavaClass top = c;
-        while (top.getEnclosingClass().isPresent()) {
-            top = top.getEnclosingClass().get();
-        }
+        while (top.getEnclosingClass().isPresent()) top = top.getEnclosingClass().get();
         return top;
     }
 }

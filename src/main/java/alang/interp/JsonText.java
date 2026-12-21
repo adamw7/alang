@@ -242,13 +242,9 @@ public final class JsonText {
         int x = q + k - 1;
         StringBuilder sb = new StringBuilder();
         if (x >= -7 && x < 21) {
-            if (q >= 0) {
-                sb.append(digits).append("0".repeat(q)).append(".0");
-            } else if (x >= 0) {
-                sb.append(digits, 0, k + q).append('.').append(digits, k + q, k);
-            } else {
-                sb.append("0.").append("0".repeat(-x - 1)).append(digits);
-            }
+            if (q >= 0) sb.append(digits).append("0".repeat(q)).append(".0");
+            else if (x >= 0) sb.append(digits, 0, k + q).append('.').append(digits, k + q, k);
+            else sb.append("0.").append("0".repeat(-x - 1)).append(digits);
         } else {
             sb.append(digits.charAt(0));
             if (k > 1) sb.append('.').append(digits, 1, k);
