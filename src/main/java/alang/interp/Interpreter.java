@@ -45,6 +45,8 @@ public final class Interpreter {
     private final List<Object> hostCalls = new ArrayList<>();
     /** The trap the debugger was last told of, which every statement it unwinds through rethrows. */
     private Trap reported;
+    /** For the checker: the calls already made from the code it evaluates, or null (see {@link KnownCalls}). */
+    private KnownCalls knownCalls;
 
     /** print() formats into this fixed buffer, which goes to {@link #out} whenever it fills up. */
     final class PrintSink implements ByteSink {
@@ -180,7 +182,13 @@ public final class Interpreter {
      * here. A trap is what every run that reaches e meets: one met inside a function e calls comes as {@link InCall}.
      */
     public static Object evalKnown(Source source, Expr e, Object[] slots, Meter meter) {
+        return evalKnown(source, e, slots, meter, null);
+    }
+
+    /** As {@link #evalKnown(Source, Expr, Object[], Meter)}, taking the calls {@code calls} has kept, and keeping its own. */
+    public static Object evalKnown(Source source, Expr e, Object[] slots, Meter meter, KnownCalls calls) {
         Interpreter in = new Interpreter(source, OutputStream.nullOutputStream(), meter);
+        in.knownCalls = calls;
         in.callStack.push(new Frame("check", e.span, null, slots));
         try {
             return in.owned(e, slots);
@@ -191,11 +199,13 @@ public final class Interpreter {
 
     /**
      * For the checker: runs the statement {@code s}, whose variables (but those it declares) are all among {@code slots},
-     * as a run would, changing {@code slots}; as {@link #evalKnown}, what it prints is dropped. Whether it ran to its
-     * end, rather than leaving with a return, break, continue or `?`.
+     * as a run would, changing {@code slots}; as {@link #evalKnown}, what it prints is dropped, and the calls
+     * {@code calls} has kept are taken (null for none). Whether it ran to its end, rather than leaving with a return,
+     * break, continue or `?`.
      */
-    public static boolean runKnown(Source source, Stmt s, Object[] slots, Meter meter) {
+    public static boolean runKnown(Source source, Stmt s, Object[] slots, Meter meter, KnownCalls calls) {
         Interpreter in = new Interpreter(source, OutputStream.nullOutputStream(), meter);
+        in.knownCalls = calls;
         in.callStack.push(new Frame("check", s.span, null, slots));
         try {
             return in.run(s, slots) == NORMAL;
@@ -1454,7 +1464,8 @@ public final class Interpreter {
         }
         // What the caller does with the result is charged at the caller's statement, not the callee's last.
         Span caller = meter.at();
-        Object result = invokeIn(f, args, c.span);
+        // The checker's own calls, from the code it evaluates, may have been made before.
+        Object result = knownCalls != null && callStack.size() == 1 ? knownCalls.call(this, f, args, c.span) : invokeIn(f, args, c.span);
         meter.at(caller);
         return result;
     }

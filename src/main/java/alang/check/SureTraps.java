@@ -4,6 +4,7 @@ import alang.ast.Ast.*;
 import alang.ast.Builtin;
 import alang.diag.*;
 import alang.interp.Interpreter;
+import alang.interp.KnownCalls;
 import alang.interp.Meter;
 import alang.interp.Trap;
 import alang.interp.Values;
@@ -48,6 +49,8 @@ final class SureTraps {
     private final Function<Expr, String> text;
     private final Set<String> reported = new HashSet<>();
     private long left = TOTAL_STEPS;
+    /** The costly calls evaluated so far, which the same calls met again take instead of running. */
+    private final KnownCalls made = new KnownCalls();
 
     // The routine being checked: the trap a test means, and the values of the variables known at the statement.
     private Code expected;
@@ -381,7 +384,7 @@ final class SureTraps {
         Object[] frame = slots.clone();
         try {
             for (LocalVar v : changed) frame[v.slot] = known.contains(v) ? Values.copy(slots[v.slot], meter) : UNSET;
-            boolean normal = Interpreter.runKnown(diags.source(), s, frame, meter);
+            boolean normal = Interpreter.runKnown(diags.source(), s, frame, meter, made);
             for (LocalVar v : changed) {
                 if (frame[v.slot] == UNSET || frame[v.slot] == null || !trackable(v)) {
                     known.remove(v);
@@ -594,7 +597,7 @@ final class SureTraps {
         if (left <= 0) return null;
         Meter meter = new Meter(Math.min(STEPS, left));
         try {
-            return Interpreter.evalKnown(diags.source(), e, slots.clone(), meter);
+            return Interpreter.evalKnown(diags.source(), e, slots.clone(), meter, made);
         } catch (Trap | Interpreter.InCall x) {
             return null;
         } finally {
@@ -773,7 +776,7 @@ final class SureTraps {
         if (need > BYTES) return SKIPPED;
         Meter meter = new Meter(Math.min(STEPS, left));
         try {
-            return Interpreter.evalKnown(diags.source(), e, slots.clone(), meter);
+            return Interpreter.evalKnown(diags.source(), e, slots.clone(), meter, made);
         } catch (Trap t) {
             if (!sure(t.code)) return SKIPPED;
             always(t.code, t.span != null ? t.span : e.span, t.getMessage(), t.hint());
