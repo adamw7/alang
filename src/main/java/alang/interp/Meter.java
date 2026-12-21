@@ -106,6 +106,25 @@ public final class Meter {
         return at;
     }
 
+    /** The work so far, in units: what {@link #units} adds to, as steps and the units of the step not yet counted. */
+    long spent() {
+        return steps * UNITS_PER_STEP + units;
+    }
+
+    /**
+     * The units of work that exhaust the budget from here, at the next check: the run goes on through any fewer. A run
+     * with no budget, or one too large to count in units, has all the room there is.
+     */
+    long room() {
+        if (maxSteps <= 0 || maxSteps >= Long.MAX_VALUE / UNITS_PER_STEP - 1) return Long.MAX_VALUE;
+        return (maxSteps + 1) * UNITS_PER_STEP - spent();
+    }
+
+    /** Whether a line is being printed, during which the budget is not checked (see {@link #hold}). */
+    boolean holding() {
+        return holding;
+    }
+
     /** A statement or a loop iteration at {@code s}. */
     void step(Span s) {
         at = s;
