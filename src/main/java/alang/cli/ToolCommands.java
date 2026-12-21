@@ -1,12 +1,9 @@
 package alang.cli;
 
 import alang.ast.Ast.*;
-import alang.ast.Builtin;
-import alang.cgen.CGen;
 import alang.check.*;
 import alang.diag.*;
 import alang.interp.*;
-import alang.types.Type;
 import alang.util.*;
 import java.io.*;
 import java.math.*;
