@@ -2013,10 +2013,13 @@ public final class CGen {
         // As in an if statement, the arms follow one another and the one that matches jumps past the rest:
         // compilers parse an else-if chain recursively, and clang crashed on a match with 10 000 arms.
         String end = null;
+        // Whether an arm tests or binds the subject: arms of `_` alone (`match n { _ if c => ..., _ => ... }`) do not.
+        boolean read = false;
         for (int k = 0; k < patterns.size(); k++) {
             boolean last = k == patterns.size() - 1;
             Map<LocalVar, String> binds = new LinkedHashMap<>();
             String cond = patternCond(patterns.get(k), s, t, binds);
+            read |= cond != null || !binds.isEmpty();
             Expr guard = guards.get(k);
             // Matches are exhaustive, so the final arm needs no test, unless a guard may turn it down.
             boolean tested = guard != null || !last && cond != null;
@@ -2042,6 +2045,8 @@ public final class CGen {
             if (!tested) break;
         }
         if (end != null) emit(end + ":;");
+        // A temporary that nothing reads would be an unused variable (-Wunused-variable).
+        if (!read && !Type.isAggregate(t)) emit("(void)" + s + ";");
         close("}");
     }
 
