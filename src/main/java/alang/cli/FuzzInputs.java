@@ -346,11 +346,8 @@ final class FuzzInputs {
             for (int from = 0; from < cur.size() && cur.size() - chunk >= min && budget[0] > 0; ) {
                 List<Object> c = new ArrayList<>(cur.subList(0, from));
                 c.addAll(cur.subList(Math.min(cur.size(), from + chunk), cur.size()));
-                if (budget[0]-- > 0 && fails.test(c)) {
-                    cur = c;
-                } else {
-                    from += chunk;
-                }
+                if (budget[0]-- > 0 && fails.test(c)) cur = c;
+                else from += chunk;
             }
             if (chunk == 1) break;
         }

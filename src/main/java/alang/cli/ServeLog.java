@@ -160,11 +160,8 @@ final class ServeLog implements McpServer.Log {
                 || c == '؜' || c == '‎' || c == '‏' || (c >= '‪' && c <= '‮')
                 || (c >= '⁦' && c <= '⁩');
             if (hidden && sb == null) sb = new StringBuilder(text.length() + 16).append(text, 0, i);
-            if (hidden) {
-                sb.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
-            } else if (sb != null) {
-                sb.append(c);
-            }
+            if (hidden) sb.append(String.format(java.util.Locale.ROOT, "\\u%04x", (int) c));
+            else if (sb != null) sb.append(c);
         }
         return sb == null ? text : sb.toString();
     }

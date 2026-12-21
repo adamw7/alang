@@ -106,11 +106,8 @@ final class SourceCommands {
         }
         if (m.error() != null) {
             String message = "invalid " + m.file() + ": " + m.error();
-            if (cli.json) {
-                Main.line(cli.out, Json.write(Json.obj("ok", false, "manifest", m.file(), "error", message)));
-            } else {
-                Main.line(cli.err, "error[E0705]: " + message);
-            }
+            if (cli.json) Main.line(cli.out, Json.write(Json.obj("ok", false, "manifest", m.file(), "error", message)));
+            else Main.line(cli.err, "error[E0705]: " + message);
             return 1;
         }
         List<Map<String, Object>> rows = new ArrayList<>();

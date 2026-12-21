@@ -352,11 +352,8 @@ class McpServerTest {
                     ((Map<?, ?>) ask.get("params")).get("message"));
                 s.send("{\"jsonrpc\": \"2.0\", \"id\": " + Json.write(ask.get("id")) + ", \"result\": {\"action\": \"" + action + "\"}}");
                 String answer = s.next();
-                if (action.equals("accept")) {
-                    assertTrue(answer.contains("\\\"approved\\\": true"), answer);
-                } else {
-                    assertEquals("R0018", errorCode(answer));
-                }
+                if (action.equals("accept")) assertTrue(answer.contains("\\\"approved\\\": true"), answer);
+                else assertEquals("R0018", errorCode(answer));
                 assertEquals(List.of(), s.end());
             }
         }

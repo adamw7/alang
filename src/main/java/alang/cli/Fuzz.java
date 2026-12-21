@@ -258,9 +258,7 @@ final class Fuzz {
     private static boolean hostsFault(Trap t, FnDecl tool) {
         if (t.code == Code.R0016) return true;
         if (t.code != Code.R0007) return false;
-        for (FnDecl h : ToolDefinitions.hostFns(tool)) {
-            for (Expr e : h.ensures) if (e.span.equals(t.span)) return true;
-        }
+        for (FnDecl h : ToolDefinitions.hostFns(tool)) for (Expr e : h.ensures) if (e.span.equals(t.span)) return true;
         return false;
     }
 

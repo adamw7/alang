@@ -28,9 +28,7 @@ class BuiltinsTest {
         String source = Harness.read(Harness.ROOT.resolve("src/main/java/alang/" + backend + "/BuiltinCalls.java"));
         Set<String> labels = new HashSet<>();
         Matcher m = CASE.matcher(source);
-        while (m.find()) {
-            for (String label : m.group(1).split(",")) labels.add(label.strip());
-        }
+        while (m.find()) for (String label : m.group(1).split(",")) labels.add(label.strip());
         return labels;
     }
 

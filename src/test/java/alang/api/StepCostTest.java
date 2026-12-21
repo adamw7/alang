@@ -89,9 +89,7 @@ class StepCostTest {
     void a_byte_that_a_builtin_handles_on_its_own_costs_six_units() {
         Map<String, Object> small = Map.of("s", "ab".repeat(500));
         Map<String, Object> large = Map.of("s", "ab".repeat(8500));
-        for (String tool : List.of("h", "ic", "caps", "unhex")) {
-            costs(16000 * 6, difference(tool, small, large), tool);
-        }
+        for (String tool : List.of("h", "ic", "caps", "unhex")) costs(16000 * 6, difference(tool, small, large), tool);
     }
 
     @Test

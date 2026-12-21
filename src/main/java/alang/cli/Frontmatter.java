@@ -335,11 +335,8 @@ final class Frontmatter {
                 if (q == '"' && c == '\\') {
                     i++;
                 } else if (c == q) {
-                    if (q == '\'' && i + 1 < s.length() && s.charAt(i + 1) == '\'') {
-                        i++;
-                    } else {
-                        return i;
-                    }
+                    if (q == '\'' && i + 1 < s.length() && s.charAt(i + 1) == '\'') i++;
+                    else return i;
                 }
             }
             return -1;
@@ -439,13 +436,9 @@ final class Frontmatter {
             int explicit = 0;
             for (int i = 1; i < header.length(); i++) {
                 char c = header.charAt(i);
-                if ((c == '-' || c == '+') && chomp == 'c') {
-                    chomp = c;
-                } else if (c >= '1' && c <= '9' && explicit == 0) {
-                    explicit = c - '0';
-                } else {
-                    throw error(line, "a bad block scalar header `" + header + "`");
-                }
+                if ((c == '-' || c == '+') && chomp == 'c') chomp = c;
+                else if (c >= '1' && c <= '9' && explicit == 0) explicit = c - '0';
+                else throw error(line, "a bad block scalar header `" + header + "`");
             }
             at++;
             int content = explicit > 0 ? indent + explicit : -1;
@@ -545,11 +538,8 @@ final class Frontmatter {
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
             if (quote != 0) {
-                if (c == '\\' && quote == '"') {
-                    i++;
-                } else if (c == quote) {
-                    quote = 0;
-                }
+                if (c == '\\' && quote == '"') i++;
+                else if (c == quote) quote = 0;
             } else if ((c == '"' || c == '\'') && (i == 0 || " [{,:".indexOf(s.charAt(i - 1)) >= 0)) {
                 quote = c;
             } else if (c == '#' && (i == 0 || s.charAt(i - 1) == ' ')) {

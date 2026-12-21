@@ -672,11 +672,8 @@ public final class Main {
 
     /** Prints diagnostics in the requested format. Returns true if compilation succeeded. */
     boolean report(Frontend.Result r, Map<String, Object> jsonOut) {
-        if (json) {
-            jsonOut.put("diagnostics", r.diags().toJson());
-        } else {
-            err.print(r.diags().renderText());
-        }
+        if (json) jsonOut.put("diagnostics", r.diags().toJson());
+        else err.print(r.diags().renderText());
         return r.ok();
     }
 

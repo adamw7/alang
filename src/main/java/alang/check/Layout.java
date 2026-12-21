@@ -102,9 +102,7 @@ public final class Layout {
             case Type.ListT _, Type.SetT _, Type.DequeT _, Type.MapT _ -> Math.max(4, Type.elems(t).stream().mapToLong(Layout::align).max().orElse(1));
             case Type.EnumT e -> {
                 long al = 4;
-                for (Variant v : e.decl().variants) {
-                    for (Type p : v.payload) al = Math.max(al, align(p));
-                }
+                for (Variant v : e.decl().variants) for (Type p : v.payload) al = Math.max(al, align(p));
                 yield al;
             }
             case Type.TypeVar v -> 1;

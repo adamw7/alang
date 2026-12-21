@@ -173,13 +173,9 @@ final class IntOps {
     /** Integer to integer conversion with a range check. */
     static long convertInt(PrimKind from, PrimKind to, long v, Span at) {
         boolean ok;
-        if (from == PrimKind.U64 && v < 0) {
-            ok = to == PrimKind.U64;
-        } else if (to == PrimKind.U64) {
-            ok = v >= 0;
-        } else {
-            ok = v >= min(to) && v <= max(to);
-        }
+        if (from == PrimKind.U64 && v < 0) ok = to == PrimKind.U64;
+        else if (to == PrimKind.U64) ok = v >= 0;
+        else ok = v >= min(to) && v <= max(to);
         if (!ok) throw new Trap(Code.R0009, at, "value " + toString(from, v) + " does not fit in " + to.name);
         return v;
     }

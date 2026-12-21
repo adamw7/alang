@@ -166,11 +166,8 @@ public final class Format {
                 case '\t' -> ascii(out, "\\t");
                 case '\r' -> ascii(out, "\\r");
                 default -> {
-                    if (c < 0x20 || c == 0x7F) {
-                        ascii(out, "\\x" + HEX.charAt(c >> 4) + HEX.charAt(c & 15));
-                    } else {
-                        out.write(c);
-                    }
+                    if (c < 0x20 || c == 0x7F) ascii(out, "\\x" + HEX.charAt(c >> 4) + HEX.charAt(c & 15));
+                    else out.write(c);
                 }
             }
         }

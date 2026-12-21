@@ -599,13 +599,9 @@ final class AstBuilder {
         for (PlaceSuffixContext s : ctx.placeSuffix()) {
             Span sp = new Span(e.span.line(), e.span.col(),
                 s.getStop().getStopIndex() - ctx.getStart().getStartIndex() + 1, file);
-            if (s.identifier() != null) {
-                e = new FieldAccess(sp, e, s.identifier().getText(), span(s.identifier()));
-            } else if (s.expression() != null) {
-                e = new Index(sp, e, expr(s.expression()));
-            } else {
-                e = tupleAccess(sp, e, s.getStop());
-            }
+            if (s.identifier() != null) e = new FieldAccess(sp, e, s.identifier().getText(), span(s.identifier()));
+            else if (s.expression() != null) e = new Index(sp, e, expr(s.expression()));
+            else e = tupleAccess(sp, e, s.getStop());
         }
         return e;
     }
@@ -998,11 +994,8 @@ final class AstBuilder {
         List<Arg> out = new ArrayList<>();
         if (ctx == null) return out;
         for (ArgContext a : ctx.arg()) {
-            if (a instanceof MutArgContext m) {
-                out.add(new Arg(span(a), true, place(m.place())));
-            } else {
-                out.add(new Arg(span(a), false, expr(((ValueArgContext) a).expression())));
-            }
+            if (a instanceof MutArgContext m) out.add(new Arg(span(a), true, place(m.place())));
+            else out.add(new Arg(span(a), false, expr(((ValueArgContext) a).expression())));
         }
         return out;
     }

@@ -123,9 +123,7 @@ final class Money {
             parts[best]++;
             rem[best] = 0;
         }
-        if (total < 0) {
-            for (int i = 0; i < n; i++) parts[i] = -parts[i];
-        }
+        if (total < 0) for (int i = 0; i < n; i++) parts[i] = -parts[i];
         return parts;
     }
 }

@@ -223,9 +223,7 @@ final class Stdlib {
 
     /** mode(xs) of the integers v, which it sorts (as unsigned for a u64): the smallest of the most frequent. */
     static long mode(long[] v, boolean unsigned) {
-        if (unsigned) {
-            for (int i = 0; i < v.length; i++) v[i] ^= Long.MIN_VALUE;
-        }
+        if (unsigned) for (int i = 0; i < v.length; i++) v[i] ^= Long.MIN_VALUE;
         Arrays.sort(v);
         long best = v[0];
         int bestCount = 0;

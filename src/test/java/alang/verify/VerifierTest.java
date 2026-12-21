@@ -45,9 +45,7 @@ class VerifierTest {
         Set<String> out = new HashSet<>();
         Set<String> open = new HashSet<>();
         for (VerifyReport.Function f : report.functions) {
-            for (VerifyReport.Check c : f.checks()) {
-                (c.proved() ? out : open).add(key(c.code(), c.span()));
-            }
+            for (VerifyReport.Check c : f.checks()) (c.proved() ? out : open).add(key(c.code(), c.span()));
         }
         out.removeAll(open);
         return out;

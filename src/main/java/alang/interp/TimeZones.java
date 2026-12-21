@@ -86,11 +86,8 @@ public final class TimeZones {
             byte[] name = Table.NAMES[mid].getBytes(StandardCharsets.US_ASCII);
             int cmp = Arrays.compareUnsigned(s, 0, n, name, 0, name.length);
             if (cmp == 0) return Table.ZONES[mid];
-            if (cmp < 0) {
-                hi = mid;
-            } else {
-                lo = mid + 1;
-            }
+            if (cmp < 0) hi = mid;
+            else lo = mid + 1;
         }
         return -1;
     }
