@@ -58,7 +58,7 @@ fn empty_iterations_passed_over() {
 }
 
 test "a bad pattern traps" traps R0013 {
-    var p: str[8] = "a(b";
+    let p: str[8] = "a(b";
     let ok: bool = re_match("ab", p);
     print(ok, len(p));
 }

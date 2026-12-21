@@ -1,4 +1,4 @@
-// expect: E0803
+// expect: E0803 W0314
 // Untrusted data reaching a host fn parameter that takes none along paths E0803_untrusted_flows.al does not take:
 // assigned in an if, a while and a while let, bound by let-else, given by a loop's break value, carried by a tuple,
 // a repeat and a unary operator, written at an untrusted index, and sent through a function value held in a

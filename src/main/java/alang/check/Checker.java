@@ -214,6 +214,7 @@ public final class Checker {
             SureTraps.check(program, diags, this::exprText);
             // Only now: in a program with errors, a name can look unused because the code using it failed to check.
             Uses.warnUnused(program, diags, this::exprText);
+            Lints.check(program, diags, this::exprText);
             memory = MemoryReport.compute(program);
             steps = StepBound.compute(program, this::exprText);
             if (maxStack > 0) {

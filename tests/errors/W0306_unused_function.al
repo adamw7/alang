@@ -1,4 +1,4 @@
-// expect: W0306
+// expect: W0306 W0311
 import "lib/names.al";
 
 fn helper() -> i64 {

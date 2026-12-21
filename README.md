@@ -99,7 +99,8 @@ Every guarantee lives in the language and runtime, not in a review step:
 
 - **Checked before it runs.** Leaking a `Secret` (E0801), `untrusted` text reaching a host fn argument (E0803),
   recursion (E0401), a stack over budget (E0402), a tampered package (E0706) and an operation that would trap on
-  every run, such as `a[3]` of a `[i64; 3]` or `n / 0` (E0901), are `alang check` errors.
+  every run, such as `a[3]` of a `[i64; 3]` or `n / 0` (E0901), are `alang check` errors. Likely bugs are warnings:
+  a value never read, a comparison with one possible answer, a loop that never repeats (W0304 to W0315).
 - **Bounded when it runs.** Bad indexes, full collections and overflow trap; every loop has a limit and every
   call a step budget, whose worst case `alang check` states before the call; regular expressions run in linear
   time. Traps, host call records and the debugger never show a secret.

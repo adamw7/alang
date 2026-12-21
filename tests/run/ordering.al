@@ -41,3 +41,6 @@ test "versions order by major, then minor" {
     assert Version(major: 1, minor: 10) > Version(major: 1, minor: 9);
     assert Version(major: 0, minor: 99) < Version(major: 1, minor: 0);
 }
+
+// `a <= a` is compared with itself on purpose:
+// expect: W0312

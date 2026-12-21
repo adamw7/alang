@@ -1,0 +1,16 @@
+warning[W0315]: no break or continue names the label `inner`
+ --> tests/errors/W0315_unused_label.al:4:9
+  |
+4 |         inner: for j in 0..3 {
+  |         ^^^^^
+  = hint: remove it, or name it where this loop was meant: break inner;
+  = fix: delete `inner: `
+
+warning[W0315]: no break or continue names the label `rows`
+  --> tests/errors/W0315_unused_label.al:11:5
+   |
+11 |     rows: while n < 5 limit 5 {
+   |     ^^^^
+  = hint: remove it, or name it where this loop was meant: break rows;
+  = fix: delete `rows: `
+

@@ -72,7 +72,7 @@ test "backreferences" {
 }
 
 test "a name the pattern does not have traps" traps R0013 {
-    var name: str[8] = "z";
+    let name: str[8] = "z";
     print(re_group(r"(?<a>x)", name));
 }
 

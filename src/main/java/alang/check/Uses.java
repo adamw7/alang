@@ -100,10 +100,11 @@ final class Uses {
     }
 
     /** One pass over statements: the locals read, the locals changed, the lets and the variant patterns. */
-    private static final class Scan {
+    static final class Scan {
         final Set<LocalVar> read = new HashSet<>();
         final Set<LocalVar> changed = new HashSet<>();
         final List<Let> lets = new ArrayList<>();
+        final List<Destructure> destructures = new ArrayList<>();
         /** The patterns of let statements, match arms and match expressions. */
         final List<Pattern> patterns = new ArrayList<>();
 
@@ -114,7 +115,10 @@ final class Uses {
         void stmt(Stmt s) {
             switch (s) {
                 case Let l -> lets.add(l);
-                case Destructure d -> patterns.add(d.pattern);
+                case Destructure d -> {
+                    destructures.add(d);
+                    patterns.add(d.pattern);
+                }
                 case While w when w.pattern != null -> patterns.add(w.pattern);
                 case Assign a -> {
                     // `x += 1` uses x only to change it, so it is not a read of x.
@@ -131,6 +135,8 @@ final class Uses {
                     }
                     return;
                 }
+                // `for x in mut xs`: what the body does to x it does to an element of xs.
+                case For f when f.inPlace -> written(f.source());
                 default -> { }
             }
             s.forEachPart(this::read, this::block);
@@ -179,7 +185,13 @@ final class Uses {
                 }
                 case VariantCall v -> {
                     if (v.asValueCall != null) read(v.asValueCall);
-                    v.parts().forEach(this::read);
+                    // ns.f(mut xs), of a file imported as ns, changes xs as f(mut xs) does.
+                    if (v.asCall != null) read(v.asCall);
+                    else v.parts().forEach(this::read);
+                }
+                case CallValue c -> {
+                    for (Arg a : c.args) if (a.mut()) written(a.expr());
+                    c.parts().forEach(this::read);
                 }
                 case MatchExpr m -> {
                     for (ExprArm a : m.arms) patterns.add(a.pattern());

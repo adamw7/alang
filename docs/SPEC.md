@@ -383,6 +383,19 @@ is part of its hash.
   for a binding), a variable changed but never read (W0305), often a copy such as
   `var it: Item = items[0]; it.qty += 1;` that leaves `items[0]` as it was, and a function of the checked file
   that nothing calls (W0306). Names starting with `_` are left alone.
+- It is also checked for code that runs but does not do what it seems to. Each is a warning:
+  - W0309: a `var` never changed (`let` says so), or a `mut` parameter its function never changes.
+  - W0310: a value assigned that nothing reads, as every path after it assigns another or uses none, and `x = x`.
+    The value a `var` starts with is not counted: every variable needs one.
+  - W0311: a constant, struct, enum, type alias or interface that nothing names, and an import nothing of which is
+    used. Declarations of imported files, and of a file with no `main` or `tool fn`, are for others to use, so only
+    their `priv` ones count.
+  - W0312: a comparison with one possible answer: `n >= 0` for an unsigned `n`, `len(xs) < 0`, `n > u8.MAX` for a
+    `u8`, `x == x`, anything compared with `f64.NAN` (ask with `is_nan(x)`); and `a and a`, `a or a`.
+  - W0313: a condition of an `if` ... `else if` chain that repeats an earlier one, whose branch never runs.
+  - W0314: a loop whose body leaves it on every path, so that it never repeats. A loop over a map, a set or the pieces
+    of a text is left alone, as that is how to take one element of it.
+  - W0315: a label that no `break` or `continue` names.
 - A function with a return type must return on every path; loops never count as returning (E0301).
 
 **Match** works on enums, integers, `bool`, `str`, tuples and structs. Each arm body is a block; the first arm

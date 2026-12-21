@@ -337,7 +337,7 @@ explain its failures. ALang's guarantees hold before the code runs.
 - **eBPF** proves termination and memory safety at load time, but is bytecode for kernel hooks.
 - **NASA/JPL's "Power of 10"** rules for C are enforced by external checkers; in ALang most are the
   language: no recursion (E0401), every loop bounded, no heap, built-in `assert`/`requires`/`ensures`, no
-  globals, ignored results warned (W0302), no preprocessor, no pointers.
+  globals, ignored results (W0302) and lost values (W0310) warned, no preprocessor, no pointers.
 
 ## 9. What you give up
 

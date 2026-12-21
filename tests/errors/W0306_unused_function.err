@@ -1,3 +1,10 @@
+warning[W0311]: nothing of "lib/names.al" is used
+ --> tests/errors/W0306_unused_function.al:2:8
+  |
+2 | import "lib/names.al";
+  |        ^^^^^^^^^^^^^^
+  = hint: remove the import
+
 warning[W0306]: function `helper` is never called
  --> tests/errors/W0306_unused_function.al:4:4
   |

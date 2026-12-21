@@ -20,7 +20,7 @@ fn main() {
     var got: str[8] = unwrap_or(name, "?");
     push(mut got, '!');
     print(got, " ", name, " ", unwrap_or(missing, "nobody"));
-    var fallback: list[i64; 4] = [1, 2];
+    let fallback: list[i64; 4] = [1, 2];
     let lists: Option<list[i64; 4]> = Option.None;
     var xs: list[i64; 4] = unwrap_or(lists, fallback);
     push(mut xs, 3);

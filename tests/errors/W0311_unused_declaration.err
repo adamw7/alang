@@ -1,0 +1,56 @@
+warning[W0311]: nothing of "lib/names.al" is used
+ --> tests/errors/W0311_unused_declaration.al:2:8
+  |
+2 | import "lib/names.al";
+  |        ^^^^^^^^^^^^^^
+  = hint: remove the import
+
+warning[W0311]: nothing of import `nothing` is used
+ --> tests/errors/W0311_unused_declaration.al:3:33
+  |
+3 | import "lib/unused_names.al" as nothing;
+  |                                 ^^^^^^^
+  = hint: remove the import
+
+warning[W0311]: constant `UNUSED` is never used
+ --> tests/errors/W0311_unused_declaration.al:5:7
+  |
+5 | const UNUSED: i64 = 1;
+  |       ^^^^^^
+  = hint: use it, or remove it
+
+warning[W0311]: struct `Lonely` is never used
+ --> tests/errors/W0311_unused_declaration.al:9:8
+  |
+9 | struct Lonely {
+  |        ^^^^^^
+  = hint: use it, or remove it
+
+warning[W0311]: enum `Never` is never used
+  --> tests/errors/W0311_unused_declaration.al:17:6
+   |
+17 | enum Never {
+   |      ^^^^^
+  = hint: use it, or remove it
+
+warning[W0311]: type `Column` is never used
+  --> tests/errors/W0311_unused_declaration.al:28:6
+   |
+28 | type Column = [i64; 3];
+   |      ^^^^^^
+  = hint: use it, or remove it
+
+warning[W0311]: interface `Sized` is never used
+  --> tests/errors/W0311_unused_declaration.al:30:11
+   |
+30 | interface Sized {
+   |           ^^^^^
+  = hint: use it, or remove it
+
+warning[W0311]: constant `PRIVATE_UNUSED` is never used
+ --> tests/errors/lib/unused_names.al:4:12
+  |
+4 | priv const PRIVATE_UNUSED: i64 = 5;
+  |            ^^^^^^^^^^^^^^
+  = hint: use it, or remove it
+
