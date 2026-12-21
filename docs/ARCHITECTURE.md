@@ -69,7 +69,7 @@ flowchart TB
         api["<b>Embedding API</b><br/><i>[Component: alang.api]</i><br/><br/>The supported Java API: compile, diagnostics, tool definitions, calls with a step budget, time limit and cancellation"]
         cli["<b>CLI</b><br/><i>[Component: alang.cli]</i><br/><br/>Arguments, files and stdin; text or JSON output; exit codes; the MCP server of serve, over stdio or HTTP; the language server of lsp. Frontend reads the imported files, runs parse + check"]
         parse["<b>Parser</b><br/><i>[Component: alang.parse]</i><br/><br/>Nesting limit, a quick pass that a file with a syntax error leaves to the full LL parse, syntax-error hints, parse tree to AST"]
-        check["<b>Checker</b><br/><i>[Component: alang.check]</i><br/><br/>Types, names, constants, calls of builtins, recursion ban, memory bound"]
+        check["<b>Checker</b><br/><i>[Component: alang.check]</i><br/><br/>Types, names, constants, calls of builtins, recursion ban, memory bound, traps every run would meet"]
         interp["<b>Interpreter</b><br/><i>[Component: alang.interp]</i><br/><br/>Reference semantics, the standard library, step budget, traps and their hints, formatting, JSON mapping"]
         verify["<b>Verifier</b><br/><i>[Component: alang.verify]</i><br/><br/>Symbolic execution of each function, loop invariants, a deterministic prover for linear integer arithmetic; confirms each counterexample by a run"]
         cgen["<b>C backend</b><br/><i>[Component: alang.cgen]</i><br/><br/>Checked AST to one heap-free C99 file with the prelude"]

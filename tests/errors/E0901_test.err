@@ -1,0 +1,21 @@
+error[E0901]: `push(mut xs, 2)` always traps (R0004): push to a full list (capacity 1)
+  --> tests/errors/E0901_test.al:20:5
+   |
+20 |     push(mut xs, 2);
+   |     ^^^^^^^^^^^^^^^
+  = hint: check `len(xs) < cap(xs)` before the push, give xs a capacity as large as its input can make it, or bound the input with `requires`
+
+error[E0901]: this assert always fails (R0005): `half(4) == 3 or false` is false on every run
+  --> tests/errors/E0901_test.al:24:5
+   |
+24 |     assert half(4) == 3 or false;
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: fix the condition, or remove the assert
+
+error[E0901]: this assert always fails (R0005): `1 + 1 == 3` is false on every run
+  --> tests/errors/E0901_test.al:25:5
+   |
+25 |     assert 1 + 1 == 3;
+   |     ^^^^^^^^^^^^^^^^^^
+  = hint: fix the condition, or remove the assert
+

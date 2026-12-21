@@ -82,9 +82,10 @@ class StrStorageTest {
     }
 
     private static final String PROGRAM = """
-        /// Fills a str[8] one way or another, then goes one byte past it.
-        tool fn overfill(how: i64) -> str[8] {
-            var s: str[8] = "ab";
+        /// Fills a str[8] one way or another, then goes one byte past it. The caller gives the start (or "ab"):
+        /// known, the trap would be an error (E0901).
+        tool fn overfill(how: i64, start: str[2] = "ab") -> str[8] {
+            var s: str[8] = start;
             if how == 0 {
                 for i in 0..7 { push(mut s, u8(99)); }
             } else if how == 1 {

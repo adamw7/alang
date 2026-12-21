@@ -1,0 +1,49 @@
+error[E0901]: `front(none)` always traps (R0003): index 0 is out of bounds for length 0, at 5:12, in fn front
+  --> tests/errors/E0901_calls.al:26:11
+   |
+26 |     print(front(none));
+   |           ^^^^^^^^^^^
+  = hint: check `0 <= 0 and 0 < len(xs)` first, or loop with `for i, x in xs`; first(xs) and last(xs) are an Option
+
+error[E0901]: `midpoint(2_000_000_000, 2_100_000_000)` always traps (R0001): integer overflow: result of `+` does not fit in i32, at 9:13, in fn midpoint
+  --> tests/errors/E0901_calls.al:27:11
+   |
+27 |     print(midpoint(2_000_000_000, 2_100_000_000));
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: check before adding: checked_add(a, b) is Option.None on overflow; or bound the inputs with `requires`, or use a type wider than i32 (wrapping_add or saturating_add when that is meant)
+
+error[E0901]: `bigger(1)` always traps (R0007): postcondition of `bigger` failed: ensures result > x (result = 1), at 13:13, in fn bigger
+  --> tests/errors/E0901_calls.al:28:11
+   |
+28 |     print(bigger(1));
+   |           ^^^^^^^^^
+  = hint: An `ensures` clause was false when the function returned. The function is at fault.
+
+error[E0901]: `fill_up(mut small, 5)` always traps (R0004): push to a full list (capacity 3), at 20:9, in fn fill_up
+  --> tests/errors/E0901_calls.al:30:5
+   |
+30 |     fill_up(mut small, 5);
+   |     ^^^^^^^^^^^^^^^^^^^^^
+  = hint: check `len(xs) < cap(xs)` before the push, give xs a capacity as large as its input can make it, or bound the input with `requires`
+
+error[E0901]: `stock["kiwi"]` always traps (R0003): key "kiwi" is not in the map
+  --> tests/errors/E0901_calls.al:35:11
+   |
+35 |     print(stock["kiwi"]);
+   |           ^^^^^^^^^^^^^
+  = hint: m[k] needs the key: use get_or(m, k, default) or get(m, k), an Option, or check `contains(m, k)` first
+
+error[E0901]: `t += 10` always traps (R0001): integer overflow: result of `+` does not fit in u8
+  --> tests/errors/E0901_calls.al:38:9
+   |
+38 |         t += 10;
+   |         ^^^^^^^^
+  = hint: check before adding: checked_add(a, b) is Option.None on overflow; or bound the inputs with `requires`, or use a type wider than u8 (wrapping_add or saturating_add when that is meant)
+
+error[E0901]: `count_if([1, 0, 2], fn(x: i64) -> bool => 10 / x > 1)` always traps (R0002): division by zero, at 40:62, in the closure written at 40:40
+  --> tests/errors/E0901_calls.al:40:20
+   |
+40 |     let odd: i64 = count_if([1, 0, 2], fn(x: i64) -> bool => 10 / x > 1);
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: check `x != 0` first, or require it of the caller with `requires x != 0`
+

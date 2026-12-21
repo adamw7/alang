@@ -1818,6 +1818,50 @@ names it in the program's own names (``check `len(seen) < cap(seen)` before the 
 exit code is 1. There are no exceptions: model recoverable failures as enum return values (see
 `examples/rpn_calculator.al`). [ERRORS.md](ERRORS.md) lists every trap.
 
+### 11.1 Traps known before the run
+
+A run is deterministic, so a trap that the values written in the program decide is one that every run reaching
+it meets: `alang check` reports it as an error, E0901, naming the trap, instead of letting the program run into
+it. The checker evaluates, exactly as a run would, every operation whose operands it knows before the run:
+literals, constants, variables a `let` or `var` sets from them, and calls of the program's functions with known
+arguments, which run as they would in a run (their `requires` and `ensures` included). A statement all of whose
+variables are known runs whole, loops, branches and matches included, and what it changes stays known; one that
+reads what is not known is looked at part by part, and a variable it may change is no longer known after it. A
+trap inside a function is reported at the call that leads to it (`in fn f at 3:12` names where it is), unless it
+is reported where it is already, as one that every call meets. It also reports an operation that traps whatever its
+other operands are:
+
+- a division or remainder by a known 0 (`/`, `%`, `div_euclid`, `rem_euclid`, and `/=`, `%=`);
+- a shift by a known amount outside 0 to the bit width minus 1;
+- a known index outside an array's length, or at or past a list's, deque's or str's capacity; a slice whose known
+  ends are outside 0 to that, or the wrong way round;
+- a builtin given a known argument outside its domain (R0013), such as `pow(x, -1)`, `split(s, "")`,
+  `to_base(n, 1)`, `fixed(x, 30)`, `days_in_month(y, 13)`, `mul_mod(a, b, 0)`, `windows(xs, 0)`, a pattern that is
+  not a regular expression, or `append` of more known text than the str holds;
+- a call whose known arguments fail the callee's `requires`, which is evaluated as the call would (R0006); a
+  `requires` or `ensures` that is always false;
+- an `assert` that is always false;
+- a call of a host fn past its limit on its own: `limit calls <= 0`, or one argument above `limit sum(p) <= N`;
+- a `while` whose condition is always true (or whose `while let` pattern always matches) with no `break`,
+  `return` or `?` in its body: it runs until its limit traps (R0008).
+
+Each is reported where it is written, also in a branch that only some inputs reach, but not in one that a
+known condition rules out (`if false { }`, `false and x`, the arms after one whose condition is always true), nor
+after a `return`, `break` or `continue` that the known values reach. The checker runs within a budget of steps, so
+a computation too long to finish then is left to the run. Not reported is what depends on the input, the host or
+the step budget (R0011, R0014 to R0018), and so on what a host fn answers (a test binds it with `with`), `panic`,
+which stops the program on purpose, and, in a test written `traps CODE`, a trap of that code. What depends on the
+input is the business of `alang verify` (§14), `alang fuzz` and tests.
+
+```
+let a: [i64; 3] = [1, 2, 3];
+let x: i64 = a[3];          // E0901: index 3 is out of bounds for length 3 (R0003)
+var s: str[4] = "abc";
+append(mut s, "de");        // E0901: append exceeds str capacity 4 (R0004)
+let y: i64 = n / 0;         // E0901 whatever n is (R0002)
+let t: i32 = midpoint(2_000_000_000, 2_100_000_000);  // E0901: the + in midpoint overflows (R0001)
+```
+
 ## 12. The C backend
 
 `alang build file.al -o file.c` produces one self-contained C99 file:

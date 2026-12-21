@@ -27,7 +27,7 @@ to fix it? Mainstream languages answer "it depends"; ALang's compiler enforces a
 
 `(lo + hi) / 2` sat in the JDK's `Arrays.binarySearch` for nine years. In ALang:
 
-```alang-traps midpoint.al
+```alang-rejected midpoint.al
 fn midpoint(lo: i32, hi: i32) -> i32 {
     return (lo + hi) / 2;
 }
@@ -38,19 +38,18 @@ fn main() {
 ```
 
 ```text
-trap[R0001]: integer overflow: result of `+` does not fit in i32
- --> midpoint.al:2:13
+error[E0901]: `midpoint(2_000_000_000, 2_100_000_000)` always traps (R0001): integer overflow: result of `+` does not fit in i32, at 2:13, in fn midpoint
+ --> midpoint.al:6:11
   |
-2 |     return (lo + hi) / 2;
-  |             ^^^^^^^
-  in fn midpoint (called at 6:11)
-  in fn main (entry point, line 5)
+6 |     print(midpoint(2_000_000_000, 2_100_000_000));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = hint: check before adding: checked_add(a, b) is Option.None on overflow; or bound the inputs with `requires`, or use a type wider than i32 (wrapping_add or saturating_add when that is meant)
 ```
 
 C (`gcc -O2`), Java, Go `int32` and release Rust print `-97483648` (C by undefined behavior); debug Rust
-panics. JavaScript rounds silently above 2^53; a Python integer grows until memory runs out. ALang traps alike in
-the interpreter and compiled C, and the hint names the fix:
+panics. JavaScript rounds silently above 2^53; a Python integer grows until memory runs out. ALang never wraps:
+with these constant arguments `alang check` runs the call and rejects it before the program runs (E0901); with
+arguments known only at run time, it traps alike in the interpreter and compiled C, and the hint names the fix:
 
 ```alang
 fn midpoint(lo: i32, hi: i32) -> i32 {

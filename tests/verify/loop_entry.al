@@ -40,6 +40,8 @@ fn counted(n: i64) -> i64
     return lo;
 }
 
-fn main() {
-    print(last_index([1, 2, 1], 1), set_in_loop(0), counted(3));
+// The input decides an argument, so that `alang check`, which runs a call of known arguments, leaves the trap to
+// the run (and to `verify`).
+fn main(input: str[4]) {
+    print(last_index([1, 2, 1], 1), set_in_loop(0), counted(3 + len(input)));
 }

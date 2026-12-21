@@ -325,15 +325,22 @@ class CliTest {
                 return xs[i];
             }
 
-            fn main() {
-                print(at(5));
+            // The input (none) and a host fn decide the index: known, the trap would be an error (E0901).
+            fn main(input: str[1]) {
+                print(at(5 + len(input)));
             }
 
-            test "past the end" {
-                assert at(5) == 0;
+            fn five() -> i64 {
+                return 5;
+            }
+
+            host fn index() -> i64;
+
+            test "past the end" with index = five {
+                assert at(index()) == 0;
             }
             """);
-        CliRun r = run("run", p.toString(), "--json");
+        CliRun r = CliRun.withInput("", "run", p.toString(), "--json");
         assertEquals(1, r.code(), r.err());
         Map<?, ?> j = reportOn(p, r, 1);
         assertEquals("R0003", ((Map<?, ?>) j.get("trap")).get("code"), r.out());
@@ -472,8 +479,8 @@ class CliTest {
                 return 2 * at(i);
             }
 
-            fn main() {
-                print(double_at(5));
+            fn main(input: str[1]) {
+                print(double_at(5 + len(input)));
             }
 
             test "in range" {
@@ -483,7 +490,7 @@ class CliTest {
         String libPath = Frontend.resolve(p.toString(), "lib/util.al");
         assertEquals(lib.toAbsolutePath().normalize(), Path.of(libPath).toAbsolutePath().normalize());
 
-        CliRun r = run("run", p.toString(), "--json");
+        CliRun r = CliRun.withInput("", "run", p.toString(), "--json");
         assertEquals(1, r.code(), r.err());
         Map<?, ?> j = (Map<?, ?>) Json.parse(r.out());
         assertEquals(p.toString(), j.get("file"), r.out());
@@ -493,7 +500,7 @@ class CliTest {
         assertEquals(List.of("fn item (called at " + libPath + ":8:12)", "fn at (called at 5:16)",
             "fn double_at (called at 9:11)", "fn main (entry point, line 8)"), trap.get("trace"), r.out());
 
-        r = run("run", p.toString());
+        r = CliRun.withInput("", "run", p.toString());
         assertTrue(r.err().contains(" --> " + libPath + ":3:12\n"), r.err());
 
         r = run("tools", p.toString());
@@ -1377,10 +1384,17 @@ class CliTest {
                 half(4);
             }
 
-            test "full" traps R0006 {
-                var xs: list[i64; 1] = [1];
+            test "full" traps R0006 with ones = one {
+                var xs: list[i64; 1] = ones();
                 push(mut xs, 2);
             }
+
+            fn one() -> list[i64; 1] {
+                return [1];
+            }
+
+            /// Known only when the test runs, which binds it: otherwise the checker would find the trap (E0901).
+            host fn ones() -> list[i64; 1];
             """);
         CliRun r = run("test", p.toString());
         assertEquals(1, r.code(), r.err());
@@ -1407,7 +1421,8 @@ class CliTest {
     @Test
     void failingTestOutputKeepsBlankLines() throws IOException {
         // Blank lines used to be dropped from the output shown for a failing test.
-        Path p = write("t.al", "test \"prints\" {\n    print(\"a\\n\\nb\");\n    print(\"\\n\");\n    assert false;\n}\n");
+        Path p = write("t.al", "test \"prints\" with answer = no {\n    print(\"a\\n\\nb\");\n    print(\"\\n\");\n    assert answer();\n}\n\n"
+            + "fn no() -> bool {\n    return false;\n}\n\nhost fn answer() -> bool;\n");
         CliRun r = run("test", p.toString());
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().startsWith("  output:\n    a\n\n    b\n\n\n  trap[R0005]: "), r.err());
@@ -1444,12 +1459,12 @@ class CliTest {
     void trapsQuoteTheSourceByColumn() throws IOException {
         // Columns count code points, but the source text was cut by UTF-16 chars: after the emoji (two
         // chars, one column) the assert was quoted as " n ==  ", and the caret ignored the tab.
-        Path p = write("emoji.al", "fn main() {\n\tlet s: str[8] = \"\uD83D\uDE00\"; assert len(s) == 3;\n}\n");
-        CliRun r = run("run", p.toString());
+        Path p = write("emoji.al", "fn main(input: str[1]) {\n\tlet s: str[8] = concat(\"\uD83D\uDE00\", input); assert len(s) == 3;\n}\n");
+        CliRun r = CliRun.withInput("", "run", p.toString());
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().startsWith("trap[R0005]: assertion failed: len(s) == 3 (left: 4, right: 3)\n"
-            + " --> " + p + ":2:23\n  |\n2 | \tlet s: str[8] = \"\uD83D\uDE00\"; assert len(s) == 3;\n"
-            + "  | \t" + " ".repeat(21) + "^".repeat(19) + "\n"), r.err());
+            + " --> " + p + ":2:38\n  |\n2 | \tlet s: str[8] = concat(\"\uD83D\uDE00\", input); assert len(s) == 3;\n"
+            + "  | \t" + " ".repeat(36) + "^".repeat(19) + "\n"), r.err());
     }
 
     @Test
@@ -1457,39 +1472,46 @@ class CliTest {
         // Only the interpreter counts steps, so R0011 cannot be a tests/run case, which the C backend runs too.
         Path p = write("spin.al", """
             /// Counts up until the step budget stops it.
-            tool fn spin() -> i64 {
+            tool fn spin(rounds: i64) -> i64 {
                 var i: i64 = 0;
-                while true limit 1000 {
+                while i >= 0 limit rounds {
                     print(i);
                     i += 1;
                 }
                 return i;
             }
 
-            fn main() {
-                let n: i64 = spin();
+            // The input (none) and a host fn decide how far it counts: known, every call would trap (E0901).
+            fn main(input: str[1]) {
+                let n: i64 = spin(1000 + len(input));
                 print(n);
             }
 
-            test "spins" {
-                assert spin() > 0;
+            fn thousand() -> i64 {
+                return 1000;
+            }
+
+            host fn rounds() -> i64;
+
+            test "spins" with rounds = thousand {
+                assert spin(rounds()) > 0;
             }
             """);
         // A while costs one step, and one more per iteration; writing a number as text costs a step too. Steps:
         // main's let (1), spin's var (2) and while (3), then iteration, print, its number, += (4-7, 8-11): the
         // second += is step 11.
-        CliRun r = run("run", p.toString(), "--max-steps", "10");
+        CliRun r = CliRun.withInput("", "run", p.toString(), "--max-steps", "10");
         assertEquals(1, r.code(), r.err());
         assertEquals("0\n1\n", r.out());
         assertTrue(r.err().startsWith("trap[R0011]: step budget of 10 steps exhausted\n --> " + p + ":6:9\n"), r.err());
-        assertEquals(r, run("run", p.toString(), "--max-steps", "10"), "the same budget stops at the same statement");
+        assertEquals(r, CliRun.withInput("", "run", p.toString(), "--max-steps", "10"), "the same budget stops at the same statement");
 
         r = run("test", p.toString(), "--max-steps", "10");
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().contains("  trap[R0011]: step budget of 10 steps exhausted\n"), r.err());
 
         // A tool call has no main, so its count is one step ahead: the second += is step 10, the third iteration 11.
-        r = run("call", p.toString(), "spin", "--max-steps", "10");
+        r = run("call", p.toString(), "spin", "{\"rounds\": 1000}", "--max-steps", "10");
         assertEquals(1, r.code(), r.out());
         @SuppressWarnings("unchecked")
         Map<String, Object> error = (Map<String, Object>) ((Map<String, Object>) Json.parse(r.out())).get("error");
@@ -1499,7 +1521,7 @@ class CliTest {
         assertTrue(r.out().endsWith("\"stdout\": \"0\\n1\\n\", \"steps\": 11}\n"), r.out());
 
         // 0 turns the budget off, so the loop runs into its own limit instead.
-        r = run("run", p.toString(), "--max-steps", "0");
+        r = CliRun.withInput("", "run", p.toString(), "--max-steps", "0");
         assertEquals(1, r.code(), r.err());
         assertTrue(r.err().startsWith("trap[R0008]: "), r.err());
         // Steps are still counted without a budget: `run --json` used to report 0 for any program.
@@ -1514,7 +1536,7 @@ class CliTest {
         Path forever = write("forever.al", """
             fn main() {
                 var xs: list[i64; 100000] = [0; 99999];
-                while true limit 1000000000 {
+                while len(xs) > 0 limit 1000000000 {
                     insert(mut xs, 0, 1);
                     let last: i64 = pop(mut xs);
                     xs[0] = last;
@@ -1529,8 +1551,9 @@ class CliTest {
     @Test
     void absOfTheMinimumNamesAbs() throws IOException {
         // The trap used to blame `-`, which the program does not contain.
-        Path p = write("abs.al", "fn main() {\n    let x: i64 = -9223372036854775807 - 1;\n    print(abs(x));\n}\n");
-        CliRun r = run("run", p.toString());
+        // The input (none) decides x, so that the checker leaves the trap to the run.
+        Path p = write("abs.al", "fn main(input: str[1]) {\n    let x: i64 = i64.MIN + len(input);\n    print(abs(x));\n}\n");
+        CliRun r = CliRun.withInput("", "run", p.toString());
         assertEquals(1, r.code(), r.out());
         assertTrue(r.err().startsWith("trap[R0001]: integer overflow: result of `abs` does not fit in i64\n"), r.err());
     }
@@ -1552,8 +1575,15 @@ class CliTest {
                 return n;
             }
 
-            test "prints, then fails" {
-                let n: i64 = spam(1000);
+            fn thousand() -> i64 {
+                return 1000;
+            }
+
+            /// Known only when the test runs: otherwise the checker would find that the assert fails (E0901).
+            host fn lines() -> i64;
+
+            test "prints, then fails" with lines = thousand {
+                let n: i64 = spam(lines());
                 assert n == 0;
             }
             """);

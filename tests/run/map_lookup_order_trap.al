@@ -6,7 +6,7 @@ fn pair(a: i64, b: i64) -> i64 {
     return a * 10 + b;
 }
 
-fn main() {
+fn main(input: str[1]) {
     let m: map[i64, i64; 8] = [(1, 5)];
     print(m[1] == 0 and m[2] == 0, " ", m[1] > 0 or m[2] > 0, " ", if m[1] > 0 then m[1] else m[2]);
 
@@ -26,5 +26,12 @@ fn main() {
 
     let rows: map[i64, list[i64; 2]; 4] = [(1, [7, 8])];
     print(pair(m[1], 2), " ", index_of(rows[1], 8), " ", rows[1][1]);
-    print(pair(m[2], m[3]));
+    print(pair(m[opaque_i64(2, input)], m[opaque_i64(3, input)]));
+}
+
+// The functions below take main's input, which the checker cannot know, so the values they return are known
+// only when the program runs: the trap above happens then, as this test means, instead of being an error (E0901).
+
+fn opaque_i64(x: i64, _input: str[1]) -> i64 {
+    return x;
 }

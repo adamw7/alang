@@ -54,10 +54,11 @@ const cleanOutput = (text) => text.split('\n')
   .filter((l) => !l.startsWith('Picked up ') && !l.startsWith('alang: building'))
   .join('\n').replace(/\s+$/, '');
 
-// Runs bin/alang in `dir`. `text` is stdout and stderr interleaved as a terminal shows them.
-function alang(dir, args) {
+// Runs bin/alang in `dir`, with `input` (if given) as its standard input. `text` is stdout and stderr interleaved
+// as a terminal shows them.
+function alang(dir, args, input) {
   const env = { ...process.env, LC_ALL: 'C.UTF-8' };
-  const run = (argv) => spawnSync(argv[0], argv.slice(1), { cwd: dir, env, encoding: 'utf8' });
+  const run = (argv) => spawnSync(argv[0], argv.slice(1), { cwd: dir, env, encoding: 'utf8', input: input || '' });
   const merged = run(['sh', '-c', '"$0" "$@" 2>&1', ALANG, ...args]);
   if (merged.error) throw merged.error;
   const plain = run([ALANG, ...args]);

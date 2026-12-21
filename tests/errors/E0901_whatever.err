@@ -1,0 +1,140 @@
+error[E0901]: `y %= 0` always traps (R0002): it takes the remainder by 0
+  --> tests/errors/E0901_whatever.al:19:5
+   |
+19 |     y %= 0;
+   |     ^^^^^^^
+  = hint: divide by a value that cannot be 0, or check it first
+
+error[E0901]: `x / 0` always traps (R0002): it divides by 0
+  --> tests/errors/E0901_whatever.al:20:18
+   |
+20 |     let a: i64 = x / 0;
+   |                  ^^^^^
+  = hint: divide by a value that cannot be 0, or check it first
+
+error[E0901]: `x << 64` always traps (R0012): it shifts by 64, out of range for i64 (0..63)
+  --> tests/errors/E0901_whatever.al:21:18
+   |
+21 |     let b: i64 = x << 64;
+   |                  ^^^^^^^
+  = hint: shift by 0 to 63
+
+error[E0901]: `xs[4]` always traps (R0003): index 4 is out of bounds for a list[i64; 4], which holds at most 4
+  --> tests/errors/E0901_whatever.al:22:18
+   |
+22 |     let c: i64 = xs[4];
+   |                  ^^^^^
+  = hint: use an index from 0 to 3
+
+error[E0901]: `xs[1..5]` always traps (R0003): 5 is outside 0 to 4, all a list[i64; 4] can hold
+  --> tests/errors/E0901_whatever.al:23:27
+   |
+23 |     let d: list[i64; 4] = xs[1..5];
+   |                           ^^^^^^^^
+  = hint: slice from..to with 0 <= from <= to <= len
+
+error[E0901]: `pow(x, -2)` always traps (R0013): the exponent -2 is negative
+  --> tests/errors/E0901_whatever.al:24:18
+   |
+24 |     let e: i64 = pow(x, -2);
+   |                  ^^^^^^^^^^
+  = hint: use an exponent of 0 or more
+
+error[E0901]: `to_base(x, 37)` always traps (R0013): it needs a base from 2 to 36, found 37
+  --> tests/errors/E0901_whatever.al:25:22
+   |
+25 |     let h: str[64] = to_base(x, 37);
+   |                      ^^^^^^^^^^^^^^
+  = hint: give a base from 2 to 36
+
+error[E0901]: `fixed(f, 21)` always traps (R0013): it needs decimals from 0 to 20, found 21
+  --> tests/errors/E0901_whatever.al:26:22
+   |
+26 |     let k: str[32] = fixed(f, 21);
+   |                      ^^^^^^^^^^^^
+  = hint: give decimals from 0 to 20
+
+error[E0901]: `mul_mod(x, x, 0)` always traps (R0013): its modulus is not above 0
+  --> tests/errors/E0901_whatever.al:27:18
+   |
+27 |     let m: i64 = mul_mod(x, x, 0);
+   |                  ^^^^^^^^^^^^^^^^
+  = hint: give a modulus of 1 or more
+
+error[E0901]: `div_euclid(x, 0)` always traps (R0002): it divides by 0
+  --> tests/errors/E0901_whatever.al:28:18
+   |
+28 |     let n: i64 = div_euclid(x, 0);
+   |                  ^^^^^^^^^^^^^^^^
+  = hint: divide by a value that cannot be 0, or check it first
+
+error[E0901]: `re_match(s, PATTERN)` always traps (R0013): its pattern is not a valid regular expression: missing ) at byte 0
+  --> tests/errors/E0901_whatever.al:29:19
+   |
+29 |     let o: bool = re_match(s, PATTERN);
+   |                   ^^^^^^^^^^^^^^^^^^^^
+  = hint: fix the pattern
+
+error[E0901]: `format_datetime(x, NOWHERE)` always traps (R0013): it has no time zone of that name
+  --> tests/errors/E0901_whatever.al:30:22
+   |
+30 |     let t: str[28] = format_datetime(x, NOWHERE);
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: name an IANA zone, such as "Europe/Warsaw" or "UTC"
+
+error[E0901]: `percentile(xs, 101.0)` always traps (R0013): the percentile 101.0 is not 0.0 to 100.0
+  --> tests/errors/E0901_whatever.al:31:18
+   |
+31 |     let u: f64 = percentile(xs, 101.0);
+   |                  ^^^^^^^^^^^^^^^^^^^^^
+  = hint: give a percentile from 0.0 to 100.0
+
+error[E0901]: `append(mut w, s, "abc")` always traps (R0004): it appends 3 bytes of known text to a str[2]
+  --> tests/errors/E0901_whatever.al:33:5
+   |
+33 |     append(mut w, s, "abc");
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: use a str with room for the text
+
+error[E0901]: `windows(xs, 0)` always traps (R0013): the size 0 is below 1
+  --> tests/errors/E0901_whatever.al:35:14
+   |
+35 |     for v in windows(xs, 0) {
+   |              ^^^^^^^^^^^^^^
+  = hint: give a size of 1 or more
+
+error[E0901]: `split(s, "")` always traps (R0013): its separator is empty
+  --> tests/errors/E0901_whatever.al:38:18
+   |
+38 |     for piece in split(s, "") {
+   |                  ^^^^^^^^^^^^
+  = hint: give a separator of one byte or more
+
+error[E0901]: this for loop always traps (R0013) when it starts: its step is `NO_STEP`, which is 0, and a step must be positive
+  --> tests/errors/E0901_whatever.al:41:24
+   |
+41 |     for i in 0..x step NO_STEP {
+   |                        ^^^^^^^
+  = hint: use a step of 1 or more
+
+error[E0901]: `pay(101)` always traps (R0017): 101 alone passes the limit of host fn `pay`, `sum(cents) <= 100`
+  --> tests/errors/E0901_whatever.al:44:22
+   |
+44 |     let paid: bool = pay(101);
+   |                      ^^^^^^^^
+  = hint: pass a smaller value, or raise the limit
+
+error[E0901]: `ping()` always traps (R0017): host fn `ping` allows no calls, `calls <= 0`
+  --> tests/errors/E0901_whatever.al:45:20
+   |
+45 |     let up: bool = ping();
+   |                    ^^^^^^
+  = hint: raise the limit, or do not call it
+
+error[E0901]: `half(3)` always traps (R0006): precondition of `half` failed: requires n % 2 == 0
+  --> tests/errors/E0901_whatever.al:47:21
+   |
+47 |         + i64(up) + half(3);
+   |                     ^^^^^^^
+  = hint: the caller broke the contract of `half`: check the arguments first and handle the other case, or, if the contract is wrong, change the `requires` clause
+

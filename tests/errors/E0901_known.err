@@ -1,0 +1,91 @@
+error[E0901]: `LIMIT + 100` always traps (R0001): integer overflow: result of `+` does not fit in u8
+ --> tests/errors/E0901_known.al:9:21
+  |
+9 |     let total: u8 = LIMIT + 100;
+  |                     ^^^^^^^^^^^
+  = hint: check before adding: checked_add(a, b) is Option.None on overflow; or bound the inputs with `requires`, or use a type wider than u8 (wrapping_add or saturating_add when that is meant)
+
+error[E0901]: `10 / zero` always traps (R0002): division by zero
+  --> tests/errors/E0901_known.al:11:18
+   |
+11 |     let q: i64 = 10 / zero;
+   |                  ^^^^^^^^^
+  = hint: check `zero != 0` first, or require it of the caller with `requires zero != 0`
+
+error[E0901]: `a[i]` always traps (R0003): index 3 is out of bounds for length 3
+  --> tests/errors/E0901_known.al:12:18
+   |
+12 |     let x: i64 = a[i];
+   |                  ^^^^
+  = hint: check `0 <= i and i < len(a)` first, or loop with `for i, x in a`; first(a) and last(a) are an Option
+
+error[E0901]: `u8(LIMIT + 0) * 2` always traps (R0001): integer overflow: result of `*` does not fit in u8
+  --> tests/errors/E0901_known.al:13:17
+   |
+13 |     let b: u8 = u8(LIMIT + 0) * 2;
+   |                 ^^^^^^^^^^^^^^^^^
+  = hint: check before multiplying: checked_mul(a, b) is Option.None on overflow; or bound the inputs with `requires`, or use a type wider than u8 (mul_mod(a, b, m) for a product modulo m)
+
+error[E0901]: `i64("12a")` always traps (R0009): cannot convert "12a" to i64: not a decimal integer
+  --> tests/errors/E0901_known.al:14:18
+   |
+14 |     let n: i64 = i64("12a");
+   |                  ^^^^^^^^^^
+  = hint: A conversion such as u8(x), i32(f), i64(s) or f64(s) received a value that the target type cannot represent: a number out of its range, NaN, a str that is not a decimal integer (check it first with is_int(s)), or one that is not a decimal number f64 converts exactly (check it first with is_float(s)).
+
+error[E0901]: `str[2](12345)` always traps (R0004): a str of 5 bytes does not fit in str[2]
+  --> tests/errors/E0901_known.al:15:21
+   |
+15 |     let s: str[2] = str[2](12345);
+   |                     ^^^^^^^^^^^^^
+  = hint: an integer prints as up to 20 bytes (i64.MIN): use str[24], not str[2]
+
+error[E0901]: `pow(2, -1)` always traps (R0013): pow exponent -1 is negative
+  --> tests/errors/E0901_known.al:16:18
+   |
+16 |     let p: i64 = pow(2, -1);
+   |                  ^^^^^^^^^^
+  = hint: A standard library function received an argument outside its domain: a negative exponent for pow, bounds with lo > hi for clamp, a negative number for isqrt, an empty separator or pattern for split, split_once, rsplit_once, replace or count, an empty list for min(xs), max(xs), min_index, max_index, min_by or max_by, a count below 0 or text over 1048576 bytes for repeat, a width over 1048576 for pad_left or pad_right, decimals outside 0 to 20 for fixed or round, a modulus that is not above 0 for mul_mod, a number that is not a Unicode code point for push_char, a base outside 2 to 36 for to_base or parse_i64, a pattern that is not valid for re_match, re_find, re_replace, re_split, re_captures or re_group (or has more than 32 groups that capture, for re_captures, or backtracks more than 1000000 steps, for one with backreferences), no group of the name for re_group, an exponent below 0 or a modulus not above 0 for pow_mod, lo > hi for random_int, an empty list for mean, median, variance, stddev, percentile or mode, a percentile outside 0.0 to 100.0, decimals outside 0 to 18 for parse_decimal or format_decimal, a negative weight or none above 0 for allocate, a max below the length of the suffix for truncate, a size below 1 for windows or chunks, more positions than n for next_combination, a month outside 1 to 12 for days_in_month, a date or time outside the years 1 to 9999 for date_from_days, add_months, format_date, format_datetime, utc_offset, from_local, day_of_year or iso_week, a time zone that is not one for format_datetime, seconds outside 0 to 86399 for format_time, a time below 0 or a key that is not Base32 for totp, a network that is not one for cidr_contains, a pattern that is not valid for glob_match, a namespace that is not a UUID for uuid_v5, text that is not a URL for query_set, or a step of a range that is not positive.
+
+error[E0901]: `days_in_month(2026, 13)` always traps (R0013): days_in_month() needs a month from 1 to 12, found 13
+  --> tests/errors/E0901_known.al:17:18
+   |
+17 |     let d: i64 = days_in_month(2026, 13);
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: A standard library function received an argument outside its domain: a negative exponent for pow, bounds with lo > hi for clamp, a negative number for isqrt, an empty separator or pattern for split, split_once, rsplit_once, replace or count, an empty list for min(xs), max(xs), min_index, max_index, min_by or max_by, a count below 0 or text over 1048576 bytes for repeat, a width over 1048576 for pad_left or pad_right, decimals outside 0 to 20 for fixed or round, a modulus that is not above 0 for mul_mod, a number that is not a Unicode code point for push_char, a base outside 2 to 36 for to_base or parse_i64, a pattern that is not valid for re_match, re_find, re_replace, re_split, re_captures or re_group (or has more than 32 groups that capture, for re_captures, or backtracks more than 1000000 steps, for one with backreferences), no group of the name for re_group, an exponent below 0 or a modulus not above 0 for pow_mod, lo > hi for random_int, an empty list for mean, median, variance, stddev, percentile or mode, a percentile outside 0.0 to 100.0, decimals outside 0 to 18 for parse_decimal or format_decimal, a negative weight or none above 0 for allocate, a max below the length of the suffix for truncate, a size below 1 for windows or chunks, more positions than n for next_combination, a month outside 1 to 12 for days_in_month, a date or time outside the years 1 to 9999 for date_from_days, add_months, format_date, format_datetime, utc_offset, from_local, day_of_year or iso_week, a time zone that is not one for format_datetime, seconds outside 0 to 86399 for format_time, a time below 0 or a key that is not Base32 for totp, a network that is not one for cidr_contains, a pattern that is not valid for glob_match, a namespace that is not a UUID for uuid_v5, text that is not a URL for query_set, or a step of a range that is not positive.
+
+error[E0901]: `1 << 32` always traps (R0012): shift amount 32 is out of range for u32 (must be 0..31)
+  --> tests/errors/E0901_known.al:18:18
+   |
+18 |     let r: u32 = 1 << 32;
+   |                  ^^^^^^^
+  = hint: A shift amount is negative or not smaller than the bit width, or pop() or pop_front() was called on an empty list/string.
+
+error[E0901]: this assert always fails (R0005): `len(a) == 4` is false on every run
+  --> tests/errors/E0901_known.al:19:5
+   |
+19 |     assert len(a) == 4;
+   |     ^^^^^^^^^^^^^^^^^^^
+  = hint: fix the condition, or remove the assert
+
+error[E0901]: this requires is always false: every call of `never` traps (R0006)
+  --> tests/errors/E0901_known.al:24:14
+   |
+24 |     requires 1 > 2
+   |              ^^^^^
+  = hint: state what the caller must give, in terms of the parameters, or remove the clause
+
+error[E0901]: this ensures is always false: every return from `never` traps (R0007)
+  --> tests/errors/E0901_known.al:25:13
+   |
+25 |     ensures 1 + 1 == 3
+   |             ^^^^^^^^^^
+  = hint: state what the function gives, in terms of result and the parameters, or remove the clause
+
+error[E0901]: `never()` always traps (R0006): precondition of `never` failed: requires 1 > 2
+  --> tests/errors/E0901_known.al:31:20
+   |
+31 |     print(known(), never());
+   |                    ^^^^^^^
+  = hint: the caller broke the contract of `never`: check the arguments first and handle the other case, or, if the contract is wrong, change the `requires` clause
+
