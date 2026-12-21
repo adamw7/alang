@@ -9,8 +9,8 @@ model; a web page they read cannot choose what they do next. The checker enforce
 ([security model](docs/SECURITY.md)). The parser is generated from one ANTLR 4 grammar,
 [`grammar/ALang.g4`](grammar/ALang.g4).
 
-Demos (narrated, under 2 minutes, real output): [docs/demo/demo.mp4](docs/demo/demo.mp4), Claude Code writing,
-checking, fixing, testing and calling an ALang tool; [docs/demo/why.mp4](docs/demo/why.mp4), six bugs
+Demos (narrated, about 2 minutes, real output): [docs/demo/demo.mp4](docs/demo/demo.mp4), Claude Code writing,
+checking, fixing, testing, proving and calling an ALang tool; [docs/demo/why.mp4](docs/demo/why.mp4), six bugs
 JavaScript, C and Python let through, beside the same programs in ALang. `docs/demo/make_*.js` re-render them.
 
 ```alang

@@ -156,15 +156,15 @@ function narration(data) {
   const people = data.toolSchema.properties.people;
   if (people.minimum !== 1) throw new Error(`narration: the schema's minimum for people is ${people.minimum}`);
   const hint = ch.tools.alang.outputJson.error.hint;
-  if (!/caller is at fault/.test(hint)) throw new Error(`narration: the R0006 hint changed: ${hint}`);
+  if (!/caller broke the contract/.test(hint)) throw new Error(`narration: the R0006 hint changed: ${hint}`);
   return {
     intro: 'ALang is a small, strict language built for AI agents. Here are six bugs that classic languages let '
       + 'through, side by side with what ALang does instead.',
     convert_classic: `In JavaScript, a price read from a form is still a string, so price plus tax prints ${total}.`,
     convert_alang: 'ALang never converts implicitly. alang check rejects the line with E0203, and a hint.',
     overflow_classic: 'In C, the midpoint of two large integers overflows, and silently comes out negative.',
-    overflow_alang: 'ALang never wraps, and here it does not even run: alang check runs the call with its known '
-      + 'arguments, finds that the sum always overflows, and rejects it with E0901.',
+    overflow_alang: 'ALang never wraps: before the run, alang check sees that this sum always overflows, and rejects '
+      + 'it with E0901.',
     null_classic: 'In Python, a function that finds nothing quietly returns None, and the program crashes at run time.',
     null_alang: 'ALang has no null. Absence is an enum variant, and match must handle every one: forgetting '
       + 'Email.Missing is E0306.',
@@ -177,8 +177,8 @@ function narration(data) {
     tools_classic: 'And a JavaScript tool called with zero people returns an empty list, with no error.',
     tools_alang: `An ALang tool states its contract, so its schema asks for at least ${people.minimum} person, and a bad `
       + 'call comes back as JSON with a code and a hint, never a crash.',
-    outro: 'No silent mistakes, no hangs, and the same output on every run and every machine. To try it, clone '
-      + 'the ALang repository and point your agent at AGENTS.md.',
+    outro: 'No silent mistakes, no hangs, and the same output on every machine. To try it, clone the '
+      + 'ALang repository and point your agent at AGENTS.md.',
   };
 }
 

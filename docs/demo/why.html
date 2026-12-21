@@ -263,7 +263,7 @@ function colorAlang(line) {
   if (/^\s+in fn /.test(line)) return `<span class="dim">${esc(line)}</span>`;
   if (/^check failed/.test(line)) return `<span class="bad">${esc(line)}</span>`;
   if ((m = line.match(/^ok:(.*)$/))) return `<span class="ok">ok:</span>${esc(m[1])}`;
-  if ((m = line.match(/^memory:(.*)$/))) return `<span class="dim">memory:</span>${esc(m[1]).replace(/\d+ B/g, '<span class="n">$&</span>')}`;
+  if ((m = line.match(/^(memory|steps):(.*)$/))) return `<span class="dim">${m[1]}:</span>${esc(m[2]).replace(/\d+( B)?/g, '<span class="n">$&</span>')}`;
   if (/^[{[]|^\s+"/.test(line)) return colorJson(line);
   return esc(line);
 }
