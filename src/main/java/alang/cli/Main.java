@@ -36,7 +36,8 @@ public final class Main {
         usage: alang <command> [options]
 
         commands:
-          check <file.al>              type-check; report diagnostics and the static memory bound
+          check <file.al>              type-check; report diagnostics, the static memory bound and the
+                                       most steps a call of each tool (and main, and each test) can take
           run <file.al>                check, then run fn main(); a main(input: str[N]) gets all of stdin
           test <file.al>               check, then run every `test "..." { }` block
           cover <file.al>              run the tests and report which statements of the program's functions
@@ -97,6 +98,7 @@ public final class Main {
           --filter TEXT      only run tests whose name contains TEXT (test, cover)
           --min PERCENT      fail when the tests run less than PERCENT of the statements (cover)
           --memory           print the per-function memory table (check)
+          --steps            print the per-function step bound table (check)
           -o FILE            output file (build, doc)
           --write            rewrite the file in place (fmt, fix)
           --check            report a file that is not formatted, and change nothing (fmt)
@@ -156,7 +158,7 @@ public final class Main {
      * mistake, e.g. `check -o out.c` writing no file.
      */
     static final Map<String, Set<String>> OPTIONS = Map.ofEntries(
-        Map.entry("check", Set.of("--json", "--memory", "--max-stack")),
+        Map.entry("check", Set.of("--json", "--memory", "--steps", "--max-stack")),
         Map.entry("run", Set.of("--json", "--max-steps", "--max-stack", "--hosts", "--replay", "--approve")),
         Map.entry("test", Set.of("--json", "--filter", "--max-steps", "--max-stack")),
         Map.entry("cover", Set.of("--json", "--filter", "--max-steps", "--max-stack", "--min")),
@@ -194,6 +196,7 @@ public final class Main {
 
     boolean json;
     private boolean memoryTable;
+    private boolean stepsTable;
     boolean write;
     boolean checkOnly;
     boolean lock;
@@ -316,6 +319,7 @@ public final class Main {
         switch (a) {
             case "--json" -> json = true;
             case "--memory" -> memoryTable = true;
+            case "--steps" -> stepsTable = true;
             case "--write" -> write = true;
             case "--check" -> checkOnly = true;
             case "--lock" -> lock = true;
@@ -683,8 +687,10 @@ public final class Main {
             r.diags().warningCount());
         report(r, j);
         MemoryReport mem = r.ok() ? r.check().memory() : null;
+        StepBound steps = r.ok() ? r.check().steps() : null;
         if (json) {
             j.put("memory", mem == null ? null : mem.toJson());
+            j.put("steps", steps == null ? null : steps.toJson());
             line(out, Json.write(j));
             return r.ok() ? 0 : 1;
         }
@@ -709,7 +715,47 @@ public final class Main {
                 }
             }
         }
+        if (steps != null) printSteps(steps);
         return 0;
+    }
+
+    /**
+     * The step bound of `check`: the most steps a call of each tool and of main can take, the most of any test, and why
+     * an entry point that has no bound has none; with --steps, the bound of every function and test.
+     */
+    private void printSteps(StepBound steps) {
+        List<String> calls = new ArrayList<>();
+        long tests = 0;
+        int bounded = 0;
+        int open = 0;
+        List<StepBound.Entry> unbounded = new ArrayList<>();
+        for (StepBound.Entry e : steps.roots) {
+            boolean test = !(e.routine() instanceof FnDecl);
+            if (!e.bounded() && test) {
+                open++;
+            } else if (!e.bounded()) {
+                unbounded.add(e);
+            } else if (test) {
+                tests = Math.max(tests, e.maxSteps());
+                bounded++;
+            } else {
+                calls.add(((FnDecl) e.routine()).name + " " + e.maxSteps());
+            }
+        }
+        List<String> parts = new ArrayList<>();
+        if (!calls.isEmpty()) parts.add("at most, per call: " + String.join(", ", calls));
+        if (open == 0 && bounded > 0) parts.add((bounded == 1 ? "the test at most " : "each test at most ") + tests);
+        if (open > 0) parts.add(open + " test(s) without a bound" + (bounded > 0 ? ", the rest at most " + tests : ""));
+        if (!parts.isEmpty()) line(out, "steps: " + String.join("; ", parts));
+        // A test that has none has it through a function it calls, whose reason --steps shows.
+        for (StepBound.Entry e : unbounded) line(out, "steps: fn " + ((FnDecl) e.routine()).name + " has no bound: " + steps.explain(e.why()));
+        if (!stepsTable) return;
+        out.print(String.format(Locale.ROOT, "  %-40s %18s\n", "routine", "max steps"));
+        for (StepBound.Entry e : steps.routines) {
+            out.print(String.format(Locale.ROOT, "  %-40s %18s%s\n", e.label(), e.bounded() ? Long.toString(e.maxSteps()) : "no bound",
+                steps.roots.contains(e) ? "  (entry)" : ""));
+            if (!e.bounded()) out.print("    " + steps.explain(e.why()) + "\n");
+        }
     }
 
     // =================================================================== run

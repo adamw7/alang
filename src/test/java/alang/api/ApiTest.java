@@ -73,6 +73,26 @@ class ApiTest {
         assertTrue(((Map<?, ?>) all.get(0)).containsKey("input_schema"));
     }
 
+    /**
+     * What a call can cost is known before it is made: split_bill's loop runs at most `people` times, which its
+     * contract bounds, so a budget of its bound never stops it; spin's runs up to an n nothing bounds.
+     */
+    @Test
+    void eachToolSaysTheMostStepsACallTakes() {
+        Program p = program();
+        Tool bill = p.tool("split_bill").orElseThrow();
+        assertTrue(bill.maxSteps() >= 16, () -> "bound " + bill.maxSteps());
+        assertTrue(bill.description().endsWith("\nOne call takes at most " + bill.maxSteps() + " steps."), bill.description());
+        for (String args : List.of("{\"total_cents\": 1000, \"people\": 4}", "{\"total_cents\": 3, \"people\": 4}")) {
+            CallResult r = p.call("split_bill", args, CallOptions.defaults().maxSteps(bill.maxSteps()));
+            assertTrue(r.ok(), r::toJson);
+            assertTrue(r.steps() <= bill.maxSteps());
+        }
+        Tool spin = p.tool("spin").orElseThrow();
+        assertEquals(-1, spin.maxSteps());
+        assertFalse(spin.description().contains("steps"), spin.description());
+    }
+
     @Test
     void callsATool() {
         CallResult r = program().call("split_bill", "{\"total_cents\": 1000, \"people\": 3}");

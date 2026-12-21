@@ -190,7 +190,7 @@ class CliTest {
         assertTrue(r.out().contains("\"code\": \"bad_arguments\""), r.out() + r.err());
     }
 
-    /** `check --json` for a program that compiles: no diagnostics, and the memory report of every routine. */
+    /** `check --json` for a program that compiles: no diagnostics, and the memory report and step bound of every routine. */
     @Test
     void checkJsonReportsMemory() throws IOException {
         Path p = write("ok.al", """
@@ -252,13 +252,38 @@ class CliTest {
                     "entry_point": true
                   }
                 ]
+              },
+              "steps": {
+                "max_steps": 6,
+                "routines": [
+                  {
+                    "name": "fn twice",
+                    "max_steps": 1,
+                    "entry_point": false
+                  },
+                  {
+                    "name": "fn double",
+                    "max_steps": 2,
+                    "entry_point": true
+                  },
+                  {
+                    "name": "fn main",
+                    "max_steps": 6,
+                    "entry_point": true
+                  },
+                  {
+                    "name": "test \\"doubles\\"",
+                    "max_steps": 2,
+                    "entry_point": true
+                  }
+                ]
               }
             }
             """), r.out().replace(Json.write(p.toString()), "\"FILE\""));
         assertEquals("", r.err());
     }
 
-    /** `check --json` for a program that does not compile: errors with and without a hint, a warning, no memory report. */
+    /** `check --json` for a program that does not compile: errors with and without a hint, a warning, no memory report or step bound. */
     @Test
     void checkJsonReportsDiagnostics() throws IOException {
         Path p = write("bad.al", "fn main() {\n\tlet s: str[4] = \"abcde\";\n    print(nope);\n    return;\n    print(1);\n}\n");
@@ -305,7 +330,8 @@ class CliTest {
                   "hint": "remove it, or move it before the return/break"
                 }
               ],
-              "memory": null
+              "memory": null,
+              "steps": null
             }
             """), r.out().replace(Json.write(p.toString()), "\"FILE\""));
         assertEquals("", r.err());

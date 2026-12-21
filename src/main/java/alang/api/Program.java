@@ -29,7 +29,8 @@ public final class Program {
         for (FnDecl f : program.itemsOf(FnDecl.class)) {
             if (!f.tool) continue;
             String output = f.ret instanceof Type.Void ? null : Json.write(JsonValues.schema(f.ret));
-            list.add(new Tool(f.name, ToolDefinitions.description(f), Json.write(ToolDefinitions.inputSchema(f)), output));
+            list.add(new Tool(f.name, ToolDefinitions.description(f), Json.write(ToolDefinitions.inputSchema(f)), output,
+                ToolDefinitions.maxSteps(f)));
         }
         this.tools = List.copyOf(list);
     }

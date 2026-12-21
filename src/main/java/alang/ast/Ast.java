@@ -278,6 +278,11 @@ public final class Ast {
          * as a value ({@link Program#functionValues}) and has that type.
          */
         public final Set<Type.FnT> dynamicCalls = new LinkedHashSet<>();
+        /**
+         * Set by the checker: the most a call of the routine can cost, in the meter's units, for any arguments
+         * (Long.MAX_VALUE when there is no bound; -1 before it is known). See alang.check.StepBound.
+         */
+        public long maxUnits = -1;
 
         Routine(Span span, String name, Block body) {
             super(span, name);
@@ -1521,6 +1526,11 @@ public final class Ast {
         public EnumDecl variantsOf;
         /** An f-string, f"x = {x}", which the parser makes a call of concat: its diagnostics speak of the f-string. */
         public boolean fstring;
+        /**
+         * Set by the checker for a call of a builtin: the most it can cost, its arguments and the calls of the function it
+         * is given included, in the meter's units (Long.MAX_VALUE when there is no bound; -1 before it is known).
+         */
+        public long maxUnits = -1;
 
         public Call(Span span, String name, Span nameSpan, List<Arg> args) {
             super(span);

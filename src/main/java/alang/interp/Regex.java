@@ -150,6 +150,21 @@ public final class Regex {
             this.nameLen = t.nameLen;
         }
 
+        /** The number of instructions: at most how many threads a run steps at one position of the text. */
+        public int size() {
+            return n;
+        }
+
+        /** Whether it has lookarounds, each of which runs a program of its own where it is reached. */
+        public boolean hasLookarounds() {
+            return lookKind.length > 0;
+        }
+
+        /** Whether it has backreferences, and so is run by backtracking, in at most {@link #MAX_BACKTRACK} steps. */
+        public boolean backtracks() {
+            return backrefs;
+        }
+
         /** The number of the group named by the first {@code len} bytes of {@code name}, or -1 if there is none. */
         public int group(byte[] name, int len) {
             for (int g = 1; g <= groups; g++) {

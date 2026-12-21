@@ -205,6 +205,7 @@ public final class Checker {
             for (ConstDecl c : consts.values()) if (c.computed) compute(c, new HashSet<>());
         }
         MemoryReport memory = null;
+        StepBound steps = null;
         if (!diags.hasErrors() && !recursiveTypes && !recursion) {
             // Only on a program without recursion, whose every call and name the checker has resolved (SPEC §10.3).
             Taint.check(program, diags);
@@ -214,6 +215,7 @@ public final class Checker {
             // Only now: in a program with errors, a name can look unused because the code using it failed to check.
             Uses.warnUnused(program, diags, this::exprText);
             memory = MemoryReport.compute(program);
+            steps = StepBound.compute(program, this::exprText);
             if (maxStack > 0) {
                 for (MemoryReport.Entry e : memory.roots) {
                     if (e.stackBytes() > maxStack) {
@@ -226,7 +228,7 @@ public final class Checker {
                 }
             }
         }
-        return new CheckResult(program, memory, this::checkExpression);
+        return new CheckResult(program, memory, steps, this::checkExpression);
     }
 
     /** See {@link Expressions#check}. */

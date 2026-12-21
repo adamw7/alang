@@ -746,6 +746,22 @@ everywhere:**
   seconds) bounds a run's time, not only its statements. The count depends only on the program and its input:
   R0011 stops a runaway program after exactly the same number of steps every time. Only the interpreter counts
   steps; the C backend has no budget.
+- **A static step bound:** `alang check` also says what a call can cost before it is made. With no recursion, a
+  limit on every `while` and a capacity on every value, a call's steps are finite, and the checker bounds them in
+  one walk of each function: a statement or an iteration is a step; a `while` runs at most its `limit`, a `for`
+  over a range at most the range's length, a `for` over a collection or the pieces of a str at most its capacity;
+  an integer's range is followed through literals, constants, `let`s, `len`, `cap`, `min`, `max`, `clamp`, `abs`
+  and arithmetic, and narrowed by the function's `requires` clauses (`requires n <= 100`,
+  `requires len(xs) <= 10`) and by the arguments of each call; work on data is bounded by the capacities of the
+  types (a sort by n log n comparisons, a search for text in text by the product of their lengths). `check`
+  prints the most steps of a call of each tool and of `main`, and of any test; `--steps` lists every function,
+  `--json` gives them as `"steps"`, and a tool's description says it (§10). A loop that nothing bounds (a range
+  up to an `i64` parameter without a `requires`, or up to a `var`) leaves its function, and every function that
+  calls it, without a bound, and `check` names the loop: bound the parameter with a `requires`, or the range
+  with `min`. The bound assumes every loop runs to its limit, every branch takes the costliest way and every
+  builtin does all the work its types allow, so it is usually several times the real cost, and it holds for
+  every run, those that trap included, provided each host fn reply is no longer than its type's JSON. The test
+  suite checks every call of a function and builtin it runs against its bound.
 - **Deterministic tooling:** diagnostics are sorted by file and position, JSON has a fixed key order, generated C
   is byte-identical for identical input, and nothing depends on the host locale or line endings.
 
@@ -1268,7 +1284,8 @@ The `tool fn`s of the file on the command line (not of its imports, §3.1) can b
 fields and variants they use (a documented payload-less variant is a `{"const": "Variant"}` alternative of its
 own).
 
-The description also lists each `requires` clause, the return type and each `ensures` clause, one per line. A
+The description also lists each `requires` clause, the return type and each `ensures` clause, one per line,
+then, when the tool has a step bound (§8), `One call takes at most N steps.` A
 `requires` comparing a parameter, a field of one, or the `len` of either with a constant expression also narrows
 the schema: `requires people > 0 and people <= 16` gives `"minimum": 1, "maximum": 16`; a list `len` bound sets
 `minItems`/`maxItems`; on a `str` (bytes vs. JSON characters) an upper bound sets `maxLength` and a lower one only
