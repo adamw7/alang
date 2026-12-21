@@ -30,10 +30,11 @@ import java.util.*;
  * runs the body once assuming them, drops those the body does not keep, and repeats until all that remain are kept.
  *
  * <p>The checks it proves: integer overflow, including negation, division and conversions (R0001, R0009), division
- * by zero (R0002), indexes of arrays, lists, strs and deques (R0003), room for push and for a str or list given a
- * capacity (R0004), assert and assert_eq (R0005), every call's `requires` (R0006), every `ensures` (R0007), and
- * shift amounts and pop from an empty list or str (R0012). Not the checks inside builtins (a sum that overflows, a
- * missing map key, a str that is not a number), loop limits or the step budget, which it leaves to tests and fuzzing.
+ * by zero (R0002), indexes and slices of arrays, lists, strs and deques (R0003), room for push and push_front and for
+ * a str or list given a capacity (R0004), assert and assert_eq (R0005), every call's `requires` (R0006), every
+ * `ensures` (R0007), and shift amounts and pop or pop_front from an empty list, str or deque (R0012). Not the checks
+ * inside builtins (a sum that overflows, a missing map key, a str that is not a number), loop limits or the step
+ * budget, which it leaves to tests and fuzzing.
  */
 public final class Verifier {
     private Verifier() {}
@@ -754,6 +755,13 @@ public final class Verifier {
             return f.name.matches("[0-9]{1,9}") ? Integer.parseInt(f.name) : -1;
         }
 
+        /** A slice from..to of q, which traps (R0003) unless 0 <= from <= to <= len(q); null for an end not known as a term. */
+        private void checkSlice(State s, Sym.Seq q, Linear from, Linear to, Span span, String what) {
+            Formula ok = from == null || to == null ? Formula.FALSE
+                : Formula.and(Formula.ge(from), Formula.le(from, to), Formula.le(to, q.len()));
+            check(s, ok, span, Code.R0003, "slice `" + what + "` in bounds");
+        }
+
         private void checkIndex(State s, Sym.Seq q, Linear i, Index ix) {
             check(s, Formula.and(Formula.ge(i), Formula.lt(i, q.len())), ix.span, Code.R0003,
                 "index `" + text(ix.index.span) + "` of `" + text(ix.target.span) + "` in bounds");
@@ -1294,9 +1302,13 @@ public final class Verifier {
                     return fresh(ix.type, s, null);
                 }
                 case SliceExpr sl -> {
-                    eval(sl.target, s);
-                    if (sl.from != null) eval(sl.from, s);
-                    if (sl.to != null) eval(sl.to, s);
+                    Sym target = eval(sl.target, s);
+                    Sym from = sl.from != null ? eval(sl.from, s) : null;
+                    Sym to = sl.to != null ? eval(sl.to, s) : null;
+                    if (target instanceof Sym.Seq q) {
+                        checkSlice(s, q, sl.from == null ? Linear.ZERO : from instanceof Sym.Int i ? i.term() : null,
+                            sl.to == null ? q.len() : to instanceof Sym.Int i ? i.term() : null, sl.span, text(sl.span));
+                    }
                     return fresh(sl.type, s, null);
                 }
                 case Call c -> {
@@ -1825,7 +1837,7 @@ public final class Verifier {
         private Sym builtin(Call c, State s) {
             Builtin b = c.builtin;
             switch (b) {
-                case PUSH, POP, CLEAR -> {
+                case PUSH, PUSH_FRONT, POP, POP_FRONT, CLEAR -> {
                     Arg target = c.args.get(0);
                     for (Arg a : c.args.subList(1, c.args.size())) eval(a.expr(), s);
                     Place p = place(target.expr(), s);
@@ -1833,16 +1845,17 @@ public final class Verifier {
                     if (!(v instanceof Sym.Seq q) || q.cap() < 0 || p == null) return opaqueCall(List.of(target), c.type, s);
                     String name = text(target.expr().span);
                     Linear len = q.len();
-                    if (b == Builtin.PUSH) {
-                        check(s, Formula.lt(len, Linear.constant(q.cap())), c.span, Code.R0004, "`" + name + "` has room for push");
+                    if (b == Builtin.PUSH || b == Builtin.PUSH_FRONT) {
+                        check(s, Formula.lt(len, Linear.constant(q.cap())), c.span, Code.R0004,
+                            "`" + name + "` has room for " + b.name);
                         write(p, new Sym.Seq(len.plus(1), q.cap(), nextId++, q.elem()), s);
                         return null;
                     }
-                    if (b == Builtin.POP) {
-                        check(s, Formula.lt(Linear.ZERO, len), c.span, Code.R0012, "`" + name + "` is not empty for pop");
-                        Sym last = element(q, len.plus(-1), s);
+                    if (b == Builtin.POP || b == Builtin.POP_FRONT) {
+                        check(s, Formula.lt(Linear.ZERO, len), c.span, Code.R0012, "`" + name + "` is not empty for " + b.name);
+                        Sym taken = element(q, b == Builtin.POP ? len.plus(-1) : Linear.ZERO, s);
                         write(p, new Sym.Seq(len.plus(-1), q.cap(), nextId++, q.elem()), s);
-                        return last;
+                        return taken;
                     }
                     write(p, new Sym.Seq(Linear.ZERO, q.cap(), nextId++, q.elem()), s);
                     return null;
@@ -1866,6 +1879,12 @@ public final class Verifier {
                 }
                 case LEN -> {
                     if (args.get(0) instanceof Sym.Seq q) return new Sym.Int(q.len(), PrimKind.I64);
+                }
+                case SLICE -> {
+                    if (args.get(0) instanceof Sym.Seq q) {
+                        checkSlice(s, q, y == null ? null : y.term(), args.get(2) instanceof Sym.Int z ? z.term() : null, c.span,
+                            text(c.span));
+                    }
                 }
                 case ALL -> {
                     if (c.fnArg != null && c.fnArgLocal == null && args.get(0) instanceof Sym.Seq q && applicable(c.fnArg)) {

@@ -1,0 +1,9 @@
+fn first_of: 1 of 1 check(s) proved
+fn take_first: 0 of 1 check(s) proved
+  13:12: R0012 not proved: `ys` is not empty for pop_front
+    counterexample: len(xs) = 0
+fn both_ends: 6 of 6 check(s) proved
+fn overfill: 0 of 1 check(s) proved
+  34:9: R0004 fails: `q` has room for push_front
+    counterexample: n = 0 (a call with these arguments traps here)
+verify: 7 of 9 check(s) proved; 2 not proved, of which 1 fail
