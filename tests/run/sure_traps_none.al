@@ -53,6 +53,33 @@ fn pick(flag: bool) -> i64 {
     return 0;
 }
 
+/// Arms a known subject rules out, and loops over nothing, never run: what they would do is no error.
+fn ruled_out(n: i64) -> i64 {
+    let zero: i64 = 0;
+    var r: i64 = 0;
+    match zero {
+        0 => { r = n; }
+        _ => { r = n / zero; }
+    }
+    let none: Option<i64> = Option.None;
+    if let Option.Some(x) = none {
+        r += x / zero;
+    }
+    match n {
+        _ if zero == 0 => { r += 1; }
+        _ => { r += n / zero; }
+    }
+    let w: i64 = match zero { 1 => n / zero, _ => n };
+    for k in 0..zero {
+        r += k / zero;
+    }
+    let empty: list[i64; 2] = [];
+    for x in empty {
+        r += x / zero;
+    }
+    return r + w;
+}
+
 fn main() {
     let zero: i64 = 0;
     if DEBUG {
@@ -100,7 +127,7 @@ fn main() {
     let above: i64 = count_if(a, fn(x: i64) -> bool => x > top - 5);
     print(safe, " ", v, " ", q, " ", m, " ", xs, " ", top, " ", a[2], " ", s[1..3], " ", n, " ", 1 << 62, " ",
         half(4), " ", pick(true), " ", pick(false), " ", above, " ", pow(2, 10), " ", share, " ", found, " ",
-        head_of([9]), " ", early(5), " ", stops());
+        head_of([9]), " ", early(5), " ", stops(), " ", ruled_out(5));
 }
 
 test "a trap the test means is no error" traps R0002 {

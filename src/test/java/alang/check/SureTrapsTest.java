@@ -55,6 +55,10 @@ class SureTrapsTest {
         "fn main() {\n    var m: map[i64, i64; 1] = [];\n    m[1] = 1;\n    print(m[2]);\n}\n",
         "fn main() {\n    var i: i64 = 0;\n    i = 5;\n    let a: [i64; 5] = [0; 5];\n    print(a[i]);\n}\n",
         "fn main() {\n    var d: i64 = 3;\n    if true {\n        d = 0;\n    }\n    print(1 / d);\n}\n",
+        "fn main() {\n    let z: i64 = 0;\n    match z {\n        1 => { print(1); }\n        0 => { print(1 / z); }\n        _ => { print(2); }\n    }\n}\n",
+        "fn f(n: i64) -> i64 {\n    let z: i64 = 0;\n    return match z { 1 => n, _ => n / z };\n}\nfn main() {\n    print(f(3));\n}\n",
+        // `?` on a value known to be Option.Some goes on.
+        "fn some(n: i64) -> Option<i64> {\n    return Option.Some(n);\n}\nfn f(n: i64) -> Option<i64> {\n    some(1)?;\n    let z: i64 = 0;\n    return Option.Some(n / z);\n}\nfn main() {\n    print(f(3));\n}\n",
         // Whatever the other operands are.
         "fn f(x: i64) -> i64 {\n    return x / 0;\n}\nfn main() {\n    print(f(3));\n}\n",
         "fn f(x: i64) -> i64 {\n    var y: i64 = x;\n    y %= 0;\n    return y;\n}\nfn main() {\n    print(f(3));\n}\n",

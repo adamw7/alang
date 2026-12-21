@@ -1,0 +1,10 @@
+fn window: 1 of 1 check(s) proved
+fn tail: 0 of 1 check(s) proved
+  15:12: R0003 fails: slice `xs[n..]` in bounds
+    counterexample: n = 9 (a call with these arguments traps here)
+fn prefix: 1 of 1 check(s) proved
+fn middle: 1 of 2 check(s) proved
+  26:12: R0003 not proved: slice `s[1..len(s) - 1]` in bounds
+    counterexample: len(s) = 0
+fn inner: 2 of 2 check(s) proved
+verify: 5 of 7 check(s) proved; 2 not proved, of which 1 fail

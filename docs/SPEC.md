@@ -1959,13 +1959,13 @@ could not prove with a counterexample. It covers:
 
 - **R0001** overflow of `+ - * / << abs` and the overflow checks of the standard library's integer helpers;
 - **R0002** division and remainder by zero;
-- **R0003** indexes into arrays, lists, strs and deques;
-- **R0004** `push` onto a full list or str, and a str or list conversion that must fit its capacity;
+- **R0003** indexes into arrays, lists, strs and deques, and slices of them (`xs[a..b]`, `slice(xs, a, b)`);
+- **R0004** `push` onto a full list or str, `push_front` onto a full deque, and a str or list conversion that must fit its capacity;
 - **R0005** `assert` and `assert_eq` in a function;
 - **R0006** the `requires` of every function a function calls;
 - **R0007** the `ensures` of the function, at each `return` and at the end of its body;
 - **R0009** an integer conversion that must fit, such as `u8(n)`;
-- **R0012** a shift amount out of range, and `pop` from an empty list.
+- **R0012** a shift amount out of range, and `pop` or `pop_front` from an empty list, str or deque.
 
 Each function is verified alone: its `requires` are assumed on entry, a call assumes the callee's `ensures`
 once its `requires` are proved, and a loop is summed up by invariants the verifier infers (each variable the
