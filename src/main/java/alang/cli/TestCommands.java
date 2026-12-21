@@ -1,8 +1,6 @@
 package alang.cli;
 
 import alang.ast.Ast.*;
-import alang.ast.Builtin;
-import alang.cgen.CGen;
 import alang.check.*;
 import alang.diag.*;
 import alang.interp.*;
@@ -12,7 +10,6 @@ import java.io.*;
 import java.math.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.nio.file.attribute.PosixFilePermission;
 import java.util.*;
 
 /**

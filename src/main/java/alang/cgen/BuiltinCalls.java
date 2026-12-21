@@ -4,18 +4,13 @@ import alang.ast.Ast.*;
 import alang.ast.Builtin;
 import alang.diag.*;
 import alang.interp.Format;
-import alang.interp.Interpreter;
-import alang.interp.JsonValues;
 import alang.interp.Values.*;
 import alang.types.*;
 import java.io.*;
 import java.math.BigInteger;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * The C that each builtin ({@link Builtin}) compiles to: part of {@link CGen}, which calls {@link #builtin} for
