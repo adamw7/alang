@@ -129,6 +129,13 @@ public final class TimeZones {
         }
     }
 
+    /** The largest {@link #size} of any zone: the most that finding an offset reads. */
+    public static int maxSize() {
+        int max = 0;
+        for (int z : Table.ZONES) max = Math.max(max, size(z));
+        return max;
+    }
+
     /** The number of transitions and rules of zone z: what finding an offset in it reads, for the meter. */
     public static int size(int z) {
         Reader r = new Reader(z);

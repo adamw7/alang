@@ -371,7 +371,9 @@ public final class Interpreter {
             callStack.push(new Frame(entry, t.span, t, slots));
             bound = t.hosts;
             spent.clear();
+            long before = meter.spent();
             execBlock(t.body, slots);
+            if (AUDIT) audit("test \"" + t.name + "\"", t.maxUnits, meter.spent() - before, t.span);
             callStack.pop();
         } catch (Trap trap) {
             fillTrace(trap);
@@ -508,6 +510,29 @@ public final class Interpreter {
      * locals, which becomes the frame's: a call made here needs no second array.
      */
     Object invokeIn(FnDecl f, Object[] slots, Span site) {
+        if (!AUDIT) return invokeBody(f, slots, site);
+        long before = meter.spent();
+        Object result = invokeBody(f, slots, site);
+        audit("fn " + f.name, f.maxUnits, meter.spent() - before, f.span);
+        return result;
+    }
+
+    /**
+     * Whether every call of a function, a test and a builtin is checked against the step bound the checker found for it
+     * ({@link Routine#maxUnits}, {@link Call#maxUnits}): the tests set it (system property {@code alang.auditSteps}), so
+     * that a run that costs more than its bound says it can fails, with the routine or call that did.
+     */
+    static final boolean AUDIT = Boolean.getBoolean("alang.auditSteps");
+
+    /** Fails when {@code spent} units of work went past {@code bound}, the bound of what {@code what} at {@code at} costs. */
+    private void audit(String what, long bound, long spent, Span at) {
+        if (bound >= 0 && spent > bound) {
+            throw new AssertionError("step bound broken: " + what + " at " + at.where(source) + " cost " + spent
+                + " units, more than its bound of " + bound);
+        }
+    }
+
+    private Object invokeBody(FnDecl f, Object[] slots, Span site) {
         if (!f.captures.isEmpty()) {
             // A closure: its captures hold the copies made when it was last evaluated, which is for this call.
             Object[] copies = captures.get(f);
@@ -1872,6 +1897,14 @@ public final class Interpreter {
     private final BuiltinCalls builtins = new BuiltinCalls(this);
 
     private Object builtin(Call c, Object[] slots) {
+        if (!AUDIT) return runBuiltin(c, slots);
+        long before = meter.spent();
+        Object result = runBuiltin(c, slots);
+        audit(c.name + "()", c.maxUnits, meter.spent() - before, c.span);
+        return result;
+    }
+
+    private Object runBuiltin(Call c, Object[] slots) {
         if (c.fnArg != null && c.fnArg.closure != null) {
             for (Arg a : c.args) if (a.expr() instanceof Lambda l) capture(l, slots);
         }

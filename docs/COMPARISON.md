@@ -18,6 +18,7 @@ to fix it? Mainstream languages answer "it depends"; ALang's compiler enforces a
 | `null` | none: absence is an enum | `None` | `null` and `undefined` | `nil` | none (`Option`) | `NULL` |
 | Heap | none | garbage-collected | garbage-collected | garbage-collected | `Box`, `Vec`, ... | `malloc` |
 | Worst-case memory known before running | yes, printed by `alang check` | no | no | no | no | no |
+| Worst-case cost of a call known before running | yes, in steps, printed by `alang check` when every loop is bounded | no | no | no | no | no |
 | Guaranteed to terminate | yes: no recursion, every `while` has a `limit` | no | no | no | no | no |
 | Same output on every run and machine | guaranteed and tested | no: `set` order changes per process | no: `Math.random`, `Date`, engine-specific math | no: map order is randomized | no: `HashMap` order is randomized | no: undefined behavior, FMA contraction, locale |
 | Can reach files, network, clock | only through the `host fn`s its host answers, each call recorded and replayable | yes | yes | yes | yes | yes |
@@ -182,10 +183,11 @@ test "27 takes 111 steps" {
 A limit too small traps (R0008) instead of hanging. The step budget (`--max-steps`) counts statements and
 the data they touch, so a program stops after the same work on every run.
 
-## 4. Memory you can read before running
+## 4. Memory and steps you can read before running
 
 Every type has a compile-time size, with no heap or recursion, so the checker bounds each entry point's
-memory:
+memory; and as every loop has a limit, a range or a capacity, it bounds the steps a call can take too (a run
+of this main takes 932):
 
 ```
 $ bin/alang check examples/maze_bfs.al --memory
@@ -196,6 +198,7 @@ memory: heap 0 B, static 96 B, worst-case stack 1466 B
   fn shortest_path                                 1345         1422
   fn main                                            44         1466  (entry)
   test "finds the shortest path"                      0         1422  (entry)
+steps: at most, per call: main 6592; the test at most 6555
 ```
 
 A program over the budget (8 MiB, or `--max-stack`) does not compile (E0402, E0405). Elsewhere, memory use

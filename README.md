@@ -81,7 +81,7 @@ result to any MCP client, along with AGENTS.md as the [built-in skill](#the-buil
 
 | Property | How |
 |----------|-----|
-| **Safe to run** | JSON in, JSON out, within a deterministic step budget (backed by `--timeout`); a tool reaches nothing but the `host fn`s its host answers. |
+| **Safe to run** | JSON in, JSON out, within a deterministic step budget (backed by `--timeout`); `alang check` bounds the steps of each call before it is made. A tool reaches nothing but the `host fn`s its host answers. |
 | **Keeps secrets** | A key is a `Secret<T>`: a tool can pass it to the host and check or sign with it; the checker rejects every way it could reach the model, and records, traps and the debugger redact it. |
 | **Resists prompt injection** | A fetched page or email is `untrusted`: the checker rejects every path by which it could choose another host fn's argument (where an email goes, which URL is fetched next) unless that parameter is `untrusted` too. |
 | **No heap** | Every type has a compile-time size; no pointers, `null` or allocator. `alang check` bounds each entry point's worst-case memory (8 MiB budget by default). |
@@ -101,8 +101,8 @@ Every guarantee lives in the language and runtime, not in a review step:
   recursion (E0401), a stack over budget (E0402), a tampered package (E0706) and an operation that would trap on
   every run, such as `a[3]` of a `[i64; 3]` or `n / 0` (E0901), are `alang check` errors.
 - **Bounded when it runs.** Bad indexes, full collections and overflow trap; every loop has a limit and every
-  call a step budget; regular expressions run in linear time. Traps, host call records and the debugger never
-  show a secret.
+  call a step budget, whose worst case `alang check` states before the call; regular expressions run in linear
+  time. Traps, host call records and the debugger never show a secret.
 - **Two escape hatches, easy to find.** `declassify(s)` and `trust(x)` are the only ways around those checks:
   `grep -rn 'declassify(\|trust(' *.al` starts a review.
 - **Served carefully.** `alang serve --http` is loopback-only without a token, refuses DNS rebinding and speaks
@@ -433,7 +433,7 @@ definition, [docs/STDLIB.md](docs/STDLIB.md) lists every builtin, [docs/PATTERNS
 
 | Command | Purpose |
 |---------|---------|
-| `check FILE [--json] [--memory]` | Type-check; diagnostics and the static memory bound |
+| `check FILE [--json] [--memory] [--steps]` | Type-check; diagnostics, the static memory bound, and the most steps a call of each tool, of `main` and of a test can take |
 | `run FILE` | Run `fn main()`; `fn main(input: str[N])` gets all of stdin |
 | `test FILE [--filter TEXT]` | Run the `test` blocks (`traps R0006` must trap; `prints "hi\n"` must print exactly that) |
 | `cover FILE [--filter TEXT] [--min PERCENT]` | Run the tests; report statements and blocks entered and lines never run; `--min` fails below that share |

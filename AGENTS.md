@@ -16,6 +16,7 @@ bin/alang fix   prog.al --write   #    apply every `= fix:`: &&, x++, x--, xs.le
 bin/alang fmt   prog.al --write   #    lay the file out the one way
 bin/alang explain E0215           #    explain any code
 bin/alang check prog.al --memory  #    per-function worst-case stack table
+bin/alang check prog.al --steps   #    per-function worst-case steps, and why a loop has no bound
 bin/alang profile prog.al --call TOOL '{...}'  # steps per function (also --test NAME, or main)
 bin/alang deps  prog.al --lock    #    pin the packages alang.json declares (import "@name/file.al")
 bin/alang doc   prog.al -o API.md #    reference of its tools, functions and types, from `///` comments
@@ -286,10 +287,12 @@ raw bytes as `list[u8; N]`, not `str`.
 `bin/alang serve prog.al [--watch]` serves every tool over MCP on stdio (`--http 8080 --token-file token.txt`
 for HTTP at `/mcp`; `--tls-cert cert.pem --tls-key key.pem` for HTTPS). Tools reach only the host fns the host
 answers, within a deterministic step budget (one per statement plus about one per 128 bytes touched; 100
-million by default, a few seconds), backed by `--timeout` (60 s). It also serves this guide as the skill
-`skill://alang/SKILL.md` (with `docs/STDLIB.md`, `docs/PATTERNS.md`, `docs/SPEC.md`, `docs/ERRORS.md` and
-`examples/helpers.al` under `skill://alang/`), so a connected agent can write ALang too; `--no-alang-skill`
-leaves it out.
+million by default, a few seconds), backed by `--timeout` (60 s). `check` states the most steps one call of
+each tool can take, which its description repeats; a tool whose loop runs up to a parameter has no bound until a
+`requires` bounds that parameter (`requires n <= 1000`): add one, so a caller knows the cost before it calls.
+It also serves this guide as the skill `skill://alang/SKILL.md` (with `docs/STDLIB.md`, `docs/PATTERNS.md`,
+`docs/SPEC.md`, `docs/ERRORS.md` and `examples/helpers.al` under `skill://alang/`), so a connected agent can
+write ALang too; `--no-alang-skill` leaves it out.
 
 To tell the calling agent how the tools go together, add `--skills skills/`: each directory there with a
 `SKILL.md` is served by MCP's Skills extension. `SKILL.md` starts with YAML frontmatter: `name` is its

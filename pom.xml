@@ -327,6 +327,9 @@
                  HttpTransportTest sees a slow client cut off in seconds, and every test of a long call or an
                  event stream shows that the limit does not cut those off. -->
             <sun.net.httpserver.maxReqTime>3</sun.net.httpserver.maxReqTime>
+            <!-- Every call of a function, test and builtin that a test runs is checked against the step bound the
+                 checker found for it (StepBound): one that costs more fails the test it is in. -->
+            <alang.auditSteps>true</alang.auditSteps>
           </systemPropertyVariables>
         </configuration>
       </plugin>

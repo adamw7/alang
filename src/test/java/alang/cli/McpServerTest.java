@@ -199,7 +199,7 @@ class McpServerTest {
             msg("""
                 {"jsonrpc": "2.0", "id": 2, "result": {"tools": [
                   {"name": "split_bill",
-                   "description": "Splits a bill evenly; the remainder goes to the first payers.\\nRequires: people > 0 and people <= 4\\nReturns list[i64; 4].",
+                   "description": "Splits a bill evenly; the remainder goes to the first payers.\\nRequires: people > 0 and people <= 4\\nReturns list[i64; 4].\\nOne call takes at most 43 steps.",
                    "inputSchema": {"type": "object", "properties": {
                        "total_cents": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
                        "people": {"type": "integer", "minimum": 1, "maximum": 4}},
@@ -208,7 +208,7 @@ class McpServerTest {
                        "items": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807}, "maxItems": 4}},
                      "required": ["result"], "additionalProperties": false},
                    "annotations": {"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
-                  {"name": "hello", "description": "Greets.",
+                  {"name": "hello", "description": "Greets.\\nOne call takes at most 5 steps.",
                    "inputSchema": {"type": "object", "properties": {
                        "name": {"type": "string", "maxLength": 8, "description": "UTF-8 text of at most 8 bytes"}},
                      "required": ["name"], "additionalProperties": false},
