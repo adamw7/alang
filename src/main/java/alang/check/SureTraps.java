@@ -163,8 +163,8 @@ final class SureTraps {
             case ExprStmt x -> {
                 scan(x.expr);
                 if (!(mutCall(x.expr) && runnable(x.expr) && run(s) != Outcome.UNKNOWN)) forget(s);
-                // `f()?;` that the known values make leave.
-                return x.expr instanceof Try t && value(t.inner) != null;
+                // `f()?;` that the known values make leave: f() is known to be Option.None or Result.Err.
+                return x.expr instanceof Try t && value(t.inner) instanceof Values.EnumV e && !Interpreter.succeeded(t.inner.type, e);
             }
             case If i -> {
                 Snapshot before = snapshot();
@@ -201,12 +201,23 @@ final class SureTraps {
                 scan(m.subject);
                 Snapshot before = snapshot();
                 Set<LocalVar> changed = new HashSet<>();
+                boolean branched = false;
                 for (Arm a : m.arms) {
                     restore(before);
-                    if (a.guard() != null) scan(a.guard());
+                    Reach r = reach(a.pattern(), a.guard(), m.subject);
+                    if (a.guard() != null) changed.addAll(writes(a.guard()));
+                    // An arm a known subject or a known guard rules out never runs.
+                    if (r == Reach.NEVER) continue;
+                    if (r == Reach.ALWAYS && !branched) {
+                        // Taken, and no arm before it is: straight-line code, and the arms after it never run.
+                        forgetAll(changed);
+                        return block(a.body());
+                    }
+                    branched = true;
                     block(a.body());
                     changed.addAll(writes(a.body()));
-                    if (a.guard() != null) changed.addAll(writes(a.guard()));
+                    // Taken once reached: the arms after it never run.
+                    if (r == Reach.ALWAYS) break;
                 }
                 merge(before, changed);
             }
@@ -254,7 +265,8 @@ final class SureTraps {
                 }
                 forgetAll(writes(f.body));
                 if (f.inPlace) forgetAll(rootSet(f.source()));
-                block(f.body);
+                // A loop over a known empty range or collection never runs its body.
+                if (!empty(f)) block(f.body);
             }
             case Assert a -> {
                 scan(a.cond);
@@ -608,6 +620,59 @@ final class SureTraps {
         };
     }
 
+    /** Whether a match arm, once reached, is surely not taken, may be, or surely is. */
+    private enum Reach { NEVER, MAYBE, ALWAYS }
+
+    /**
+     * Whether the arm `pattern if guard` of a match on subject (already scanned) is taken when it is reached: NEVER when
+     * the known subject does not match the pattern, or the guard is known false; ALWAYS when the pattern matches (the
+     * subject's value is known and matches, or the pattern matches every value) and there is no guard or it is known
+     * true. Scans the guard where the arm may be taken.
+     */
+    private Reach reach(Pattern pattern, Expr guard, Expr subject) {
+        Object v = value(subject);
+        Boolean matches = alwaysMatches(pattern, subject) ? Boolean.TRUE : v == null ? null : matchesKnown(pattern, v);
+        if (Boolean.FALSE.equals(matches)) return Reach.NEVER;
+        if (guard == null) return Boolean.TRUE.equals(matches) ? Reach.ALWAYS : Reach.MAYBE;
+        scan(guard);
+        Object g = values.get(guard);
+        if (Boolean.FALSE.equals(g)) return Reach.NEVER;
+        return Boolean.TRUE.equals(g) && Boolean.TRUE.equals(matches) ? Reach.ALWAYS : Reach.MAYBE;
+    }
+
+    /** Whether the known value v matches pattern p, or null if that cannot be told within the budget. */
+    private Boolean matchesKnown(Pattern p, Object v) {
+        if (left <= 0) return null;
+        Meter meter = new Meter(Math.min(STEPS, left));
+        try {
+            return Interpreter.matchesKnown(p, v, slots.length, meter);
+        } catch (RuntimeException e) {
+            return null;
+        } finally {
+            left -= Math.min(meter.steps(), left);
+        }
+    }
+
+    /** Whether the for loop f (its range or collection already scanned) is known to go through nothing. */
+    private boolean empty(For f) {
+        if (f.pieces() != null) return false;
+        Object from = value(f.from);
+        if (from == null) return false;
+        if (f.to == null) {
+            try {
+                return Interpreter.lengthKnown(from) == 0;
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        PrimKind k = f.var == null ? null : Type.kind(f.var.type);
+        BigInteger a = k == null ? null : big(from, k);
+        BigInteger b = k == null ? null : big(value(f.to), k);
+        if (a == null || b == null) return false;
+        int c = a.compareTo(b);
+        return f.inclusive ? c > 0 : c >= 0;
+    }
+
     /** Whether something in b can leave the loop it is the body of: a break, a return or `?`, anywhere in it. */
     private static boolean leaves(Block b) {
         boolean[] found = {false};
@@ -660,6 +725,16 @@ final class SureTraps {
                 Object c = values.get(i.cond);
                 if (!Boolean.FALSE.equals(c)) scan(i.then);
                 if (!Boolean.TRUE.equals(c)) scan(i.otherwise);
+            }
+            case MatchExpr m -> {
+                scan(m.subject);
+                for (ExprArm a : m.arms) {
+                    Reach r = reach(a.pattern(), a.guard(), m.subject);
+                    if (r == Reach.NEVER) continue;
+                    scan(a.value());
+                    // Taken once reached: the arms after it never run.
+                    if (r == Reach.ALWAYS) break;
+                }
             }
             case Binary b when b.op == BinOp.AND || b.op == BinOp.OR -> {
                 scan(b.left);

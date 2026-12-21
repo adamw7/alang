@@ -207,6 +207,19 @@ public final class Interpreter {
     }
 
     /**
+     * For the checker: whether the known value {@code v} matches the pattern {@code p}, as a match would decide; the
+     * names it binds are set in a frame of {@code frameSize} slots of its own, which is then dropped.
+     */
+    public static boolean matchesKnown(Pattern p, Object v, int frameSize, Meter meter) {
+        return new Interpreter(null, OutputStream.nullOutputStream(), meter).matches(p, v, new Object[frameSize]);
+    }
+
+    /** For the checker: how many elements, keys or bytes a `for` loop over the known value {@code coll} goes through. */
+    public static int lengthKnown(Object coll) {
+        return length(coll);
+    }
+
+    /**
      * A trap met inside a function that the code the checker evaluates calls: the trap, the call in that code which led
      * to it, and the function the trap is in, or null when it is at that call.
      */
@@ -1886,7 +1899,7 @@ public final class Interpreter {
     }
 
     /** Whether e, an Option or Result (of type t), is Option.Some or Result.Ok. */
-    static boolean succeeded(Type t, EnumV e) {
+    public static boolean succeeded(Type t, EnumV e) {
         String name = ((Type.EnumT) t).decl().variants.get(e.tag).name;
         return name.equals("Some") || name.equals("Ok");
     }
