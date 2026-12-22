@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ALang vs Python: how often does a model write a correct tool, and how do its mistakes show up?
 
-    python3 bench/bench.py run [--model claude-opus-5-5] [--samples 3] ...   ask a model, grade, save
+    python3 bench/bench.py run [--model claude-opus-5-6] [--samples 3] ...   ask a model, grade, save
     python3 bench/bench.py report bench/results/*.jsonl                       summarize as Markdown
     python3 bench/bench.py selftest                                          offline checks, no API calls
 
@@ -47,10 +47,11 @@ LANGS = ("alang", "python")
 LANG_NAME = {"alang": "ALang", "python": "Python"}
 EXT = {"alang": ".al", "python": ".py"}
 
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-opus-5-6"
 # Models that accept the server-side refusal fallback (`fallbacks: "default"`). A reply served by a
 # fallback model is recorded, and the report counts such replies.
-FALLBACK_MODELS = {"claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
+FALLBACK_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5",
+                   "claude-sonnet-5-6", "claude-sonnet-5-5"}
 
 ALANG_MAX_STEPS = 10_000_000  # deterministic step budget per ALang call
 PYTHON_CPU_SECONDS = 10       # CPU limit per Python call

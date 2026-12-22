@@ -92,7 +92,7 @@ usage and grading, not the prompts) to `bench/results/<time>-<model>.jsonl`. Con
 
 | Option | Default | |
 |--------|---------|---|
-| `--model` | `claude-opus-5-5` | any Claude model id, or `reference`; with `--base-url`, the model the server serves |
+| `--model` | `claude-opus-5-6` | any Claude model id, or `reference`; with `--base-url`, the model the server serves |
 | `--base-url` | | an OpenAI-compatible server to ask instead of the Claude API; see [A small model on a CPU](#a-small-model-on-a-cpu) |
 | `--system-suffix` | | with `--base-url`: text appended to the system prompt, such as ` /no_think` |
 | `--effort` | `high` | `low` to `max`, or `default` to leave it to the model |
@@ -111,10 +111,11 @@ later replies read it from the cache. The report shows input and output tokens p
 first and scale from there.
 
 **Model settings.** Requests use adaptive thinking and the chosen effort. For models that support it
-(`claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-5`, `claude-fable-5-1`), a request the model
-declines falls back to another model on the server (`fallbacks: "default"`). Coding tasks should never
-trigger that, but each reply records which model served it, and the report counts refusals and fallback
-replies so they cannot silently skew a comparison. `--no-fallbacks` turns it off.
+(`claude-opus-5-6`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5-6`, `claude-sonnet-5-5`,
+`claude-fable-5-2`, `claude-fable-5-1`), a request the model declines falls back to another model on the
+server (`fallbacks: "default"`). Coding tasks should never trigger that, but each reply records which model
+served it, and the report counts refusals and fallback replies so they cannot silently skew a comparison.
+`--no-fallbacks` turns it off.
 
 ### A small model on a CPU
 
