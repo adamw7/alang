@@ -1,0 +1,17 @@
+fn first_zero: 1 of 2 check(s) proved
+  7:11: R0003 not proved: index `i` of `xs` in bounds
+fn first_zero_checked: 2 of 2 check(s) proved
+fn limit_below_zero: 1 of 2 check(s) proved
+  27:5: R0005 fails: assert n >= 0
+    counterexample: n = -1 (a call with these arguments traps here)
+fn advance: 4 of 4 check(s) proved
+fn last_call: 1 of 2 check(s) proved
+  50:5: R0005 fails: assert n <= 0
+    counterexample: go = false (a call with these arguments traps here)
+fn last_call_or_break: 1 of 2 check(s) proved
+  63:5: R0005 fails: assert n <= 0
+    counterexample: go = false (a call with these arguments traps here)
+fn rev_counts_up: 1 of 2 check(s) proved
+  71:9: R0005 not proved: assert i == k
+fn rev_starts_at_the_last: 3 of 3 check(s) proved
+verify: 14 of 19 check(s) proved; 5 not proved, of which 3 fail

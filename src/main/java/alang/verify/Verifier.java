@@ -980,11 +980,12 @@ public final class Verifier {
                 Linear k = newTerm();
                 t.assume(Formula.ge(k));
                 for (Cand c : cands) t.assume(holds(c, t.env, k));
+                // The checks a while condition makes wait for the invariants to settle too.
+                buffers.push(new ArrayList<>());
                 it.enter(t, k);
                 Facts base = t.facts;
                 LoopCtx ctx = new LoopCtx(loop);
                 loops.push(ctx);
-                buffers.push(new ArrayList<>());
                 execBlock(body, t);
                 if (!t.dead) ctx.again.add(t);
                 List<Pending> pending = buffers.pop();
@@ -1022,12 +1023,29 @@ public final class Verifier {
             a.assume(Formula.ge(k));
             for (Cand c : cands) a.assume(holds(c, a.env, k));
             it.exit(a, k, !leaves);
-            if (!leaves && loop instanceof While w && w.pattern == null) {
-                quiet++;
-                a.assume(formula(eval(w.cond, a), a).negate());
-                quiet--;
-            }
+            if (loop instanceof While w) a = afterLastTest(w, a, leaves);
             s.become(a);
+        }
+
+        /**
+         * The state after while loop w, given {@code a}, what holds at its head and where a break leaves it: a loop that
+         * ends by itself has evaluated its condition once more, which failed, and a `while let` may change variables in
+         * doing so (`next(mut it)`), which the invariants, kept by each iteration, do not tell of.
+         */
+        private State afterLastTest(While w, State a, boolean leaves) {
+            if (leaves && w.pattern == null) return a;
+            Facts base = a.facts;
+            State ended = a.copy();
+            quiet++;
+            Sym c = eval(w.cond, ended);
+            if (w.pattern == null) {
+                ended.assume(formula(c, ended).negate());
+            } else {
+                Formula matches = pattern(w.pattern, c, w.cond.type, ended);
+                if (w.guard == null) ended.assume(matches.negate());
+            }
+            quiet--;
+            return leaves ? merge(List.of(a, ended), base, null, null) : ended;
         }
 
         private Iteration forIteration(For f, State s) {
@@ -1073,15 +1091,17 @@ public final class Verifier {
             return new Iteration() {
                 @Override
                 public void enter(State t, Linear k) {
+                    // `rev` goes from the last element to the first; the index is still the element's own.
+                    Linear at = !f.rev ? k : source instanceof Sym.Seq q ? q.len().plus(-1).minus(k) : null;
                     if (f.indexVar != null) {
                         Sym ix = fresh(f.indexVar.type, t, null);
-                        if (ix instanceof Sym.Int i && source instanceof Sym.Seq) t.assume(Formula.eq(i.term(), k));
+                        if (ix instanceof Sym.Int i && source instanceof Sym.Seq) t.assume(Formula.eq(i.term(), at));
                         t.env.put(f.indexVar, ix);
                     }
                     if (source instanceof Sym.Seq q && f.pieces() == null && !(f.from.type instanceof Type.MapT)
                         && !(f.from.type instanceof Type.SetT)) {
                         t.assume(Formula.lt(k, q.len()));
-                        if (f.var != null) t.env.put(f.var, fit(element(q, k, t), f.var.type));
+                        if (f.var != null) t.env.put(f.var, fit(element(q, at, t), f.var.type));
                     } else if (f.var != null) {
                         t.env.put(f.var, fresh(f.var.type, t, null));
                     }
@@ -1103,7 +1123,8 @@ public final class Verifier {
             return new Iteration() {
                 @Override
                 public void enter(State t, Linear k) {
-                    if (lim != null) t.assume(Formula.lt(k, lim));
+                    // The condition is evaluated also after the last iteration the limit allows; only the body is not run.
+                    if (lim != null) t.assume(withinLimit(k));
                     Sym c = eval(w.cond, t);
                     if (w.pattern != null) {
                         t.assume(pattern(w.pattern, c, w.cond.type, t));
@@ -1111,11 +1132,17 @@ public final class Verifier {
                     } else {
                         t.assume(formula(c, t));
                     }
+                    if (lim != null) t.assume(Formula.lt(k, lim));
                 }
 
                 @Override
                 public void exit(State t, Linear k, boolean ended) {
-                    if (lim != null) t.assume(Formula.le(k, lim));
+                    if (lim != null) t.assume(withinLimit(k));
+                }
+
+                /** At most lim iterations have run; a loop that runs none does not say its limit is 0 or more. */
+                private Formula withinLimit(Linear k) {
+                    return Formula.or(Formula.eq(k, Linear.ZERO), Formula.le(k, lim));
                 }
             };
         }

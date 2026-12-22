@@ -166,6 +166,34 @@ class StepBoundTest {
         assertTrue(few < whole / 10, () -> few + " vs " + whole);
     }
 
+    /** `requires len(xs) <= 1` holds at the call: a `mut` xs may grow after it. */
+    @Test
+    void lengthsOfMutParametersAreNotBoundedByRequires() {
+        String code = """
+            fn grow(xs: mut list[i64; 1000]) -> i64
+                REQUIRES
+            {
+                while len(xs) < 1000 limit 1000 {
+                    push(mut xs, 1);
+                }
+                var t: i64 = 0;
+                for x in xs {
+                    t += x;
+                }
+                return t;
+            }
+
+            fn main() {
+                var xs: list[i64; 1000] = [];
+                let t: i64 = grow(mut xs);
+                print(t);
+            }
+            """;
+        long whole = entry(bound(code.replace("REQUIRES", "requires true")), "fn grow").maxSteps();
+        long few = entry(bound(code.replace("REQUIRES", "requires len(xs) <= 1")), "fn grow").maxSteps();
+        assertTrue(few >= whole, () -> few + " vs " + whole);
+    }
+
     /** Programs whose main drives a builtin to the most work its types allow: each must cost at most its bound. */
     private static final List<String> WORST_CASES = List.of(
         // Text searched for a pattern that almost matches everywhere.
