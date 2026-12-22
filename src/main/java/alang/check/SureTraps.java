@@ -118,7 +118,8 @@ final class SureTraps {
 
     /** Looks at s; whether it surely leaves the block it is in. */
     private boolean stmt(Stmt s) {
-        if (s instanceof While w && neverEnds(w)) {
+        // In a test that means another trap, that trap may be what ends the loop.
+        if (s instanceof While w && expected == null && neverEnds(w)) {
             report(Code.R0008, w.span, "this while loop always traps (R0008): its condition is always true and nothing in "
                     + "it leaves it (no break, return or ?), so it runs until it passes its limit",
                 "give the loop a way out: a condition that becomes false, or a break when its work is done");
@@ -243,7 +244,7 @@ final class SureTraps {
                 scan(w.cond);
                 if (w.guard != null) scan(w.guard);
                 if (w.pattern == null && Boolean.FALSE.equals(values.get(w.cond))) return false;
-                block(w.body);
+                loopBody(w.body);
             }
             case For f -> {
                 Call pieces = f.from instanceof Call c && c.builtin != null && f.to == null ? c : null;
@@ -269,7 +270,7 @@ final class SureTraps {
                 forgetAll(writes(f.body));
                 if (f.inPlace) forgetAll(rootSet(f.source()));
                 // A loop over a known empty range or collection never runs its body.
-                if (!empty(f)) block(f.body);
+                if (!empty(f)) loopBody(f.body);
             }
             case Assert a -> {
                 scan(a.cond);
@@ -291,6 +292,13 @@ final class SureTraps {
             }
         }
         return false;
+    }
+
+    /** Looks at the body of a loop, which may not run at all: what it leaves known is not known after the loop. */
+    private void loopBody(Block body) {
+        Snapshot before = snapshot();
+        block(body);
+        restore(before);
     }
 
     // =================================================================== what is known where

@@ -768,6 +768,8 @@ public final class StepBound {
             }
             if (e instanceof Call c && c.builtin == Builtin.LEN && c.args.size() == 1 && c.args.get(0).expr() instanceof Name n
                 && n.local != null && hi != Ival.POS) {
+                // A `mut` parameter may grow after the call.
+                if (n.local.mutable || n.local.byRef) return;
                 lengths.merge(n.local, Math.max(0, hi), Math::min);
                 return;
             }

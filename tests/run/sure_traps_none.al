@@ -143,3 +143,46 @@ test "one that passes" {
     assert half(8) == 4;
     assert 1 + 1 == 2;
 }
+
+// What a statement in a loop sets is not known after the loop, which may not run.
+fn set_in_while(n: i64) -> i64 {
+    var x: i64 = 1;
+    while n > 100 limit 5 {
+        for i in 0..3 {
+            x = 0;
+        }
+        if n > 200 {
+            break;
+        }
+    }
+    return 10 / x;
+}
+
+fn set_in_for(n: i64) -> i64 {
+    var x: i64 = 1;
+    for k in 0..n {
+        for i in 0..3 {
+            x = 0;
+        }
+    }
+    return 10 / x;
+}
+
+test "a loop that does not run changes nothing" {
+    assert set_in_while(len("ab")) == 10;
+    assert set_in_for(len("")) == 10;
+}
+
+fn below_three(i: i64)
+    requires i < 3
+{
+    print(i);
+}
+
+test "a loop that the trap the test means ends" traps R0006 {
+    var i: i64 = 0;
+    while true limit 10 {
+        below_three(i);
+        i += 1;
+    }
+}
