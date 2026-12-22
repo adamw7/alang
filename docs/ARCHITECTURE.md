@@ -52,8 +52,8 @@ sources are newer and runs it under `LC_ALL=C.UTF-8` from an AOT cache of JVM st
 per JVM, written by a training run of `fuzz` the first time; `ALANG_NO_AOT=1` turns it off), with the serial
 collector and an 8 MB young generation (`-XX:+UseSerialGC -XX:NewSize=8m`) unless `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`
 or `JDK_JAVA_OPTIONS` already choose a collector; the release archive's launchers and the Python package do the
-same. A compiled program is one C99 file, the program plus the
-[prelude](../src/main/resources/alang/cgen/prelude.c), writing with `write(2)` (`_write` on Windows, `AL_WRITE`
+same. A compiled program is one C99 file, what `main` reaches of the program and of the
+[prelude](../src/main/resources/alang/cgen/prelude.c) (`Pruner` leaves out the rest), writing with `write(2)` (`_write` on Windows, `AL_WRITE`
 freestanding). Only the [benchmark](../bench/README.md) talks to the Claude API.
 
 ## Components of the toolchain

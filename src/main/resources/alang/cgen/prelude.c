@@ -58,6 +58,21 @@ static inline float al_rndf(float x) { volatile float v = x; return v; }
 #define al_rndf(x) (x)
 #endif
 
+/*
+ * GCC and Clang multiply and check for overflow without the division that portable C needs. Only on 64-bit targets:
+ * elsewhere Clang calls its own runtime (__mulodi4) for a 64-bit product, which it may not link with. AL_PORTABLE
+ * turns this off, to test the portable code.
+ */
+#if !defined(AL_PORTABLE) && (defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 5)) && UINTPTR_MAX > 0xFFFFFFFFu
+#define AL_OVERFLOW_BUILTINS 1
+#endif
+/* A function that ends the program: the compiler moves the calls of it out of the way of the code that runs. */
+#if defined(__GNUC__) || defined(__clang__)
+#define AL_ENDS __attribute__((noreturn, cold))
+#else
+#define AL_ENDS
+#endif
+
 #ifdef AL_WRITE
 /*
  * Freestanding targets: define AL_WRITE(fd, ptr, len) to emit bytes (e.g. to a UART), and AL_READ(fd, ptr,
@@ -423,7 +438,7 @@ static al_out al_trap_begin(const char *code) {
     return e;
 }
 
-static void al_trap_end(al_out *e, int line, int col) {
+static AL_ENDS void al_trap_end(al_out *e, int line, int col) {
     const char *p = al_source_path;
     uint32_t n = 0;
     if (line < 0) {
@@ -442,7 +457,7 @@ static void al_trap_end(al_out *e, int line, int col) {
 }
 
 /* The message is a string literal; its length comes from sizeof, so a NUL byte in it is kept. */
-static void al_trap_n(const char *code, const char *msg, uint32_t n, int line, int col) {
+static AL_ENDS void al_trap_n(const char *code, const char *msg, uint32_t n, int line, int col) {
     al_out e = al_trap_begin(code);
     al_put(&e, msg, n);
     al_trap_end(&e, line, col);
@@ -450,7 +465,7 @@ static void al_trap_n(const char *code, const char *msg, uint32_t n, int line, i
 
 #define AL_TRAP(code, msg, line, col) al_trap_n((code), (msg), (uint32_t)(sizeof(msg) - 1), (line), (col))
 
-static void al_overflow(const char *op, const char *type, int line, int col) {
+static AL_ENDS void al_overflow(const char *op, const char *type, int line, int col) {
     al_out e = al_trap_begin("R0001");
     const char *p;
     AL_PUTS(&e, "integer overflow: result of `");
@@ -540,7 +555,7 @@ static int al_shamt_u(uint64_t n, int bits, const char *type, int line, int col)
     return (int)n;
 }
 
-static void al_div_zero(const char *what, int line, int col) {
+static AL_ENDS void al_div_zero(const char *what, int line, int col) {
     al_out e = al_trap_begin("R0002");
     al_puts_c(&e, what);
     al_trap_end(&e, line, col);
@@ -3291,7 +3306,7 @@ static const double al_atanhi[4] = {
 static const double al_atanlo[4] = {
     2.26987774529616870924e-17, 3.06161699786838301793e-17, 1.39033110312309984516e-17, 6.12323399573676603587e-17,
 };
-static const double al_at[11] = {
+static const double al_atan_poly[11] = {
     3.33333333333329318027e-01, -1.99999999998764832476e-01, 1.42857142725034663711e-01, -1.11111104054623557880e-01,
     9.09088713343650656196e-02, -7.69187620504482999495e-02, 6.66107313738753120669e-02, -5.83357013379057348645e-02,
     4.97687799461593236017e-02, -3.65315727442169155270e-02, 1.62858201153657823623e-02,
@@ -3328,8 +3343,8 @@ static double al_m_atan(double x) {
     }
     z = al_rnd(x * x);
     w = al_rnd(z * z);
-    s1 = al_rnd(z * (al_at[0] + al_rnd(w * (al_at[2] + al_rnd(w * (al_at[4] + al_rnd(w * (al_at[6] + al_rnd(w * (al_at[8] + al_rnd(w * al_at[10])))))))))));
-    s2 = al_rnd(w * (al_at[1] + al_rnd(w * (al_at[3] + al_rnd(w * (al_at[5] + al_rnd(w * (al_at[7] + al_rnd(w * al_at[9])))))))));
+    s1 = al_rnd(z * (al_atan_poly[0] + al_rnd(w * (al_atan_poly[2] + al_rnd(w * (al_atan_poly[4] + al_rnd(w * (al_atan_poly[6] + al_rnd(w * (al_atan_poly[8] + al_rnd(w * al_atan_poly[10])))))))))));
+    s2 = al_rnd(w * (al_atan_poly[1] + al_rnd(w * (al_atan_poly[3] + al_rnd(w * (al_atan_poly[5] + al_rnd(w * (al_atan_poly[7] + al_rnd(w * al_atan_poly[9])))))))));
     if (id < 0) return x - al_rnd(x * (s1 + s2));
     z = al_atanhi[id] - ((al_rnd(x * (s1 + s2)) - al_atanlo[id]) - x);
     return hx < 0 ? -z : z;

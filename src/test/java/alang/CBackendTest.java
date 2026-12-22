@@ -144,7 +144,7 @@ class CBackendTest {
 
     private static List<String[]> compilers() {
         List<String[]> out = new ArrayList<>();
-        String[] flags = {"-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function"};
+        String[] flags = {"-std=c99", "-pedantic", "-Wall", "-Wextra", "-Werror"};
         if (available("gcc")) out.add(concat(new String[] {"gcc", "-O2"}, flags));
         if (available("clang")) {
             out.add(concat(new String[] {"clang", "-O0"}, flags));
@@ -418,6 +418,65 @@ class CBackendTest {
                 closeAll(builds);
             }
         }));
+    }
+
+    /**
+     * 64-bit arithmetic is compiled two ways, with the overflow builtins of GCC and Clang and, elsewhere or with
+     * -DAL_PORTABLE, in portable C: at the edges of i64 and u64, both must give or trap what the interpreter does.
+     */
+    @TestFactory
+    Stream<DynamicTest> arithmeticAtTheEdges() {
+        String program = """
+            struct Sum { op: str[1], a: i64, b: i64, x: u64, y: u64 }
+
+            fn main(s: Sum) {
+                if s.op == "+" {
+                    print(s.a + s.b);
+                } else if s.op == "-" {
+                    print(s.a - s.b);
+                } else if s.op == "*" {
+                    print(s.a * s.b);
+                } else {
+                    print(s.x * s.y);
+                }
+            }
+            """;
+        List<String> inputs = new ArrayList<>();
+        String min = "-9223372036854775808", max = "9223372036854775807";
+        String[] signed = {min, "-4294967296", "-1", "0", "2", "4294967296", max};
+        for (String op : List.of("+", "-", "*")) {
+            for (String a : signed) for (String b : signed) inputs.add(edge(op, a, b, "0", "0"));
+        }
+        String[] unsigned = {"0", "2", "4294967296", "9223372036854775808", "18446744073709551615"};
+        for (String x : unsigned) for (String y : unsigned) inputs.add(edge("u", "0", "0", x, y));
+        return Stream.of("", "-DAL_PORTABLE").flatMap(way -> compilers().stream().map(cc -> Harness.dynamicTest(
+            String.join(" ", cc) + " " + way, COMPILE_AND_RUN_TIMEOUT, () -> {
+                Frontend.Result r = Frontend.compile(new Source("edges.al", program), Checker.DEFAULT_MAX_STACK);
+                assertTrue(r.ok(), () -> r.diags().renderText());
+                Path dir = Files.createTempDirectory("alang-c");
+                Files.writeString(dir.resolve("prog.c"), CGen.generate(r.program()), StandardCharsets.UTF_8);
+                List<String> cmd = new ArrayList<>(List.of(cc));
+                if (!way.isEmpty()) cmd.add(way);
+                cmd.addAll(List.of("-o", prog(0), "prog.c"));
+                cmd.addAll(libm(cc[0]));
+                Proc build = exec(dir, cmd.toArray(new String[0]));
+                assertEquals(0, build.exit(), build::stderr);
+                for (String input : inputs) {
+                    byte[] in = input.getBytes(StandardCharsets.UTF_8);
+                    Harness.Run expected = Harness.runMain(r, in);
+                    Proc run = exec(dir, in, dir.resolve(prog(0)).toString());
+                    assertEquals(expected.stdout(), run.stdout(), input);
+                    assertEquals(expected.trap() == null ? 0 : 1, run.exit(), input);
+                    if (expected.trap() != null) {
+                        assertTrue(run.stderr().startsWith("trap[R0001]: " + new String(expected.trap().messageBytes(),
+                            StandardCharsets.UTF_8) + "\n"), input + "\n" + run.stderr());
+                    }
+                }
+            })));
+    }
+
+    private static String edge(String op, String a, String b, String x, String y) {
+        return "{\"op\": \"" + op + "\", \"a\": " + a + ", \"b\": " + b + ", \"x\": " + x + ", \"y\": " + y + "}";
     }
 
     /**
