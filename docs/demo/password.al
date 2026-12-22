@@ -11,7 +11,9 @@ struct Report {
 
 /// Rates a password from 0 to 5: one point each for 12+ bytes,
 /// a lowercase letter, an uppercase letter, a digit and a symbol.
-tool fn rate_password(password: str[64]) -> Report {
+tool fn rate_password(password: str[64]) -> Report
+    ensures result.score >= 0 and result.score <= 5
+{
     var lower: bool = false;
     var upper: bool = false;
     var digit: bool = false;
@@ -44,7 +46,7 @@ tool fn rate_password(password: str[64]) -> Report {
 
 fn main() {
     let r: Report = rate_password("correct-Horse-42");
-    print("score: ", r.score);
+    print(f"score: {r.score}");
 }
 
 test "short lowercase password is weak" {

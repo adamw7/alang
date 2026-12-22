@@ -5,7 +5,7 @@
 // The session is scripted, but nothing alang prints is: this script copies draft.al (Claude's first
 // draft) and then password.al (the fixed file) into a scratch directory as password.al, runs every
 // command the video shows there, and fails if an outcome changes (a draft that stops failing, a test
-// that stops passing). The narration quotes numbers from those outputs. scene.html draws one frame
+// that stops passing, a check that `alang verify` no longer proves). The narration quotes numbers from those outputs. scene.html draws one frame
 // as a pure function of time and holds each moment until its narration has been said; video.js
 // (shared with make_why.js) has Playwright screenshot each frame and ffmpeg encode them with the mixed,
 // loudness-normalized narration.
@@ -50,6 +50,7 @@ function collect() {
       check1,
       check2: expect('check password.al', alang(dir, ['check', 'password.al']), 0),
       test: expect('test', alang(dir, ['test', 'password.al']), 0),
+      verify: expect('verify', alang(dir, ['verify', 'password.al']), 0),
       run: expect('run', alang(dir, ['run', 'password.al']), 0),
       call: expect('call', alang(dir, ['call', 'password.al', 'rate_password', CALL_ARGS]), 0),
     };
@@ -72,6 +73,9 @@ function narration(data) {
   const codes = data.diagnostics.map((d) => d.code).sort();
   if (codes.join() !== 'E0203,E0205') throw new Error(`narration: the draft's errors are now ${codes}`);
   const stack = find(data.outputs.check2, /worst-case stack (\d+) B/, 'stack bound');
+  const steps = find(data.outputs.check2, /per call: rate_password (\d+)/, 'step bound');
+  const [, proved, checks] = data.outputs.verify.match(/^verify: (\d+) of (\d+) check\(s\) proved$/m) || [];
+  if (!proved || proved !== checks) throw new Error(`narration: not every check is proved in\n${data.outputs.verify}`);
   const score = find(data.outputs.run, /^score: (\d+)$/m, 'score');
   const called = JSON.parse(data.outputs.call).result;
   return {
@@ -80,20 +84,21 @@ function narration(data) {
     ask: 'We ask Claude for a password strength checker: a tool other agents can call, with tests.',
     read: "Claude first reads AGENTS.md, the repository's guide for agents: explicit types, fixed-size "
       + 'strings, no heap, no recursion.',
-    write: 'Then it writes the program: an enum for the verdict, a struct for the report, and a function marked '
-      + 'as a tool, with a doc comment so agents can discover it. Two tests go at the end.',
+    write: 'Then it writes the program: an enum, a struct, and a function marked as a tool, with a doc comment so '
+      + 'agents can discover it. Its ensures clause promises a score from 0 to 5. Two tests go at the end.',
     errors: 'Next, Claude runs alang check. The draft has two mistakes, each reported with a code, the exact '
       + 'line and a hint. E0205: score was declared with let, so it cannot change. E0203: a plus sign cannot '
       + 'join a string and a number.',
-    fix: 'Claude follows the hints. score becomes a var, and print gets its values separately, so nothing '
-      + 'needs joining.',
-    clean: `The second check is clean, and it bounds memory too: no heap at all, and at most ${stack} bytes of stack.`,
-    test: 'Both tests pass. ALang is deterministic, so they pass the same way on every run and every machine.',
+    fix: 'So score becomes a var, and the message becomes an f-string.',
+    clean: `The second check is clean, and it bounds every run: no heap, at most ${stack} bytes of `
+      + `stack, and at most ${steps} steps for any call of the tool.`,
+    test: 'Both tests pass, and they pass the same way on every run and every machine.',
+    verify: 'Tests try two passwords. alang verify covers them all: it proves that no input can break the promise '
+      + `or overflow the score. ${proved} of ${checks} checks proved.`,
     run: `Running main prints a score of ${score} for a long, mixed password.`,
     call: 'And because rate_password is a tool, any agent can call it with JSON. hunter2 scores '
       + `${called.score} out of 5, and is rated ${String(called.strength).toLowerCase()}.`,
-    done: "That's the whole loop: ask, write, check, fix from the hint, test and call. The diagnostics do most "
-      + 'of the steering.',
+    done: "That's the whole loop, and the diagnostics do most of the steering.",
     end: 'To try it yourself, clone the ALang repository and point Claude at AGENTS.md.',
   };
 }
@@ -102,7 +107,7 @@ function narration(data) {
 // and error codes as words.
 function spoken(caption) {
   return caption
-    .replace(/\balang check\b/g, 'A-Lang check')
+    .replace(/\balang (check|verify)\b/g, 'A-Lang $1')
     .replace(/\bALang\b/g, 'A-Lang')
     .replace(/\bAGENTS\.md\b/g, 'AGENTS dot M D')
     .replace(/\bE(\d)(\d)(\d)(\d)\b/g, 'E $1 $2 $3 $4')

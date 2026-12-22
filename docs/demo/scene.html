@@ -180,7 +180,7 @@ function tokenize(line) {
     const rest = line.slice(i);
     let m, cls = 'p';
     if ((m = rest.match(/^\/\/.*/))) cls = 'c';
-    else if ((m = rest.match(/^"(?:[^"\\]|\\.)*"/)) || (m = rest.match(/^'(?:[^'\\]|\\.)+'/))) cls = 's';
+    else if ((m = rest.match(/^f?"(?:[^"\\]|\\.)*"/)) || (m = rest.match(/^'(?:[^'\\]|\\.)+'/))) cls = 's';
     else if ((m = rest.match(/^\d+(?:\.\d+)?/))) cls = 'n';
     else if ((m = rest.match(/^[A-Za-z_]\w*/))) {
       const w = m[0];
@@ -229,7 +229,7 @@ const findLine = (re) => fixed.findIndex((l) => re.test(l));
 // ---------------------------------------------------------------- timeline (seconds)
 const CPS_TYPE = 30, CPS_TEXT = 70, CPS_CODE = 330;
 let codeCps = CPS_CODE;
-const STEPS = ['Ask', 'Write', 'Check', 'Fix', 'Test', 'Run', 'Call'];
+const STEPS = ['Ask', 'Write', 'Check', 'Fix', 'Test', 'Prove', 'Run', 'Call'];
 const steps = [], spin = [], blocks = [], ev = {};
 let T = 0;
 
@@ -298,19 +298,23 @@ waitVoice(0.5);
 ev.errors = bashCue('bin/alang check password.al', 'check1', 2, 'Checking', 'err', 'errors', 4.4).tRes;
 const diagnostics = D.diagnostics.slice().sort((a, b) => a.line - b.line);
 cue('fix');
-say('Two errors, each with a hint: `score` has to be `var` to change, and `+` does not join strings. `print` takes several values, so no join is needed.');
+say('Two errors, each with a hint: `score` has to be `var` to change, and `+` does not join strings. An f-string builds the message.');
 const update = tool({ name: 'Update', arg: 'password.al', step: 3, verb: 'Editing', wait: 0.6, hold: 1.9, res: { kind: 'diff' } });
 ev.fix = changed.map((_, k) => update.tRes + 0.35 * k);
 waitVoice(0.5);
 ev.clean = bashCue('bin/alang check password.al', 'check2', 2, 'Checking', 'ok', 'clean', 1.5).tRes;
 ev.tests = bashCue('bin/alang test password.al', 'test', 4, 'Testing', 'ok', 'test', 1.9).tRes;
-ev.run = bashCue('bin/alang run password.al', 'run', 5, 'Running', 'ok', 'run', 1.3).tRes;
-const call = bashCue(`bin/alang call password.al rate_password '${D.callArgs}'`, 'call', 6, 'Calling', 'ok', 'call', 2.3);
+const verify = bashCue('bin/alang verify password.al', 'verify', 5, 'Proving', 'ok', 'verify', 2.3);
+ev.verifyStart = verify.t0;
+ev.verify = verify.tRes;
+ev.runStart = T;
+ev.run = bashCue('bin/alang run password.al', 'run', 6, 'Running', 'ok', 'run', 1.3).tRes;
+const call = bashCue(`bin/alang call password.al rate_password '${D.callArgs}'`, 'call', 7, 'Calling', 'ok', 'call', 2.3);
 ev.callStart = call.t0;
 ev.call = call.tRes;
 ev.done = T;
 cue('done');
-say('Done. `password.al` passes `check` and both tests, and `rate_password` is a JSON tool any agent can call; `bin/alang tools password.al` prints its schema.');
+say('Done. `password.al` passes `check` and both tests, `verify` proves its contract for every input, and `rate_password` is a JSON tool any agent can call; `bin/alang tools password.al` prints its schema.');
 T += 3.2;
 waitVoice(0.8);
 ev.endIn = T;
@@ -325,6 +329,7 @@ window.CUES = cues;
 const LH = 24, PAD = 14;
 const MAIN_LINE = findLine(/^fn main\(/);
 const TOOL_LINE = findLine(/^tool fn /);
+const CONTRACT_LINE = findLine(/^    ensures /);
 // Lines of every `test "..." { }` block: from its header to the closing brace at column 0.
 const TEST_LINES = new Set();
 fixed.forEach((l, i) => {
@@ -381,6 +386,11 @@ function renderEditor(t) {
       const a = 1 - clamp((t - ev.tests) / 2.4, 0, 1);
       if (a > 0) bg = `rgba(143,207,126,${(0.18 * a).toFixed(3)})`;
     }
+    if (t >= ev.verify && i === CONTRACT_LINE) {
+      mark = '<span class="mark ok sym">✓</span>';
+      const a = 1 - clamp((t - ev.verify) / 5, 0, 1);
+      if (a > 0) bg = `rgba(143,207,126,${(0.30 * a).toFixed(3)})`;
+    }
     if (t >= ev.run && i === MAIN_LINE) mark = '<span class="mark ok sym">▶</span>';
     if (t >= ev.call && (i === TOOL_LINE || i === TOOL_LINE - 1 || i === TOOL_LINE - 2)) {
       const a = 1 - clamp((t - ev.call) / 3.2, 0, 1);
@@ -392,11 +402,13 @@ function renderEditor(t) {
   }
   const inner = $('codeInner');
   inner.innerHTML = html;
-  // Scroll: follow the caret while writing, stay at the bottom, then show the tool fn for the call.
+  // Scroll: follow the caret while writing, stay at the bottom, but show the tool fn while its
+  // contract is proved and for the call.
   const clientH = code.clientHeight;
   let y = scrollFor(writing ? curLine : draft.length - 1, clientH, draft.length);
   const toTool = Math.max(0, TOOL_LINE - 3) * LH + PAD;
-  if (t >= ev.callStart) y = y + (toTool - y) * ease((t - ev.callStart) / 0.8);
+  const shift = (t0) => ease((t - t0) / 0.8);
+  y += (toTool - y) * (shift(ev.verifyStart) - shift(ev.runStart) + shift(ev.callStart));
   y = Math.round(y);
   inner.style.transform = `translateY(${-y}px)`;
   return html + y;
@@ -435,9 +447,10 @@ function colorAlang(line) {
   if ((m = line.match(/^(\s*= hint:)(.*)$/))) return `<span class="cyan">${esc(m[1])}${esc(m[2])}</span>`;
   if (/^check failed/.test(line)) return `<span class="bad">${esc(line)}</span>`;
   if ((m = line.match(/^ok:(.*)$/))) return `<span class="ok">ok:</span>${esc(m[1])}`;
-  if (/^memory:/.test(line)) return `<span class="dim">${esc(line)}</span>`;
+  if (/^(memory|steps):/.test(line)) return `<span class="dim">${esc(line)}</span>`;
   if ((m = line.match(/^(test ".*" \.\.\. )ok$/))) return `${esc(m[1])}<span class="ok">ok</span>`;
   if (/^\d+ test\(s\): \d+ passed, 0 failed$/.test(line)) return `<span class="ok">${esc(line)}</span>`;
+  if ((m = line.match(/^(verify: )(\d+) of \2 check\(s\) proved$/))) return `<span class="ok">${esc(line)}</span>`;
   if (/^[{[]/.test(line)) return colorJson(line);
   return esc(line);
 }
@@ -526,7 +539,7 @@ function renderOverlay(t) {
     o.style.display = 'flex';
     o.innerHTML = `<div class="kicker" style="${rise(0.1)}">ALang × Claude Code</div>`
       + `<div class="h1" style="${rise(0.3)}">Build an app in ALang with Claude</div>`
-      + `<div class="sub" style="${rise(0.5)}">A password strength checker, start to finish: write, check, fix, test, call.</div>`
+      + `<div class="sub" style="${rise(0.5)}">A password strength checker, start to finish: write, check, fix, test, prove, call.</div>`
       + `<div class="foot" style="${rise(0.9)}">A scripted session replayed · every alang command and its output is real</div>`;
     return 'title' + o.innerHTML + o.style.opacity;
   }
@@ -537,7 +550,8 @@ function renderOverlay(t) {
       'Claude writes ALang, following <code>AGENTS.md</code>',
       '<code>alang check</code> answers with coded errors and fix hints',
       'Fix, re-check, until it is clean',
-      '<code>alang test</code> · <code>run</code> · <code>call</code> it as a JSON tool',
+      '<code>alang test</code> passes, <code>verify</code> proves the contract for every input',
+      '<code>alang run</code> · <code>call</code> it as a JSON tool',
     ];
     o.style.opacity = ease((t - ev.endIn) / 0.6).toFixed(3);
     o.style.display = 'flex';
