@@ -257,12 +257,19 @@ class HttpTransportTest {
     /** A refused request's log entry says why, as the client was told, and who sent it; a 401 whether a token came. */
     @Test
     void logsWhyARequestWasRefused() throws Exception {
+        // Each is logged after its answer, by a thread of its own: wait for its entry before sending the next, or
+        // the two entries can swap places.
         send("POST", "/mcp", "{}");
+        requestsTo("/mcp", 1);
         send("POST", "/mcp", "{}", "Authorization", "Bearer wrong");
+        requestsTo("/mcp", 2);
         post(null, "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"ping\"}");
+        requestsTo("/mcp", 3);
         send("GET", "/mcp", null, "Authorization", "Bearer " + TOKEN);
+        requestsTo("/mcp", 4);
         String session = initialize();
         post(session, "{\"jsonrpc\": \"2.0\", \"id\": 2, \"method\": \"no/such\"}");
+        requestsTo("/mcp", 7);
         post(session, "{\"jsonrpc\": \"2.0\", \"id\": 3, \"method\": \"tools/call\", \"params\": {\"name\": \"" + "x".repeat(500)
             + "\", \"arguments\": {}}}");
 
