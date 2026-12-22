@@ -1910,6 +1910,10 @@ let t: i32 = midpoint(2_000_000_000, 2_100_000_000);  // E0901: the + in midpoin
   file needs none of the compiler's runtime helpers (`__udivti3`, ...), which Clang targeting MSVC lacks.
 - Expressions are lowered to statements so the ALang evaluation order is kept exactly, with every check
   (overflow, bounds, contracts, loop limits) and identical trap messages.
+- Only what the program reaches is written: a function, type or constant that `main` never leads to, of the program
+  or of the runtime prelude, is left out, so a small program is a small file (`examples/hello.al`: 7 KB).
+- 64-bit arithmetic checks for overflow with the builtins of GCC and Clang on 64-bit targets, and in portable C
+  elsewhere or with `-DAL_PORTABLE`; both behave the same.
 - The runtime prelude formats numbers itself (floats exactly, with big-number arithmetic), so output is
   byte-identical to the interpreter's.
 - A `host fn` (§10.1) calls `int al_host(const char *name, const uint8_t *args, uint32_t args_len, uint8_t

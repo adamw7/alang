@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
  *   <li>Deterministic: expressions are lowered to statements so evaluation order is exactly the
  *       ALang order (left to right; the right-hand side before the assignment target), and all
  *       checks and formatting match the reference interpreter byte for byte.</li>
+ *   <li>Small: only what the program reaches of the prelude and of its own functions is written (see {@link Pruner}).</li>
  *   <li>Output is a pure function of the program: names and ordering never depend on hashing.</li>
  * </ul>
  */
@@ -126,7 +127,6 @@ public final class CGen {
         sb.append("int main(void) {\n");
         sb.append("    al_source_path = ").append(cString(source.path.getBytes(StandardCharsets.UTF_8))).append(";\n");
         if (!imported.isEmpty()) sb.append("    al_import_paths = al_imported;\n");
-        for (ConstDecl c : program.itemsOf(ConstDecl.class)) sb.append("    (void)").append(constRef(c)).append(";\n");
         if (main != null) {
             List<String> args = new ArrayList<>();
             if (!main.paramVars.isEmpty() && !(main.paramVars.get(0).type instanceof Type.Str)) {
@@ -160,7 +160,7 @@ public final class CGen {
             sb.append("    al_f_main(").append(String.join(", ", args)).append(");\n");
         }
         sb.append("    al_flush();\n    return 0;\n}\n");
-        return sb.toString();
+        return Pruner.prune(sb.toString());
     }
 
     private static String prelude() {
@@ -193,19 +193,37 @@ public final class CGen {
      */
     private static final String ARITH_I64 = """
         static int64_t al_add_i64(int64_t a, int64_t b, int line, int col) {
+        #ifdef AL_OVERFLOW_BUILTINS
+            int64_t r;
+            if (__builtin_add_overflow(a, b, &r)) al_overflow("+", "i64", line, col);
+            return r;
+        #else
             if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) al_overflow("+", "i64", line, col);
             return a + b;
+        #endif
         }
         static int64_t al_sub_i64(int64_t a, int64_t b, int line, int col) {
+        #ifdef AL_OVERFLOW_BUILTINS
+            int64_t r;
+            if (__builtin_sub_overflow(a, b, &r)) al_overflow("-", "i64", line, col);
+            return r;
+        #else
             if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) al_overflow("-", "i64", line, col);
             return a - b;
+        #endif
         }
         static int64_t al_mul_i64(int64_t a, int64_t b, int line, int col) {
+        #ifdef AL_OVERFLOW_BUILTINS
+            int64_t r;
+            if (__builtin_mul_overflow(a, b, &r)) al_overflow("*", "i64", line, col);
+            return r;
+        #else
             int bad;
             if (a > 0) bad = b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a;
             else bad = b > 0 ? a < INT64_MIN / b : (a != 0 && b < INT64_MAX / a);
             if (bad) al_overflow("*", "i64", line, col);
             return a * b;
+        #endif
         }
         """;
 
@@ -219,8 +237,14 @@ public final class CGen {
             return a - b;
         }
         static uint64_t al_mul_u64(uint64_t a, uint64_t b, int line, int col) {
+        #ifdef AL_OVERFLOW_BUILTINS
+            uint64_t r;
+            if (__builtin_mul_overflow(a, b, &r)) al_overflow("*", "u64", line, col);
+            return r;
+        #else
             if (a != 0 && b > UINT64_MAX / a) al_overflow("*", "u64", line, col);
             return a * b;
+        #endif
         }
         """;
 
