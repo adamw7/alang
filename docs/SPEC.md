@@ -1914,6 +1914,8 @@ let t: i32 = midpoint(2_000_000_000, 2_100_000_000);  // E0901: the + in midpoin
   or of the runtime prelude, is left out, so a small program is a small file (`examples/hello.al`: 7 KB).
 - 64-bit arithmetic checks for overflow with the builtins of GCC and Clang on 64-bit targets, and in portable C
   elsewhere or with `-DAL_PORTABLE`; both behave the same.
+- The arrays, structs and strs that a statement makes on the way to its result are in a block of their own, so a C
+  compiler that optimizes gives their stack to the next statement: such a program takes less stack than `check` says.
 - The runtime prelude formats numbers itself (floats exactly, with big-number arithmetic), so output is
   byte-identical to the interpreter's.
 - A `host fn` (§10.1) calls `int al_host(const char *name, const uint8_t *args, uint32_t args_len, uint8_t

@@ -293,6 +293,9 @@ class CBackendTest {
             {"else_if_chain.al", chain.toString()},
             {"match_arms.al", arms.toString()},
             {"nested_loops.al", nestedLoops(127)},
+            {"nested_loops_of_temporaries.al", "fn total(xs: list[i64; 4]) -> i64 {\n    return sum(xs);\n}\n"
+                + nestedLoops(123).replace("c += 1;", "c += total([c, 1]);")},
+            {"nested_blocks_of_temporaries.al", nestedBlocks(123)},
             {"deep_not_contract.al", "fn main()\n    requires " + "not ".repeat(128) + "true\n{\n    print(\"ok\");\n}\n"},
             {"deep_conversion_contract.al", "fn main()\n    requires " + conversions(128) + " > 0.0\n{\n    print(\"ok\");\n}\n"},
         };
@@ -362,6 +365,53 @@ class CBackendTest {
     private static String nestedLoops(int depth) {
         return "fn main() {\n    var c: i64 = 0;\n" + "while c < 1 limit 2 {\n".repeat(depth) + "c += 1;\n"
             + "}\n".repeat(depth) + "print(c);\n}\n";
+    }
+
+    /** {@code depth} blocks, an assignment that makes a list in a temporary before and after the one inside each. */
+    private static String nestedBlocks(int depth) {
+        String add = "n += total([n, 1]);\n";
+        return "fn total(xs: list[i64; 4]) -> i64 {\n    return sum(xs) % 1000;\n}\nfn main() {\n    var n: i64 = 0;\n"
+            + ("if n >= 0 {\n" + add).repeat(depth) + (add + "}\n").repeat(depth) + "print(n);\n}\n";
+    }
+
+    /**
+     * The aggregate temporaries of one statement are in a block of their own, so an optimizing compiler gives the
+     * same stack to those of the next: 200 statements that each make a list of 8 KB run in a stack of 256 KB.
+     */
+    @TestFactory
+    Stream<DynamicTest> statementsShareTheStackOfTheirTemporaries() {
+        StringBuilder sb = new StringBuilder("""
+            fn total(xs: list[i64; 1024], scale: i64) -> i64 {
+                var t: i64 = 0;
+                for x in xs {
+                    t += x * scale;
+                }
+                return t;
+            }
+
+            fn main() {
+                var n: i64 = 1;
+            """);
+        for (int i = 0; i < 100; i++) {
+            sb.append("    n = total([n, ").append(i).append("], 3) % 1000;\n");
+            sb.append("    let m").append(i).append(": i64 = total([n], 5);\n    n += m").append(i).append(";\n");
+        }
+        sb.append("    print(n);\n}\n");
+        return Stream.of("gcc", "clang").filter(CBackendTest::available).map(cc -> Harness.dynamicTest(cc, COMPILE_AND_RUN_TIMEOUT, () -> {
+            assumeTrue(!WINDOWS && available("sh"), "the shell sets the stack");
+            Frontend.Result r = Frontend.compile(new Source("temporaries.al", sb.toString()), Checker.DEFAULT_MAX_STACK);
+            assertTrue(r.ok(), () -> r.diags().renderText());
+            assertTrue(r.check().memory().maxStack() > 200 * 8192, "the bound counts every temporary");
+            Path dir = Files.createTempDirectory("alang-stack");
+            Files.writeString(dir.resolve("prog.c"), CGen.generate(r.program()), StandardCharsets.UTF_8);
+            List<String> cmd = new ArrayList<>(List.of(cc, "-O2", "-std=c99", "-o", prog(0), "prog.c"));
+            cmd.addAll(libm(cc));
+            Proc build = exec(dir, cmd.toArray(new String[0]));
+            assertEquals(0, build.exit(), build::stderr);
+            Proc run = exec(dir, "sh", "-c", "ulimit -s 256 && exec ./" + prog(0));
+            assertEquals(0, run.exit(), run.stderr());
+            assertEquals(Harness.runMain(r).stdout(), run.stdout());
+        }));
     }
 
     /**

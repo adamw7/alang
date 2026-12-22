@@ -19,8 +19,8 @@ import java.util.List;
  * place in the value; and the pieces of {@code for x in split(s, sep)}, made one at a time in the loop
  * variable. The temporaries of all statements are added up, not just those
  * of the largest one: the C backend gives each temporary its own variable, and a C compiler need not
- * reuse a variable's stack slot for another once it is dead (clang -O0 never does), so they can all be
- * on the stack at once. Scalars are not counted, and a value a statement then stores counts both as the
+ * reuse a variable's stack slot for another once its block has ended (clang -O0 never does), so they can all
+ * be on the stack at once. Scalars are not counted, and a value a statement then stores counts both as the
  * temporary and as the variable, so the figure errs on the high side.
  */
 final class Temporaries {

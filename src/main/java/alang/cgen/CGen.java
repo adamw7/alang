@@ -51,6 +51,16 @@ public final class CGen {
     private StringBuilder out;
     int indent;
     private int tmpCount;
+    /** The last temporary {@link #tmp} declared: its name, C type and value, and where its line starts and ends in out. */
+    private String lastTmp;
+    private String lastType;
+    private String lastInit;
+    private int lastStart;
+    private int lastEnd;
+    /** Whether the statement being generated has declared an aggregate temporary outside of any block of its own. */
+    private boolean aggregateTmp;
+    /** The deepest indentation since {@link #ownBlock} last looked: how many braces deep the C is. */
+    private int deepest;
     /**
      * Where the value being lowered is built (see {@link Expr#builtInPlace}), until the builtin, call or literal that
      * makes it takes it, before lowering any of its parts.
@@ -1274,6 +1284,7 @@ public final class CGen {
         out = new StringBuilder();
         indent = 1;
         tmpCount = 0;
+        lastTmp = null;
         boolean exitLabel = !f.ensures.isEmpty();
         // A parameter the body does not read, as in a stand-in a test binds a host fn to, is no warning in C.
         for (int i = 0; i < f.paramVars.size(); i++) {
@@ -1303,7 +1314,7 @@ public final class CGen {
                 close("}");
             }
             if (f.resultVar != null) emit("return " + cName(f.resultVar) + ";");
-        } else if (!(f.ret instanceof Type.Void)) {
+        } else if (!(f.ret instanceof Type.Void) && !(f.body != null && !f.body.stmts().isEmpty() && f.body.stmts().getLast() instanceof Return)) {
             emit("return " + zero(f.ret) + "; /* unreachable: every path returns */");
         }
         bodies.append(signature(f)).append(" {\n").append(out).append("}\n\n");
@@ -1322,6 +1333,7 @@ public final class CGen {
     }
 
     void emit(String line) {
+        deepest = Math.max(deepest, indent);
         out.append("    ".repeat(indent)).append(line).append('\n');
     }
 
@@ -1406,8 +1418,52 @@ public final class CGen {
 
     String tmp(Type t, String init) {
         String name = fresh();
-        emit(ct(t) + " " + name + " = " + init + ";");
+        String type = ct(t);
+        int start = out.length();
+        emit(type + " " + name + " = " + init + ";");
+        lastTmp = name;
+        lastType = type;
+        lastInit = init;
+        lastStart = start;
+        lastEnd = out.length();
+        if (Type.isAggregate(t)) aggregateTmp = true;
         return name;
+    }
+
+    /** Whether v is a temporary of type t that the last line written declares: nothing has read it yet. */
+    private boolean justMade(String v, Type t) {
+        return v.equals(lastTmp) && out.length() == lastEnd && ct(t).equals(lastType);
+    }
+
+    /**
+     * The value of v, a number or bool of type t that is about to be stored or returned: when v is a temporary made just
+     * now, the expression it was made from, whose declaration is taken back.
+     */
+    private String unnamed(String v, Type t) {
+        if (Type.isAggregate(t) || !justMade(v, t)) return v;
+        out.setLength(lastStart);
+        lastTmp = null;
+        return lastInit;
+    }
+
+    /** Clang accepts 256 nested braces, and the nesting limit takes up to 255 (two per loop): past this, no block is added. */
+    private static final int MAX_SCOPE_DEPTH = 200;
+
+    /**
+     * Puts what was written from {@code start} on, a whole statement, in a block of its own if it made an aggregate
+     * temporary, so that the C compiler can give the stack the temporary takes to the statements after it. What was
+     * written may declare no variable that a later statement reads.
+     */
+    private void ownBlock(int start) {
+        if (!aggregateTmp || deepest >= MAX_SCOPE_DEPTH) return;
+        String text = out.substring(start, out.length() - 1);
+        out.setLength(start);
+        lastTmp = null;
+        open("{");
+        String margin = "    ";
+        out.append(margin).append(text.replace("\n", "\n" + margin)).append('\n');
+        close("}");
+        deepest++;
     }
 
     // =================================================================== statements
@@ -1423,6 +1479,19 @@ public final class CGen {
     }
 
     private void stmt(Stmt s) {
+        boolean outerTmp = aggregateTmp;
+        int outerDeepest = deepest;
+        aggregateTmp = false;
+        deepest = indent;
+        int start = out.length();
+        statement(s);
+        // A let declares variables that later statements read; the others that have expressions make blocks themselves.
+        if (s instanceof Assign || s instanceof Assert || s instanceof ExprStmt) ownBlock(start);
+        aggregateTmp = outerTmp;
+        deepest = Math.max(outerDeepest, deepest);
+    }
+
+    private void statement(Stmt s) {
         switch (s) {
             case Let l -> {
                 String name = cName(l.var);
@@ -1432,7 +1501,16 @@ public final class CGen {
                     // Widened straight into the variable.
                     coerce(lower(l.init), l.init.type, l.var.type, new Into(name, false));
                 } else {
-                    emit(ct(l.var.type) + " " + name + " = " + lower(l.init) + ";");
+                    int start = out.length();
+                    String v = unnamed(lower(l.init), l.var.type);
+                    if (aggregateTmp && !Type.isAggregate(l.var.type) && deepest < MAX_SCOPE_DEPTH) {
+                        // The variable is declared before the block that computes it.
+                        emit(name + " = " + v + ";");
+                        ownBlock(start);
+                        out.insert(start, "    ".repeat(indent) + ct(l.var.type) + " " + name + ";\n");
+                    } else {
+                        emit(ct(l.var.type) + " " + name + " = " + v + ";");
+                    }
                 }
                 emit("(void)" + cName(l.var) + ";");
             }
@@ -1472,7 +1550,7 @@ public final class CGen {
                     emit("return;");
                     return;
                 }
-                returnValue(r.value == null ? null : coerce(lower(r.value), r.value.type, fn.ret));
+                returnValue(r.value == null ? null : unnamed(coerce(lower(r.value), r.value.type, fn.ret), fn.ret));
             }
             case Assert a -> assertStmt(a);
             case ExprStmt e -> {
@@ -1642,12 +1720,12 @@ public final class CGen {
         }
         if (a.op == null) {
             String target = lower(a.target);
-            emit(target + " = " + coerce(v, a.value.type, t) + ";");
+            emit(target + " = " + unnamed(coerce(v, a.value.type, t), t) + ";");
             return;
         }
-        String vt = tmp(a.value.type, v);
+        // Finding the target changes nothing that the value reads.
         String target = lower(a.target);
-        emit(target + " = " + arith(a.op, Type.kind(t), Type.kind(a.value.type), target, vt, a.span) + ";");
+        emit(target + " = " + arith(a.op, Type.kind(t), Type.kind(a.value.type), target, v, a.span) + ";");
     }
 
     /**
@@ -2380,7 +2458,7 @@ public final class CGen {
     /** Like {@link #lower} but guarantees an lvalue (needed to take addresses or format). */
     String lowerLvalue(Expr e) {
         String v = lower(e);
-        if (e.type instanceof Type.Prim) return tmp(e.type, v);
+        if (e.type instanceof Type.Prim && !justMade(v, e.type)) return tmp(e.type, v);
         return v;
     }
 
@@ -3032,10 +3110,11 @@ public final class CGen {
             String r = byAddress ? lowerLvalue(b.right) : lower(b.right);
             return tmp(Type.BOOL, compare(b, l, r));
         }
+        // The left operand is read after the right one is computed, which cannot change it: a call that changes a
+        // variable is never part of an expression (E0215).
         String l = lower(b.left);
-        String lt = Type.kind(b.left.type).isFloat ? l : tmp(b.left.type, l);
         String r = lower(b.right);
-        String v = arith(b.op, Type.kind(b.left.type), Type.kind(b.right.type), lt, r, b.span);
+        String v = arith(b.op, Type.kind(b.left.type), Type.kind(b.right.type), l, r, b.span);
         return tmp(b.type, v);
     }
 
