@@ -39,6 +39,8 @@ public final class Ast {
          * of a type), in the order the checker met them: each instance with known types. A function value is one of them.
          */
         public final List<FnDecl> functionValues = new ArrayList<>();
+        /** The file each import names, those of the imported files too; an import's span says which file it is in. */
+        public final Map<Import, Source> importedFiles = new LinkedHashMap<>();
 
         public Program(Source source, List<Item> items, List<Import> imports) {
             this(source, items, imports, List.of(source), Map.of(), Map.of());

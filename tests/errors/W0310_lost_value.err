@@ -1,0 +1,28 @@
+warning[W0310]: what is assigned to `x` here is never read
+ --> tests/errors/W0310_lost_value.al:8:5
+  |
+8 |     x = n * 2;
+  |     ^
+  = hint: on every path after it `x` gets another value or is not used: use the value, or remove the assignment
+
+warning[W0310]: what is assigned to `it.qty` here is never read
+  --> tests/errors/W0310_lost_value.al:16:5
+   |
+16 |     it.qty = q + 1;
+   |     ^^^^^^
+  = hint: on every path after it `it` gets another value or is not used: use the value, or remove the assignment
+
+warning[W0310]: `x` is assigned its own value, which changes nothing
+  --> tests/errors/W0310_lost_value.al:22:5
+   |
+22 |     x = x;
+   |     ^^^^^^
+  = hint: remove the assignment, or assign the value that was meant
+
+warning[W0310]: what is assigned to `seen` here is never read
+  --> tests/errors/W0310_lost_value.al:36:13
+   |
+36 |             seen = 100;
+   |             ^^^^
+  = hint: on every path after it `seen` gets another value or is not used: use the value, or remove the assignment
+

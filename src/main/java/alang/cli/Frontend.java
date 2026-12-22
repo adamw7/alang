@@ -104,6 +104,8 @@ public final class Frontend {
         final Map<String, Integer> ownScope = new HashMap<>();
         final Map<Source, Map<String, Integer>> aliases = new HashMap<>();
         final Map<Source, Integer> fileScopes = new HashMap<>();
+        /** The file each import names. */
+        final Map<Import, Source> importedFiles = new LinkedHashMap<>();
         /** Whether an import was reported, so that the program is not checked. */
         boolean failed;
         /** Whether the program imports more files than it may, which stops the loading at once. */
@@ -143,7 +145,9 @@ public final class Frontend {
                 files.add(p.program.source);
             }
             items.addAll(first.program.items);
-            return new Program(root, items, first.program.imports, files, aliases, fileScopes);
+            Program program = new Program(root, items, first.program.imports, files, aliases, fileScopes);
+            program.importedFiles.putAll(importedFiles);
+            return program;
         }
 
         /** Follows import {@code imp} of file {@code at}: reads and parses the file it names, unless read already. */
@@ -178,7 +182,10 @@ public final class Frontend {
                     "remove this import");
                 return false;
             }
-            if (read.containsKey(key)) return true;  // already read through another import
+            if (read.containsKey(key)) {  // already read through another import
+                importedFiles.put(imp, read.get(key));
+                return true;
+            }
             if (read.size() - 1 == MAX_IMPORTED_FILES) {
                 diags.error(Code.E0702, imp.span(), "a program can import at most " + MAX_IMPORTED_FILES + " files",
                     "join small files into larger ones");
@@ -188,6 +195,7 @@ public final class Frontend {
             Source src = readFile(file, from, imp, diags, imported);
             if (src == null) return false;
             read.put(key, src);
+            importedFiles.put(imp, src);
             diags.addFile(src);
             Parser.Parsed p = Parser.parse(src, diags, true);
             if (p == null) return false;

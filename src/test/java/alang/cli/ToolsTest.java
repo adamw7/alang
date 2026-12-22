@@ -12,6 +12,8 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -20,13 +22,24 @@ class ToolsTest {
     @TempDir
     Path dir;
 
-    /** The definitions `alang tools` prints for {@code program}, checked to be one line of JSON. */
+    /**
+     * The definitions `alang tools` prints for {@code program}, checked to be one line of JSON, without a diagnostic but
+     * for the warnings that a line `// expect: CODES` in it lists.
+     */
     private String tools(String program) throws IOException {
         Path p = dir.resolve("tools.al");
         Files.writeString(p, program, StandardCharsets.UTF_8);
         CliRun r = run("tools", p.toString());
         assertEquals(0, r.code(), r.err());
-        assertEquals("", r.err());
+        Matcher expect = Pattern.compile("// expect: (.*)").matcher(program);
+        if (expect.find()) {
+            TreeSet<String> codes = new TreeSet<>();
+            Matcher m = Pattern.compile("^(?:warning|error)\\[(\\w+)\\]", Pattern.MULTILINE).matcher(r.err());
+            while (m.find()) codes.add(m.group(1));
+            assertEquals(new TreeSet<>(List.of(expect.group(1).trim().split(" "))), codes, r.err());
+        } else {
+            assertEquals("", r.err());
+        }
         return r.out();
     }
 
@@ -142,6 +155,7 @@ class ToolsTest {
             tool fn f(x: i8) -> i8 requires x >= 5 requires x >= 2 requires x <= 10 requires x < 127 { return x; }
             """, "x"));
         assertEquals("{\"type\": \"integer\", \"minimum\": 0, \"maximum\": 18446744073709551614}", param("""
+            // expect: W0312
             tool fn f(x: u64) -> u64 requires x >= 0 and x < 18446744073709551615 { return x; }
             """, "x"));
     }
@@ -211,6 +225,7 @@ class ToolsTest {
             + "\"minLength\": 1}", param(program, "code"));
         // A length of at least 0 says nothing; one below 1 allows only the empty list.
         String bounds = """
+            // expect: W0312
             tool fn f(s: str[4], xs: list[i64; 4]) -> i64 requires len(s) >= 0 and len(xs) < 1 { return 0; }
             """;
         assertEquals("{\"type\": \"string\", \"maxLength\": 4, \"description\": \"UTF-8 text of at most 4 bytes\"}",
@@ -472,6 +487,7 @@ class ToolsTest {
     @Test
     void otherClausesAreOnlyDescribed() throws IOException {
         String program = """
+            // expect: W0312
             tool fn f(lo: i64, hi: i64, xs: [i64; 3], s: str[4]) -> i64
                 requires lo <= hi
                 requires lo > 0 or hi > 0

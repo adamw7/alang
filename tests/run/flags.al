@@ -40,7 +40,7 @@ fn main() {
     }
     let two: Option<set[Perm; 2]> = from_bits(7);
     print(two, " ", from_json_perms("[\"Write\", \"Read\"]"));
-    var none: set[Perm] = [];
+    let none: set[Perm] = [];
     print(complement(none), " ", to_bits(complement(complement(none))));
 }
 

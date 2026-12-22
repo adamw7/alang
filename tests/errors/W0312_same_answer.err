@@ -1,0 +1,119 @@
+warning[W0312]: `n >= 0` is always true: u8 is never below 0
+ --> tests/errors/W0312_same_answer.al:8:14
+  |
+8 |     requires n >= 0
+  |              ^^^^^^
+  = hint: compare with the bound that was meant, or remove the comparison
+
+warning[W0312]: `n < 0` is always false: u8 is never below 0
+  --> tests/errors/W0312_same_answer.al:10:8
+   |
+10 |     if n < 0 or n > 255 or 255 >= n {
+   |        ^^^^^
+  = hint: compare with the bound that was meant, or remove the comparison
+
+warning[W0312]: `n > 255` is always false: u8 goes from 0 to 255
+  --> tests/errors/W0312_same_answer.al:10:17
+   |
+10 |     if n < 0 or n > 255 or 255 >= n {
+   |                 ^^^^^^^
+  = hint: compare with the bound that was meant, or remove the comparison
+
+warning[W0312]: `255 >= n` is always true: u8 goes from 0 to 255
+  --> tests/errors/W0312_same_answer.al:10:28
+   |
+10 |     if n < 0 or n > 255 or 255 >= n {
+   |                            ^^^^^^^^
+  = hint: compare with the bound that was meant, or remove the comparison
+
+warning[W0312]: `len(xs) >= 0` is always true: a length is never below 0
+  --> tests/errors/W0312_same_answer.al:13:8
+   |
+13 |     if len(xs) >= 0 or len(xs) == -1 or 0 > len(xs) {
+   |        ^^^^^^^^^^^^
+  = hint: compare with the bound that was meant, or remove the comparison
+
+warning[W0312]: `len(xs) == -1` is always false: a length is never below 0
+  --> tests/errors/W0312_same_answer.al:13:24
+   |
+13 |     if len(xs) >= 0 or len(xs) == -1 or 0 > len(xs) {
+   |                        ^^^^^^^^^^^^^
+  = hint: compare with the bound that was meant, or remove the comparison
+
+warning[W0312]: `0 > len(xs)` is always false: a length is never below 0
+  --> tests/errors/W0312_same_answer.al:13:41
+   |
+13 |     if len(xs) >= 0 or len(xs) == -1 or 0 > len(xs) {
+   |                                         ^^^^^^^^^^^
+  = hint: compare with the bound that was meant, or remove the comparison
+
+warning[W0312]: `n <= u8.MAX` is always true: u8 goes from 0 to 255
+  --> tests/errors/W0312_same_answer.al:16:8
+   |
+16 |     if n <= u8.MAX or i > i64.MAX {
+   |        ^^^^^^^^^^^
+  = hint: compare with the bound that was meant, or remove the comparison
+
+warning[W0312]: `i > i64.MAX` is always false: i64 goes from -9223372036854775808 to 9223372036854775807
+  --> tests/errors/W0312_same_answer.al:16:23
+   |
+16 |     if n <= u8.MAX or i > i64.MAX {
+   |                       ^^^^^^^^^^^
+  = hint: compare with the bound that was meant, or remove the comparison
+
+warning[W0312]: `p.x == p.x` is always true: both sides are the same
+  --> tests/errors/W0312_same_answer.al:27:8
+   |
+27 |     if p.x == p.x or q.x < q.x or (ok and ok) {
+   |        ^^^^^^^^^^
+  = hint: compare with the value that was meant
+
+warning[W0312]: `q.x < q.x` is always false: both sides are the same
+  --> tests/errors/W0312_same_answer.al:27:22
+   |
+27 |     if p.x == p.x or q.x < q.x or (ok and ok) {
+   |                      ^^^^^^^^^
+  = hint: compare with the value that was meant
+
+warning[W0312]: both sides of `and` are `ok`
+  --> tests/errors/W0312_same_answer.al:27:36
+   |
+27 |     if p.x == p.x or q.x < q.x or (ok and ok) {
+   |                                    ^^^^^^^^^
+  = hint: write the other condition that was meant, or just one of them
+
+warning[W0312]: `x == x` compares a value with itself, which only tells whether it is NaN
+  --> tests/errors/W0312_same_answer.al:30:8
+   |
+30 |     if x == x or x != x or x < x or x == f64.NAN or f64.NAN != x {
+   |        ^^^^^^
+  = hint: ask with not is_nan(x)
+
+warning[W0312]: `x != x` compares a value with itself, which only tells whether it is NaN
+  --> tests/errors/W0312_same_answer.al:30:18
+   |
+30 |     if x == x or x != x or x < x or x == f64.NAN or f64.NAN != x {
+   |                  ^^^^^^
+  = hint: ask with is_nan(x)
+
+warning[W0312]: `x < x` is always false: both sides are the same
+  --> tests/errors/W0312_same_answer.al:30:28
+   |
+30 |     if x == x or x != x or x < x or x == f64.NAN or f64.NAN != x {
+   |                            ^^^^^
+  = hint: compare with the value that was meant
+
+warning[W0312]: `x == f64.NAN` is always false: NaN is not equal to, below or above anything
+  --> tests/errors/W0312_same_answer.al:30:37
+   |
+30 |     if x == x or x != x or x < x or x == f64.NAN or f64.NAN != x {
+   |                                     ^^^^^^^^^^^^
+  = hint: ask with is_nan(x)
+
+warning[W0312]: `f64.NAN != x` is always true: NaN is not equal to, below or above anything
+  --> tests/errors/W0312_same_answer.al:30:53
+   |
+30 |     if x == x or x != x or x < x or x == f64.NAN or f64.NAN != x {
+   |                                                     ^^^^^^^^^^^^
+  = hint: ask with is_nan(x)
+

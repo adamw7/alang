@@ -83,6 +83,13 @@ Codes are never reused for a different meaning.
 | [W0306](#w0306) | unused function |
 | [W0307](#w0307) | split or words may trap |
 | [W0308](#w0308) | host fn in uses never reached |
+| [W0309](#w0309) | needless var or mut |
+| [W0310](#w0310) | assigned value never read |
+| [W0311](#w0311) | unused declaration |
+| [W0312](#w0312) | comparison always the same |
+| [W0313](#w0313) | repeated condition |
+| [W0314](#w0314) | loop never repeats |
+| [W0315](#w0315) | unused label |
 | [R0001](#r0001) | integer overflow |
 | [R0002](#r0002) | division by zero |
 | [R0003](#r0003) | index out of bounds |
@@ -721,7 +728,7 @@ push(mut s, 'a');    // appends "a"
 
 ## W0304
 
-**unused variable**: A local variable or match binding is never used. Remove it; in a match pattern, write \_ in its place. Unused-code warnings (W0304-W0306) come once the program has no errors, and leave alone names that start with \_.
+**unused variable**: A local variable or match binding is never used. Remove it; in a match pattern, write \_ in its place. Unused-code warnings (W0304-W0306, W0309-W0315) come once the program has no errors, and leave alone names that start with \_.
 
 ```
 let total: i64 = 0;  // warning: never used
@@ -760,6 +767,70 @@ let ok: bool = try_split(mut parts, line, ',');  // false if it does not fit
 
 ```
 tool fn price(sku: str[16]) -> i64 uses stock, send {  // warning when it never reaches send
+```
+
+## W0309
+
+**needless var or mut**: A variable declared with `var` is never changed, or a function never changes a parameter it takes as `mut`. `let` tells a reader the value stays as it is; a parameter without `mut` tells a caller that the argument does, and takes one that is not a variable. `alang fix` writes `let`. Names that start with \_ are left alone.
+
+```
+var n: i64 = len(xs);  // warning when nothing changes n
+fn total(xs: mut list[i64; 8]) -> i64 {  // warning when it only reads xs
+```
+
+## W0310
+
+**assigned value never read**: An assignment's value is lost: on every path after it the variable gets another value, or is not read again; or the assignment gives a place its own value. Often the wrong variable is assigned, or a use of the value is missing. The value a `var` starts with is left alone, as every variable needs one.
+
+```
+total = price * count;  // warning: overwritten before it is read
+total = 0;
+x = x;                  // warning
+```
+
+## W0311
+
+**unused declaration**: A constant, struct, enum, type alias or interface of the file being checked is named nowhere, or none of the names an import brings is used. Remove it, or use it. Declarations of imported files, and of a file with no main or tool fn, are left alone, as other files may use them, except private ones; so are names that start with \_.
+
+```
+const LIMIT: i64 = 10;  // warning when nothing names LIMIT
+import "lib/text.al";   // warning when nothing of it is used
+```
+
+## W0312
+
+**comparison always the same**: A comparison gives the same answer whatever its variables hold: an unsigned integer or a length is never below 0, no integer is beyond the bounds of its type, a value equals itself, and NaN equals nothing, itself included. Often the wrong variable or bound is compared. Use is_nan(x) to ask for NaN. Also `a and a` and `a or a`, which are a.
+
+```
+if len(xs) >= 0 { }      // warning: always true; len(xs) > 0 was meant
+if a.x == a.x { }        // warning: always true
+if ratio == f64.NAN { }  // warning: always false
+```
+
+## W0313
+
+**repeated condition**: A condition of an if ... else if chain is the same as an earlier one, so its branch never runs: when it holds, the earlier branch was taken. Often a copy whose condition was not changed.
+
+```
+if n > 10 { return 2; } else if n > 10 { return 1; }  // warning: the second branch never runs
+```
+
+## W0314
+
+**loop never repeats**: Every path through the body of a loop leaves it, so it runs at most once. Often a return or break belongs inside an if. For code that runs at most once, use if; for the first element of a list, first(xs). Loops over a map, a set or the pieces of a text, which have no other way to take one element, are left alone.
+
+```
+for x in xs {
+    if x == want { return true; } else { return false; }  // warning: looks at the first x only
+}
+```
+
+## W0315
+
+**unused label**: A loop has a label that no break or continue in it names. Remove it, or name it where an outer loop was meant: a plain break leaves only the innermost loop.
+
+```
+outer: for row in grid {  // warning when no `break outer;` or `continue outer;` is in it
 ```
 
 ## R0001

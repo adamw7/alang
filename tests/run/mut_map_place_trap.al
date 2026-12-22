@@ -11,7 +11,7 @@ fn main(input: str[1]) {
     var lists: map[str[4], list[i64; 2]; 4] = [("a", [])];
     push(mut lists["a"], m["a"]);
     print(m, " ", lists, " ", cap(lists["a"]));
-    var zero: i64 = 0;
+    let zero: i64 = 0;
     set_to(mut m[opaque_str_1("b", input)], 1 / opaque_i64(zero, input));
 }
 

@@ -12,6 +12,13 @@ error[E0803]: `to` of host fn send takes no untrusted data, but this may come fr
    |                 ^^
   = hint: check the value and turn it into one of the program's own, e.g. match it against what you accept; mark the parameter `to: untrusted ...` if the host treats it as outside data; or, where that is intended, vouch for it with trust(...)
 
+warning[W0314]: this loop never repeats: every path through its body leaves it
+  --> tests/errors/E0803_untrusted_paths.al:59:5
+   |
+59 |     while let Option.Some(to) = first(parts) limit 1 {
+   |     ^^^^^
+  = hint: put what leaves the loop inside an if, or write if in place of while
+
 error[E0803]: `to` of host fn send takes no untrusted data, but this may come from the untrusted reply of fetch (line 20)
   --> tests/errors/E0803_untrusted_paths.al:60:21
    |

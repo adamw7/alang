@@ -1,0 +1,21 @@
+warning[W0314]: this loop never repeats: every path through its body leaves it
+ --> tests/errors/W0314_never_repeats.al:3:5
+  |
+3 |     for x in xs {
+  |     ^^^
+  = hint: put what leaves the loop inside an if, or take one element without a loop: first(xs)
+
+warning[W0314]: this loop never repeats: every path through its body leaves it
+  --> tests/errors/W0314_never_repeats.al:15:5
+   |
+15 |     while k > 0 limit 10 {
+   |     ^^^^^
+  = hint: put what leaves the loop inside an if, or write if in place of while
+
+warning[W0314]: this loop never repeats: every path through its body leaves it
+  --> tests/errors/W0314_never_repeats.al:28:5
+   |
+28 |     for i in 0..n {
+   |     ^^^
+  = hint: put what leaves the loop inside an if
+

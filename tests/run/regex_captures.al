@@ -118,7 +118,7 @@ test "captures" {
 }
 
 test "a list too short for the groups traps" traps R0004 {
-    var p: str[8] = "(a)(b)";
+    let p: str[8] = "(a)(b)";
     let m: Option<list[str[8]; 2]> = re_captures("ab", p);
     print(m);
 }
@@ -133,13 +133,13 @@ test "a start past the end traps" traps R0003 {
 }
 
 test "ten groups are fine" {
-    var p: str[32] = "(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)";
+    let p: str[32] = "(a)(a)(a)(a)(a)(a)(a)(a)(a)(a)";
     let m: Option<list[str[16]; 12]> = re_captures("aaaaaaaaaa", p);
     assert m != Option.None;
 }
 
 test "thirty-three groups are too many" traps R0013 {
-    var p: str[128] = repeat("(a)", 33);
+    let p: str[128] = repeat("(a)", 33);
     let s: str[64] = repeat("a", 33);
     let m: Option<list[str[8]; 40]> = re_captures(s, p);
     print(m);

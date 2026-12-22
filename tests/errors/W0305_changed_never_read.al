@@ -5,7 +5,7 @@ struct Item {
 }
 
 fn main() {
-    var items: list[Item; 4] = [Item(name: "a", qty: 1)];
+    let items: list[Item; 4] = [Item(name: "a", qty: 1)];
     var it: Item = items[0];
     it.qty += 1;
     var log: str[32] = "";

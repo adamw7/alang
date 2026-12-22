@@ -1,0 +1,23 @@
+warning[W0309]: `total` takes `xs` as `mut` but never changes it
+ --> tests/errors/W0309_needless_mut.al:2:10
+  |
+2 | fn total(xs: mut list[i64; _]) -> i64 {
+  |          ^^
+  = hint: remove `mut` here and in the calls: a parameter without it cannot change the caller's variable
+
+warning[W0309]: `never` is never changed
+  --> tests/errors/W0309_needless_mut.al:15:9
+   |
+15 |     var never: i64 = 3;
+   |         ^^^^^
+  = hint: declare it with let
+  = fix: replace `var` with `let`
+
+warning[W0309]: nothing this pattern names is ever changed
+  --> tests/errors/W0309_needless_mut.al:16:9
+   |
+16 |     var (a, b): (i64, i64) = (1, 2);
+   |         ^^^^^^
+  = hint: declare it with let
+  = fix: replace `var` with `let`
+

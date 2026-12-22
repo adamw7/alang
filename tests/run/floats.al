@@ -15,3 +15,6 @@ fn main() {
     print(f32(1e39), " ", f32(-1e39), " ", f32(1e-50));
     print([1.25, -0.5], " ", f64(9007199254740993), " ", f32(1e10));
 }
+
+// NaN is compared with itself on purpose:
+// expect: W0312

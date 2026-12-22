@@ -1,5 +1,5 @@
 fn main(input: str[1]) {
-    var p: str[16] = "a[b";
+    let p: str[16] = "a[b";
     print(glob_match(opaque_str_2("ab", input), opaque_str_16(p, input)));
 }
 

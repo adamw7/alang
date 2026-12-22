@@ -52,7 +52,7 @@ fn main() {
     let p: Shape = if half > 0.0 then Shape.Rect(1.0, half) else Shape.Empty;
     print(describe(p));
     // Only the branch that is taken runs.
-    var xs: list[i64; 2] = [10];
+    let xs: list[i64; 2] = [10];
     let first: i64 = if len(xs) > 0 then xs[0] else xs[5];
     print(first);
 }

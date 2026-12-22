@@ -1,4 +1,4 @@
-fn main(input: str[1]) { var xs: list[i32; 8] = [1, 2]; print(xs[opaque_i64(2, input)]); }
+fn main(input: str[1]) { let xs: list[i32; 8] = [1, 2]; print(xs[opaque_i64(2, input)]); }
 
 // The functions below take main's input, which the checker cannot know, so the values they return are known
 // only when the program runs: the trap above happens then, as this test means, instead of being an error (E0901).
