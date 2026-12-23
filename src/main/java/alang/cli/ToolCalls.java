@@ -45,7 +45,7 @@ public final class ToolCalls {
         if (!(arguments instanceof Map<?, ?> m)) throw new JsonValues.DecodeException("arguments must be a JSON object");
         for (Object key : m.keySet()) {
             boolean known = f.paramVars.stream().anyMatch(p -> p.name.equals(key));
-            if (!known) throw new JsonValues.DecodeException(key + ": unknown argument");
+            if (!known) throw new JsonValues.DecodeException(key + ": unknown argument" + argumentHint(f, String.valueOf(key)));
         }
         Object[] args = new Object[f.params.size()];
         for (int i = 0; i < args.length; i++) {
@@ -59,10 +59,31 @@ public final class ToolCalls {
                 args[i] = JsonValues.none();
                 continue;
             }
-            if (!m.containsKey(p.name)) throw new JsonValues.DecodeException(p.name + ": missing argument");
+            if (!m.containsKey(p.name)) throw new JsonValues.DecodeException(p.name + ": missing argument of type " + p.type);
             args[i] = JsonValues.fromJson(m.get(p.name), p.type, p.name);
         }
         return args;
+    }
+
+    /** After an argument tool {@code f} does not have: the parameter that was probably meant, else all it takes. */
+    private static String argumentHint(FnDecl f, String typed) {
+        List<String> names = f.paramVars.stream().map(p -> p.name).toList();
+        if (names.isEmpty()) return "; `" + f.name + "` takes no arguments";
+        String guess = Spelling.closest(typed, names, typed.length());
+        return guess != null ? " (did you mean `" + guess + "`?)" : "; `" + f.name + "` takes: " + String.join(", ", names);
+    }
+
+    /** The names of the program's tools, in the order it declares them. */
+    static List<String> toolNames(Program p) {
+        return p.itemsOf(FnDecl.class).stream().filter(f -> f.tool).map(f -> f.name).toList();
+    }
+
+    /** Why {@code name} cannot be called as a tool of {@code p}, with the tool that was probably meant and all there are. */
+    public static String noSuchTool(Program p, String name) {
+        List<String> tools = toolNames(p);
+        String guess = Spelling.closest(name, tools, name.length());
+        return (p.function(name) == null ? "no function `" + name + "`" : "`" + name + "` is not declared as `tool fn`")
+            + (guess == null ? "" : " (did you mean `" + guess + "`?)") + "; available tools: " + tools;
     }
 
     /** The report of a call whose arguments do not fit its tool, which is therefore not made. */

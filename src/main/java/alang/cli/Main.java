@@ -78,7 +78,8 @@ public final class Main {
           profile <file.al> [json]     run fn main (with stdin), or a test (--test) or tool call (--call), and
                                        show where its steps go: per function, its calls, its own steps and
                                        its steps with those of the functions it calls
-          explain <CODE>               explain a diagnostic or trap code, e.g. E0201 (or --all, markdown)
+          explain <CODE | builtin>     explain a diagnostic or trap code, e.g. E0201, or a builtin function,
+                                       e.g. push (or --all, markdown)
           lsp                          serve the Language Server Protocol on stdin and stdout, for editors:
                                        diagnostics as you type, go to definition, find references, rename,
                                        hover and the outline
@@ -106,7 +107,7 @@ public final class Main {
                              alang.json (deps)
           --break LOC        a breakpoint before the first command: a line, file:line or a function (debug;
                              may be given more than once)
-          --input FILE       the standard input of a fn main that takes it (debug, whose stdin is commands)
+          --input FILE       the standard input of a fn main that takes it (debug; its own stdin is the commands)
           --test NAME        debug or profile the test whose name is, or contains, NAME (debug, profile)
           --call TOOL        debug or profile a call of tool fn TOOL, with the JSON arguments after the file
                              (debug, profile)
@@ -151,6 +152,43 @@ public final class Main {
         `alang help <command>`, or `alang <command> --help`, shows one command and only the options it takes.
 
         exit codes: 0 success, 1 errors / traps / failed tests, 2 usage error
+        """;
+
+    /** What `alang` alone prints: each command in a line, where the usage takes some 200. */
+    private static final String OVERVIEW = """
+        ALang %s - an agent-first, heap-free programming language
+
+        usage: alang <command> [options]
+
+        write:
+          check <file.al>               report errors and warnings, each with a hint
+          fix <file.al> --write         apply every fix the diagnostics offer
+          fmt <file.al> --write         lay the file out the one way
+          explain <CODE | builtin>      explain a diagnostic, a trap or a builtin function
+
+        run and test:
+          run <file.al>                 run fn main()
+          test <file.al>                run the test blocks
+          debug <file.al>               step through a run, a test or a tool call
+          cover <file.al>               show what the tests do not run
+          fuzz <file.al>                look for arguments that make a tool trap
+          verify <file.al>              prove that the run-time checks never fail
+          profile <file.al>             show where the steps go
+
+        use as a tool:
+          tools <file.al>               print the JSON definitions of the tools
+          call <file.al> <tool> [json]  call one tool
+          serve <file.al>               serve the tools over MCP
+
+        more:
+          build <file.al> -o out.c      compile to C99
+          doc <file.al>                 print the reference as Markdown
+          deps <file.al>                list the packages, or pin them
+          lsp                           the language server, for editors
+          grammar                       where the grammar is
+          version                       print the version
+
+        `alang help <command>` shows one command and its options; `alang help` shows everything.
         """;
 
     /**
@@ -280,11 +318,15 @@ public final class Main {
         }
     }
 
-    /** `alang` and `alang help`: the whole usage; `alang help run`: that command alone, and the options it takes. */
+    /** `alang`: the overview; `alang help`: the whole usage; `alang help run`: that command alone, and the options it takes. */
     private int help(String[] args) {
-        if (args.length <= 1) {
+        if (args.length == 0) {
+            out.print(String.format(Locale.ROOT, OVERVIEW, VERSION));
+            return 2;
+        }
+        if (args.length == 1) {
             out.print(usage());
-            return args.length == 0 ? 2 : 0;
+            return 0;
         }
         boolean helpItself = isHelp(args[1]);
         if (!helpItself && !OPTIONS.containsKey(args[1])) return usageError("help", false, unknownCommand(args[1], "alang help "));
@@ -434,7 +476,8 @@ public final class Main {
 
     /**
      * The help of one command, cut from the usage so that it never says anything else: its synopsis and
-     * description, then the line of each option it takes, in the order the usage gives them.
+     * description, then each option it takes, in the order the usage gives them, without the list of the
+     * commands that take it.
      */
     static String commandHelp(String cmd) {
         String name = helpName(cmd);
@@ -470,11 +513,39 @@ public final class Main {
             sb.append("\noptions:\n");
             for (Map.Entry<String, List<String>> o : options.entrySet()) {
                 if (!takes.contains(o.getKey())) continue;
-                for (String l : o.getValue()) sb.append(l).append('\n');
+                appendOption(sb, o.getValue());
             }
         }
         sb.append("\n`alang help` lists every command.\n");
         return sb.toString();
+    }
+
+    /** Where the description starts on an option's line of the usage, and the width its lines are kept to. */
+    private static final int OPTION_COLUMN = 21;
+    private static final int USAGE_WIDTH = 100;
+
+    /** The end of an option's description: the commands that take it and, after a semicolon, a note such as its default. */
+    private static final java.util.regex.Pattern TAKEN_BY =
+        java.util.regex.Pattern.compile(" \\([a-z]+(?:, [a-z]+)*(?:; ([^()]*))?\\)$");
+
+    /** Appends an option of the usage, given as its lines there, leaving out which commands take it. */
+    private static void appendOption(StringBuilder sb, List<String> lines) {
+        String text = String.join(" ", lines.stream().map(String::strip).toList());
+        String synopsis = lines.get(0).substring(2, OPTION_COLUMN).strip();
+        text = TAKEN_BY.matcher(text.substring(synopsis.length()).strip())
+            .replaceFirst(m -> m.group(1) == null ? "" : java.util.regex.Matcher.quoteReplacement(" (" + m.group(1) + ")"));
+        StringBuilder line = new StringBuilder(String.format(Locale.ROOT, "  %-" + (OPTION_COLUMN - 2) + "s", synopsis));
+        boolean first = true;
+        for (String word : text.split(" ")) {
+            if (!first && line.length() + 1 + word.length() > USAGE_WIDTH) {
+                sb.append(line).append('\n');
+                line = new StringBuilder(" ".repeat(OPTION_COLUMN));
+                first = true;
+            }
+            line.append(first ? "" : " ").append(word);
+            first = false;
+        }
+        sb.append(line).append('\n');
     }
 
     private static String unknownCommand(String cmd) {
@@ -483,6 +554,8 @@ public final class Main {
 
     /** {@code prefix} is what the suggestion starts with: "alang help " for a command named to `alang help`. */
     private static String unknownCommand(String cmd, String prefix) {
+        // `alang prog.al`, as other languages run a file.
+        if (cmd.endsWith(".al") && prefix.equals("alang ")) return "`" + cmd + "` is not a command; did you mean `alang run " + cmd + "`?";
         Set<String> commands = new TreeSet<>(OPTIONS.keySet());
         commands.remove("--version");
         commands.add("help");

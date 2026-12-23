@@ -73,9 +73,7 @@ public final class Program {
         }
         FnDecl f = program.function(name);
         if (f == null || !f.tool) {
-            List<String> names = tools.stream().map(Tool::name).toList();
-            String msg = f == null ? "no function `" + name + "`" : "`" + name + "` is not declared as `tool fn`";
-            return failure("bad_tool", msg + "; available tools: " + names);
+            return failure("bad_tool", ToolCalls.noSuchTool(program, name));
         }
         Object parsed;
         try {
