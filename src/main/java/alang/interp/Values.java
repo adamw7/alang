@@ -200,6 +200,7 @@ public final class Values {
 
     /** Adjusts the storage capacity of a str/list value to the target type (widening), at the cost of the new capacity. */
     public static Object coerce(Object v, Type target, Meter m) {
+        if (target instanceof Type.Prim) return v;
         if (target instanceof Type.Str s && v instanceof StrV sv && sv.cap != s.cap()) {
             m.bytes(s.cap());
             return StrV.of(sv.b, sv.len, s.cap());
