@@ -155,18 +155,56 @@ class IntOpsTest {
                         long a = sample(k);
                         // Half the amounts in range, half any value of the amount's kind, most of those out of range.
                         long n = i % 2 == 0 ? Long.remainderUnsigned(next(), k.bits) : sample(amountKind);
-                        Object fast = Interpreter.fast(plan, a, n);
+                        long fast = Interpreter.fastLong(plan, a, n);
                         long expected;
                         try {
                             expected = op == Ast.BinOp.SHL ? IntOps.shl(k, amountKind, a, n, null) : IntOps.shr(k, amountKind, a, n, null);
                         } catch (Trap t) {
                             // An amount out of range is left to the slow path, which traps.
-                            assertNull(fast, k.name + " " + op + " " + n);
+                            assertEquals(Interpreter.UNSURE, fast, k.name + " " + op + " " + n);
                             continue;
                         }
                         assertEquals(expected, fast, k.name + " " + value(k, a) + " " + op + " " + value(amountKind, n));
                     }
                 }
+            }
+        }
+    }
+
+    @Test
+    void the_interpreters_fast_arithmetic_agrees_with_the_slow() {
+        Ast.BinOp[] ops = {Ast.BinOp.ADD, Ast.BinOp.SUB, Ast.BinOp.MUL, Ast.BinOp.DIV, Ast.BinOp.MOD,
+            Ast.BinOp.BAND, Ast.BinOp.BOR, Ast.BinOp.BXOR};
+        for (PrimKind k : INTS) {
+            for (Ast.BinOp op : ops) {
+                int plan = Interpreter.classify(op, k, k);
+                int worked = 0;
+                for (int i = 0; i < 5_000; i++) {
+                    long a = sample(k);
+                    long b = sample(k);
+                    long fast = Interpreter.fastLong(plan, a, b);
+                    String what = k.name + " " + value(k, a) + " " + op + " " + value(k, b);
+                    long expected;
+                    try {
+                        expected = switch (op) {
+                            case ADD -> IntOps.add(k, a, b, null);
+                            case SUB -> IntOps.sub(k, a, b, null);
+                            case MUL -> IntOps.mul(k, a, b, null);
+                            case DIV -> IntOps.div(k, a, b, null);
+                            case MOD -> IntOps.rem(k, a, b, null);
+                            case BAND -> a & b;
+                            case BOR -> a | b;
+                            default -> a ^ b;
+                        };
+                    } catch (Trap t) {
+                        assertEquals(Interpreter.UNSURE, fast, what);
+                        continue;
+                    }
+                    // UNSURE is also the result of some operations, which the slow path then works out again.
+                    assertEquals(expected, fast, what);
+                    worked++;
+                }
+                assertTrue(worked > 0, k.name + " " + op);
             }
         }
     }
