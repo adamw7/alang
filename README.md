@@ -302,7 +302,7 @@ $ alang call average.al average '{"scores": [90, 75, 60]}'
 $ alang call average.al average '{"scores": []}'
 {"ok": false, "error": {"code": "R0006", "title": "precondition failed", "message": "precondition of `average` failed: requires len(scores) > 0", ...}, "stdout": "", "steps": 0}
 $ alang tools average.al
-[{"name": "average", "description": "The mean of some scores, rounded down.\nRequires: len(scores) > 0\nRequires: all(scores, is_score)\nReturns i64.", "input_schema": {"type": "object", "properties": {"scores": {"type": "array", ..., "maxItems": 8, "minItems": 1}}, ...}, "input_examples": [{"scores": [90, 75, 60]}]}]
+[{"name": "average", "description": "The mean of some scores, rounded down.\nRequires: len(scores) > 0\nRequires: all(scores, is_score)\nReturns i64.\nOne call takes at most 41 steps.", "input_schema": {"type": "object", "properties": {"scores": {"type": "array", ..., "maxItems": 8, "minItems": 1}}, ...}, "input_examples": [{"scores": [90, 75, 60]}]}]
 ```
 
 **5. Serve it.** `alang serve average.al` offers the tool to any MCP client, such as Claude Code or Claude
@@ -512,7 +512,8 @@ A tool's description says what one call does; a skill says how tools combine for
 DIR` serves the [Agent Skills](https://agentskills.io) in DIR by MCP's
 [Skills extension](https://skills.extensions.modelcontextprotocol.io/): each directory with a `SKILL.md`, whose
 YAML frontmatter gives its `name` (the directory's) and a `description` saying when to use it, plus the files it
-refers to. [examples/skills](examples/skills) holds one per example program, served with that program alone:
+refers to. [examples/skills](examples/skills) holds four, each for one example program and served with that
+program alone:
 
 ```json
 {"mcpServers": {"expenses": {"command": "/path/to/alang/bin/alang",

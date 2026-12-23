@@ -14,6 +14,38 @@ every rule:
 The grammar, [`grammar/ALang.g4`](../grammar/ALang.g4) (ANTLR 4), is the single source of truth for syntax;
 this document describes semantics. Diagnostic codes: [ERRORS.md](ERRORS.md).
 
+## Contents
+
+- [1. Lexical structure](#1-lexical-structure)
+- [2. Types](#2-types)
+- [3. Declarations](#3-declarations)
+  - [3.1 Imports](#31-imports)
+  - [3.2 Packages](#32-packages)
+- [4. Statements](#4-statements)
+- [5. Functions and `mut` parameters](#5-functions-and-mut-parameters)
+- [6. Expressions](#6-expressions)
+- [7. Memory model](#7-memory-model)
+- [8. Determinism](#8-determinism)
+- [9. Builtins and the standard library](#9-builtins-and-the-standard-library)
+  - [9.1 Core](#91-core)
+  - [9.2 Math](#92-math)
+  - [9.3 Characters](#93-characters)
+  - [9.4 Text](#94-text)
+  - [9.5 Collections](#95-collections)
+  - [9.6 Text formatting](#96-text-formatting)
+  - [9.7 Dates](#97-dates)
+  - [9.8 Secrets](#98-secrets)
+- [10. Tools: calling ALang from an agent](#10-tools-calling-alang-from-an-agent)
+  - [10.1 Host functions](#101-host-functions)
+  - [10.2 Secrets](#102-secrets)
+  - [10.3 Untrusted data](#103-untrusted-data)
+  - [10.4 Capabilities and limits](#104-capabilities-and-limits)
+- [11. Runtime errors (traps)](#11-runtime-errors-traps)
+  - [11.1 Traps known before the run](#111-traps-known-before-the-run)
+- [12. The C backend](#12-the-c-backend)
+- [13. The debugger](#13-the-debugger)
+- [14. Static verification](#14-static-verification)
+
 ## 1. Lexical structure
 
 - Source files are UTF-8, extension `.al`. Statements end with `;`; blocks always use `{ }`.
@@ -23,8 +55,9 @@ this document describes semantics. Diagnostic codes: [ERRORS.md](ERRORS.md).
 - Identifiers: `[a-zA-Z_][a-zA-Z0-9_]*`. `_` alone is the wildcard, not a name.
 - Reserved words: `fn let var const struct enum if else while for in match break continue return assert
   requires ensures mut and or not true false bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 str list`.
-  `limit`, `step`, `rev`, `then`, `map`, `set`, `as`, `test`, `traps`, `prints`, `tool`, `import`, `priv`, `distinct`, `deque`, `type`, `untrusted` and `result`
-  are contextual and may be used as names.
+  `limit`, `step`, `rev`, `then`, `map`, `set`, `deque`, `as`, `with`, `test`, `traps`, `prints`, `tool`, `host`,
+  `uses`, `confirm`, `untrusted`, `import`, `priv`, `type`, `distinct`, `interface`, `impl` and `result` are
+  contextual and may be used as names.
 - Builtin function names, the standard library's included (§9), cannot be redefined (E0108), but may name
   variables.
 - Whitespace between tokens has no meaning. `alang fmt` lays a file out the one way: four spaces per block, four
@@ -208,9 +241,10 @@ test "description" with host_fn = fn_name, ... { ... }
 ```
 
 - **Constants** are evaluated at compile time from literals, other constants, operators, conversions, struct,
-  enum and array literals, and the builtins that only compute: all but `print`, `push`, `pop`, `clear`, `append`,
-  `panic`, `sort`, `reverse`, `insert` and `remove` (`const MASK: u32 = pow(2, 12) - 1;`). A constant may also
-  call the program's functions with constant arguments: `const CRC_TABLE: [u32; 256] = crc_table();`. Such a
+  enum and array literals, and the builtins that only compute (`const MASK: u32 = pow(2, 12) - 1;`): not `print`,
+  `panic` or `assert_eq`, those with a `mut` argument (`push`, `sort`, ...), nor those that take a function (`any`,
+  `all`, `count_if`, `find_index`, `min_by`, `max_by`, `fold`, `transform`), which a function that the constant
+  calls may use. A constant may also call the program's functions with constant arguments: `const CRC_TABLE: [u32; 256] = crc_table();`. Such a
   constant is **computed by functions**: evaluated once its functions are checked, in this process, within 100
   million steps; the program (and its C) gets the value, and the functions are not called again at run time.
   These constants may use each other in any order, but none may depend on itself (E0209), and a computation that
@@ -864,8 +898,8 @@ backend, and there is no hidden state. `var rng: u64 = 42;` starts one.
 | `random_f64(mut rng) -> f64` | A number from 0.0 (included) to 1.0 (excluded): the top 53 bits of the next draw times 2^-53. |
 | `shuffle(mut xs, mut rng)` | Puts the elements of a list or array (bytes of a str) in a random order, every order equally likely: Fisher-Yates from the last element down, element `i` exchanged with `random_int(mut rng, 0, i)`. |
 
-Each is a call with `mut` arguments, so it is its own statement or the whole right side of a `let` (rule
-11): `let die: i64 = random_int(mut rng, 1, 6);`.
+Each is a call with `mut` arguments, so it is its own statement or the whole right side of a `let` (§5):
+`let die: i64 = random_int(mut rng, 1, 6);`.
 
 The elementary functions are within one unit in the last place of the exact result (`tan` within two), and the
 same bits everywhere: ALang computes them itself (`exp`, `log`, `log10`, `sin`, `cos`, `asin`, `acos`, `atan` and
