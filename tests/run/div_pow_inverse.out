@@ -1,0 +1,15 @@
+4 -3 -3 4 4 0
+128 1 -42 2
+4611686018427387904 -1 0 9223372036854775808 -9223372036854775807
+11
+Option.Some(3) Option.Some(-3) Option.None Option.None Option.Some(-9223372036854775808)
+Option.None Option.Some(127) Option.Some(6148914691236517205) Option.None
+Option.Some(28)
+Option.Some(4611686018427387904) Option.None Option.Some(-9223372036854775808) Option.None Option.None
+Option.Some(128) Option.None Option.Some(-128) Option.Some(9223372036854775808) Option.None
+Option.Some(1) Option.Some(0) Option.Some(1) Option.Some(-1) Option.None
+Option.None Option.None Option.Some(2147395600)
+Option.Some(16384)
+Option.Some(5) Option.Some(2) Option.None Option.None Option.Some(0) Option.Some(0)
+Option.Some(9223372036854775806) Option.Some(9223372036854775806) Option.Some(18446744073709551614) Option.None
+Option.Some(126) Option.Some(254) Option.Some(203483193)

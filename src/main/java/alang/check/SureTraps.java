@@ -935,7 +935,7 @@ final class SureTraps {
                     domain(c, "the month " + m + " is not 1 to 12", "give a month from 1 to 12");
                 }
             }
-            case DIV_EUCLID, REM_EUCLID -> {
+            case DIV_EUCLID, REM_EUCLID, DIV_ROUND, DIV_CEIL -> {
                 if (args.size() == 2 && isZero(value(args.get(1).expr()))) {
                     always(Code.R0002, c.span, "it divides by " + named(args.get(1).expr(), "0"),
                         "divide by a value that cannot be 0, or check it first");
@@ -943,6 +943,11 @@ final class SureTraps {
             }
             case MUL_MOD -> {
                 if (args.size() == 3 && signum(args.get(2).expr()) <= 0) {
+                    domain(c, "its modulus is not above 0", "give a modulus of 1 or more");
+                }
+            }
+            case MOD_INVERSE -> {
+                if (args.size() == 2 && signum(args.get(1).expr()) <= 0) {
                     domain(c, "its modulus is not above 0", "give a modulus of 1 or more");
                 }
             }

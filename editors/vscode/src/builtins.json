@@ -204,6 +204,18 @@
     "description": "a * b for two integers of the same type as Option.Some, or Option.None if it does not fit. Never traps."
   },
   {
+    "name": "checked_div",
+    "group": "math",
+    "signature": "checked_div(a, b) -> Option<T>",
+    "description": "a / b for two integers of the same type as Option.Some, or Option.None if b is 0 or the quotient does not fit (i64.MIN / -1): checked_div(7, 2) is Option.Some(3). Never traps."
+  },
+  {
+    "name": "checked_pow",
+    "group": "math",
+    "signature": "checked_pow(x, n) -> Option<T>",
+    "description": "The integer x to the power n, any integer, in the type of x as Option.Some, or Option.None if it does not fit or n is negative: checked_pow(u8(2), 8) is Option.None. Never traps."
+  },
+  {
     "name": "rem_euclid",
     "group": "math",
     "signature": "rem_euclid(a, m) -> T",
@@ -274,6 +286,18 @@
     "group": "math",
     "signature": "div_round(a, b) -> T",
     "description": "a / b rounded to the nearest integer, a half away from zero as round rounds it, for two integers of the same type: div_round(7, 2) is 4, div_round(-7, 2) is -4, div_round(5, 3) is 2. For an average or a share in cents without floats. Traps (R0002) if b is 0, and (R0001) where / overflows."
+  },
+  {
+    "name": "div_ceil",
+    "group": "math",
+    "signature": "div_ceil(a, b) -> T",
+    "description": "a / b rounded up, toward positive infinity, for two integers of the same type: div_ceil(7, 2) is 4, div_ceil(-7, 2) is -3. How many pages of b hold a items, without the overflow of (a + b - 1) / b. Traps (R0002) if b is 0, and (R0001) where / overflows."
+  },
+  {
+    "name": "mod_inverse",
+    "group": "math",
+    "signature": "mod_inverse(a, m) -> Option<T>",
+    "description": "The x from 0 to m - 1 with mul_mod(a, x, m) == 1 % m, for two integers of the same type, as Option.Some, or Option.None if there is none, as a and m share a factor: mod_inverse(3, 7) is Option.Some(5), mod_inverse(2, 4) is Option.None. Dividing by a mod m is multiplying by it. Traps (R0013) unless m > 0."
   },
   {
     "name": "allocate",
@@ -748,6 +772,12 @@
     "group": "text",
     "signature": "html_escape(s) -> str[N]",
     "description": "s with & < > \" and ' written as &amp; &lt; &gt; &quot; and &#39;, so that outside text put into HTML, in an element or a quoted attribute value, stays text and adds no tags or attributes: html_escape(\"<b>\") is \"&lt;b&gt;\". Pass it to print, append or panic, as the value of pad_left or pad_right, or store it in a typed str, whose capacity it then has (traps (R0004) if it does not fit)."
+  },
+  {
+    "name": "html_unescape",
+    "group": "text",
+    "signature": "html_unescape(s) -> str[N]",
+    "description": "s with its HTML character references replaced by the characters they stand for, once, from the start: html_unescape(\"a &lt; b &amp;amp; c&#39;s\") is \"a < b &amp; c's\". References are &#39; and &#x27;, and the 253 names of XHTML 1.0, such as &amp; &quot; &nbsp; &eacute; &mdash; and &euro;, each with its ; at the end; any other & stays. As in browsers, &#128; to &#159; are read as Windows-1252, and a number that is no character is U+FFFD. A str of the capacity of s, which it always fits. The result may hold tags: html_escape it before it goes into HTML again."
   },
   {
     "name": "csv_field",

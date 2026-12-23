@@ -78,6 +78,12 @@ public enum Builtin {
             + "checked_sub(u8(3), 5) is Option.None. Never traps."),
     CHECKED_MUL(Group.MATH, true, "checked_mul", "checked_mul(a, b) -> Option<T>",
         "a * b for two integers of the same type as Option.Some, or Option.None if it does not fit. Never traps."),
+    CHECKED_DIV(Group.MATH, true, "checked_div", "checked_div(a, b) -> Option<T>",
+        "a / b for two integers of the same type as Option.Some, or Option.None if b is 0 or the quotient does not fit "
+            + "(i64.MIN / -1): checked_div(7, 2) is Option.Some(3). Never traps."),
+    CHECKED_POW(Group.MATH, true, "checked_pow", "checked_pow(x, n) -> Option<T>",
+        "The integer x to the power n, any integer, in the type of x as Option.Some, or Option.None if it does not fit or "
+            + "n is negative: checked_pow(u8(2), 8) is Option.None. Never traps."),
     REM_EUCLID(Group.MATH, true, "rem_euclid", "rem_euclid(a, m) -> T",
         "The remainder of a / m that is never negative, for two integers of the same type: 0 <= r < abs(m). "
             + "rem_euclid(-1, 5) is 4, where -1 % 5 is -1; use it to wrap an index around: xs[rem_euclid(i + k, n)]. "
@@ -119,6 +125,14 @@ public enum Builtin {
         "a / b rounded to the nearest integer, a half away from zero as round rounds it, for two integers of the same "
             + "type: div_round(7, 2) is 4, div_round(-7, 2) is -4, div_round(5, 3) is 2. For an average or a share in "
             + "cents without floats. Traps (R0002) if b is 0, and (R0001) where / overflows."),
+    DIV_CEIL(Group.MATH, true, "div_ceil", "div_ceil(a, b) -> T",
+        "a / b rounded up, toward positive infinity, for two integers of the same type: div_ceil(7, 2) is 4, "
+            + "div_ceil(-7, 2) is -3. How many pages of b hold a items, without the overflow of (a + b - 1) / b. Traps "
+            + "(R0002) if b is 0, and (R0001) where / overflows."),
+    MOD_INVERSE(Group.MATH, true, "mod_inverse", "mod_inverse(a, m) -> Option<T>",
+        "The x from 0 to m - 1 with mul_mod(a, x, m) == 1 % m, for two integers of the same type, as Option.Some, or "
+            + "Option.None if there is none, as a and m share a factor: mod_inverse(3, 7) is Option.Some(5), "
+            + "mod_inverse(2, 4) is Option.None. Dividing by a mod m is multiplying by it. Traps (R0013) unless m > 0."),
     ALLOCATE(Group.MATH, true, "allocate", "allocate(total, weights) -> list[i64; N]",
         "The i64 total split into whole parts in proportion to weights, an array or list of i64: the parts add up to "
             + "total exactly, and each is within 1 of its exact share, the units left over going to the largest "
@@ -378,6 +392,13 @@ public enum Builtin {
         "s with & < > \" and ' written as &amp; &lt; &gt; &quot; and &#39;, so that outside text put into HTML, in an "
             + "element or a quoted attribute value, stays text and adds no tags or attributes: html_escape(\"<b>\") is "
             + "\"&lt;b&gt;\". " + Builtin.TEXT_USE),
+    HTML_UNESCAPE(Group.TEXT, true, "html_unescape", "html_unescape(s) -> str[N]",
+        "s with its HTML character references replaced by the characters they stand for, once, from the start: "
+            + "html_unescape(\"a &lt; b &amp;amp; c&#39;s\") is \"a < b &amp; c's\". References are &#39; and &#x27;, and "
+            + "the 253 names of XHTML 1.0, such as &amp; &quot; &nbsp; &eacute; &mdash; and &euro;, each with its ; at the "
+            + "end; any other & stays. As in browsers, &#128; to &#159; are read as Windows-1252, and a number that is no "
+            + "character is U+FFFD. A str of the capacity of s, which it always fits. The result may hold tags: "
+            + "html_escape it before it goes into HTML again."),
     CSV_FIELD(Group.TEXT, true, "csv_field", "csv_field(s, sep = ',') -> str[N]",
         "s as one field of a CSV line (RFC 4180), as split_csv reads it back: in double quotes, each \" doubled, when it "
             + "holds the u8 byte sep, a \", a CR or a LF; as it is otherwise. A field that starts with = + - @, a tab or a "

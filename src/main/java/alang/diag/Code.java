@@ -465,7 +465,7 @@ public enum Code {
             + "with lo > hi for clamp, a negative number for isqrt, an empty separator or pattern for split, split_once, rsplit_once, "
             + "replace or count, an empty list for min(xs), max(xs), min_index, max_index, min_by or max_by, a count below "
             + "0 or text over 1048576 bytes for repeat, a width over 1048576 for pad_left or pad_right, decimals outside 0 "
-            + "to 20 for fixed or round, a modulus that is not above 0 for mul_mod, a number that is not a Unicode code point for "
+            + "to 20 for fixed or round, a modulus that is not above 0 for mul_mod or mod_inverse, a number that is not a Unicode code point for "
             + "push_char, a base outside 2 to 36 for to_base or parse_i64, a pattern that is not valid for re_match, "
             + "re_find, re_replace, re_split, re_captures or re_group (or has more than 32 groups that capture, for re_captures, "
             + "or backtracks more than 1000000 steps, for one with backreferences), no group of the name for re_group, an exponent below 0 or a modulus not above 0 for pow_mod, lo > hi for random_int, an empty list for "

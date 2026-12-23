@@ -720,32 +720,51 @@ static uint64_t al_pow_exp(int64_t n, int line, int col) {
 }
 
 /*
- * x to the power n within lo..hi. |x| <= 1 needs no loop; otherwise every step at least doubles |r|, so
- * the loop overflows within 64 steps, and since |r| only grows, a step overflows exactly when the result
- * would.
+ * Whether x to the power n is within lo..hi, and then the power in *out. |x| <= 1 needs no loop; otherwise every
+ * step at least doubles |r|, so the loop overflows within 64 steps, and since |r| only grows, a step overflows
+ * exactly when the result would.
  */
-static int64_t al_pow_s(int64_t x, uint64_t n, int64_t lo, int64_t hi, const char *type, int line, int col) {
+static bool al_checked_pow_s(int64_t x, uint64_t n, int64_t lo, int64_t hi, int64_t *out) {
     int64_t r = 1;
-    if (x == 0) return n == 0 ? 1 : 0;
-    if (x == 1) return 1;
-    if (x == -1) return (n & 1u) ? -1 : 1;
-    while (n > 0) {
-        if (al_mul_ovf_s(r, x) || r * x < lo || r * x > hi) al_overflow("pow", type, line, col);
-        r *= x;
-        n--;
+    if (x == 0) {
+        r = n == 0 ? 1 : 0;
+    } else if (x == -1) {
+        r = (n & 1u) ? -1 : 1;
+    } else if (x != 1) {
+        while (n > 0) {
+            if (al_mul_ovf_s(r, x) || r * x < lo || r * x > hi) return false;
+            r *= x;
+            n--;
+        }
     }
+    *out = r;
+    return true;
+}
+
+static bool al_checked_pow_u(uint64_t x, uint64_t n, uint64_t hi, uint64_t *out) {
+    uint64_t r = 1;
+    if (x == 0) {
+        r = n == 0 ? 1 : 0;
+    } else if (x != 1) {
+        while (n > 0) {
+            if (r > UINT64_MAX / x || r * x > hi) return false;
+            r *= x;
+            n--;
+        }
+    }
+    *out = r;
+    return true;
+}
+
+static int64_t al_pow_s(int64_t x, uint64_t n, int64_t lo, int64_t hi, const char *type, int line, int col) {
+    int64_t r = 0;
+    if (!al_checked_pow_s(x, n, lo, hi, &r)) al_overflow("pow", type, line, col);
     return r;
 }
 
 static uint64_t al_pow_u(uint64_t x, uint64_t n, uint64_t hi, const char *type, int line, int col) {
-    uint64_t r = 1;
-    if (x == 0) return n == 0 ? 1 : 0;
-    if (x == 1) return 1;
-    while (n > 0) {
-        if (r > UINT64_MAX / x || r * x > hi) al_overflow("pow", type, line, col);
-        r *= x;
-        n--;
-    }
+    uint64_t r = 0;
+    if (!al_checked_pow_u(x, n, hi, &r)) al_overflow("pow", type, line, col);
     return r;
 }
 
@@ -2704,7 +2723,7 @@ static uint64_t al_sat_u(uint64_t a, uint64_t b, int op, uint64_t hi) {
 }
 
 /*
- * checked_add, checked_sub and checked_mul (op 0, 1, 2) of two values of a signed type with limits lo..hi: whether
+ * checked_add, checked_sub, checked_mul and checked_div (op 0, 1, 2, 3) of two values of a signed type with limits lo..hi: whether
  * the result fits, and then the result in *r. The tests are al_sat_s's, which never overflow int64_t.
  */
 static bool al_checked_s(int64_t a, int64_t b, int op, int64_t lo, int64_t hi, int64_t *r) {
@@ -2712,16 +2731,18 @@ static bool al_checked_s(int64_t a, int64_t b, int op, int64_t lo, int64_t hi, i
         if ((b > 0 && a > hi - b) || (b < 0 && a < lo - b)) return false;
     } else if (op == 1) {
         if ((b < 0 && a > hi + b) || (b > 0 && a < lo + b)) return false;
+    } else if (op == 3) {
+        if (b == 0 || (b == -1 && a == lo)) return false;
     } else if (a != 0 && b != 0) {
         if (a > 0 ? (b > 0 ? a > hi / b : b < lo / a) : (b > 0 ? a < lo / b : b < hi / a)) return false;
     }
-    *r = op == 0 ? a + b : op == 1 ? a - b : a * b;
+    *r = op == 0 ? a + b : op == 1 ? a - b : op == 2 ? a * b : a / b;
     return true;
 }
 
 static bool al_checked_u(uint64_t a, uint64_t b, int op, uint64_t hi, uint64_t *r) {
-    if (op == 0 ? a > hi - b : op == 1 ? a < b : a != 0 && b > hi / a) return false;
-    *r = op == 0 ? a + b : op == 1 ? a - b : a * b;
+    if (op == 0 ? a > hi - b : op == 1 ? a < b : op == 2 ? a != 0 && b > hi / a : b == 0) return false;
+    *r = op == 0 ? a + b : op == 1 ? a - b : op == 2 ? a * b : a / b;
     return true;
 }
 
@@ -2736,9 +2757,10 @@ static uint64_t al_mul_mod(uint64_t a, uint64_t b, uint64_t m) {
     return r;
 }
 
-static void al_mul_mod_trap(int neg, int64_t s, uint64_t u, int line, int col) {
+static void al_modulus_trap(const char *fn, int neg, int64_t s, uint64_t u, int line, int col) {
     al_out e = al_trap_begin("R0013");
-    AL_PUTS(&e, "mul_mod() needs a modulus above 0, found ");
+    al_puts_c(&e, fn);
+    AL_PUTS(&e, "() needs a modulus above 0, found ");
     if (neg) al_fmt_i64(&e, s);
     else al_fmt_u64(&e, u);
     al_trap_end(&e, line, col);
@@ -2747,7 +2769,7 @@ static void al_mul_mod_trap(int neg, int64_t s, uint64_t u, int line, int col) {
 /* mul_mod() of a signed type: a and b reduced to 0..m-1 first, as rem_euclid reduces them. */
 static int64_t al_mul_mod_s(int64_t a, int64_t b, int64_t m, int line, int col) {
     int64_t ra, rb;
-    if (m <= 0) al_mul_mod_trap(1, m, 0, line, col);
+    if (m <= 0) al_modulus_trap("mul_mod", 1, m, 0, line, col);
     ra = a % m;
     rb = b % m;
     if (ra < 0) ra += m;
@@ -2756,8 +2778,43 @@ static int64_t al_mul_mod_s(int64_t a, int64_t b, int64_t m, int line, int col) 
 }
 
 static uint64_t al_mul_mod_u(uint64_t a, uint64_t b, uint64_t m, int line, int col) {
-    if (m == 0) al_mul_mod_trap(0, 0, m, line, col);
+    if (m == 0) al_modulus_trap("mul_mod", 0, 0, m, line, col);
     return al_mul_mod(a % m, b % m, m);
+}
+
+/*
+ * mod_inverse() by Euclid's algorithm: r1 = +-t1 * a mod m at each step, the signs alternating and t1 at most m.
+ * Whether a and m share no factor, and then the inverse, from 0 to m - 1, in *x.
+ */
+static bool al_mod_inverse(uint64_t a, uint64_t m, uint64_t *x) {
+    uint64_t r0 = m, r1 = a, t0 = 0, t1 = 1, q, next;
+    int negative = 1;
+    while (r1 != 0) {
+        q = r0 / r1;
+        next = r0 - q * r1;
+        r0 = r1;
+        r1 = next;
+        next = t0 + q * t1;
+        t0 = t1;
+        t1 = next;
+        negative = !negative;
+    }
+    if (r0 != 1) return false;
+    *x = m == 1 ? 0 : negative ? m - t0 : t0;
+    return true;
+}
+
+static bool al_mod_inverse_s(int64_t a, int64_t m, uint64_t *x, int line, int col) {
+    int64_t ra;
+    if (m <= 0) al_modulus_trap("mod_inverse", 1, m, 0, line, col);
+    ra = a % m;
+    if (ra < 0) ra += m;
+    return al_mod_inverse((uint64_t)ra, (uint64_t)m, x);
+}
+
+static bool al_mod_inverse_u(uint64_t a, uint64_t m, uint64_t *x, int line, int col) {
+    if (m == 0) al_modulus_trap("mod_inverse", 0, 0, m, line, col);
+    return al_mod_inverse(a % m, m, x);
 }
 
 static void al_pow_mod_trap(const char *what, int neg, int64_t s, uint64_t u, int line, int col) {
@@ -6342,6 +6399,124 @@ static uint32_t al_collapse_space(uint8_t *out, const uint8_t *s, uint32_t n) {
             if (space) out[w++] = ' ';
             space = 0;
             out[w++] = s[i];
+        }
+    }
+    return w;
+}
+
+/* ---- character references of HTML */
+
+typedef struct {
+    char name[9];
+    uint16_t cp;
+} al_html_name;
+
+/* The names of XHTML 1.0, in byte order: the interpreter's HtmlEntities.NAMES. */
+static const al_html_name al_html_names[] = {
+    {"AElig", 198}, {"Aacute", 193}, {"Acirc", 194}, {"Agrave", 192}, {"Alpha", 913}, {"Aring", 197},
+    {"Atilde", 195}, {"Auml", 196}, {"Beta", 914}, {"Ccedil", 199}, {"Chi", 935}, {"Dagger", 8225}, {"Delta", 916},
+    {"ETH", 208}, {"Eacute", 201}, {"Ecirc", 202}, {"Egrave", 200}, {"Epsilon", 917}, {"Eta", 919}, {"Euml", 203},
+    {"Gamma", 915}, {"Iacute", 205}, {"Icirc", 206}, {"Igrave", 204}, {"Iota", 921}, {"Iuml", 207}, {"Kappa", 922},
+    {"Lambda", 923}, {"Mu", 924}, {"Ntilde", 209}, {"Nu", 925}, {"OElig", 338}, {"Oacute", 211}, {"Ocirc", 212},
+    {"Ograve", 210}, {"Omega", 937}, {"Omicron", 927}, {"Oslash", 216}, {"Otilde", 213}, {"Ouml", 214}, {"Phi", 934},
+    {"Pi", 928}, {"Prime", 8243}, {"Psi", 936}, {"Rho", 929}, {"Scaron", 352}, {"Sigma", 931}, {"THORN", 222},
+    {"Tau", 932}, {"Theta", 920}, {"Uacute", 218}, {"Ucirc", 219}, {"Ugrave", 217}, {"Upsilon", 933}, {"Uuml", 220},
+    {"Xi", 926}, {"Yacute", 221}, {"Yuml", 376}, {"Zeta", 918}, {"aacute", 225}, {"acirc", 226}, {"acute", 180},
+    {"aelig", 230}, {"agrave", 224}, {"alefsym", 8501}, {"alpha", 945}, {"amp", 38}, {"and", 8743}, {"ang", 8736},
+    {"apos", 39}, {"aring", 229}, {"asymp", 8776}, {"atilde", 227}, {"auml", 228}, {"bdquo", 8222}, {"beta", 946},
+    {"brvbar", 166}, {"bull", 8226}, {"cap", 8745}, {"ccedil", 231}, {"cedil", 184}, {"cent", 162}, {"chi", 967},
+    {"circ", 710}, {"clubs", 9827}, {"cong", 8773}, {"copy", 169}, {"crarr", 8629}, {"cup", 8746}, {"curren", 164},
+    {"dArr", 8659}, {"dagger", 8224}, {"darr", 8595}, {"deg", 176}, {"delta", 948}, {"diams", 9830}, {"divide", 247},
+    {"eacute", 233}, {"ecirc", 234}, {"egrave", 232}, {"empty", 8709}, {"emsp", 8195}, {"ensp", 8194},
+    {"epsilon", 949}, {"equiv", 8801}, {"eta", 951}, {"eth", 240}, {"euml", 235}, {"euro", 8364}, {"exist", 8707},
+    {"fnof", 402}, {"forall", 8704}, {"frac12", 189}, {"frac14", 188}, {"frac34", 190}, {"frasl", 8260},
+    {"gamma", 947}, {"ge", 8805}, {"gt", 62}, {"hArr", 8660}, {"harr", 8596}, {"hearts", 9829}, {"hellip", 8230},
+    {"iacute", 237}, {"icirc", 238}, {"iexcl", 161}, {"igrave", 236}, {"image", 8465}, {"infin", 8734},
+    {"int", 8747}, {"iota", 953}, {"iquest", 191}, {"isin", 8712}, {"iuml", 239}, {"kappa", 954}, {"lArr", 8656},
+    {"lambda", 955}, {"lang", 9001}, {"laquo", 171}, {"larr", 8592}, {"lceil", 8968}, {"ldquo", 8220}, {"le", 8804},
+    {"lfloor", 8970}, {"lowast", 8727}, {"loz", 9674}, {"lrm", 8206}, {"lsaquo", 8249}, {"lsquo", 8216}, {"lt", 60},
+    {"macr", 175}, {"mdash", 8212}, {"micro", 181}, {"middot", 183}, {"minus", 8722}, {"mu", 956}, {"nabla", 8711},
+    {"nbsp", 160}, {"ndash", 8211}, {"ne", 8800}, {"ni", 8715}, {"not", 172}, {"notin", 8713}, {"nsub", 8836},
+    {"ntilde", 241}, {"nu", 957}, {"oacute", 243}, {"ocirc", 244}, {"oelig", 339}, {"ograve", 242}, {"oline", 8254},
+    {"omega", 969}, {"omicron", 959}, {"oplus", 8853}, {"or", 8744}, {"ordf", 170}, {"ordm", 186}, {"oslash", 248},
+    {"otilde", 245}, {"otimes", 8855}, {"ouml", 246}, {"para", 182}, {"part", 8706}, {"permil", 8240},
+    {"perp", 8869}, {"phi", 966}, {"pi", 960}, {"piv", 982}, {"plusmn", 177}, {"pound", 163}, {"prime", 8242},
+    {"prod", 8719}, {"prop", 8733}, {"psi", 968}, {"quot", 34}, {"rArr", 8658}, {"radic", 8730}, {"rang", 9002},
+    {"raquo", 187}, {"rarr", 8594}, {"rceil", 8969}, {"rdquo", 8221}, {"real", 8476}, {"reg", 174}, {"rfloor", 8971},
+    {"rho", 961}, {"rlm", 8207}, {"rsaquo", 8250}, {"rsquo", 8217}, {"sbquo", 8218}, {"scaron", 353}, {"sdot", 8901},
+    {"sect", 167}, {"shy", 173}, {"sigma", 963}, {"sigmaf", 962}, {"sim", 8764}, {"spades", 9824}, {"sub", 8834},
+    {"sube", 8838}, {"sum", 8721}, {"sup", 8835}, {"sup1", 185}, {"sup2", 178}, {"sup3", 179}, {"supe", 8839},
+    {"szlig", 223}, {"tau", 964}, {"there4", 8756}, {"theta", 952}, {"thetasym", 977}, {"thinsp", 8201},
+    {"thorn", 254}, {"tilde", 732}, {"times", 215}, {"trade", 8482}, {"uArr", 8657}, {"uacute", 250}, {"uarr", 8593},
+    {"ucirc", 251}, {"ugrave", 249}, {"uml", 168}, {"upsih", 978}, {"upsilon", 965}, {"uuml", 252}, {"weierp", 8472},
+    {"xi", 958}, {"yacute", 253}, {"yen", 165}, {"yuml", 255}, {"zeta", 950}, {"zwj", 8205}, {"zwnj", 8204},
+};
+
+/*
+ * The character reference at s[i], a '&', in s[0..n): its length and its code point in *cp, or 0 when there is none.
+ * As the interpreter's HtmlEntities.reference.
+ */
+static uint32_t al_html_reference(const uint8_t *s, uint32_t n, uint32_t i, uint32_t *cp) {
+    /* What browsers read &#128; to &#159; as: the bytes 0x80 to 0x9F of Windows-1252. */
+    static const uint16_t windows_1252[] = {
+        0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152,
+        0x008D, 0x017D, 0x008F, 0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122,
+        0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+    };
+    uint32_t from = i++, v = 0, first, base, d, lo, hi, mid, k;
+    int order;
+    if (i < n && s[i] == '#') {
+        i++;
+        base = i < n && (s[i] == 'x' || s[i] == 'X') ? 16u : 10u;
+        if (base == 16u) i++;
+        first = i;
+        for (; i < n; i++) {
+            if (s[i] >= '0' && s[i] <= '9') d = (uint32_t)(s[i] - '0');
+            else if (base == 16u && s[i] >= 'a' && s[i] <= 'f') d = (uint32_t)(s[i] - 'a') + 10u;
+            else if (base == 16u && s[i] >= 'A' && s[i] <= 'F') d = (uint32_t)(s[i] - 'A') + 10u;
+            else break;
+            v = v * base + d;
+            if (v > 0x110000u) v = 0x110000u;
+        }
+        if (i == first) return 0;
+        if (v == 0 || v > 0x10FFFFu || (v >= 0xD800u && v <= 0xDFFFu)) v = 0xFFFDu;
+        else if (v >= 0x80u && v <= 0x9Fu) v = windows_1252[v - 0x80u];
+        if (i >= n || s[i] != ';') return 0;
+        *cp = v;
+        return i + 1 - from;
+    }
+    first = i;
+    while (i < n && s[i] != ';' && i - first < 9u) i++;
+    if (i >= n || s[i] != ';') return 0;
+    lo = 0;
+    hi = (uint32_t)(sizeof al_html_names / sizeof al_html_names[0]);
+    while (lo < hi) {
+        mid = (lo + hi) / 2u;
+        order = 0;
+        for (k = 0; order == 0 && k < i - first && al_html_names[mid].name[k] != 0; k++) {
+            order = (int)s[first + k] - (int)(uint8_t)al_html_names[mid].name[k];
+        }
+        if (order == 0) order = k < i - first ? 1 : al_html_names[mid].name[k] != 0 ? -1 : 0;
+        if (order == 0) {
+            *cp = al_html_names[mid].cp;
+            return i + 1 - from;
+        }
+        if (order < 0) hi = mid;
+        else lo = mid + 1u;
+    }
+    return 0;
+}
+
+/* html_unescape(): no reference is shorter than its character in UTF-8, so out needs no more room than s. */
+static uint32_t al_html_unescape(uint8_t *out, const uint8_t *s, uint32_t n) {
+    uint32_t i = 0, w = 0, cp = 0, len;
+    while (i < n) {
+        len = s[i] == '&' ? al_html_reference(s, n, i, &cp) : 0;
+        if (len == 0) {
+            out[w++] = s[i++];
+        } else {
+            w = al_jput_utf8(out, w, cp);
+            i += len;
         }
     }
     return w;

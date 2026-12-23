@@ -277,18 +277,43 @@ final class BuiltinCalls {
         List<Arg> args = c.args;
         String at = gen.loc(c.span);
         switch (c.builtin) {
-            case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL -> {
+            case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL, CHECKED_DIV -> {
                 Type it = args.get(0).expr().type;
                 PrimKind k = Type.kind(it);
                 String a = gen.tmp(it, gen.lower(args.get(0).expr()));
                 String b = gen.tmp(it, gen.lower(args.get(1).expr()));
-                int op = c.builtin == Builtin.CHECKED_ADD ? 0 : c.builtin == Builtin.CHECKED_SUB ? 1 : 2;
+                int op = c.builtin == Builtin.CHECKED_ADD ? 0 : c.builtin == Builtin.CHECKED_SUB ? 1 : c.builtin == Builtin.CHECKED_MUL ? 2 : 3;
                 String r = gen.fresh();
                 gen.emit((k.signed ? "int64_t " : "uint64_t ") + r + " = 0;");
                 String fits = gen.tmp(Type.BOOL, k.signed
                     ? "al_checked_s((int64_t)" + a + ", (int64_t)" + b + ", " + op + ", INT" + k.bits + "_MIN, INT" + k.bits + "_MAX, &" + r + ")"
                     : "al_checked_u((uint64_t)" + a + ", (uint64_t)" + b + ", " + op + ", UINT" + k.bits + "_MAX, &" + r + ")");
                 return optionValue(c.type, fits, "(" + CGen.cPrim(k) + ")" + r);
+            }
+            case CHECKED_POW -> {
+                Type xt = args.get(0).expr().type;
+                Type nt = args.get(1).expr().type;
+                PrimKind k = Type.kind(xt);
+                String x = gen.tmp(xt, gen.lower(args.get(0).expr()));
+                String n = gen.tmp(nt, gen.lower(args.get(1).expr()));
+                String r = gen.fresh();
+                gen.emit((k.signed ? "int64_t " : "uint64_t ") + r + " = 0;");
+                String fits = gen.tmp(Type.BOOL, (Type.kind(nt).signed ? n + " >= 0 && " : "") + (k.signed
+                    ? "al_checked_pow_s((int64_t)" + x + ", (uint64_t)" + n + ", INT" + k.bits + "_MIN, INT" + k.bits + "_MAX, &" + r + ")"
+                    : "al_checked_pow_u((uint64_t)" + x + ", (uint64_t)" + n + ", UINT" + k.bits + "_MAX, &" + r + ")"));
+                return optionValue(c.type, fits, "(" + CGen.cPrim(k) + ")" + r);
+            }
+            case MOD_INVERSE -> {
+                Type it = args.get(0).expr().type;
+                PrimKind k = Type.kind(it);
+                String a = gen.tmp(it, gen.lower(args.get(0).expr()));
+                String m = gen.tmp(it, gen.lower(args.get(1).expr()));
+                String r = gen.fresh();
+                gen.emit("uint64_t " + r + " = 0;");
+                String found = gen.tmp(Type.BOOL, k.signed
+                    ? "al_mod_inverse_s((int64_t)" + a + ", (int64_t)" + m + ", &" + r + ", " + at + ")"
+                    : "al_mod_inverse_u((uint64_t)" + a + ", (uint64_t)" + m + ", &" + r + ", " + at + ")");
+                return optionValue(c.type, found, "(" + CGen.cPrim(k) + ")" + r);
             }
             case REM_EUCLID, DIV_EUCLID -> {
                 PrimKind k = Type.kind(c.type);
@@ -512,6 +537,17 @@ final class BuiltinCalls {
                 } else {
                     gen.emit("if (" + r + " != 0 && " + r + " >= " + b + " - " + r + ") " + q + " = (" + CGen.cPrim(k) + ")(" + q + " + 1u);");
                 }
+                return q;
+            }
+            case DIV_CEIL -> {
+                PrimKind k = Type.kind(c.type);
+                String a = gen.tmp(c.type, gen.lower(args.get(0).expr()));
+                String b = gen.tmp(c.type, gen.lower(args.get(1).expr()));
+                gen.emit("if (" + b + " == 0) al_div_zero(\"div_ceil by zero\", " + at + ");");
+                String q = gen.tmp(c.type, gen.arith(BinOp.DIV, k, k, a, b, c.span));
+                // a % b in C, without the undefined MIN % -1; a remainder has the sign of a.
+                gen.emit("if (" + (k.signed ? b + " != -1 && " : "") + a + " % " + b + " != 0"
+                    + (k.signed ? " && (" + a + " < 0) == (" + b + " < 0)" : "") + ") " + q + " = (" + CGen.cPrim(k) + ")(" + q + " + 1);");
                 return q;
             }
             case ALLOCATE -> {
@@ -1104,10 +1140,10 @@ final class BuiltinCalls {
                 gen.close("}");
                 return r;
             }
-            case COLLAPSE_SPACE -> {
+            case COLLAPSE_SPACE, HTML_UNESCAPE -> {
                 String v = gen.lowerLvalue(args.get(0).expr());
                 String r = gen.tmp(c.type, "{0}");
-                gen.emit(r + ".len = al_collapse_space(" + r + ".b, (" + v + ").b, (" + v + ").len);");
+                gen.emit(r + ".len = al_" + c.builtin.name + "(" + r + ".b, (" + v + ").b, (" + v + ").len);");
                 return r;
             }
             case SHA1, SHA512 -> {

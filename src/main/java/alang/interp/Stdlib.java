@@ -25,17 +25,24 @@ final class Stdlib {
     /** x to the power n, checked: R0013 if n is negative, R0001 if the result does not fit x's type. */
     static long pow(PrimKind k, long x, PrimKind nk, long n, Span at) {
         if (nk.signed && n < 0) throw new Trap(Code.R0013, at, "pow exponent " + n + " is negative");
+        Long r = powOrNull(k, x, n);
+        if (r == null) throw IntOps.overflow(at, k, "pow");
+        return r;
+    }
+
+    /** x to the power n, an n that is not negative (a u64 as its bit pattern), or null if it does not fit k. */
+    static Long powOrNull(PrimKind k, long x, long n) {
         // |x| <= 1 needs no loop; otherwise every step at least doubles |r|, so the loop overflows within 64
         // steps, and since |r| only grows, a step overflows exactly when the result would.
-        if (x == 0) return n == 0 ? 1 : 0;
-        if (x == 1) return 1;
-        if (k.signed && x == -1) return (n & 1) == 0 ? 1 : -1;
+        if (x == 0) return n == 0 ? 1L : 0L;
+        if (x == 1) return 1L;
+        if (k.signed && x == -1) return (n & 1) == 0 ? 1L : -1L;
         BigInteger r = BigInteger.ONE;
         BigInteger bx = IntOps.toBig(k, x);
         long left = n;
         while (left != 0) {
             r = r.multiply(bx);
-            if (!k.fits(r)) throw IntOps.overflow(at, k, "pow");
+            if (!k.fits(r)) return null;
             left--;
         }
         return r.longValue();
@@ -132,14 +139,16 @@ final class Stdlib {
     }
 
     /**
-     * checked_add/sub/mul: the exact result if it is a value of k, else null (Option.None). Values of u64 are carried
+     * checked_add/sub/mul/div: the exact result if it is a value of k, else null (Option.None). Values of u64 are carried
      * as their bit pattern, as everywhere.
      */
     static Long checked(Builtin b, PrimKind k, long a, long y) {
         return switch (b) {
             case CHECKED_ADD -> IntOps.addOverflows(k, a, y, a + y) ? null : a + y;
             case CHECKED_SUB -> IntOps.subOverflows(k, a, y, a - y) ? null : a - y;
-            default -> IntOps.mulOverflows(k, a, y, a * y) ? null : a * y;
+            case CHECKED_MUL -> IntOps.mulOverflows(k, a, y, a * y) ? null : a * y;
+            default -> y == 0 || (k.signed && y == -1 && a == IntOps.minValue(k)) ? null
+                : k.signed ? a / y : Long.divideUnsigned(a, y);
         };
     }
 
@@ -158,6 +167,22 @@ final class Stdlib {
         long q = IntOps.div(k, a, m, at);
         if (k.signed && IntOps.rem(k, a, m, at) < 0) q = m > 0 ? q - 1 : q + 1;
         return q;
+    }
+
+    /** div_ceil(a, b): a / b, moved up when a remainder of the sign of b was cut off; R0002 if b is 0. */
+    static long divCeil(PrimKind k, long a, long b, Span at) {
+        if (b == 0) throw new Trap(Code.R0002, at, "div_ceil by zero", TrapHints.divisionByZero(null));
+        long q = IntOps.div(k, a, b, at);
+        long r = IntOps.rem(k, a, b, at);
+        return r != 0 && (!k.signed || (r < 0) == (b < 0)) ? q + 1 : q;
+    }
+
+    /** mod_inverse(a, m): the x from 0 to m - 1 with a * x = 1 mod m, or null if there is none; R0013 unless m > 0. */
+    static Long modInverse(PrimKind k, long a, long m, Span at) {
+        BigInteger bm = IntOps.toBig(k, m);
+        if (bm.signum() <= 0) throw new Trap(Code.R0013, at, "mod_inverse() needs a modulus above 0, found " + IntOps.toString(k, m));
+        BigInteger ba = IntOps.toBig(k, a);
+        return ba.gcd(bm).equals(BigInteger.ONE) ? (Long) ba.modInverse(bm).longValue() : null;
     }
 
     /** mul_mod(a, b, m): (a * b) mod m, exactly, between 0 and m - 1; R0013 unless m > 0. */
