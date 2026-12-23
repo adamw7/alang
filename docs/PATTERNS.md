@@ -135,7 +135,7 @@ Pieces are as wide as the line, so a long group cannot trap; `\w{1,32}` bounds t
 `requires` is checked before the body, `ensures` (about `result`) after.
 
 ```alang
-fn average(xs: list[f64; 32]) -> f64
+fn mean_abs(xs: list[f64; 32]) -> f64
     requires len(xs) > 0
     ensures result >= 0.0
 {
@@ -147,7 +147,7 @@ fn average(xs: list[f64; 32]) -> f64
 }
 
 test "an empty list breaks the contract" traps R0006 {
-    average([]);
+    mean_abs([]);
 }
 ```
 
