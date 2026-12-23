@@ -166,5 +166,5 @@ sequenceDiagram
     Interp-->>CLI: result and captured print output, or a trap (R code)
     CLI->>Interp: JsonValues.toJson(result)
     Interp-->>CLI: JSON value, or bad_result (NaN, infinity, a str that is not UTF-8)
-    CLI-->>Host: {"ok": true, "result": [...], "stdout": "", "steps": 45}
+    CLI-->>Host: {"ok": true, "result": [...], "stdout": "", "steps": 44}
 ```

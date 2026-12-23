@@ -36,7 +36,7 @@ for d in report["diagnostics"]:
 
 alang.tools("prog.al")                              # tool definitions to hand a model
 alang.call("prog.al", "word_counts", {"text": "a b a"})
-# {"ok": True, "result": [{"word": "a", "count": 2}, {"word": "b", "count": 1}], "stdout": "", "steps": 45}
+# {"ok": True, "result": [{"word": "a", "count": 2}, {"word": "b", "count": 1}], "stdout": "", "steps": 44}
 alang.call("shop.al", "total", {"skus": ["tea"]}, hosts="hosts.json")      # answer host fns (alang call --hosts)
 alang.call("shop.al", "total", {"skus": ["tea"]}, replay="report.json")    # or from a recorded report (--replay)
 
