@@ -543,7 +543,7 @@ final class BuiltinCalls {
                 if (to instanceof Type.Str st) {
                     StrV s = (StrV) v;
                     if (s.len > st.cap()) yield option(null);
-                    interp.meter.bytes(st.cap());
+                    interp.meter.bytes(s.len);
                     yield option(StrV.of(s.b, s.len, st.cap()));
                 }
                 if (to instanceof Type.ListT lt) {
@@ -819,7 +819,7 @@ final class BuiltinCalls {
                 boolean has = prefix ? Stdlib.startsWith(s, p, interp.meter) : Stdlib.endsWith(s, p, interp.meter);
                 int from = has && prefix ? p.length : 0;
                 int to = has && !prefix ? s.len - p.length : s.len;
-                interp.meter.bytes(s.cap);
+                interp.meter.bytes(to - from);
                 yield new StrV(Arrays.copyOfRange(s.b, from, to), to - from, s.cap);
             }
             case TO_JSON -> {
@@ -885,7 +885,7 @@ final class BuiltinCalls {
                     throw new Trap(Code.R0004, c.span, "re_replace needs " + need + " bytes, more than str capacity " + cap,
                         TrapHints.resultText("re_replace"));
                 }
-                interp.meter.bytes(cap + need);
+                interp.meter.bytes(2 * need);
                 yield StrV.of(out, (int) need, cap);
             }
             case RE_MATCH, RE_FIND, RE_CAPTURES -> {
@@ -923,7 +923,7 @@ final class BuiltinCalls {
                 List<Type> caps = ((Type.TupleT) ((Type.EnumT) c.type).decl().variants.get(1).payload.get(0)).elems();
                 int cap0 = ((Type.Str) caps.get(0)).cap();
                 int cap1 = ((Type.Str) caps.get(1)).cap();
-                interp.meter.bytes((long) cap0 + cap1);
+                interp.meter.bytes(s.len - sep.length);
                 StrV before = new StrV(Arrays.copyOfRange(s.b, 0, at), at, cap0);
                 StrV after = new StrV(Arrays.copyOfRange(s.b, at + sep.length, s.len), s.len - at - sep.length, cap1);
                 interp.meter.elements(1);
@@ -1039,7 +1039,7 @@ final class BuiltinCalls {
                     throw new Trap(Code.R0013, c.span, "truncate() needs at least len(suffix), " + suffix.len + ", bytes, found "
                         + IntOps.toString(mk, max));
                 }
-                interp.meter.bytes(s.cap);
+                interp.meter.bytes(s.len);
                 int keep = WebText.truncateKeep(s, max, suffix.len);
                 if (keep == s.len) yield StrV.of(s.b, s.len, s.cap);
                 byte[] out = Arrays.copyOf(s.b, keep + suffix.len);
@@ -1048,12 +1048,12 @@ final class BuiltinCalls {
             }
             case HTML_UNESCAPE -> {
                 StrV s = str(c, 0, slots);
-                interp.meter.bytes(s.cap);
+                interp.meter.bytes(s.len);
                 yield HtmlEntities.unescape(s);
             }
             case COLLAPSE_SPACE -> {
                 StrV s = str(c, 0, slots);
-                interp.meter.bytes(s.cap);
+                interp.meter.bytes(s.len);
                 yield WebText.collapseSpace(s);
             }
             case SHA1, SHA512 -> {
@@ -1119,7 +1119,7 @@ final class BuiltinCalls {
                 interp.meter.slots(lt.cap());
                 Object[] items = new Object[lt.cap()];
                 for (int i = 0; i < keys.size(); i++) {
-                    interp.meter.bytes(kcap);
+                    interp.meter.bytes(keys.get(i).length);
                     items[i] = new StrV(keys.get(i), keys.get(i).length, kcap);
                 }
                 yield option(new ListV(items, keys.size()));
@@ -1775,7 +1775,7 @@ final class BuiltinCalls {
         return switch (c.builtin) {
             case SEAL -> {
                 Object v = interp.owned(args.get(0).expr(), slots);
-                yield new StructV(new Object[] {Values.coerce(v, ((Type.StructT) c.type).decl().fields.get(0).type, interp.meter)});
+                yield new SecretV(new Object[] {Values.coerce(v, ((Type.StructT) c.type).decl().fields.get(0).type, interp.meter)});
             }
             case TRUST -> {
                 Expr x = args.get(0).expr();

@@ -29,7 +29,7 @@ class ToolsIntegrationTest {
 
     private static final String ORDER = "{\"sku\": \"B-200\", \"quantity\": 2}";
 
-    private static final String ACCEPTED = "{\"ok\": true, \"result\": {\"Accepted\": [7998]}, \"stdout\": \"\", \"steps\": 44}\n";
+    private static final String ACCEPTED = "{\"ok\": true, \"result\": {\"Accepted\": [7998]}, \"stdout\": \"\", \"steps\": 41}\n";
 
     @Test
     void definitionsDescribeWhatACallAccepts() {

@@ -378,7 +378,7 @@ final class Stdlib {
      * that are not UTF-8 are kept. As the C backend's al_case_into.
      */
     static StrV mapCase(StrV s, int upper, Meter cost) {
-        cost.bytes((long) s.cap + s.len);
+        cost.bytes(2L * s.len);
         return mapCase(s, upper);
     }
 
@@ -690,7 +690,7 @@ final class Stdlib {
 
     /** trim (both ends), trim_start (only the start) or trim_end (only the end), as a str of the capacity of s. */
     static StrV trim(StrV s, boolean front, boolean back, Meter cost) {
-        cost.bytes((long) s.cap + s.len);
+        cost.bytes(2L * s.len);
         int start = 0;
         int end = s.len;
         while (front && start < end && isSpace(s.b[start] & 0xFF)) start++;
@@ -705,7 +705,7 @@ final class Stdlib {
      * same bytes as one of its own characters. It costs the bytes of s and of chars for each character it looks at.
      */
     static StrV trimChars(StrV s, byte[] chars, boolean front, boolean back, Meter cost) {
-        cost.bytes((long) s.cap + s.len);
+        cost.bytes(2L * s.len);
         int start = 0;
         int end = s.len;
         while (front && start < end) {
@@ -756,7 +756,7 @@ final class Stdlib {
         int f = (int) from;
         int n = (int) (to - from);
         if (xs instanceof StrV s) {
-            cost.bytes(s.cap + (long) n);
+            cost.bytes(2L * n);
             return new StrV(Arrays.copyOfRange(s.b, f, f + n), n, s.cap);
         }
         Object[] items = items(xs);
@@ -832,7 +832,7 @@ final class Stdlib {
             throw new Trap(Code.R0004, at, name + " piece of " + (to - from) + " bytes exceeds str capacity " + k,
                 TrapHints.pieces(name));
         }
-        cost.units(Meter.ELEMENT + k);
+        cost.units(Meter.ELEMENT + to - from);
         r.items[r.len++] = new StrV(Arrays.copyOfRange(s.b, from, to), to - from, k);
         return true;
     }
@@ -889,7 +889,7 @@ final class Stdlib {
                 throw new Trap(Code.R0004, at, name + " piece of " + len + " bytes exceeds str capacity " + k,
                     TrapHints.pieces(name));
             }
-            cost.units(Meter.ELEMENT + k);
+            cost.units(Meter.ELEMENT + len);
             r.items[r.len++] = StrV.of(field, len, k);
             pos = i < n ? i + 1 : n + 1;
         }
@@ -911,7 +911,7 @@ final class Stdlib {
             throw new Trap(Code.R0004, at, "join needs " + need + " bytes, more than str capacity " + t.cap(),
                 TrapHints.resultText("join"));
         }
-        cost.bytes(t.cap() + need);
+        cost.bytes(2 * need);
         StrV r = new StrV(new byte[(int) need], 0, t.cap());
         for (int i = 0; i < n; i++) {
             if (i > 0) put(r, sep, 0, sep.length);
@@ -936,7 +936,7 @@ final class Stdlib {
             throw new Trap(Code.R0004, at, "replace needs " + need + " bytes, more than str capacity " + t.cap(),
                 TrapHints.resultText("replace"));
         }
-        cost.bytes(t.cap() + need);
+        cost.bytes(2 * need);
         StrV r = new StrV(new byte[(int) need], 0, t.cap());
         int pos = 0;
         for (int hit = find(s.b, s.len, from, 0, cost); hit >= 0; hit = find(s.b, s.len, from, pos, cost)) {
@@ -1242,7 +1242,7 @@ final class Stdlib {
             i += (int) (utf8Next(s.b, s.len, i) & 7);
         }
         if (from == to) start = i;
-        cost.bytes(s.cap + (long) i);
+        cost.bytes(2L * i - start);
         return new StrV(Arrays.copyOfRange(s.b, start, i), i - start, s.cap);
     }
 

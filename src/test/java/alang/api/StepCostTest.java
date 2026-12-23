@@ -127,4 +127,109 @@ class StepCostTest {
         List<Object> ones = new ArrayList<>(Collections.nCopies(2000, 1.0));
         costs(1999 * (144 + 2816 + 5), difference("tj", Map.of("xs", List.of(1.0)), Map.of("xs", ones)), "values");
     }
+
+    /** The same work on a str of a small and of a large capacity: %d stands for the capacity. */
+    private static final String TEXT = """
+        /// Every way to make a str out of another.
+        tool fn work(s: str[%1$d]) -> i64 {
+            var n: i64 = 0;
+            for raw in split(s, '\\n') {
+                let line: str[%1$d] = trim(raw);
+                let bare: str[%1$d] = trim(line, "-");
+                let up: str[%1$d] = to_upper(bare);
+                let cut: str[%1$d] = up[0..min(len(up), 3)];
+                let chars: str[%1$d] = slice_chars(up, 0, min(char_count(up), 2));
+                let short: str[%1$d] = truncate(up, 5, ".");
+                let swapped: str[%1$d] = replace(up, "A", "b");
+                let matched: str[%1$d] = re_replace(up, "[A-C]", "x");
+                let joined: str[%1$d] = join([cut, chars], "+");
+                let spaced: str[%1$d] = collapse_space(html_unescape(strip_prefix(joined, "A")));
+                let written: str[%1$d] = f"{short}{swapped}";
+                let number: str[%1$d] = str[%1$d](n);
+                var parts: list[str[%1$d]; 4] = [];
+                let fits: bool = try_split(mut parts, matched, 'x');
+                var fields: list[str[%1$d]; 4] = [];
+                let read: bool = try_split_csv(mut fields, spaced, ',');
+                if let Option.Some((a, b)) = split_once(written, 'b') {
+                    n += len(a) + len(b);
+                }
+                if fits and read {
+                    n += len(parts) + len(fields) + len(number);
+                }
+            }
+            return n;
+        }
+        """;
+
+    private static Program program(String source) {
+        Compilation c = Alang.compile("text.al", source);
+        assertTrue(c.ok(), c::diagnosticsText);
+        return c.program();
+    }
+
+    @Test
+    void text_costs_its_length_whatever_its_capacity() {
+        String args = Json.write(Map.of("s", " -abc- \n".repeat(50)));
+        CallResult small = program(TEXT.formatted(1000)).call("work", args);
+        CallResult large = program(TEXT.formatted(100000)).call("work", args);
+        assertTrue(small.ok(), small::toJson);
+        assertEquals(small.toJson(), large.toJson());
+    }
+
+    @Test
+    void trimming_each_line_of_a_large_input_stays_within_the_default_budget() {
+        // 15 000 lines of a str[1048576]: charged by its capacity, each trim cost 8192 steps, 123 million in all.
+        Program p = program("""
+            /// Counts the lines that hold a bar.
+            tool fn bars(s: str[1048576]) -> i64 {
+                var n: i64 = 0;
+                for line in split(s, '\\n') {
+                    if contains(trim(line), " | ") {
+                        n += 1;
+                    }
+                }
+                return n;
+            }
+            """);
+        CallResult r = p.call("bars", Json.write(Map.of("s", " src/a/file.al | 12 ++++-----\n".repeat(15000))));
+        assertTrue(r.ok(), r::toJson);
+        assertEquals("15000", r.resultJson());
+        assertTrue(r.steps() < 200_000, r::toJson);
+    }
+
+    @Test
+    void the_steps_do_not_tell_how_long_a_secret_is() {
+        Program p = program("""
+            /// The key.
+            host fn key() -> Secret<str[4096]>;
+            /// Sends it.
+            host fn send(keys: list[Secret<str[4096]>; 4]) -> bool;
+
+            struct Login { name: str[16], key: Secret<str[4096]> }
+
+            fn passed(l: Login) -> Secret<str[4096]> {
+                let again: Login = l;
+                return again.key;
+            }
+
+            /// Copies, keeps and passes the key in every kind of value.
+            tool fn use_key() -> bool {
+                let k: Secret<str[4096]> = key();
+                var kept: list[Secret<str[4096]>; 4] = [k, k];
+                push(mut kept, passed(Login(name: "ann", key: k)));
+                let some: Option<Secret<str[4096]>> = first(kept);
+                let pair: (Secret<str[4096]>, i64) = (unwrap_or(some, k), 1);
+                let same: bool = secret_eq(pair.0, k);
+                return send(kept) and same;
+            }
+            """);
+        Set<Long> steps = new HashSet<>();
+        for (int n : new int[] {0, 1, 40, 4096}) {
+            Host host = (name, args) -> name.equals("key") ? Json.write("k".repeat(n)) : "true";
+            CallResult r = p.call("use_key", "{}", CallOptions.defaults().host(host));
+            assertTrue(r.ok(), r::toJson);
+            steps.add(r.steps());
+        }
+        assertEquals(1, steps.size(), "steps by the secret's length: " + steps);
+    }
 }

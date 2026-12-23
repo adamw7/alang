@@ -128,11 +128,21 @@ public final class Values {
         }
     }
 
-    public static final class StructV {
+    public static sealed class StructV permits SecretV {
         public final Object[] fields;
 
         public StructV(Object[] fields) {
             this.fields = fields;
+        }
+    }
+
+    /**
+     * A Secret&lt;T&gt;: a struct whose one field is the value. It is told apart so that {@link #copy} can charge a str
+     * in it by its capacity: the steps a call reports must not tell how long a secret is.
+     */
+    public static final class SecretV extends StructV {
+        public SecretV(Object[] fields) {
+            super(fields);
         }
     }
 
@@ -148,61 +158,71 @@ public final class Values {
 
     /**
      * A deep copy; primitives are immutable and returned as is. Each str, list, array, map, set, struct, tuple
-     * and variant it makes costs an element, the capacity it allocates (bytes of a str, slots of a list,
-     * array, map or set), and an element for each element, field or entry it copies.
+     * and variant it makes costs an element, what it allocates (the bytes of a str's text, not of its capacity; the
+     * capacity, in slots, of a list, array, map or set), and an element for each element, field or entry it copies.
+     * A str in a secret costs its capacity: see {@link SecretV}.
      */
     public static Object copy(Object v, Meter m) {
+        return copy(v, m, false);
+    }
+
+    /** {@link #copy(Object, Meter)}; {@code secret} when v is in a secret. */
+    private static Object copy(Object v, Meter m, boolean secret) {
         return switch (v) {
             case StrV s -> {
                 m.elements(1);
-                m.bytes(s.cap);
+                m.bytes(secret ? s.cap : s.len);
                 yield StrV.of(s.b, s.len, s.cap);
             }
             case ListV l -> {
                 m.elements(1);
                 m.slots(l.items.length);
-                yield new ListV(copy(l.items, l.len, m), l.len);
+                yield new ListV(copy(l.items, l.len, m, secret), l.len);
             }
             case ArrV a -> {
                 m.elements(1);
                 m.slots(a.items.length);
-                yield new ArrV(copy(a.items, a.items.length, m));
+                yield new ArrV(copy(a.items, a.items.length, m, secret));
             }
             case DequeV d -> {
                 m.elements(1);
                 m.slots(d.items.length);
-                yield DequeV.of(new ListV(copy(d.asList().items, d.len, m), d.len));
+                yield DequeV.of(new ListV(copy(d.asList().items, d.len, m, secret), d.len));
+            }
+            case SecretV s -> {
+                m.elements(1);
+                yield new SecretV(copy(s.fields, s.fields.length, m, true));
             }
             case StructV s -> {
                 m.elements(1);
-                yield new StructV(copy(s.fields, s.fields.length, m));
+                yield new StructV(copy(s.fields, s.fields.length, m, secret));
             }
             case EnumV e -> {
                 m.elements(1);
-                yield new EnumV(e.tag, copy(e.payload, e.payload.length, m));
+                yield new EnumV(e.tag, copy(e.payload, e.payload.length, m, secret));
             }
             case MapV mv -> {
                 m.elements(1);
                 m.slots(2L * mv.keys.length);
-                yield new MapV(copy(mv.keys, mv.len, m), copy(mv.vals, mv.len, m), mv.len);
+                yield new MapV(copy(mv.keys, mv.len, m, secret), copy(mv.vals, mv.len, m, secret), mv.len);
             }
             default -> v;
         };
     }
 
     /** A copy of {@code items} with deep copies of its first {@code n} elements, and nothing after them. */
-    private static Object[] copy(Object[] items, int n, Meter m) {
+    private static Object[] copy(Object[] items, int n, Meter m, boolean secret) {
         m.elements(n);
         Object[] out = new Object[items.length];
-        for (int i = 0; i < n; i++) out[i] = copy(items[i], m);
+        for (int i = 0; i < n; i++) out[i] = copy(items[i], m, secret);
         return out;
     }
 
-    /** Adjusts the storage capacity of a str/list value to the target type (widening), at the cost of the new capacity. */
+    /** Adjusts the storage capacity of a str/list value to the target type (widening), at the cost of a str's bytes or a list's new capacity. */
     public static Object coerce(Object v, Type target, Meter m) {
         if (target instanceof Type.Prim) return v;
         if (target instanceof Type.Str s && v instanceof StrV sv && sv.cap != s.cap()) {
-            m.bytes(s.cap());
+            m.bytes(sv.len);
             return StrV.of(sv.b, sv.len, s.cap());
         }
         if ((target instanceof Type.ListT || target instanceof Type.SetT) && v instanceof ListV lv && lv.items.length != Type.capacity(target)) {

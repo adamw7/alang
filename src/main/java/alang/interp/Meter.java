@@ -7,7 +7,8 @@ import alang.diag.*;
  *
  * <p>A statement or a loop iteration is a step. Work on data is counted in units, {@link #UNITS_PER_STEP} to
  * a step: a byte of a str, or a slot of a list, array, map or set that an operation makes, moves or clears
- * in bulk, is 1 unit; a byte handled on its own, as a hash does, is {@link #BYTE_BY_BYTE}; an element, field or
+ * in bulk, is 1 unit (a str counts the bytes of its text, whatever its capacity, but in a secret its capacity, so
+ * that the steps do not tell its length; a list, array, map or set counts its capacity, which it allocates); a byte handled on its own, as a hash does, is {@link #BYTE_BY_BYTE}; an element, field or
  * entry that it handles one at a time is {@link #ELEMENT}; a comparison of a sort, writing a number as text,
  * reading or writing a JSON value, and the float functions cost what they take (see the constants). The weights
  * make a step of work take about as long as a simple statement, measured on the reference interpreter, so the
