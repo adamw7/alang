@@ -82,6 +82,8 @@ final class FunctionHints {
                 "use url_scheme(s), url_host(s), url_port(s), url_path(s) and query_get(s, key), each an Option";
             case "parse_qs", "query_param", "get_param", "query_value", "searchParams" -> "use query_get(url, key), an Option";
             case "escape_html", "htmlspecialchars", "html_encode", "htmlescape" -> "use html_escape(s)";
+            case "unescape_html", "html_decode", "htmlunescape", "htmlUnescape", "decode_html", "decode_entities", "htmlspecialchars_decode",
+                 "html_entity_decode" -> "use html_unescape(s)";
             case "csv_escape", "csv_quote", "quote_csv", "escape_csv" -> "use csv_field(s), or csv_field(s, ';') for another separator";
             case "json_pointer", "json_path", "jsonpath", "json_extract", "json_lookup", "json_query" ->
                 "use json_get(s, \"/items/0/name\"), an Option of the value's text";
@@ -90,6 +92,10 @@ final class FunctionHints {
             case "round_to", "roundTo", "round_n", "round_decimals", "round_places" ->
                 "use round(x, decimals): round(3.14159, 2) is 3.14; for text, fixed(x, decimals)";
             case "round_div", "div_round_half", "rounded_div", "divide_round" -> "use div_round(a, b), halves away from zero";
+            case "ceil_div", "ceildiv", "divCeil", "ceilDiv", "div_up", "ceiling_div", "div_ceiling" ->
+                "use div_ceil(a, b), which rounds up: div_ceil(7, 2) is 4";
+            case "modinv", "mod_inv", "modInverse", "inverse_mod", "modular_inverse", "inv_mod", "invmod" ->
+                "use mod_inverse(a, m), an Option: Option.None when a and m share a factor";
             case "split_evenly", "distribute", "apportion", "split_amount" -> "use allocate(total, weights): parts that add up to total";
             case "quantile", "percentile_cont", "nanpercentile" -> "use percentile(xs, p), p from 0.0 to 100.0";
             case "most_common", "statistics_mode", "argmax_count" -> "use mode(xs) for integers, or frequencies(xs) for other values";
@@ -175,6 +181,9 @@ final class FunctionHints {
             case "overflowing_add", "try_add", "add_checked", "safe_add", "overflowing_sub", "try_sub", "safe_sub",
                  "overflowing_mul", "try_mul", "safe_mul", "mul_checked" ->
                 "use checked_add(a, b), checked_sub(a, b) or checked_mul(a, b): Option.None when the result does not fit";
+            case "safe_div", "try_div", "div_checked", "overflowing_div" -> "use checked_div(a, b): Option.None when b is 0";
+            case "safe_pow", "try_pow", "pow_checked", "overflowing_pow" ->
+                "use checked_pow(x, n): Option.None when the result does not fit";
             case "map", "collect", "map_list", "mapped", "select" ->
                 "use transform(xs, f) with fn f(x: T) -> U: a list of f(x) for each element, of the capacity of xs";
             case "reduce", "foldl", "inject", "aggregate", "fold_left" ->

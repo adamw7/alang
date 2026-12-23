@@ -64,6 +64,13 @@ final class BuiltinCalls {
         };
     }
 
+    /** The T of an expected Option<T> of an integer type, which a literal argument takes, or null. */
+    private Type optionalInt(Type expected) {
+        if (!(expected instanceof Type.EnumT et) || Ast.origin(et.decl()) != ck.enums.get("Option")) return null;
+        Type t = et.decl().variants.get(1).payload.get(0);
+        return Type.isInt(t) ? t : null;
+    }
+
     /** Checks a call of the core builtin b, as {@link #builtin} does. */
     private Type coreBuiltin(Call c, Builtin b, Type expected) {
         List<Arg> args = c.args;
@@ -257,12 +264,25 @@ final class BuiltinCalls {
                     Type.isInt(t) ? "an integer is always finite and never NaN" : null);
                 return Type.BOOL;
             }
-            case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL -> {
+            case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL, CHECKED_DIV, MOD_INVERSE -> {
                 if (!arity(c, 2)) return Type.ERROR;
-                Type hint = expected instanceof Type.EnumT et && Ast.origin(et.decl()) == ck.enums.get("Option")
-                    && Type.isInt(et.decl().variants.get(1).payload.get(0)) ? et.decl().variants.get(1).payload.get(0) : null;
-                Type t = ck.sameTwo(c, b, hint, Type::isInt, "integers", null);
+                Type t = ck.sameTwo(c, b, optionalInt(expected), Type::isInt, "integers", null);
                 return Type.isError(t) ? t : optionOf(t);
+            }
+            case CHECKED_POW -> {
+                if (!arity(c, 2)) return Type.ERROR;
+                ck.noMut(args.get(0), args.get(1));
+                Type x = ck.expr(args.get(0).expr(), optionalInt(expected));
+                Type n = ck.expr(args.get(1).expr(), Type.I64);
+                if (Type.isError(x) || Type.isError(n)) return Type.ERROR;
+                if (!Type.isInt(x)) {
+                    return ck.error(Code.E0203, args.get(0).span(), "checked_pow() needs an integer base, found " + x,
+                        Type.isFloat(x) ? "pow(x, y) of floats never traps" : null);
+                }
+                if (!Type.isInt(n)) {
+                    return ck.error(Code.E0203, args.get(1).span(), "checked_pow() needs an integer exponent, found " + n);
+                }
+                return optionOf(x);
             }
             case MUL_MOD -> {
                 if (!arity(c, 3)) return Type.ERROR;
@@ -379,10 +399,10 @@ final class BuiltinCalls {
                 for (int i = 1; i < args.size(); i++) i64Arg(b, args.get(i));
                 return ret;
             }
-            case DIV_ROUND -> {
+            case DIV_ROUND, DIV_CEIL -> {
                 if (!arity(c, 2)) return Type.ERROR;
                 return ck.sameTwo(c, b, Type.isInt(expected) ? expected : null, Type::isInt, "integers",
-                    "for floats, use round(a / b)");
+                    "for floats, use " + (b == Builtin.DIV_CEIL ? "ceil" : "round") + "(a / b)");
             }
             case ALLOCATE -> {
                 if (!arity(c, 2)) return Type.ERROR;
@@ -546,7 +566,7 @@ final class BuiltinCalls {
                 if (t instanceof Type.Str || t instanceof Type.ListT) return t;
                 return ck.error(Code.E0203, args.get(0).span(), "slice() needs a str, list or array, found " + t);
             }
-            case TRIM, TRIM_START, TRIM_END, CAPITALIZE, COLLAPSE_SPACE -> {
+            case TRIM, TRIM_START, TRIM_END, CAPITALIZE, COLLAPSE_SPACE, HTML_UNESCAPE -> {
                 if (args.size() == 2 && (b == Builtin.TRIM || b == Builtin.TRIM_START || b == Builtin.TRIM_END)) {
                     Type t = textArg(b, args.get(0));
                     textPattern(b, args.get(1), "the characters it removes");

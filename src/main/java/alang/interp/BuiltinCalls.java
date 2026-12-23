@@ -420,12 +420,19 @@ final class BuiltinCalls {
                 yield Stdlib.rotate(c.builtin == Builtin.ROTL, Type.kind(c.type), num(c, 0, slots), Type.kind(args.get(1).expr().type),
                     num(c, 1, slots));
             }
-            case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL -> {
+            case CHECKED_ADD, CHECKED_SUB, CHECKED_MUL, CHECKED_DIV -> {
                 long a = num(c, 0, slots);
                 long b = num(c, 1, slots);
                 Long r = Stdlib.checked(c.builtin, Type.kind(args.get(0).expr().type), a, b);
                 yield option(r);
             }
+            case CHECKED_POW -> {
+                PrimKind nk = Type.kind(args.get(1).expr().type);
+                long x = num(c, 0, slots);
+                long n = num(c, 1, slots);
+                yield option(nk.signed && n < 0 ? null : Stdlib.powOrNull(Type.kind(args.get(0).expr().type), x, n));
+            }
+            case MOD_INVERSE -> option(Stdlib.modInverse(Type.kind(args.get(0).expr().type), num(c, 0, slots), num(c, 1, slots), c.span));
             case REM_EUCLID -> Stdlib.remEuclid(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
             case DIV_EUCLID -> Stdlib.divEuclid(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
             case MUL_MOD -> Stdlib.mulMod(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), num(c, 2, slots), c.span);
@@ -483,6 +490,7 @@ final class BuiltinCalls {
                 yield r;
             }
             case DIV_ROUND -> Money.divRound(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
+            case DIV_CEIL -> Stdlib.divCeil(Type.kind(c.type), num(c, 0, slots), num(c, 1, slots), c.span);
             case ALLOCATE -> {
                 long total = num(c, 0, slots);
                 Object ws = arg(c, 1, slots);
@@ -1037,6 +1045,11 @@ final class BuiltinCalls {
                 byte[] out = Arrays.copyOf(s.b, keep + suffix.len);
                 System.arraycopy(suffix.b, 0, out, keep, suffix.len);
                 yield new StrV(out, keep + suffix.len, s.cap);
+            }
+            case HTML_UNESCAPE -> {
+                StrV s = str(c, 0, slots);
+                interp.meter.bytes(s.cap);
+                yield HtmlEntities.unescape(s);
             }
             case COLLAPSE_SPACE -> {
                 StrV s = str(c, 0, slots);

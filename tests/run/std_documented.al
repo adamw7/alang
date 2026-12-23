@@ -43,6 +43,10 @@ fn t_math() {
     assert is_none(checked_sub(u8(3), u8(5)));
     assert checked_add(1, 2) == Option.Some(3);
     assert abs_diff(u8(3), u8(10)) == u8(7);
+    assert div_ceil(7, 2) == 4;
+    assert is_none(checked_div(7, 0));
+    assert is_none(checked_pow(u8(2), 8));
+    assert mod_inverse(3, 7) == Option.Some(5);
     assert isqrt(99) == 9;
     assert isqrt(100) == 10;
     assert round(2.345678, 2) == 2.35;
@@ -77,6 +81,7 @@ fn t_text() {
     assert index_of("abc", "z") == -1;
     assert count("a,b,c", ',') == 2;
     assert strip_prefix("v1.2", 'v') == "1.2";
+    assert html_unescape("Q&amp;A &#39;x&#39;") == "Q&A 'x'";
     assert strip_prefix("1.2", 'v') == "1.2";
     assert strip_suffix("file.al", ".al") == "file";
     assert split_once("k=v=w", '=') == Option.Some(("k", "v=w"));

@@ -301,7 +301,7 @@ final class BuiltinCosts {
     /** The builtins that handle text a byte at a time, or write text several times longer than they read. */
     private static final Set<Builtin> BYTE_BY_BYTE = EnumSet.of(
         Builtin.HASH, Builtin.EQ_IGNORE_CASE, Builtin.CAPITALIZE, Builtin.BASE64_DECODE, Builtin.HEX_DECODE,
-        Builtin.URL_DECODE, Builtin.BASE64URL_DECODE, Builtin.BASE32_DECODE, Builtin.HTML_ESCAPE, Builtin.CSV_FIELD,
+        Builtin.URL_DECODE, Builtin.BASE64URL_DECODE, Builtin.BASE32_DECODE, Builtin.HTML_ESCAPE, Builtin.HTML_UNESCAPE, Builtin.CSV_FIELD,
         Builtin.URL_ENCODE, Builtin.HEX_ENCODE, Builtin.BASE64_ENCODE, Builtin.BASE32_ENCODE, Builtin.BASE64URL_ENCODE,
         Builtin.QUERY_SET, Builtin.URL_JOIN, Builtin.QUERY_GET, Builtin.URL_SCHEME, Builtin.URL_HOST, Builtin.URL_PATH,
         Builtin.URL_PORT);

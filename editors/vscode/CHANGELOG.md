@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Highlighting, hovers and completion know `div_ceil`, `checked_div`, `checked_pow`, `mod_inverse` and `html_unescape`.
 - Highlighting, hovers and completion know `rsplit_once`; the hovers of `trim`, `trim_start`, `trim_end` and
   `round` describe their second argument (`trim(s, chars)`, `round(x, decimals)`).
 - f-strings are highlighted, `f"n = {n}"`, with the code between braces highlighted as code and `{{` `}}` as

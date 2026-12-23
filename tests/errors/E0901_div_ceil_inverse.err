@@ -1,0 +1,21 @@
+error[E0901]: `div_ceil(a, 0)` always traps (R0002): it divides by 0
+ --> tests/errors/E0901_div_ceil_inverse.al:3:12
+  |
+3 |     return div_ceil(a, 0) + div_round(a, 0);
+  |            ^^^^^^^^^^^^^^
+  = hint: divide by a value that cannot be 0, or check it first
+
+error[E0901]: `div_round(a, 0)` always traps (R0002): it divides by 0
+ --> tests/errors/E0901_div_ceil_inverse.al:3:29
+  |
+3 |     return div_ceil(a, 0) + div_round(a, 0);
+  |                             ^^^^^^^^^^^^^^^
+  = hint: divide by a value that cannot be 0, or check it first
+
+error[E0901]: `mod_inverse(a, 0)` always traps (R0013): its modulus is not above 0
+ --> tests/errors/E0901_div_ceil_inverse.al:7:12
+  |
+7 |     return mod_inverse(a, 0);
+  |            ^^^^^^^^^^^^^^^^^
+  = hint: give a modulus of 1 or more
+

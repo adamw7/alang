@@ -63,7 +63,7 @@ final class TrapHints {
             case "abs" -> "abs(" + type + ".MIN) has no " + type + " value: check `x != " + type + ".MIN` first, "
                 + "or bound x with `requires`";
             case "/" -> type + ".MIN / -1 has no " + type + " value: check for it first, or bound the inputs with `requires`";
-            case "pow" -> "pow(x, n) grows fast: bound x and n with `requires`, or use pow_mod(x, n, m) for a power modulo m";
+            case "pow" -> "pow(x, n) grows fast: checked_pow(x, n) is Option.None on overflow; or bound x and n with `requires`, or use pow_mod(x, n, m) for a power modulo m";
             default -> "bound the inputs with `requires`, check before computing, or use a type wider than " + type;
         };
     }

@@ -1,0 +1,60 @@
+error[E0201]: div_ceil() needs two integers of the same type, found f64 and f64
+ --> tests/errors/E0201_div_pow_args.al:3:11
+  |
+3 |     print(div_ceil(7.0, 2.0));
+  |           ^^^^^^^^^^^^^^^^^^
+  = hint: for floats, use ceil(a / b)
+
+error[E0201]: checked_div() needs two integers of the same type, found f64 and f64
+ --> tests/errors/E0201_div_pow_args.al:4:11
+  |
+4 |     print(checked_div(1, 2.0));
+  |           ^^^^^^^^^^^^^^^^^^^
+
+error[E0203]: checked_pow() needs an integer base, found f64
+ --> tests/errors/E0201_div_pow_args.al:5:23
+  |
+5 |     print(checked_pow(2.0, 3.0));
+  |                       ^^^
+  = hint: pow(x, y) of floats never traps
+
+error[E0203]: checked_pow() needs an integer exponent, found f64
+ --> tests/errors/E0201_div_pow_args.al:6:26
+  |
+6 |     print(checked_pow(2, 0.5));
+  |                          ^^^
+
+error[E0201]: mod_inverse() needs two integers of the same type, found i32 and i64
+ --> tests/errors/E0201_div_pow_args.al:7:11
+  |
+7 |     print(mod_inverse(i32(3), i64(7)));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0102]: unknown function `ceil_div`
+ --> tests/errors/E0201_div_pow_args.al:8:11
+  |
+8 |     print(ceil_div(7, 2));
+  |           ^^^^^^^^
+  = hint: use div_ceil(a, b), which rounds up: div_ceil(7, 2) is 4
+
+error[E0102]: unknown function `modinv`
+ --> tests/errors/E0201_div_pow_args.al:9:11
+  |
+9 |     print(modinv(3, 7));
+  |           ^^^^^^
+  = hint: use mod_inverse(a, m), an Option: Option.None when a and m share a factor
+
+error[E0102]: unknown function `html_decode`
+  --> tests/errors/E0201_div_pow_args.al:10:11
+   |
+10 |     print(html_decode("&lt;"));
+   |           ^^^^^^^^^^^
+  = hint: use html_unescape(s)
+
+error[E0102]: unknown function `safe_pow`
+  --> tests/errors/E0201_div_pow_args.al:11:11
+   |
+11 |     print(safe_pow(2, 3));
+   |           ^^^^^^^^
+  = hint: use checked_pow(x, n): Option.None when the result does not fit
+
