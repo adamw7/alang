@@ -14,7 +14,7 @@ bin/alang fuzz  prog.al           # 3. call each tool fn, and a main that reads 
 bin/alang run   prog.al < in.txt  # 4. run fn main(); a fn main(input: str[N]) gets all of stdin
 bin/alang fix   prog.al --write   #    apply every `= fix:`: &&, x++, x--, xs.len(), a missing ;, mut or type
 bin/alang fmt   prog.al --write   #    lay the file out the one way
-bin/alang explain E0215           #    explain any code
+bin/alang explain E0215           #    explain any code, or a builtin function: explain push
 bin/alang check prog.al --memory  #    per-function worst-case stack table
 bin/alang check prog.al --steps   #    per-function worst-case steps, and why a loop has no bound
 bin/alang profile prog.al --call TOOL '{...}'  # steps per function (also --test NAME, or main)

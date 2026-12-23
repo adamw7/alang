@@ -110,7 +110,7 @@ final class TestCommands {
             target = () -> interp.runTest(t);
         } else if (cli.debugTool != null) {
             FnDecl f = p.function(cli.debugTool);
-            if (f == null || !f.tool) return cli.fail(j, "no tool fn `" + cli.debugTool + "` in " + src.path);
+            if (f == null || !f.tool) return cli.fail(j, ToolCalls.noSuchTool(r.program(), cli.debugTool));
             Object[] args;
             try {
                 args = ToolCalls.toolArguments(f, Json.parse(cli.positional.size() > 1 ? cli.positional.get(1) : "{}"));
@@ -235,6 +235,10 @@ final class TestCommands {
         } else {
             Main.line(cli.out, "");
             Main.line(cli.out, (passed + failed) + " test(s): " + passed + " passed, " + failed + " failed");
+            // Passing with nothing run is easily read as tested.
+            if (names.isEmpty()) {
+                Main.line(cli.err, "alang: " + src.path + " has no tests; add one: test \"what it shows\" { assert 1 + 1 == 2; }");
+            }
         }
         return failed == 0 ? 0 : 1;
     }
@@ -292,12 +296,7 @@ final class TestCommands {
             };
         } else if (cli.debugTool != null) {
             FnDecl f = p.function(cli.debugTool);
-            if (f == null || !f.tool) {
-                List<String> tools = new ArrayList<>();
-                for (FnDecl fd : p.itemsOf(FnDecl.class)) if (fd.tool) tools.add(fd.name);
-                return cli.fail(j, (f == null ? "no function `" + cli.debugTool + "`" : "`" + cli.debugTool + "` is not declared as `tool fn`")
-                    + "; available tools: " + tools);
-            }
+            if (f == null || !f.tool) return cli.fail(j, ToolCalls.noSuchTool(p, cli.debugTool));
             Object[] args;
             try {
                 String text = cli.positional.size() > 1 ? cli.positional.get(1) : "{}";

@@ -213,7 +213,8 @@ check failed: 1 error(s), 0 warning(s); `alang fix average.al --write` fixes the
 ```
 
 Fix the first diagnostic first, then check again. `alang fix average.al --write` applies every `= fix:`, here
-`return sum / len(scores);`. `alang explain E0102` explains any code.
+`return sum / len(scores);`. `alang explain E0102` explains any code,
+`alang explain push` any builtin function.
 
 **2. Run and test.** Add a `main` and a test:
 

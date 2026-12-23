@@ -1216,6 +1216,93 @@ class CliTest {
     }
 
     @Test
+    void explainDescribesBuiltins() {
+        CliRun r = run("explain", "push");
+        assertEquals(0, r.code(), r.err());
+        assertTrue(r.out().startsWith("push(mut xs, value)\nAppends one element"), r.out());
+        assertTrue(run("explain", "e0201").out().startsWith("E0201: "));
+        r = run("explain", "pusj");
+        assertEquals(2, r.code());
+        assertEquals("alang: no code or builtin function is called pusj (did you mean push?); `alang explain --all` lists them\n", r.err());
+        r = run("explain", "E9999");
+        assertEquals(2, r.code());
+        assertEquals("alang: unknown code E9999; codes look like E0201, W0301 or R0003\n", r.err());
+    }
+
+    @Test
+    void alangAloneShowsEachCommandInALine() {
+        CliRun r = run();
+        assertEquals(2, r.code());
+        for (String cmd : Main.OPTIONS.keySet()) {
+            if (!cmd.startsWith("-")) assertTrue(r.out().contains("\n  " + cmd + " "), cmd + ":\n" + r.out());
+        }
+        assertTrue(r.out().lines().count() < 45, r.out());
+    }
+
+    @Test
+    void aFileWithoutACommandSuggestsRun() {
+        CliRun r = run("prog.al");
+        assertEquals(2, r.code());
+        assertEquals("alang: `prog.al` is not a command; did you mean `alang run prog.al`?\n", r.err());
+        assertTrue(run("help", "prog.al").err().startsWith("alang: unknown command `prog.al`"));
+    }
+
+    @Test
+    void helpOfOneCommandLeavesOutWhichCommandsTakeAnOption() {
+        String help = run("help", "run").out();
+        assertTrue(help.contains("\n  --json             machine-readable output (call always prints JSON)\n"), help);
+        assertTrue(help.replaceAll("\\s+", " ").contains("through (default 100000000, 0 = unlimited)"), help);
+        for (String cmd : Main.OPTIONS.keySet()) {
+            String h = Main.commandHelp(cmd);
+            assertFalse(Pattern.compile("\\((check|run|test|serve|debug|build|cover|fmt|deps)[,;)]").matcher(h).find(), h);
+            assertTrue(h.lines().allMatch(l -> l.length() <= 110), h);
+        }
+    }
+
+    @Test
+    void testSaysWhenThereAreNoTests() throws IOException {
+        String none = write("none.al", "fn main() {\n    print(1);\n}\n").toString();
+        CliRun r = run("test", none);
+        assertEquals(0, r.code());
+        assertEquals("\n0 test(s): 0 passed, 0 failed\n", r.out());
+        assertTrue(r.err().startsWith("alang: " + none + " has no tests; add one: test "), r.err());
+    }
+
+    @Test
+    void mistypedToolsAndArgumentsSuggestTheIntendedOne() throws IOException {
+        String file = write("tools.al", """
+            tool fn average(scores: list[i64; 4], scale: i64) -> i64 {
+                return len(scores) * scale;
+            }
+
+            tool fn one() -> i64 {
+                return 1;
+            }
+            """).toString();
+        String[][] cases = {
+            {"no function `averge` (did you mean `average`?); available tools: [average, one]", "averge", "{}"},
+            {"no function `zzzzzz`; available tools: [average, one]", "zzzzzz", "{}"},
+            {"score: unknown argument (did you mean `scores`?)", "average", "{\"score\": []}"},
+            {"zzzzzz: unknown argument; `average` takes: scores, scale", "average", "{\"zzzzzz\": []}"},
+            {"x: unknown argument; `one` takes no arguments", "one", "{\"x\": 1}"},
+            {"scores: missing argument of type list[i64; 4]", "average", "{}"},
+        };
+        for (String[] c : cases) {
+            CliRun r = run("call", file, c[1], c[2]);
+            assertEquals(1, r.code(), r.out());
+            Map<?, ?> error = (Map<?, ?>) ((Map<?, ?>) Json.parse(r.out())).get("error");
+            assertEquals(c[0], error.get("message"));
+        }
+        CliRun r = run("call", file);
+        assertEquals(2, r.code());
+        assertTrue(r.out().contains("[json-arguments]; available tools: [average, one]"), r.out());
+        for (String cmd : new String[] {"debug", "profile"}) {
+            r = run(cmd, file, "--call", "averge");
+            assertTrue(r.err().contains("(did you mean `average`?)"), cmd + ": " + r.err());
+        }
+    }
+
+    @Test
     void argumentsACommandDoesNotTakeAreUsageErrors() throws IOException {
         // They used to be ignored: `check -o x.c` wrote no file, and arguments after the file were dropped.
         String hello = write("hello.al", "fn main() {\n    print(1);\n}\n").toString();

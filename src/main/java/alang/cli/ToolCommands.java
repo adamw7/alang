@@ -64,7 +64,12 @@ final class ToolCommands {
     }
 
     int call(Source src) {
-        if (cli.positional.size() < 2) throw new Main.UsageException("usage: alang call <file.al> <tool> [json-arguments]");
+        if (cli.positional.size() < 2) {
+            Frontend.Result r = cli.compile(src);
+            List<String> tools = r.ok() ? ToolCalls.toolNames(r.program()) : List.of();
+            throw new Main.UsageException("usage: alang call <file.al> <tool> [json-arguments]"
+                + (tools.isEmpty() ? "" : "; available tools: " + tools));
+        }
         String name = cli.positional.get(1);
         // Arguments come from argv, or from stdin only when asked for with `-`: reading stdin by default
         // made a call without arguments wait forever whenever the caller left stdin open.
@@ -88,10 +93,7 @@ final class ToolCommands {
         }
         FnDecl f = r.program().function(name);
         if (f == null || !f.tool) {
-            List<String> tools = new ArrayList<>();
-            for (FnDecl fd : r.program().itemsOf(FnDecl.class)) if (fd.tool) tools.add(fd.name);
-            String msg = f == null ? "no function `" + name + "`" : "`" + name + "` is not declared as `tool fn`";
-            return callError(j, "bad_tool", msg + "; available tools: " + tools);
+            return callError(j, "bad_tool", ToolCalls.noSuchTool(r.program(), name));
         }
         if (fromArgv && Main.undecodable(argText)) {
             // Refuse rather than silently computing a locale-dependent result.

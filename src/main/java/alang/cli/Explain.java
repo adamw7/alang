@@ -12,10 +12,13 @@ import java.nio.file.*;
 import java.util.*;
 
 /**
- * `alang explain`: what a diagnostic or trap code means, every code with --all (and the builtins by group), and
+ * `alang explain`: what a diagnostic or trap code means, or what a builtin function does, every code with --all (and the builtins by group), and
  * docs/ERRORS.md with --markdown, which DocsTest holds to what this writes.
  */
 public final class Explain {
+    /** A code, or a mistyped one: digits, after a letter or not. */
+    private static final java.util.regex.Pattern LIKE_A_CODE = java.util.regex.Pattern.compile("[A-Za-z]?[0-9]+");
+
     private final Main cli;
 
     Explain(Main cli) {
@@ -23,7 +26,7 @@ public final class Explain {
     }
 
     int explain() {
-        if (cli.positional.isEmpty()) throw new Main.UsageException("usage: alang explain <CODE> | --all");
+        if (cli.positional.isEmpty()) throw new Main.UsageException("usage: alang explain <CODE> | <builtin> | --all");
         String what = cli.positional.get(0);
         if (what.equals("--markdown") || what.equals("markdown")) {
             cli.out.print(errorsMarkdown());
@@ -38,13 +41,28 @@ public final class Explain {
             }
             return 0;
         }
-        try {
-            Main.line(cli.out, explainText(Code.valueOf(what.toUpperCase(Locale.ROOT))));
-            return 0;
-        } catch (IllegalArgumentException e) {
-            Main.line(cli.err, "alang: unknown code " + what + "; codes look like E0201, W0301 or R0003");
-            return 2;
+        for (Code c : Code.values()) {
+            if (c.name().equalsIgnoreCase(what)) {
+                Main.line(cli.out, explainText(c));
+                return 0;
+            }
         }
+        List<String> builtins = new ArrayList<>();
+        for (Builtin b : Builtin.values()) {
+            if (b.name.equals(what)) {
+                Main.line(cli.out, b.signature + "\n" + b.doc);
+                return 0;
+            }
+            builtins.add(b.name);
+        }
+        if (LIKE_A_CODE.matcher(what).matches()) {
+            Main.line(cli.err, "alang: unknown code " + what + "; codes look like E0201, W0301 or R0003");
+        } else {
+            String guess = Main.closest(what, builtins);
+            Main.line(cli.err, "alang: no code or builtin function is called " + what
+                + (guess == null ? "" : " (did you mean " + guess + "?)") + "; `alang explain --all` lists them");
+        }
+        return 2;
     }
 
     /** The diagnostics catalog as Markdown; docs/ERRORS.md is generated from this. */
