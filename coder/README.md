@@ -35,6 +35,8 @@ alang run bill.al
 alang call bill.al split_bill '{"total_cents": 1000, "people": 3}'
 ```
 
+In code-server, answer *Yes, I trust the authors* when it opens the project: the extension is off until then.
+
 Next: [Your first program](https://github.com/adamw7/alang#your-first-program), and the examples in
 `~/.alang/examples`.
 

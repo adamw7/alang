@@ -102,6 +102,11 @@ module "code-server" {
   version  = "~> 1.0"
   agent_id = coder_agent.main.id
   folder   = local.project
+
+  # The extension runs only in a trusted folder: ask on opening one, instead of leaving it off in Restricted Mode.
+  settings = {
+    "security.workspace.trust.startupPrompt" = "always"
+  }
 }
 
 resource "docker_volume" "home" {

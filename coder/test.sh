@@ -83,6 +83,7 @@ out = subprocess.run([server["command"], *server["args"]], input=request, captur
 assert json.loads(out)["result"]["tools"][0]["name"] == "split_bill", out
 PY
   /tmp/code-server/bin/code-server --list-extensions | grep -qx adamw7.alang
+  grep -q "workspace.trust.startupPrompt.*always" ~/.local/share/code-server/User/settings.json
   test -n "$GIT_AUTHOR_NAME"
   echo "// mine" >> bill.al'
 
