@@ -1,9 +1,10 @@
 #!/bin/bash
-# Runs at each start of a workspace (main.tf): installs ALang, creates the starter project the first time, and
-# adds the VS Code extension to code-server. The home directory is kept between starts.
+# Runs at each start of a workspace (main.tf): installs ALang, creates the project the first time (a starter, or a
+# clone), and adds the VS Code extension to code-server. The home directory is kept between starts.
 #
 #   ALANG_VERSION   a release tag such as 0.9.0 (empty: the latest release)
-#   ALANG_PROJECT   the starter project's directory; left alone once it exists
+#   ALANG_PROJECT   the project's directory; left alone once it exists
+#   ALANG_REPO      a git repository to clone as the project (empty: the starter project)
 #   CODE_SERVER     the code-server command to add the extension to
 set -euo pipefail
 
@@ -13,8 +14,15 @@ export PATH="$HOME/.local/bin:$PATH"
 
 installed() { "$HOME/.local/bin/alang" version 2> /dev/null | cut -d ' ' -f 2; }
 
-# A pinned version is downloaded once; the latest at each start. Without the network, what is there still works.
-if [ -z "${ALANG_VERSION:-}" ] || [ "$(installed || true)" != "$ALANG_VERSION" ]; then
+# The tag of the latest release, which releases/latest redirects to.
+latest() {
+  curl -fsS --retry 3 -o /dev/null -w '%{redirect_url}' https://github.com/adamw7/alang/releases/latest \
+    | sed -n 's|.*/releases/tag/||p'
+}
+
+# Downloads only a version that is not there yet. Without the network, what is there still works.
+wanted="${ALANG_VERSION:-$(latest || true)}"
+if [ -z "$wanted" ] || [ "$(installed || true)" != "$wanted" ]; then
   if ! curl -fsSL --retry 3 https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh; then
     installed > /dev/null || { echo "ALang could not be installed" >&2; exit 1; }
     echo "ALang could not be updated; keeping $(installed)" >&2
@@ -22,9 +30,10 @@ if [ -z "${ALANG_VERSION:-}" ] || [ "$(installed || true)" != "$ALANG_VERSION" ]
 fi
 version="$(installed)"
 
-if [ ! -e "$project" ]; then
-  mkdir -p "$project"
-  cd "$project"
+# The starter project, in the new directory $1.
+starter() (
+  mkdir -p "$1"
+  cd "$1"
   cat > bill.al << 'AL'
 /// Splits a bill evenly; the remainder goes to the first payers.
 tool fn split_bill(total_cents: i64, people: i64) -> list[i64; 16]
@@ -61,6 +70,19 @@ AL
 JSON
   ln -s "$HOME/.alang/AGENTS.md" AGENTS.md
   git init -q -b main
+)
+
+# Made beside its place and moved there when complete, so a start that is interrupted leaves no half of a project.
+if [ ! -e "$project" ]; then
+  rm -rf "$project.new"
+  if [ -n "${ALANG_REPO:-}" ]; then
+    # Nobody is there to confirm an SSH host's key the first time. Coder sets GIT_SSH_COMMAND, for its own key.
+    GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh} -o StrictHostKeyChecking=accept-new" \
+      git clone -- "$ALANG_REPO" "$project.new"
+  else
+    starter "$project.new"
+  fi
+  mv "$project.new" "$project"
 fi
 
 # The extension is not in a marketplace, so its .vsix (a zip) is packed from the sources of the same release.
@@ -82,6 +104,8 @@ with zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as vsix:
             vsix.write(path, f"extension/{name}")
 PY
   mv "$vsix.new" "$vsix"
+  # Those of other versions are not needed again.
+  find "$(dirname "$vsix")" -name 'alang-*.vsix' ! -name "alang-$version.vsix" -delete
 fi
 
 # The code-server module installs code-server in a script of its own, at the same time as this one: wait until

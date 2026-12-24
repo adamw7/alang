@@ -12,7 +12,7 @@ A [Coder](https://coder.com) template: a Docker workspace with ALang ready to us
 - `alang` on PATH, the latest release or the one you choose when creating the workspace
 - VS Code in the browser with the [ALang extension](https://github.com/adamw7/alang/tree/main/editors/vscode)
 - `~/alang-project`, a starter tool with a test (`bill.al`), the guide for coding agents (`AGENTS.md`) and an
-  `.mcp.json` that serves the tool to MCP clients
+  `.mcp.json` that serves the tool to MCP clients; or a clone of your own repository
 - git and a C compiler (for `alang build`)
 
 The home directory is kept when the workspace stops; everything else is rebuilt.
@@ -45,11 +45,17 @@ Next: [Your first program](https://github.com/adamw7/alang#your-first-program), 
 | Setting | Where | Default |
 |---------|-------|---------|
 | `alang_version` | asked per workspace | empty: the latest release, updated at each start |
+| `git_repo` | asked when creating the workspace | empty: the starter project |
 | `image` | template variable | `codercom/example-base:ubuntu` |
 | `docker_socket` | template variable | empty: the provisioner's default |
+| `cpus`, `memory_mb` | template variables | 0: no limit |
 
 Set a template variable with `coder templates push alang -d coder --variable image=...`. Another image needs glibc
 2.35+, curl, git, python3 and a user `coder` with its home in `/home/coder`.
+
+A private `git_repo` needs credentials the workspace has at its first start: Coder's
+[external authentication](https://coder.com/docs/admin/external-auth) for `https://`, or your Coder SSH key
+(`coder publickey`), added at the git host, for `git@`.
 
 The workspace downloads from `github.com`, `raw.githubusercontent.com`, `codeload.github.com` and `code-server.dev`.
 In desktop VS Code, install the extension from the `.vsix` in `~/.cache/alang`.
