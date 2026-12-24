@@ -1,0 +1,53 @@
+---
+display_name: ALang
+description: Write, test and serve ALang tools in a Docker workspace
+icon: /icon/code.svg
+tags: [docker, alang, mcp]
+---
+
+# ALang on Coder
+
+A [Coder](https://coder.com) template: a Docker workspace with ALang ready to use.
+
+- `alang` on PATH, the latest release or the one you choose when creating the workspace
+- VS Code in the browser with the [ALang extension](https://github.com/adamw7/alang/tree/main/editors/vscode)
+- `~/alang-project`, a starter tool with a test (`bill.al`), the guide for coding agents (`AGENTS.md`) and an
+  `.mcp.json` that serves the tool to MCP clients
+- git and a C compiler (for `alang build`)
+
+The home directory is kept when the workspace stops; everything else is rebuilt.
+
+## Use it
+
+You need a Coder deployment whose provisioner can reach a Docker daemon. From a clone of the repository:
+
+```sh
+coder templates push alang -d coder
+coder create my-alang --template alang
+coder ssh my-alang
+```
+
+Then, in the workspace:
+
+```sh
+alang test bill.al
+alang run bill.al
+alang call bill.al split_bill '{"total_cents": 1000, "people": 3}'
+```
+
+Next: [Your first program](https://github.com/adamw7/alang#your-first-program), and the examples in
+`~/.alang/examples`.
+
+## Settings
+
+| Setting | Where | Default |
+|---------|-------|---------|
+| `alang_version` | asked per workspace | empty: the latest release, updated at each start |
+| `image` | template variable | `codercom/example-base:ubuntu` |
+| `docker_socket` | template variable | empty: the provisioner's default |
+
+Set a template variable with `coder templates push alang -d coder --variable image=...`. Another image needs glibc
+2.35+, curl, git, python3 and a user `coder` with its home in `/home/coder`.
+
+The workspace downloads from `github.com`, `raw.githubusercontent.com`, `codeload.github.com` and `code-server.dev`.
+In desktop VS Code, install the extension from the `.vsix` in `~/.cache/alang`.
