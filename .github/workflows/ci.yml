@@ -791,21 +791,9 @@ jobs:
           terraform init -backend=false
           terraform validate
 
-      - name: Start a workspace twice
-        # startup.sh in the template's image, with the latest release and `true` in place of code-server: it
-        # sets up a project that works, and the next start leaves the user's files alone.
-        run: |
-          docker run --rm -v "$PWD/coder:/template:ro" -e CODE_SERVER=/bin/true codercom/example-base:ubuntu bash -euxc '
-            bash /template/startup.sh
-            export PATH="$HOME/.local/bin:$PATH"
-            cd ~/alang-project
-            test -f AGENTS.md
-            python3 -m json.tool .mcp.json
-            python3 -m zipfile -l ~/.cache/alang/alang-*.vsix | grep -q "^extension/package.json"
-            alang fmt bill.al --check
-            alang test bill.al
-            test "$(alang run bill.al)" = "[334, 333, 333]"
-            echo "// mine" >> bill.al
-            bash /template/startup.sh
-            grep -q "// mine" bill.al
-          '
+      - name: Install Coder
+        run: curl -fsSL https://coder.com/install.sh | sh
+
+      - name: End-to-end on a Coder server
+        # A workspace of the latest ALang release: created, used, stopped, started and deleted.
+        run: coder/test.sh

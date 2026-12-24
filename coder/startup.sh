@@ -84,12 +84,14 @@ PY
   mv "$vsix.new" "$vsix"
 fi
 
-# The code-server module installs code-server in a script of its own, at the same time as this one.
+# The code-server module installs code-server in a script of its own, at the same time as this one: wait until
+# it runs, not only until the file is there.
+code_server_runs() { "$code_server" --version > /dev/null 2>&1; }
 for _ in $(seq 150); do
-  [ -x "$code_server" ] && break
+  code_server_runs && break
   sleep 2
 done
-if [ -x "$code_server" ]; then
+if code_server_runs; then
   "$code_server" --install-extension "$vsix" --force
 else
   echo "no code-server at $code_server; in another VS Code, install $vsix" >&2
