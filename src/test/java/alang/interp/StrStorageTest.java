@@ -12,8 +12,8 @@ import org.junit.jupiter.api.Test;
 
 /**
  * A str keeps the bytes of its text, not of its capacity: a str[4096] holding "ok" takes 2 bytes of the heap, and grows
- * only as the str does. What a program sees does not change: the capacity still bounds it, and copying it still costs
- * its capacity, so values, traps and steps are those of a str that always took its full capacity.
+ * only as the str does. Values and traps are those of a str that always took its full capacity, which still bounds it;
+ * its steps are those of its text, but in a secret, where they are those of its capacity.
  */
 class StrStorageTest {
 
@@ -45,11 +45,28 @@ class StrStorageTest {
     }
 
     @Test
-    void copying_a_str_still_costs_its_capacity() {
+    void copying_a_str_costs_its_text_and_not_its_capacity() {
         Meter m = new Meter(0);
         Values.copy(str("ok", 4096), m);
-        // An element for the str, and a unit for each byte of its capacity: (16 + 4096) / 128 steps.
-        assertEquals((Meter.ELEMENT + 4096) / Meter.UNITS_PER_STEP, m.steps());
+        // An element for the str, and a unit for each byte of its text.
+        assertEquals(Meter.ELEMENT + 2, m.spent());
+
+        m = new Meter(0);
+        Values.coerce(str("ok", 4096), new Type.Str(8192), m);
+        assertEquals(2, m.spent());
+    }
+
+    @Test
+    void copying_a_str_in_a_secret_costs_its_capacity() {
+        for (String text : new String[] {"", "ok", "k".repeat(4096)}) {
+            Meter m = new Meter(0);
+            Object secret = new SecretV(new Object[] {str(text, 4096)});
+            // In a struct, as a program may keep it; and a copy of the copy is as secret as the first.
+            Object copy = Values.copy(Values.copy(new StructV(new Object[] {secret}), new Meter(0)), m);
+            assertInstanceOf(SecretV.class, ((StructV) copy).fields[0]);
+            // The struct and its field, the secret and its value, and the str: five elements, and its capacity.
+            assertEquals(5 * Meter.ELEMENT + 4096, m.spent(), text);
+        }
     }
 
     @Test

@@ -782,16 +782,18 @@ everywhere:**
 - **Exact text formatting** (§9.6), independent of locale and C library.
 - **A deterministic step budget:** the interpreter counts steps. A statement or loop iteration is one, and work on
   data adds steps in proportion: a byte of a str, or a slot of a list, array, map or set that an operation makes,
-  moves or clears, is 1/128 of a step, and a byte handled on its own (`hash`, the decoders, `eq_ignore_case`,
-  `capitalize`) 6/128; an element, field or entry handled one at a time is 1/8, and a `sort` comparison a little
-  under 1/2; writing an integer as text, and each float function (`sqrt`, `sin`, `pow` and the like), is one step,
-  and writing a float about 22, more for very large or small ones, since its exact decimal value is worked out
-  first (`to_json`, which finds its shortest digits, pays that once for each digit it tries). `from_json` costs
-  3 steps per value in the text, 1/16 per digit, and each power of ten of an exponent (to 400); `to_json` a little
-  over 1 per value it writes. So a step takes about as long as a simple statement whatever the program does
-  (within a few times, measured on the reference interpreter), and `--max-steps` (default 100 000 000, a few
-  seconds) bounds a run's time, not only its statements. The count depends only on the program and its input:
-  R0011 stops a runaway program after exactly the same number of steps every time. Only the interpreter counts
+  moves or clears, is 1/128 of a step (a str counts the bytes of its text, whatever its capacity, so `trim(line)` of a
+  short line costs little even where `line` is a `str[1048576]`; a list, array, map or set counts its capacity; and a
+  str in a `Secret` counts its capacity, so that the steps do not tell its length), and a byte handled on its own
+  (`hash`, the decoders, `eq_ignore_case`, `capitalize`) 6/128; an element, field or entry handled one at a time is
+  1/8, and a `sort` comparison a little under 1/2; writing an integer as text, and each float function (`sqrt`, `sin`,
+  `pow` and the like), is one step, and writing a float about 22, more for very large or small ones, since its exact
+  decimal value is worked out first (`to_json`, which finds its shortest digits, pays that once for each digit it
+  tries). `from_json` costs 3 steps per value in the text, 1/16 per digit, and each power of ten of an exponent (to
+  400); `to_json` a little over 1 per value it writes. So a step takes about as long as a simple statement whatever
+  the program does (within a few times, measured on the reference interpreter), and `--max-steps` (default
+  100 000 000, a few seconds) bounds a run's time, not only its statements. The count depends only on the program and its
+  input: R0011 stops a runaway program after exactly the same number of steps every time. Only the interpreter counts
   steps; the C backend has no budget.
 - **A static step bound:** `alang check` also says what a call can cost before it is made. With no recursion, a
   limit on every `while` and a capacity on every value, a call's steps are finite, and the checker bounds them in

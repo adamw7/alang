@@ -67,9 +67,9 @@ bin/alang call examples/nbody.al energy_after '{"steps": 1000}'
 bin/alang call examples/nqueens.al count_solutions '{"n": 8}'
 # {"ok": true, "result": 92, "stdout": "", "steps": 34143}
 bin/alang call examples/shortest_path.al fastest '{"edges": [{"from": "A", "to": "B", "minutes": 5}, {"from": "B", "to": "C", "minutes": 7}, {"from": "A", "to": "C", "minutes": 15}], "from": "A", "to": "C"}'
-# {"ok": true, "result": {"Found": [{"minutes": 12, "stops": ["A", "B", "C"]}]}, "stdout": "", "steps": 419}
+# {"ok": true, "result": {"Found": [{"minutes": 12, "stops": ["A", "B", "C"]}]}, "stdout": "", "steps": 417}
 bin/alang call examples/ledger.al apply '{"ops": [{"Open": ["ann"]}, {"Deposit": ["ann", "0.10"]}, {"Deposit": ["ann", "0.20"]}, {"Withdraw": ["ann", "1"]}]}'
-# {"ok": true, "result": {"balances": {"ann": 30}, "outcomes": ["Done", "Done", "Done", {"Insufficient": ["ann"]}]}, "stdout": "", "steps": 85}
+# {"ok": true, "result": {"balances": {"ann": 30}, "outcomes": ["Done", "Done", "Done", {"Insufficient": ["ann"]}]}, "stdout": "", "steps": 82}
 bin/alang run examples/log_report.al < examples/log_report.in
 bin/alang build examples/nbody.al -o nbody.c && cc -std=c99 -O2 nbody.c -o nbody -lm && ./nbody
 ```
@@ -105,13 +105,13 @@ bin/alang call examples/task_scheduler.al schedule '{"tasks": [{"name": "test", 
 bin/alang call examples/stats.al fit_line '{"xs": [0, 1, 2], "ys": [1, 3, 5]}'
 # {"ok": true, "result": {"Ok": [{"slope": 2.0, "intercept": 1.0, "r_squared": 1.0}]}, "stdout": "", "steps": 50}
 bin/alang call examples/base64.al encode '{"data": "agents"}'
-# {"ok": true, "result": "YWdlbnRz", "stdout": "", "steps": 38}
+# {"ok": true, "result": "YWdlbnRz", "stdout": "", "steps": 34}
 bin/alang call examples/rate_limiter.al admit '{"requests": [{"client": "ann", "at": "2026-12-13T10:00:00Z"}, {"client": "ann", "at": "2026-12-13T10:00:20Z"}, {"client": "ann", "at": "2026-12-13T10:00:40Z"}], "per_window": 2, "window": "1m"}'
 # {"ok": true, "result": {"Ok": [["Allowed", "Allowed", {"Limited": [20]}]]}, "stdout": "", "steps": 60}
 bin/alang call examples/file_modes.al chmod '{"mode": "644", "changes": "u+x,g=u,o-r"}'
-# {"ok": true, "result": {"Ok": [{"mode": "770", "shown": "rwxrwx---"}]}, "stdout": "", "steps": 150}
+# {"ok": true, "result": {"Ok": [{"mode": "770", "shown": "rwxrwx---"}]}, "stdout": "", "steps": 147}
 bin/alang call examples/config_check.al check_config '{"text": "{\"servce\": \"api\"}"}'
-# {"ok": true, "result": {"Invalid": [[{"at": "/", "message": "unknown key `servce`; did you mean `service`?"}, {"at": "/service", "message": "must be 1 to 32 lowercase letters, digits and dashes"}, {"at": "/allow", "message": "must be a list of 1 to 8 networks"}, {"at": "/upstreams", "message": "must be a list of 1 to 4 upstreams"}]]}, "stdout": "", "steps": 255}
+# {"ok": true, "result": {"Invalid": [[{"at": "/", "message": "unknown key `servce`; did you mean `service`?"}, {"at": "/service", "message": "must be 1 to 32 lowercase letters, digits and dashes"}, {"at": "/allow", "message": "must be a list of 1 to 8 networks"}, {"at": "/upstreams", "message": "must be a list of 1 to 4 upstreams"}]]}, "stdout": "", "steps": 115}
 bin/alang call examples/orders.al quote '{"lines": [{"sku": "tea", "qty": 2}]}' --hosts examples/orders.hosts.json
 # {"ok": true, "result": {"total_cents": 700, "unknown": [], "note": null}, "host_calls": [{"fn": "price", "args": {"sku": "tea"}, "result": 350}], "stdout": "", "steps": 11}
 ```

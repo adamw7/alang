@@ -268,7 +268,7 @@ Mark a function `tool fn` and document it with `///`:
 ```sh
 bin/alang tools prog.al                        # JSON tool definitions (name, description, input_schema, input_examples)
 bin/alang call prog.al word_counts '{"text": "a b a"}'
-# {"ok": true, "result": [{"word": "a", "count": 2}, {"word": "b", "count": 1}], "stdout": "", "steps": 45}
+# {"ok": true, "result": [{"word": "a", "count": 2}, {"word": "b", "count": 1}], "stdout": "", "steps": 44}
 ```
 
 The definitions are all the calling model knows: `///` on parameters, struct fields and enum variants describes

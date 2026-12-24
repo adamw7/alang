@@ -853,20 +853,20 @@ class CliTest {
         CliRun r = run("run", p.toString(), "--json");
         assertEquals(0, r.code(), r.out());
         assertEquals("{\"ok\": true, \"file\": " + Json.write(p.toString()) + ", \"diagnostics\": [], \"stdout\": \"72192\\n\", "
-            + "\"trap\": null, \"steps\": 37019}\n", r.out());
+            + "\"trap\": null, \"steps\": 36217}\n", r.out());
     }
 
     /** A budget used up by work on data traps at the statement that did the work, even before the first. */
     @Test
     void aBudgetUsedUpByDataTrapsWhereTheWorkIs() throws IOException {
-        // The str that small() returns is widened by main's let, after the call has returned.
+        // The list that small() returns is widened by main's let, after the call has returned.
         Path p = write("widen.al", """
-            fn small() -> str[16] {
-                return "abc";
+            fn small() -> list[i64; 4] {
+                return [1, 2, 3];
             }
 
             fn main() {
-                let big: str[100000] = small();
+                let big: list[i64; 100000] = small();
                 print(len(big));
             }
             """);
@@ -881,7 +881,8 @@ class CliTest {
                 return 1;
             }
             """);
-        Map<?, ?> error = (Map<?, ?>) ((Map<?, ?>) Json.parse(run("call", q.toString(), "check", "{\"s\": \"x\"}", "--max-steps", "100").out()))
+        Map<?, ?> error = (Map<?, ?>) ((Map<?, ?>) Json.parse(run("call", q.toString(), "check",
+            "{\"s\": \"" + "x".repeat(10000) + "\"}", "--max-steps", "100").out()))
             .get("error");
         assertEquals("R0011", error.get("code"), error.toString());
         assertEquals(BigInteger.valueOf(2), error.get("line"), error.toString());

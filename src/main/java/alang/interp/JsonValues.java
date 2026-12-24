@@ -113,6 +113,7 @@ public final class JsonValues {
                 yield new ArrV(items);
             }
             case Type.TupleT tt -> new StructV(tt.elems().stream().map(JsonValues::zero).toArray());
+            case Type.StructT st when Type.isSecret(st) -> new SecretV(new Object[] {zero(secretValue(st))});
             case Type.StructT st -> new StructV(st.decl().fields.stream().map(f -> zero(f.type)).toArray());
             case Type.EnumT et -> new EnumV(0, et.decl().variants.get(0).payload.stream().map(JsonValues::zero).toArray());
             default -> null;
@@ -556,9 +557,9 @@ public final class JsonValues {
             case Type.DequeT dq -> DequeV.of((ListV) fromJson(j, new Type.ListT(dq.elem(), dq.cap()), path));
             case Type.StructT st when Type.isSecret(st) -> {
                 // A recording holds no secret: a replay answers one with a value that holds nothing.
-                if (isRedacted(j)) yield new StructV(new Object[] {zero(secretValue(st))});
+                if (isRedacted(j)) yield new SecretV(new Object[] {zero(secretValue(st))});
                 try {
-                    yield new StructV(new Object[] {fromJson(j, secretValue(st), path)});
+                    yield new SecretV(new Object[] {fromJson(j, secretValue(st), path)});
                 } catch (DecodeException e) {
                     // Said without the value, which is secret.
                     throw fail(path, "not the JSON of " + secretValue(st) + " (the value is secret)");

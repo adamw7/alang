@@ -1067,7 +1067,7 @@ public final class Interpreter {
         }
         byte[] sep = c.builtin == Builtin.SPLIT ? Stdlib.pattern(eval(c.args.get(1).expr(), slots), meter) : null;
         if (sep != null && sep.length == 0) throw new Trap(Code.R0013, c.span, "split separator is empty");
-        meter.bytes(((Type.Str) src.type).cap());
+        meter.bytes(s.len);
         StrV piece = StrV.empty(((Type.Str) src.type).cap());
         int pos = 0;
         while (true) {
@@ -1907,7 +1907,7 @@ public final class Interpreter {
             throw new Trap(Code.R0004, c.span, what + " needs " + bytes.length + " bytes, more than str capacity " + cap,
                 TrapHints.resultText(what));
         }
-        meter.bytes(cap);
+        meter.bytes(bytes.length);
         return new StrV(bytes, bytes.length, cap);
     }
 
@@ -2008,7 +2008,6 @@ public final class Interpreter {
         if (!(v instanceof StrV) && !(v instanceof ListV)) {
             // str[N](x) of a number or bool: its text, as print writes it.
             int cap = Type.capacity(r.type);
-            meter.bytes(cap);
             StrV s = StrV.empty(cap);
             StrSink part = new StrSink(s);
             Format.format(part, v, r.arg.type, false, meter);
@@ -2017,6 +2016,7 @@ public final class Interpreter {
                     TrapHints.numberText(r.type.toString(), v instanceof Double));
             }
             s.len = (int) part.count;
+            meter.bytes(s.len);
             return s;
         }
         int n = length(v);
@@ -2027,7 +2027,7 @@ public final class Interpreter {
                 + " does not fit in " + r.type, TrapHints.narrow(r.type.toString(), cap, v instanceof StrV, text(r.arg.span)));
         }
         if (v instanceof StrV s) {
-            meter.bytes(cap);
+            meter.bytes(n);
             return StrV.of(s.b, n, cap);
         }
         ListV l = (ListV) v;
