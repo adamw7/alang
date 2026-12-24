@@ -772,3 +772,28 @@ jobs:
 
       - name: Package
         run: npm run package
+
+  coder:
+    name: Coder template
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: hashicorp/setup-terraform@v4
+
+      - name: Validate the template
+        working-directory: coder
+        run: |
+          terraform fmt -check -diff
+          terraform init -backend=false
+          terraform validate
+
+      - name: Install Coder
+        run: curl -fsSL https://coder.com/install.sh | sh
+
+      - name: End-to-end on a Coder server
+        # A workspace of the latest ALang release: created, used, stopped, started and deleted.
+        run: coder/test.sh

@@ -4,3 +4,7 @@ target/
 __pycache__/
 .venv-wheel/
 /dist-python/
+
+# Terraform (coder/)
+.terraform/
+.terraform.lock.hcl

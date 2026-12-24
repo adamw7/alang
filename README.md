@@ -181,6 +181,15 @@ vim.lsp.config('alang', {cmd = {'alang', 'lsp'}, filetypes = {'alang'}, root_mar
 vim.lsp.enable('alang')
 ```
 
+### Coder
+
+[coder/](coder) is a [Coder](https://coder.com) workspace template: `alang`, VS Code in the browser with the
+extension, and a starter project.
+
+```sh
+coder templates push alang -d coder
+```
+
 ## Your first program
 
 One tool, the way the toolchain expects: check, fix, test, fuzz, call. All output is real (long lines cut with
