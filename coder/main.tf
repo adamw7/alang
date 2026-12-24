@@ -22,6 +22,26 @@ variable "image" {
   default     = "codercom/example-base:ubuntu"
 }
 
+variable "cpus" {
+  type        = number
+  description = "The most CPUs a workspace may use, such as 2 or 0.5. 0: no limit."
+  default     = 0
+  validation {
+    condition     = var.cpus >= 0
+    error_message = "A number of CPUs, or 0 for no limit."
+  }
+}
+
+variable "memory_mb" {
+  type        = number
+  description = "The most memory a workspace may use, in MB. 0: no limit."
+  default     = 0
+  validation {
+    condition     = var.memory_mb == 0 || var.memory_mb >= 512
+    error_message = "At least 512, or 0 for no limit."
+  }
+}
+
 provider "docker" {
   host = var.docker_socket != "" ? var.docker_socket : null
 }
@@ -40,6 +60,19 @@ data "coder_parameter" "alang_version" {
   validation {
     regex = "^([0-9]+\\.[0-9]+\\.[0-9]+)?$"
     error = "A release such as 0.9.0, or empty for the latest."
+  }
+}
+
+data "coder_parameter" "git_repo" {
+  name         = "git_repo"
+  display_name = "Git repository"
+  description  = "Cloned as the project when the workspace is created, such as `https://github.com/you/tools`. Empty: a starter project."
+  type         = "string"
+  default      = ""
+  mutable      = false
+  validation {
+    regex = "^((https|ssh)://[^ ]+|[^ @:/-][^ @:/]*@[^ :/]+:[^ ]+)?$"
+    error = "An https:// or ssh:// URL, or git@host:path; empty for the starter project."
   }
 }
 
@@ -64,6 +97,7 @@ resource "coder_agent" "main" {
     PATH                = "/home/coder/.local/bin:$PATH"
     ALANG_VERSION       = data.coder_parameter.alang_version.value
     ALANG_PROJECT       = local.project
+    ALANG_REPO          = data.coder_parameter.git_repo.value
     GIT_AUTHOR_NAME     = local.git_name
     GIT_AUTHOR_EMAIL    = data.coder_workspace_owner.me.email
     GIT_COMMITTER_NAME  = local.git_name
@@ -91,6 +125,14 @@ resource "coder_agent" "main" {
     key          = "ram"
     script       = "coder stat mem"
     interval     = 10
+    timeout      = 1
+  }
+
+  metadata {
+    display_name = "Home Disk"
+    key          = "disk"
+    script       = "coder stat disk --path /home/coder"
+    interval     = 60
     timeout      = 1
   }
 }
@@ -131,6 +173,9 @@ resource "docker_container" "workspace" {
   image    = var.image
   name     = "coder-${data.coder_workspace_owner.me.name}-${lower(data.coder_workspace.me.name)}"
   hostname = data.coder_workspace.me.name
+
+  cpus   = var.cpus > 0 ? tostring(var.cpus) : null
+  memory = var.memory_mb > 0 ? var.memory_mb : null
 
   # Inside the container, a Coder server on localhost is the Docker host.
   entrypoint = ["sh", "-c", replace(coder_agent.main.init_script, "/localhost|127\\.0\\.0\\.1/", "host.docker.internal")]
