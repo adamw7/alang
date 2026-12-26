@@ -62,6 +62,6 @@ In desktop VS Code, install the extension from the `.vsix` in `~/.cache/alang`.
 
 ## Test it
 
-[test.sh](test.sh) starts a Coder server, pushes the template, and creates, uses, restarts and deletes a workspace.
-It needs `coder` and Docker, and a user other than root; `KEEP=1` leaves them running at <http://127.0.0.1:7080>.
-CI runs it on every push.
+[test.sh](test.sh) starts a Coder server, pushes the template, and creates, uses, restarts and deletes a workspace,
+and another that clones a repository. It needs `coder` and Docker, and a user other than root; `KEEP=1` leaves them
+running at <http://127.0.0.1:7080>. CI runs it on every push.

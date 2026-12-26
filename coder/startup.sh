@@ -21,8 +21,8 @@ latest() {
 }
 
 # Downloads only a version that is not there yet. Without the network, what is there still works.
-wanted="${ALANG_VERSION:-$(latest || true)}"
-if [ -z "$wanted" ] || [ "$(installed || true)" != "$wanted" ]; then
+export ALANG_VERSION="${ALANG_VERSION:-$(latest || installed || true)}"
+if [ -z "$ALANG_VERSION" ] || [ "$(installed || true)" != "$ALANG_VERSION" ]; then
   if ! curl -fsSL --retry 3 https://raw.githubusercontent.com/adamw7/alang/main/install.sh | sh; then
     installed > /dev/null || { echo "ALang could not be installed" >&2; exit 1; }
     echo "ALang could not be updated; keeping $(installed)" >&2

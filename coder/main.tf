@@ -174,8 +174,9 @@ resource "docker_container" "workspace" {
   name     = "coder-${data.coder_workspace_owner.me.name}-${lower(data.coder_workspace.me.name)}"
   hostname = data.coder_workspace.me.name
 
-  cpus   = var.cpus > 0 ? tostring(var.cpus) : null
-  memory = var.memory_mb > 0 ? var.memory_mb : null
+  # 0 is Docker's own "no limit".
+  cpus   = var.cpus
+  memory = var.memory_mb
 
   # Inside the container, a Coder server on localhost is the Docker host.
   entrypoint = ["sh", "-c", replace(coder_agent.main.init_script, "/localhost|127\\.0\\.0\\.1/", "host.docker.internal")]
