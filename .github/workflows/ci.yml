@@ -775,6 +775,9 @@ jobs:
 
   coder:
     name: Coder template
+    # Not before a release (release.yml gives a ref): the workspace installs the latest release, which is then the
+    # one being published, with no files to download yet.
+    if: inputs.ref == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
